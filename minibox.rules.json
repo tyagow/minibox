@@ -15,7 +15,15 @@
   },
   "deterministic_auditor_command": "python3 ./scripts/deterministic-audit.py",
   "binary_smoke_check_flag": "--smoke-check",
-  "hooks_install_command": "./scripts/install-hooks.sh",
+  "setup_command": "./scripts/setup.sh",
+  "hooks_install_command": "./scripts/setup.sh",
+  "versioned_hooks_dir": ".githooks",
+  "auto_merge": {
+    "enabled": true,
+    "workflow": ".github/workflows/auto-merge.yml",
+    "merge_method": "squash",
+    "eligible_prs": "Non-draft PRs from OWNER/MEMBER/COLLABORATOR or labeled 'auto-merge' (hold with 'do-not-merge' or 'wip')"
+  },
   "scaffolder_command": "./scripts/new-miniapp.sh <PascalCaseName> --category <cat> --symbol <sf-symbol> --tagline \"<one-liner>\"",
   "release_command": "./scripts/release.sh <major.minor.patch> --push",
   "categories": [
@@ -59,6 +67,8 @@
   },
   "protected_paths_do_not_modify_for_new_miniapp": [
     ".github/workflows/",
+    ".githooks/",
+    "scripts/setup.sh",
     "scripts/build-app.sh",
     "scripts/validate-structure.sh",
     "scripts/ai-verify.sh",

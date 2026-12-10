@@ -1,0 +1,77 @@
+name: Auto-Merge
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  enable-auto-merge:
+    name: Enable Squash Auto-Merge (Trusted PRs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enable native GitHub Auto-Merge for eligible PRs
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr || pr.state !== "open") {
+              core.info("PR is not open; skipping.");
+              return;
+            }
+            if (pr.draft) {
+              core.info(`PR #${pr.number} is a draft; skipping auto-merge.`);
+              return;
+            }
+
+            const labels = (pr.labels || []).map(l => l.name.toLowerCase());
+            if (labels.includes("do-not-merge") || labels.includes("wip")) {
+              core.info(`PR #${pr.number} has a hold label (${labels.join(", ")}); skipping auto-merge.`);
+              return;
+            }
+
+            // Security gate for public repo: only auto-merge trusted collaborators or maintainer-labeled PRs.
+            const trustedAssociations = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+            const isTrustedAuthor = trustedAssociations.has(pr.author_association);
+            const hasMaintainerLabel = labels.includes("auto-merge");
+
+            if (!isTrustedAuthor && !hasMaintainerLabel) {
+              core.info(
+                `PR #${pr.number} by external contributor (${pr.user.login}, association=${pr.author_association}) requires the 'auto-merge' label from a maintainer.`
+              );
+              return;
+            }
+
+            if (pr.auto_merge) {
+              core.info(`PR #${pr.number} already has auto-merge enabled.`);
+              return;
+            }
+
+            const mutation = `
+              mutation($pullRequestId: ID!, $commitHeadline: String!) {
+                enablePullRequestAutoMerge(input: {
+                  pullRequestId: $pullRequestId,
+                  mergeMethod: SQUASH,
+                  commitHeadline: $commitHeadline
+                }) {
+                  pullRequest {
+                    number
+                    autoMergeRequest {
+                      mergeMethod
+                    }
+                  }
+                }
+              }
+            `;
+
+            await github.graphql(mutation, {
+              pullRequestId: pr.node_id,
+              commitHeadline: `${pr.title} (#${pr.number})`
+            });
+
+            core.info(
+              `✅ Enabled native Squash Auto-Merge on PR #${pr.number}. It will merge automatically once all required deterministic checks pass and trigger Auto-Release.`
+            );

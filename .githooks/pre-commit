@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# MiniBox Pre-Commit Gate (~0.3s)
+# Runs instant deterministic structure + AppKit/Swift6/security checks BEFORE every commit.
+# Never runs slow compilation during `git commit` — incremental tests run in `pre-push`.
+# Bypass only in emergencies: git commit --no-verify
+
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
+
+# Skip if nothing is staged (e.g. --allow-empty)
+if git diff --cached --quiet; then
+  exit 0
+fi
+
+echo "==> MiniBox pre-commit check (L0 deterministic audit, ~0.3s)..."
+./scripts/ai-verify.sh --quick --diff HEAD

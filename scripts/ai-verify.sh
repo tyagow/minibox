@@ -58,6 +58,14 @@ echo "============================================================"
 echo " MiniBox AI Verification Gate (mode: ${MODE})"
 echo "============================================================"
 
+# Gentle 1-line onboarding reminder if versioned pre-commit/pre-push hooks aren't active locally
+if [[ -z "${CI:-}" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  HOOKS_PATH="$(git config --get core.hooksPath || true)"
+  if [[ "$HOOKS_PATH" != ".githooks" ]]; then
+    echo "💡 Tip: run './scripts/setup.sh' once to enable instant pre-commit (~0.3s) & fast pre-push checks."
+  fi
+fi
+
 echo ""
 echo "[L0] Structure, boundaries, rule manifest & AppKit/Swift6 hazard audit..."
 ./scripts/validate-structure.sh

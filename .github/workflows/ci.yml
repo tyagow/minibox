@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   structure:
-    name: Structure & Deterministic Hazard Audit (L0)
+    name: Structure Validation
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,7 +32,7 @@ jobs:
           fi
 
   macos-build-and-test:
-    name: macOS Build, Test, Package & Live Smoke Check (L1-L3)
+    name: macOS Build, Test & Package
     runs-on: macos-15
     needs: structure
     steps:

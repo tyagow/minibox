@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   pr-requirements:
-    name: PR Requirements & Deterministic Review Bot
+    name: PR Requirements Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

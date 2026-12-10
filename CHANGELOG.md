@@ -3,6 +3,18 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.2.4] — 2026-12-10
+
+### Added
+- **Versioned Pre-Commit & Pre-Push Hooks (`.githooks/` + `./scripts/setup.sh`)**: Single-command onboarding configures `core.hooksPath = .githooks` so every contributor and AI agent gets instant **pre-commit** deterministic checks (`~0.3s`: structure, AppKit/Swift6 hazards, secrets, Rule R01/R02/R06) before commits are created, plus fast diff-aware **pre-push** unit tests.
+- **Automated Squash Auto-Merge → Auto-Release (`.github/workflows/auto-merge.yml`)**: Automatically enables native GitHub Squash Auto-Merge on trusted/maintainer-labeled PRs as soon as all 3 required deterministic gates pass (`Structure Validation`, `macOS Build, Test & Package`, `PR Requirements Check`), seamlessly triggering verified Auto-Release on merge to `main`.
+
+### Fixed
+- **Avoid Unsolicited macOS Permission Prompts (#1 by @GabrielFerrarini)**:
+  - Run every Codex CLI invocation in Prism & shared `MiniBoxAI` inside an isolated `0o700` per-request temporary directory (`MiniBoxCodexWorkspace`) instead of inheriting LaunchServices' `/` working directory, eliminating unsolicited macOS Downloads / Media Library TCC prompts.
+  - Switch `Permissions.checkScreenRecordingAccess()` back to non-prompting `CGPreflightScreenCaptureAccess()` on Hub/Settings focus, and surface real ScreenCaptureKit errors in `ScreenCaptureService` instead of firing duplicate permission prompts.
+- **Release Version Resolution & Branch Protection Alignment**: Restored exact required status check job names (`Structure Validation`, `macOS Build, Test & Package`, `PR Requirements Check`) and fixed `release.yml` to honor explicit `VERSION` patch bumps (`max(VERSION, latest_patch + 1)`).
+
 ## [2.2.3] — 2026-12-10
 
 ### Added

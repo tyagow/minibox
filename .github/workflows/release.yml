@@ -71,6 +71,8 @@ jobs:
             BASE_VERSION="${BASE_VERSION#v}"
             BASE_MAJOR="$(echo "$BASE_VERSION" | cut -d. -f1)"
             BASE_MINOR="$(echo "$BASE_VERSION" | cut -d. -f2)"
+            BASE_PATCH="$(echo "$BASE_VERSION" | cut -d. -f3 | sed 's/[^0-9].*$//')"
+            BASE_PATCH="${BASE_PATCH:-0}"
 
             LATEST_SERIES_TAG="$(git tag -l "v${BASE_MAJOR}.${BASE_MINOR}.*" --sort=-v:refname | head -n 1 || true)"
             if [[ -z "$LATEST_SERIES_TAG" ]]; then
@@ -79,6 +81,9 @@ jobs:
               LATEST_VER="${LATEST_SERIES_TAG#v}"
               LATEST_PATCH="$(echo "$LATEST_VER" | cut -d. -f3 | sed 's/[^0-9].*$//')"
               NEXT_PATCH=$((LATEST_PATCH + 1))
+              if (( BASE_PATCH > NEXT_PATCH )); then
+                NEXT_PATCH=$BASE_PATCH
+              fi
               VERSION="${BASE_MAJOR}.${BASE_MINOR}.${NEXT_PATCH}"
             fi
             TAG="v${VERSION}"

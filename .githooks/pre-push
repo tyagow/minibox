@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# MiniBox Pre-Push Gate (~4-10s)
+# Runs L0 static/AppKit audit + L1 diff-aware incremental unit tests before code leaves your Mac.
+# Bypass only in emergencies: git push --no-verify
+
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
+
+echo "==> MiniBox pre-push check (./scripts/ai-verify.sh --fast)..."
+./scripts/ai-verify.sh --fast
