@@ -37,6 +37,65 @@ public enum PrismTier: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+/// Interactive on-the-fly chat mode selectable in 1 click or ⌘1–⌘4 inside Prism Card.
+/// `.web` pairs Prism's native Swift live web search (`PrismWebSearchService`) with the fast local/API model (Splash/Qwen),
+/// while `.deep` escalates to the heavy `L3 Agent` harness (`codex --search` / Claude CLI / MCP) with full conversation history.
+public enum PrismChatMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case fast
+    case web
+    case visual
+    case deep
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .fast: return "Rápido"
+        case .web: return "Web"
+        case .visual: return "Diagrama"
+        case .deep: return "Profundo"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .fast: return "bolt.fill"
+        case .web: return "globe.americas.fill"
+        case .visual: return "wand.and.stars"
+        case .deep: return "brain"
+        }
+    }
+
+    public var shortcutHint: String {
+        switch self {
+        case .fast: return "⌘1"
+        case .web: return "⌘2"
+        case .visual: return "⌘3"
+        case .deep: return "⌘4"
+        }
+    }
+
+    public var routingTier: PrismTier {
+        switch self {
+        case .fast, .web: return .quickSummary
+        case .visual: return .visualCanvas
+        case .deep: return .agentAction
+        }
+    }
+
+    public var usesLiveWebSearch: Bool {
+        self == .web
+    }
+
+    public init(tier: PrismTier) {
+        switch tier {
+        case .quickSummary: self = .fast
+        case .visualCanvas: self = .visual
+        case .agentAction: self = .deep
+        }
+    }
+}
+
 // Typealiases unifying PrismTool with MiniBoxCore's shared multi-provider AI layer (Rule R01/R02).
 public typealias PrismBackend = MiniBoxAIBackend
 public typealias PrismEffort = MiniBoxAIEffort

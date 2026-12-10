@@ -15,6 +15,7 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
     public var visualArtifact: PrismVisualArtifact?
     public var deSlopReport: DeSlopReport?
     public var calmBrief: PrismCalmBrief?
+    public var webSources: [PrismWebSource]
     public var status: String
     public var metrics: String?
     public var error: String?
@@ -29,6 +30,7 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         visualArtifact: PrismVisualArtifact? = nil,
         deSlopReport: DeSlopReport? = nil,
         calmBrief: PrismCalmBrief? = nil,
+        webSources: [PrismWebSource] = [],
         status: String = "",
         metrics: String? = nil,
         error: String? = nil,
@@ -42,6 +44,7 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.visualArtifact = visualArtifact
         self.deSlopReport = deSlopReport
         self.calmBrief = calmBrief
+        self.webSources = webSources
         self.status = status
         self.metrics = metrics
         self.error = error
@@ -57,6 +60,7 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.visualArtifact = stored.visualArtifact
         self.deSlopReport = stored.deSlopReport
         self.calmBrief = stored.calmBrief
+        self.webSources = stored.webSources ?? []
         self.status = ""
         self.metrics = stored.metrics
         self.error = stored.error
@@ -75,6 +79,7 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
             visualCaption: nil,
             deSlopReport: deSlopReport,
             calmBrief: calmBrief,
+            webSources: webSources.isEmpty ? nil : webSources,
             metrics: metrics,
             error: error,
             tier: tier
@@ -148,6 +153,7 @@ public final class PrismCardSession {
     public var title: String
     public var ingested: IngestedText
     public var selectedTier: PrismTier = .quickSummary
+    public var chatMode: PrismChatMode = .fast
     public var commandText: String = ""
     public var turns: [PrismConversationTurn] = []
     public var activeVisualArtifact: PrismVisualArtifact?
@@ -264,6 +270,7 @@ public final class PrismCardSession {
         self.systemContext = record.systemContext
         self.audioFilePath = record.audioFilePath
         self.selectedTier = record.selectedTier
+        self.chatMode = PrismChatMode(tier: record.selectedTier)
         self.isSessionPinned = record.isPinned
         self.hasDerivedAnswerTitle = record.turns.contains(where: { !$0.markdown.isEmpty })
         let lastVisualTurn = restoredTurns.last(where: { $0.visualArtifact != nil })
@@ -374,10 +381,25 @@ public final class PrismCardSession {
         persistToStore()
     }
 
-    public func run(tier: PrismTier? = nil, instruction: String? = nil, displayPrompt: String? = nil) {
+    public func setChatMode(_ mode: PrismChatMode) {
+        chatMode = mode
+        selectedTier = mode.routingTier
+    }
+
+    public func run(
+        tier: PrismTier? = nil,
+        instruction: String? = nil,
+        displayPrompt: String? = nil,
+        useWebSearch: Bool = false
+    ) {
         activeTask?.cancel()
-        let effectiveTier = tier ?? selectedTier
+        let effectiveTier = tier ?? chatMode.routingTier
         selectedTier = effectiveTier
+        if useWebSearch && effectiveTier == .quickSummary {
+            chatMode = .web
+        } else if tier != nil {
+            chatMode = PrismChatMode(tier: effectiveTier)
+        }
         let profile = PrismConfigStore.shared.routing[effectiveTier]
 
         let trimmedInstruction = instruction?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -390,10 +412,24 @@ public final class PrismCardSession {
             return (q, turn.deSlopReport?.formattedMarkdown ?? turn.markdown)
         }
 
+        // Resolve the best web search query when live web search is requested (current prompt, or prior topic when verifying)
+        let resolvedWebQuery: String? = {
+            guard useWebSearch else { return nil }
+            if let q = normalizedPrompt, !q.isEmpty {
+                let lower = q.lowercased()
+                let isFollowUpVerify = lower.contains("verifique") || lower.contains("confira") || lower.contains("atualize") || lower.contains("fontes atuais")
+                if isFollowUpVerify, let topic = priorContext.last?.question, !topic.isEmpty {
+                    return topic
+                }
+                return q
+            }
+            return priorContext.last?.question ?? (ingested.text.isEmpty ? nil : String(ingested.text.prefix(160)))
+        }()
+
         let newTurn = PrismConversationTurn(
             prompt: normalizedPrompt,
             displayPrompt: displayPrompt,
-            status: "Connecting to \(profile.badgeLabel)…",
+            status: useWebSearch ? "🌐 Buscando na web…" : "Connecting to \(profile.badgeLabel)…",
             isRunning: true,
             tier: effectiveTier
         )
@@ -407,12 +443,42 @@ public final class PrismCardSession {
         let loadedSystemInstructions = systemContext?.instructions
         let shouldUseCalmMode = normalizedPrompt == nil
             && effectiveTier == .quickSummary
+            && !useWebSearch
             && priorContext.isEmpty
             && PrismReadingMode.current().usesCalmStructuredPrompt
 
         activeTask = Task { @MainActor [weak self] in
             guard let strongSelf = self else { return }
             do {
+                var webBundle: PrismWebSearchBundle?
+                var webContextBlock: String?
+
+                if let webQuery = resolvedWebQuery, !webQuery.isEmpty {
+                    let bundle = await PrismWebSearchService.shared.search(
+                        query: webQuery,
+                        maxResults: 5,
+                        enrichTopPages: 3,
+                        onStatus: { [weak strongSelf] status in
+                            Task { @MainActor in
+                                strongSelf?.updateTurn(id: turnID) { $0.status = status }
+                            }
+                        }
+                    )
+                    guard !Task.isCancelled else { return }
+                    webBundle = bundle
+                    if !bundle.sources.isEmpty {
+                        webContextBlock = bundle.formattedPromptBlock()
+                        strongSelf.updateTurn(id: turnID) { turn in
+                            turn.webSources = bundle.sources
+                            turn.status = "Sintetizando \(bundle.sources.count) fontes (\(profile.badgeLabel))…"
+                        }
+                    } else {
+                        strongSelf.updateTurn(id: turnID) {
+                            $0.status = "Sem resultados web — respondendo com \(profile.badgeLabel)…"
+                        }
+                    }
+                }
+
                 let result = try await PrismHarnessRunner.shared.run(
                     tier: effectiveTier,
                     profile: profile,
@@ -421,6 +487,7 @@ public final class PrismCardSession {
                     priorTurns: priorContext,
                     imagePNGData: imagePNGData,
                     itemMemoryBlock: memoryBlock,
+                    webSearchContext: webContextBlock,
                     customSystemContext: loadedSystemInstructions,
                     calmMode: shouldUseCalmMode,
                     onStatus: { [weak strongSelf] status in
@@ -442,7 +509,11 @@ public final class PrismCardSession {
                     turn.calmBrief = result.calmBrief
                     turn.status = ""
                     let fallbackPrefix = result.usedFallback ? "Fallback → " : ""
-                    turn.metrics = "\(fallbackPrefix)\(result.profile.badgeLabel) · TTFT \(result.ttftMs)ms · \(result.totalMs)ms"
+                    let webPrefix: String = {
+                        guard let bundle = webBundle, !bundle.sources.isEmpty else { return "" }
+                        return "🌐 \(bundle.sources.count) fontes (\(bundle.elapsedMs)ms) · "
+                    }()
+                    turn.metrics = "\(webPrefix)\(fallbackPrefix)\(result.profile.badgeLabel) · TTFT \(result.ttftMs)ms · \(result.totalMs)ms"
                     turn.isRunning = false
                 }
                 if let artifact = result.visualArtifact {
@@ -676,7 +747,12 @@ public final class PrismCardSession {
 
     public func retryTurn(_ turn: PrismConversationTurn) {
         turns.removeAll(where: { $0.id == turn.id })
-        run(tier: turn.tier, instruction: turn.prompt, displayPrompt: turn.displayPrompt)
+        run(
+            tier: turn.tier,
+            instruction: turn.prompt,
+            displayPrompt: turn.displayPrompt,
+            useWebSearch: !turn.webSources.isEmpty
+        )
     }
 
     public func cancel() {
@@ -1132,7 +1208,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
     public func presentQuickChat(
         initialPrompt: String? = nil,
-        tier: PrismTier = .quickSummary,
+        mode: PrismChatMode = .fast,
         displayPrompt: String? = nil
     ) {
         let trimmedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1145,7 +1221,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
            !host.activeSession.hasOriginalSourceText,
            !host.activeSession.ingested.hasImage {
             visibilityGeneration &+= 1
-            host.activeSession.selectedTier = tier
+            host.activeSession.setChatMode(mode)
             applyPinLevel(to: existingPanel, pinned: host.activeSession.isPinned)
             existingPanel.alphaValue = 1
             NSApp?.activate(ignoringOtherApps: true)
@@ -1157,17 +1233,22 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         let chatSession = PrismCardSession(
             ingested: IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat")
         )
-        chatSession.selectedTier = tier
+        chatSession.setChatMode(mode)
         presentSession(chatSession, autoRunInstruction: nil, shouldAutoRun: false)
         hostState?.commandFocusTrigger &+= 1
 
         if !trimmedPrompt.isEmpty {
             let parsed = PrismParsedCommand.parse(trimmedPrompt)
-            let resolvedTier = parsed.overrideTier ?? tier
+            let resolvedMode = parsed.overrideChatMode ?? mode
             let resolvedPrompt = parsed.prompt.isEmpty ? trimmedPrompt : parsed.prompt
             let resolvedDisplay = displayPrompt ?? parsed.displayPrompt
-            chatSession.selectedTier = resolvedTier
-            chatSession.run(tier: resolvedTier, instruction: resolvedPrompt, displayPrompt: resolvedDisplay)
+            chatSession.setChatMode(resolvedMode)
+            chatSession.run(
+                tier: resolvedMode.routingTier,
+                instruction: resolvedPrompt,
+                displayPrompt: resolvedDisplay,
+                useWebSearch: resolvedMode.usesLiveWebSearch
+            )
         }
     }
 
@@ -1409,6 +1490,27 @@ private struct PrismQuickChip: Identifiable {
     let prompt: String
     let displayPrompt: String?
     let accent: Color?
+    let useWebSearch: Bool
+
+    init(
+        id: String,
+        title: String,
+        symbol: String,
+        tier: PrismTier,
+        prompt: String,
+        displayPrompt: String? = nil,
+        accent: Color? = nil,
+        useWebSearch: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.tier = tier
+        self.prompt = prompt
+        self.displayPrompt = displayPrompt
+        self.accent = accent
+        self.useWebSearch = useWebSearch
+    }
 }
 
 private enum PrismHoverPlacement: Equatable {
@@ -1560,6 +1662,63 @@ private struct PrismFloatingCardView: View {
         )
     ]
 
+    /// Smart contextual follow-up chips tailored for pure Quick Chat sessions (no source document attached).
+    private let chatQuickChips: [PrismQuickChip] = [
+        PrismQuickChip(
+            id: "chat.diagram",
+            title: "Diagramar resposta",
+            symbol: "point.3.connected.trianglepath.dotted",
+            tier: .visualCanvas,
+            prompt: "Create a crisp, well-structured Mermaid diagram visualizing the concepts, architecture, or flow from our conversation above.",
+            displayPrompt: "✨ Diagramar resposta",
+            accent: MiniBoxTheme.signalAmber
+        ),
+        PrismQuickChip(
+            id: "chat.webverify",
+            title: "Conferir na Web",
+            symbol: "globe.americas.fill",
+            tier: .quickSummary,
+            prompt: "Verifique e atualize os pontos principais da nossa conversa acima usando fontes atuais da web, destacando o que mudou e citando os links.",
+            displayPrompt: "🌐 Conferir na Web",
+            accent: Color(red: 0.20, green: 0.72, blue: 0.96),
+            useWebSearch: true
+        ),
+        PrismQuickChip(
+            id: "chat.comparecard",
+            title: "Card comparativo",
+            symbol: "sparkles.rectangle.stack",
+            tier: .visualCanvas,
+            prompt: "Create a clean, scannable self-contained HTML comparison / visual overview card summarizing the options, tradeoffs, or key takeaways from our conversation above.",
+            displayPrompt: "📊 Card comparativo",
+            accent: prismAccent
+        ),
+        PrismQuickChip(
+            id: "chat.deep",
+            title: "Aprofundar (L3)",
+            symbol: "brain",
+            tier: .agentAction,
+            prompt: "Go deeper on our conversation above: surface hidden trade-offs, edge cases, concrete numbers, and the sharpest practical recommendation.",
+            displayPrompt: "🧠 Aprofundar (L3)",
+            accent: MiniBoxTheme.vermilion
+        ),
+        PrismQuickChip(
+            id: "chat.concise",
+            title: "Mais direto (3 bullets)",
+            symbol: "scissors",
+            tier: .quickSummary,
+            prompt: "Distill the answer above into at most 3 razor-sharp, practical bullet points with zero filler.",
+            displayPrompt: "✂️ Resumir em 3 bullets",
+            accent: nil
+        )
+    ]
+
+    private var activeQuickChips: [PrismQuickChip] {
+        if !session.hasOriginalSourceText && !session.ingested.hasImage {
+            return chatQuickChips
+        }
+        return quickChips
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             titleBar
@@ -1623,6 +1782,26 @@ private struct PrismFloatingCardView: View {
                     onNewScratchSession()
                 }
                 .keyboardShortcut("n", modifiers: .command)
+
+                Button("") {
+                    switchChatMode(.fast)
+                }
+                .keyboardShortcut("1", modifiers: .command)
+
+                Button("") {
+                    switchChatMode(.web)
+                }
+                .keyboardShortcut("2", modifiers: .command)
+
+                Button("") {
+                    switchChatMode(.visual)
+                }
+                .keyboardShortcut("3", modifiers: .command)
+
+                Button("") {
+                    switchChatMode(.deep)
+                }
+                .keyboardShortcut("4", modifiers: .command)
             }
             .frame(width: 0, height: 0)
             .opacity(0.001)
@@ -1767,6 +1946,32 @@ private struct PrismFloatingCardView: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(35))
             isCommandFocused = true
+        }
+    }
+
+    private func switchChatMode(_ mode: PrismChatMode) {
+        withAnimation(.easeInOut(duration: 0.14)) {
+            session.setChatMode(mode)
+        }
+        scheduleCommandFocus()
+    }
+
+    private func accentColor(for mode: PrismChatMode) -> Color {
+        switch mode {
+        case .fast: return prismAccent
+        case .web: return Color(red: 0.20, green: 0.72, blue: 0.96)
+        case .visual: return MiniBoxTheme.signalAmber
+        case .deep: return MiniBoxTheme.vermilion
+        }
+    }
+
+    private func modelSubtitle(for mode: PrismChatMode) -> String {
+        let routing = PrismConfigStore.shared.routing
+        switch mode {
+        case .fast: return routing[.quickSummary].badgeLabel
+        case .web: return "Live Web + \(routing[.quickSummary].backend.shortName)"
+        case .visual: return "Mermaid / HTML"
+        case .deep: return routing[.agentAction].badgeLabel
         }
     }
 
@@ -2962,29 +3167,11 @@ private struct PrismFloatingCardView: View {
                             .foregroundStyle(.white.opacity(0.62))
                     }
 
-                    // 3-Way Mode Switcher (Rápido · Pesquisa Web · Visual)
-                    HStack(spacing: 8) {
-                        quickChatModeCard(
-                            tier: .quickSummary,
-                            symbol: "bolt.fill",
-                            title: "Rápido",
-                            subtitle: PrismConfigStore.shared.routing[.quickSummary].badgeLabel,
-                            accent: prismAccent
-                        )
-                        quickChatModeCard(
-                            tier: .agentAction,
-                            symbol: "globe.americas.fill",
-                            title: "Pesquisa Web",
-                            subtitle: PrismConfigStore.shared.routing[.agentAction].badgeLabel,
-                            accent: Color(red: 0.20, green: 0.72, blue: 0.96)
-                        )
-                        quickChatModeCard(
-                            tier: .visualCanvas,
-                            symbol: "wand.and.stars",
-                            title: "Visual / Diagrama",
-                            subtitle: PrismConfigStore.shared.routing[.visualCanvas].badgeLabel,
-                            accent: MiniBoxTheme.signalAmber
-                        )
+                    // 4-Way On-the-Fly Mode Switcher (Rápido · Web Live · Diagrama · Profundo)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(PrismChatMode.allCases) { mode in
+                            quickChatModeCard(mode: mode)
+                        }
                     }
 
                     // Unobtrusive Context Helpers (collapsed by default so chat stays front and center)
@@ -3107,23 +3294,31 @@ private struct PrismFloatingCardView: View {
                         Image(systemName: "command")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.40))
-                        Text("Atalhos no campo: ")
+                        Text("Mude de modo a qualquer hora com ")
+                            .foregroundStyle(.white.opacity(0.45))
+                        + Text("⌘1–4")
+                            .foregroundStyle(.white.opacity(0.82))
+                            .fontWeight(.semibold)
+                        + Text(" ou ")
                             .foregroundStyle(.white.opacity(0.45))
                         + Text("/web")
                             .foregroundStyle(Color(red: 0.36, green: 0.80, blue: 0.98))
                             .fontWeight(.semibold)
-                        + Text(" pesquisa live · ")
-                            .foregroundStyle(.white.opacity(0.45))
+                        + Text(" · ")
+                            .foregroundStyle(.white.opacity(0.35))
                         + Text("/visual")
                             .foregroundStyle(MiniBoxTheme.signalAmber)
                             .fontWeight(.semibold)
-                        + Text(" diagrama · ")
-                            .foregroundStyle(.white.opacity(0.45))
+                        + Text(" · ")
+                            .foregroundStyle(.white.opacity(0.35))
+                        + Text("/deep")
+                            .foregroundStyle(MiniBoxTheme.vermilion)
+                            .fontWeight(.semibold)
+                        + Text(" · ")
+                            .foregroundStyle(.white.opacity(0.35))
                         + Text("/clip")
                             .foregroundStyle(prismAccent)
                             .fontWeight(.semibold)
-                        + Text(" inclui clipboard")
-                            .foregroundStyle(.white.opacity(0.45))
                     }
                     .font(.system(size: 11))
                 }
@@ -3149,38 +3344,31 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    private func quickChatModeCard(
-        tier: PrismTier,
-        symbol: String,
-        title: String,
-        subtitle: String,
-        accent: Color
-    ) -> some View {
-        let isSelected = session.selectedTier == tier
+    private func quickChatModeCard(mode: PrismChatMode) -> some View {
+        let isSelected = session.chatMode == mode
+        let accent = accentColor(for: mode)
         return Button {
-            withAnimation(.easeInOut(duration: 0.14)) {
-                session.selectedTier = tier
-            }
-            scheduleCommandFocus()
+            switchChatMode(mode)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
-                    Image(systemName: symbol)
+                    Image(systemName: mode.symbolName)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(isSelected ? accent : .white.opacity(0.65))
-                    Text(title)
+                    Text(mode.title)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.82))
-                    Spacer(minLength: 2)
-                    if isSelected {
-                        Circle()
-                            .fill(accent)
-                            .frame(width: 6, height: 6)
-                    }
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.84))
+                    Spacer(minLength: 4)
+                    Text(mode.shortcutHint)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(isSelected ? accent : .white.opacity(0.42))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.07)))
                 }
-                Text(subtitle)
+                Text(modelSubtitle(for: mode))
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(isSelected ? 0.68 : 0.44))
+                    .foregroundStyle(.white.opacity(isSelected ? 0.72 : 0.45))
                     .lineLimit(1)
             }
             .padding(.horizontal, 11)
@@ -3192,7 +3380,7 @@ private struct PrismFloatingCardView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(isSelected ? accent.opacity(0.62) : Color.white.opacity(0.10), lineWidth: isSelected ? 1 : 0.7)
+                    .strokeBorder(isSelected ? accent.opacity(0.64) : Color.white.opacity(0.10), lineWidth: isSelected ? 1 : 0.7)
             )
         }
         .buttonStyle(.plain)
@@ -3239,6 +3427,39 @@ private struct PrismFloatingCardView: View {
                 .background(RoundedRectangle(cornerRadius: 9).fill(Color.orange.opacity(0.10)))
             } else {
                 VStack(alignment: .leading, spacing: 10) {
+                    if !turn.webSources.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "globe.americas.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Color(red: 0.28, green: 0.78, blue: 0.98))
+                                ForEach(turn.webSources) { source in
+                                    Button {
+                                        if let url = URL(string: source.url) {
+                                            NSWorkspace.shared.open(url)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(source.domain)
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .lineLimit(1)
+                                            Image(systemName: "arrow.up.right")
+                                                .font(.system(size: 8, weight: .bold))
+                                                .opacity(0.65)
+                                        }
+                                        .foregroundStyle(.white.opacity(0.86))
+                                        .padding(.horizontal, 7.5)
+                                        .padding(.vertical, 3.5)
+                                        .background(Capsule().fill(Color(red: 0.20, green: 0.72, blue: 0.96).opacity(0.16)))
+                                        .overlay(Capsule().strokeBorder(Color(red: 0.28, green: 0.78, blue: 0.98).opacity(0.38), lineWidth: 0.65))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("\(source.title)\n\(source.url)")
+                                }
+                            }
+                        }
+                    }
+
                     if turn.isRunning && (turn.markdown.isEmpty || isStreamingDeSlopJSON(turn) || isStreamingCalmJSON(turn)) {
                         HStack(spacing: 10) {
                             ProgressView()
@@ -3418,11 +3639,16 @@ private struct PrismFloatingCardView: View {
     private var quickChipsBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(quickChips) { chip in
+                ForEach(activeQuickChips) { chip in
                     Button {
                         applyScratchInputIfNeeded()
                         session.commandText = ""
-                        session.run(tier: chip.tier, instruction: chip.prompt, displayPrompt: chip.displayPrompt)
+                        session.run(
+                            tier: chip.tier,
+                            instruction: chip.prompt,
+                            displayPrompt: chip.displayPrompt,
+                            useWebSearch: chip.useWebSearch
+                        )
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: chip.symbol)
@@ -3458,7 +3684,7 @@ private struct PrismFloatingCardView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7)
         }
     }
 
@@ -3470,132 +3696,114 @@ private struct PrismFloatingCardView: View {
     }
 
     private var commandPlaceholder: String {
-        switch session.selectedTier {
-        case .agentAction:
-            return "Pesquisar na web com Prism (Enter para enviar)…"
-        case .visualCanvas:
-            return "Descreva o diagrama ou visual (Enter para enviar)…"
-        case .quickSummary:
+        switch session.chatMode {
+        case .web:
+            return "Pesquisar na web com \(PrismConfigStore.shared.routing[.quickSummary].backend.shortName) (Enter para enviar)…"
+        case .visual:
+            return "Peça um diagrama Mermaid ou card visual (Enter para enviar)…"
+        case .deep:
+            return "Análise profunda / MCP com \(PrismConfigStore.shared.routing[.agentAction].backend.shortName) (Enter para enviar)…"
+        case .fast:
             return session.hasOriginalSourceText || session.ingested.hasImage
-                ? "Pergunte sobre o texto, peça /web ou diagrama…"
-                : "Pergunte qualquer coisa… (/web para pesquisar na web)"
+                ? "Pergunte sobre o texto, peça diagrama ou /web…"
+                : "Pergunte qualquer coisa… (⌘2 Web · ⌘3 Diagrama · ⌘4 Profundo)"
         }
     }
 
     private var commandBar: some View {
-        HStack(spacing: 9) {
-            Menu {
-                ForEach(PrismTier.allCases) { tier in
+        VStack(spacing: 7) {
+            // Compact On-the-Fly Mode Switcher Strip (always 1 click or ⌘1–4 away)
+            HStack(spacing: 5) {
+                ForEach(PrismChatMode.allCases) { mode in
+                    let isSelected = session.chatMode == mode
+                    let accent = accentColor(for: mode)
                     Button {
-                        session.selectedTier = tier
+                        switchChatMode(mode)
                     } label: {
-                        Text("\(tier.label) (\(PrismConfigStore.shared.routing[tier].badgeLabel))")
+                        HStack(spacing: 4) {
+                            Image(systemName: mode.symbolName)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(isSelected ? accent : .white.opacity(0.55))
+                            Text(mode.title)
+                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? .white : .white.opacity(0.64))
+                        }
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(isSelected ? accent.opacity(0.24) : Color.white.opacity(0.05))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(isSelected ? accent.opacity(0.62) : Color.white.opacity(0.09), lineWidth: 0.7)
+                        )
                     }
+                    .buttonStyle(.plain)
+                    .help("\(mode.title) (\(mode.shortcutHint)) — \(modelSubtitle(for: mode))")
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(session.selectedTier.shortLabel)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(session.selectedTier == .agentAction ? Color(red: 0.16, green: 0.56, blue: 0.84) : prismAccent.opacity(0.28))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
-                )
+
+                Spacer(minLength: 6)
+
+                Text(modelSubtitle(for: session.chatMode))
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.42))
+                    .lineLimit(1)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
 
-            // 1-Click Live Web Research Toggle (toggles L3 Web/Agent on/off)
-            Button {
-                withAnimation(.easeInOut(duration: 0.14)) {
-                    session.selectedTier = (session.selectedTier == .agentAction) ? .quickSummary : .agentAction
-                }
-                scheduleCommandFocus()
-            } label: {
-                let webActive = session.selectedTier == .agentAction
-                HStack(spacing: 4) {
-                    Image(systemName: "globe.americas.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text("Web")
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-                .foregroundStyle(webActive ? .white : .white.opacity(0.66))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5.5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(webActive ? Color(red: 0.20, green: 0.72, blue: 0.96).opacity(0.32) : Color.white.opacity(0.06))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(webActive ? Color(red: 0.28, green: 0.78, blue: 0.98).opacity(0.70) : Color.white.opacity(0.11), lineWidth: 0.7)
-                )
-            }
-            .buttonStyle(.plain)
-            .help(session.selectedTier == .agentAction ? "Pesquisa Web ativa (L3 Agent) — clique para voltar ao L1 Rápido" : "Ativar Pesquisa Web (L3 Agent) — ou digite /web")
-
-            TextField(commandPlaceholder, text: commandTextBinding)
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(.white)
-                .focused($isCommandFocused)
-                .onSubmit {
-                    submitCommand()
-                }
-
-            if session.isRunning {
-                Button(action: onHideWindow) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "eye.slash")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text("Esconder · ⌥⌘E")
-                            .font(.system(size: 11, weight: .semibold))
+            HStack(spacing: 9) {
+                TextField(commandPlaceholder, text: commandTextBinding)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white)
+                    .focused($isCommandFocused)
+                    .onSubmit {
+                        submitCommand()
                     }
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(prismAccent.opacity(0.24)))
-                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.50), lineWidth: 0.7))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("Hide Prism (⌥⌘E) — keeps running in background")
 
-                Button {
-                    session.cancel()
-                } label: {
-                    Image(systemName: "stop.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(MiniBoxTheme.vermilion)
+                if session.isRunning {
+                    Button(action: onHideWindow) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "eye.slash")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("Esconder · ⌥⌘E")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(prismAccent.opacity(0.24)))
+                        .overlay(Capsule().strokeBorder(prismAccent.opacity(0.50), lineWidth: 0.7))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hide Prism (⌥⌘E) — keeps running in background")
+
+                    Button {
+                        session.cancel()
+                    } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(MiniBoxTheme.vermilion)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Stop generation")
+                } else {
+                    Button {
+                        submitCommand()
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.system(size: 19))
+                            .foregroundStyle(session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? .white.opacity(0.25)
+                                : accentColor(for: session.chatMode))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("Send (Return)")
                 }
-                .buttonStyle(.plain)
-                .help("Stop generation")
-            } else {
-                Button {
-                    submitCommand()
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 19))
-                        .foregroundStyle(session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? .white.opacity(0.25)
-                            : prismAccent)
-                }
-                .buttonStyle(.plain)
-                .disabled(session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .help("Send (Return)")
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
         .background(Color.black.opacity(session.isTranslucent ? 0.24 : 0.34))
     }
 
@@ -3630,13 +3838,12 @@ private struct PrismFloatingCardView: View {
             }
         }
 
-        // If the user typed only `/web` or `/visual` without a question, switch mode cleanly and keep focus.
+        // If the user typed only `/web`, `/visual`, `/deep`, or `/fast` without a question, switch mode cleanly and keep focus.
         if parsed.prefix != .none && !parsed.attachClipboard && parsed.prompt.isEmpty {
-            if let override = parsed.overrideTier {
-                session.selectedTier = override
+            if let overrideMode = parsed.overrideChatMode {
+                switchChatMode(overrideMode)
             }
             session.commandText = ""
-            scheduleCommandFocus()
             return
         }
 
@@ -3649,16 +3856,33 @@ private struct PrismFloatingCardView: View {
 
         let prompt = parsed.prompt
         let lower = prompt.lowercased()
-        let wantsVisual = lower.contains("diagram") || lower.contains("mermaid") || lower.contains("fluxo") || lower.contains("chart") || lower.contains("visual")
-        let targetTier: PrismTier
-        if let override = parsed.overrideTier {
-            targetTier = override
-        } else if wantsVisual && session.selectedTier == .quickSummary {
-            targetTier = .visualCanvas
+        let wantsVisual = lower.contains("diagram")
+            || lower.contains("mermaid")
+            || lower.contains("fluxo")
+            || lower.contains("fluxograma")
+            || lower.contains("desenha")
+            || lower.contains("chart")
+            || lower.contains("tabela visual")
+            || lower.contains("visual")
+
+        let effectiveMode: PrismChatMode
+        if let overrideMode = parsed.overrideChatMode {
+            effectiveMode = overrideMode
+        } else if wantsVisual && session.chatMode == .fast {
+            effectiveMode = .visual
         } else {
-            targetTier = session.selectedTier
+            effectiveMode = session.chatMode
         }
-        session.run(tier: targetTier, instruction: prompt, displayPrompt: parsed.displayPrompt)
+
+        let resolvedDisplay: String? = parsed.displayPrompt
+            ?? (effectiveMode == .web ? "🌐 Web · \(prompt)" : nil)
+
+        session.run(
+            tier: effectiveMode.routingTier,
+            instruction: prompt,
+            displayPrompt: resolvedDisplay,
+            useWebSearch: effectiveMode.usesLiveWebSearch
+        )
     }
 
     private func copyText(_ text: String, title: String) {
@@ -4351,6 +4575,7 @@ struct PrismShortcutsHelperPopover: View {
     ]
 
     private static let localShortcuts: [ShortcutRow] = [
+        ShortcutRow(id: "l.modes", keys: ["⌘1–4"], label: "Rápido / Web / Diagrama / Profundo"),
         ShortcutRow(id: "l.new", keys: ["⌘N"], label: "Novo Quick Chat"),
         ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar histórico"),
         ShortcutRow(id: "l.esc", keys: ["Esc"], label: "Limpar / Fechar"),

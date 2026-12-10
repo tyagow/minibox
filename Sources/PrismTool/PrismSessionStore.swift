@@ -187,6 +187,7 @@ public struct PrismStoredTurn: Identifiable, Codable, Equatable, Sendable {
     public var visualCaption: String?
     public var deSlopReport: DeSlopReport?
     public var calmBrief: PrismCalmBrief?
+    public var webSources: [PrismWebSource]?
     public var metrics: String?
     public var error: String?
     public let tier: PrismTier
@@ -201,6 +202,7 @@ public struct PrismStoredTurn: Identifiable, Codable, Equatable, Sendable {
         visualCaption: String? = nil,
         deSlopReport: DeSlopReport? = nil,
         calmBrief: PrismCalmBrief? = nil,
+        webSources: [PrismWebSource]? = nil,
         metrics: String? = nil,
         error: String? = nil,
         tier: PrismTier
@@ -214,6 +216,7 @@ public struct PrismStoredTurn: Identifiable, Codable, Equatable, Sendable {
         self.visualCaption = visualCaption
         self.deSlopReport = deSlopReport
         self.calmBrief = calmBrief
+        self.webSources = webSources
         self.metrics = metrics
         self.error = error
         self.tier = tier

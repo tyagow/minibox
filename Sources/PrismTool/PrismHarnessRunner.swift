@@ -124,6 +124,7 @@ public enum PrismMultimodalPayloadBuilder {
         priorTurns: [(question: String, answer: String)],
         imagePNGData: Data?,
         itemMemoryBlock: String? = nil,
+        webSearchContext: String? = nil,
         optimizeForVision: Bool = true
     ) -> [[String: Any]] {
         var messages: [[String: Any]] = [
@@ -133,6 +134,7 @@ public enum PrismMultimodalPayloadBuilder {
         let trimmedSource = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasImage = !(imagePNGData?.isEmpty ?? true)
         let trimmedMemory = itemMemoryBlock?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedWeb = webSearchContext?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let trimmedInstruction = instruction?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         // Turn 0 (no prior turns yet)
@@ -142,6 +144,9 @@ public enum PrismMultimodalPayloadBuilder {
                 instruction: trimmedInstruction.isEmpty ? nil : trimmedInstruction,
                 hasImage: hasImage
             )
+            if !trimmedWeb.isEmpty {
+                userText += "\n\n\(trimmedWeb)"
+            }
             if !trimmedMemory.isEmpty {
                 userText += "\n\nPERSISTENT MEMORY FOR THIS ITEM:\n\(trimmedMemory)"
             }
@@ -181,10 +186,13 @@ public enum PrismMultimodalPayloadBuilder {
             messages.append(["role": "assistant", "content": turn.answer])
         }
 
-        // Latest user message at the tail (with any updated Item Memory appended here so prefix cache stays hot)
+        // Latest user message at the tail (with live web context & Item Memory appended here so prefix cache stays hot)
         var latestUser = trimmedInstruction.isEmpty
             ? (hasImage ? "Analyze the attached screenshot." : "Summarize the selected text.")
             : trimmedInstruction
+        if !trimmedWeb.isEmpty {
+            latestUser += "\n\n\(trimmedWeb)"
+        }
         if !trimmedMemory.isEmpty {
             latestUser += "\n\nPERSISTENT MEMORY FOR THIS ITEM:\n\(trimmedMemory)"
         }
@@ -200,6 +208,7 @@ public enum PrismMultimodalPayloadBuilder {
         priorTurns: [(question: String, answer: String)],
         imagePNGData: Data?,
         itemMemoryBlock: String? = nil,
+        webSearchContext: String? = nil,
         optimizeForVision: Bool = true
     ) -> [[String: Any]] {
         let openAI = openAIMultiTurnMessages(
@@ -209,6 +218,7 @@ public enum PrismMultimodalPayloadBuilder {
             priorTurns: priorTurns,
             imagePNGData: imagePNGData,
             itemMemoryBlock: itemMemoryBlock,
+            webSearchContext: webSearchContext,
             optimizeForVision: optimizeForVision
         )
 
@@ -250,8 +260,10 @@ public enum PrismMultimodalPayloadBuilder {
 
 public enum PrismQuickCommandPrefix: Equatable, Sendable {
     case none
+    case fast
     case webResearch
     case visual
+    case deepAgent
     case clipboard
 }
 
@@ -260,6 +272,7 @@ public struct PrismParsedCommand: Equatable, Sendable {
     public let prompt: String
     public let displayPrompt: String?
     public let overrideTier: PrismTier?
+    public let overrideChatMode: PrismChatMode?
     public let attachClipboard: Bool
 
     public init(
@@ -267,17 +280,19 @@ public struct PrismParsedCommand: Equatable, Sendable {
         prompt: String,
         displayPrompt: String?,
         overrideTier: PrismTier?,
+        overrideChatMode: PrismChatMode? = nil,
         attachClipboard: Bool
     ) {
         self.prefix = prefix
         self.prompt = prompt
         self.displayPrompt = displayPrompt
         self.overrideTier = overrideTier
+        self.overrideChatMode = overrideChatMode
         self.attachClipboard = attachClipboard
     }
 
-    /// Parses fast slash prefixes (`/web`, `/pesquisa`, `/search`, `/visual`, `/diagram`, `/clip`)
-    /// so users can trigger web research, diagrams, or clipboard attachment straight from the keyboard.
+    /// Parses fast slash prefixes (`/fast`, `/web`, `/pesquisa`, `/search`, `/visual`, `/diagram`, `/deep`, `/agent`, `/clip`)
+    /// so users can switch modes on the fly right from the keyboard.
     public static func parse(_ raw: String) -> PrismParsedCommand {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("/") else {
@@ -286,6 +301,7 @@ public struct PrismParsedCommand: Equatable, Sendable {
                 prompt: trimmed,
                 displayPrompt: nil,
                 overrideTier: nil,
+                overrideChatMode: nil,
                 attachClipboard: false
             )
         }
@@ -297,22 +313,40 @@ public struct PrismParsedCommand: Equatable, Sendable {
             : ""
 
         switch token {
+        case "/fast", "/rapido", "/rápido", "/local":
+            return PrismParsedCommand(
+                prefix: .fast,
+                prompt: remainder,
+                displayPrompt: remainder.isEmpty ? nil : remainder,
+                overrideTier: .quickSummary,
+                overrideChatMode: .fast,
+                attachClipboard: false
+            )
         case "/web", "/search", "/pesquisa", "/pesquisar", "/google":
-            let body = remainder
             return PrismParsedCommand(
                 prefix: .webResearch,
-                prompt: body,
-                displayPrompt: body.isEmpty ? nil : "🌐 Pesquisa Web · \(body)",
-                overrideTier: .agentAction,
+                prompt: remainder,
+                displayPrompt: remainder.isEmpty ? nil : "🌐 Web · \(remainder)",
+                overrideTier: .quickSummary,
+                overrideChatMode: .web,
                 attachClipboard: false
             )
         case "/visual", "/diagram", "/diagrama", "/mermaid":
-            let body = remainder
             return PrismParsedCommand(
                 prefix: .visual,
-                prompt: body,
-                displayPrompt: body.isEmpty ? nil : "✨ Visual · \(body)",
+                prompt: remainder,
+                displayPrompt: remainder.isEmpty ? nil : "✨ Diagrama · \(remainder)",
                 overrideTier: .visualCanvas,
+                overrideChatMode: .visual,
+                attachClipboard: false
+            )
+        case "/deep", "/agent", "/profundo", "/mcp":
+            return PrismParsedCommand(
+                prefix: .deepAgent,
+                prompt: remainder,
+                displayPrompt: remainder.isEmpty ? nil : "🧠 Profundo · \(remainder)",
+                overrideTier: .agentAction,
+                overrideChatMode: .deep,
                 attachClipboard: false
             )
         case "/clip", "/clipboard":
@@ -321,6 +355,7 @@ public struct PrismParsedCommand: Equatable, Sendable {
                 prompt: remainder,
                 displayPrompt: remainder.isEmpty ? "📋 Resumir Clipboard" : "📋 \(remainder)",
                 overrideTier: nil,
+                overrideChatMode: nil,
                 attachClipboard: true
             )
         default:
@@ -329,6 +364,7 @@ public struct PrismParsedCommand: Equatable, Sendable {
                 prompt: trimmed,
                 displayPrompt: nil,
                 overrideTier: nil,
+                overrideChatMode: nil,
                 attachClipboard: false
             )
         }
@@ -342,6 +378,7 @@ public enum PrismPromptBuilder {
         activeModelLabel: String? = nil,
         hasImage: Bool = false,
         hasSourceText: Bool = true,
+        hasWebSearchContext: Bool = false,
         customSystemContext: String? = nil,
         calmMode: Bool = false
     ) -> String {
@@ -363,6 +400,10 @@ public enum PrismPromptBuilder {
             loadedSystemBlock = ""
         }
 
+        let webGroundingNote = hasWebSearchContext
+            ? "\nLIVE WEB RESEARCH MODE: Real-time web search results are attached below. Ground your answer in those up-to-date facts and include crisp inline Markdown links [Source](url). If the sources don't answer a detail, state that clearly instead of guessing."
+            : ""
+
         // Pure Quick Chat / Quick Research mode (no selected text and no screenshot attached).
         if !hasSourceText && !hasImage {
             let chatPrompt: String
@@ -373,17 +414,17 @@ public enum PrismPromptBuilder {
                 \(identityLine)
                 Answer the user's question or request directly, accurately, and concisely in the SAME language as the user's message.
                 Lead with the direct answer first — no filler, no preamble, no forced "TL;DR:" wrapper unless helpful.
-                Use clean Markdown (short paragraphs, crisp bullet points, tables, or fenced code blocks when useful).
+                Use clean Markdown (short paragraphs, crisp bullet points, tables, or fenced code blocks when useful).\(webGroundingNote)
                 """
             case .visualCanvas:
                 chatPrompt = """
-                You are Prism Visual Studio inside MiniBox. Your job is to turn the user's request into a clean, immediately renderable visual artifact.
+                You are Prism Visual Studio inside MiniBox. Your job is to turn the user's request (and any prior conversation turns) into a clean, immediately renderable visual artifact.
                 \(identityLine)
                 Rules:
                 - Prefer a single fenced ```mermaid code block for flowcharts, architecture, sequences, state machines, or timelines.
                 - In Mermaid, ALWAYS wrap node labels containing parentheses, colons, brackets, or punctuation in double quotes, e.g. A["Client (macOS)"]. Avoid HTML tags in Mermaid labels.
                 - If the user asks for a comparison card, dashboard, chart, timeline card, or custom visual layout, output a single self-contained ```html code block (dark macOS aesthetic, clean system-ui typography, inline CSS/SVG, zero external JS required).
-                - Optionally include a 1–2 line caption above the fenced block. Keep output crisp and syntactically valid.
+                - Optionally include a 1–2 line caption above the fenced block. Keep output crisp and syntactically valid.\(webGroundingNote)
                 """
             case .agentAction:
                 chatPrompt = """
@@ -391,7 +432,7 @@ public enum PrismPromptBuilder {
                 \(identityLine)
                 Answer the user's question directly and accurately in the SAME language as the user's message.
                 Use web search whenever up-to-date facts, versions, prices, release dates, documentation, or verification are helpful.
-                Lead with the crisp answer first, follow with concise structured bullets, and include clean Markdown source links [Title](url) when citing web findings. No filler.
+                Lead with the crisp answer first, follow with concise structured bullets, and include clean Markdown source links [Title](url) when citing web findings. No filler.\(webGroundingNote)
                 """
             }
             return chatPrompt + loadedSystemBlock
@@ -403,7 +444,7 @@ public enum PrismPromptBuilder {
             \(identityLine)
             Answer the user's question or request directly, clearly, and concisely in the SAME language as the user's request.
             Use the provided \(hasImage ? "screenshot and context" : "selected text") when relevant; if the user asks a general question (e.g. about your model or something outside the snippet), answer directly without forcing a summary of the snippet.
-            Use clean Markdown (short paragraphs, bullet points, or code blocks when useful). No filler.\(loadedSystemBlock)
+            Use clean Markdown (short paragraphs, bullet points, or code blocks when useful). No filler.\(webGroundingNote)\(loadedSystemBlock)
             """
         }
 
@@ -538,7 +579,8 @@ public enum PrismPromptBuilder {
         instruction: String?,
         priorTurns: [(question: String, answer: String)] = [],
         hasImage: Bool = false,
-        itemMemoryBlock: String? = nil
+        itemMemoryBlock: String? = nil,
+        webSearchContext: String? = nil
     ) -> String {
         var preamble = ""
         if let itemMemoryBlock,
@@ -546,6 +588,14 @@ public enum PrismPromptBuilder {
             preamble += """
             PERSISTENT MEMORY FOR THIS ITEM:
             \(itemMemoryBlock.trimmingCharacters(in: .whitespacesAndNewlines))
+
+            """
+        }
+
+        if let webSearchContext,
+           !webSearchContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            preamble += """
+            \(webSearchContext.trimmingCharacters(in: .whitespacesAndNewlines))
 
             """
         }
@@ -636,6 +686,7 @@ public actor PrismHarnessRunner {
         priorTurns: [(question: String, answer: String)] = [],
         imagePNGData: Data? = nil,
         itemMemoryBlock: String? = nil,
+        webSearchContext: String? = nil,
         customSystemContext: String? = nil,
         calmMode: Bool = false,
         allowFallback: Bool = true,
@@ -651,6 +702,7 @@ public actor PrismHarnessRunner {
                 priorTurns: priorTurns,
                 imagePNGData: imagePNGData,
                 itemMemoryBlock: itemMemoryBlock,
+                webSearchContext: webSearchContext,
                 customSystemContext: customSystemContext,
                 calmMode: calmMode,
                 usedFallback: false,
@@ -674,6 +726,7 @@ public actor PrismHarnessRunner {
                 priorTurns: priorTurns,
                 imagePNGData: imagePNGData,
                 itemMemoryBlock: itemMemoryBlock,
+                webSearchContext: webSearchContext,
                 customSystemContext: customSystemContext,
                 calmMode: calmMode,
                 usedFallback: true,
@@ -692,6 +745,7 @@ public actor PrismHarnessRunner {
         priorTurns: [(question: String, answer: String)],
         imagePNGData: Data?,
         itemMemoryBlock: String?,
+        webSearchContext: String?,
         customSystemContext: String?,
         calmMode: Bool,
         usedFallback: Bool,
@@ -743,6 +797,7 @@ public actor PrismHarnessRunner {
 
         // Keep system prompt stable across multi-turn chats on the same tier so prefix KV-cache stays hot.
         let hasSourceText = !effectiveSelectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasWebContext = !(webSearchContext?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let useConversationalSystem = hasInstruction && tier == .quickSummary && (priorTurns.isEmpty || (!hasSourceText && !hasImage))
         let system = PrismPromptBuilder.systemPrompt(
             for: tier,
@@ -750,6 +805,7 @@ public actor PrismHarnessRunner {
             activeModelLabel: "\(effectiveProfile.backend.displayName) — model `\(effectiveProfile.model)` (effort: \(effectiveProfile.effort.label))",
             hasImage: hasImage,
             hasSourceText: hasSourceText,
+            hasWebSearchContext: hasWebContext,
             customSystemContext: customSystemContext,
             calmMode: calmMode && (hasSourceText || hasImage)
         )
@@ -758,7 +814,8 @@ public actor PrismHarnessRunner {
             instruction: instruction,
             priorTurns: priorTurns,
             hasImage: hasImage,
-            itemMemoryBlock: itemMemoryBlock
+            itemMemoryBlock: itemMemoryBlock,
+            webSearchContext: webSearchContext
         )
         let startTime = ContinuousClock.now
 
@@ -772,6 +829,7 @@ public actor PrismHarnessRunner {
                 priorTurns: priorTurns,
                 imagePNGData: imagePNGData,
                 itemMemoryBlock: itemMemoryBlock,
+                webSearchContext: webSearchContext,
                 optimizeForVision: true
             )
             (raw, ttftMs) = try await runOpenAICompatibleStream(
@@ -789,6 +847,7 @@ public actor PrismHarnessRunner {
                 priorTurns: priorTurns,
                 imagePNGData: imagePNGData,
                 itemMemoryBlock: itemMemoryBlock,
+                webSearchContext: webSearchContext,
                 optimizeForVision: true
             )
             (raw, ttftMs) = try await runAnthropicStream(

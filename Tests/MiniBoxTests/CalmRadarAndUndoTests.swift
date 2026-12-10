@@ -303,24 +303,39 @@ struct CalmRadarAndUndoTests {
         #expect(hk.keyEquivalent == " ")
     }
 
-    @Test("PrismParsedCommand parses /web, /visual, /clip, and plain prompts cleanly")
+    @Test("PrismParsedCommand parses /fast, /web, /visual, /deep, /clip, and plain prompts cleanly")
     func prismCommandPrefixParsing() {
         let web = PrismParsedCommand.parse("/web melhor pneu 26 dirt jump")
         #expect(web.prefix == .webResearch)
-        #expect(web.overrideTier == .agentAction)
+        #expect(web.overrideChatMode == .web)
+        #expect(web.overrideTier == .quickSummary)
         #expect(web.prompt == "melhor pneu 26 dirt jump")
-        #expect(web.displayPrompt?.contains("Pesquisa Web") == true)
+        #expect(web.displayPrompt?.contains("Web") == true)
         #expect(!web.attachClipboard)
 
         let pesquisa = PrismParsedCommand.parse("/pesquisa swift 6.2 release notes")
         #expect(pesquisa.prefix == .webResearch)
-        #expect(pesquisa.overrideTier == .agentAction)
+        #expect(pesquisa.overrideChatMode == .web)
+        #expect(pesquisa.overrideTier == .quickSummary)
         #expect(pesquisa.prompt == "swift 6.2 release notes")
 
         let visual = PrismParsedCommand.parse("/diagram fluxo de cache")
         #expect(visual.prefix == .visual)
+        #expect(visual.overrideChatMode == .visual)
         #expect(visual.overrideTier == .visualCanvas)
         #expect(visual.prompt == "fluxo de cache")
+
+        let deep = PrismParsedCommand.parse("/deep arquitetar sistema distribuido")
+        #expect(deep.prefix == .deepAgent)
+        #expect(deep.overrideChatMode == .deep)
+        #expect(deep.overrideTier == .agentAction)
+        #expect(deep.prompt == "arquitetar sistema distribuido")
+
+        let fast = PrismParsedCommand.parse("/fast resumo curto")
+        #expect(fast.prefix == .fast)
+        #expect(fast.overrideChatMode == .fast)
+        #expect(fast.overrideTier == .quickSummary)
+        #expect(fast.prompt == "resumo curto")
 
         let clip = PrismParsedCommand.parse("/clip traduzir para ingles")
         #expect(clip.prefix == .clipboard)
@@ -331,13 +346,76 @@ struct CalmRadarAndUndoTests {
         let bareWeb = PrismParsedCommand.parse("/web")
         #expect(bareWeb.prefix == .webResearch)
         #expect(bareWeb.prompt.isEmpty)
-        #expect(bareWeb.overrideTier == .agentAction)
+        #expect(bareWeb.overrideChatMode == .web)
 
         let plain = PrismParsedCommand.parse("diferença entre actor e class em Swift")
         #expect(plain.prefix == .none)
         #expect(plain.overrideTier == nil)
+        #expect(plain.overrideChatMode == nil)
         #expect(plain.prompt == "diferença entre actor e class em Swift")
         #expect(plain.displayPrompt == nil)
+    }
+
+    @Test("PrismWebSearchService parses DuckDuckGo HTML, unwraps uddg URLs, extracts readable prose, and formats prompt blocks")
+    func prismWebSearchParsingAndPromptBlock() {
+        let sampleDDG = """
+        <div class="result">
+          <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.swift.org%2Fblog%2Fswift-6.2-released%2F&amp;rut=abc">Swift 6.2 Released | Swift.org</a>
+          <a class="result__snippet">Swift 6.2 introduces approachable concurrency and improved diagnostics.</a>
+        </div>
+        <div class="result">
+          <a class="result__a" href="https://duckduckgo.com/y.js?ad_provider=bing">Sponsored Ad Result</a>
+          <a class="result__snippet">Buy stuff</a>
+        </div>
+        <div class="result">
+          <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdeveloper.apple.com%2Fdocumentation%2Fswift%2Fconcurrency&amp;rut=xyz">Concurrency &amp; Actors</a>
+          <div class="result__snippet">Official Apple Developer guide to structured concurrency.</div>
+        </div>
+        """
+
+        let sources = PrismWebSearchService.parseDuckDuckGoHTML(sampleDDG, limit: 5)
+        #expect(sources.count == 2)
+        #expect(sources[0].url == "https://www.swift.org/blog/swift-6.2-released/")
+        #expect(sources[0].domain == "swift.org")
+        #expect(sources[0].title == "Swift 6.2 Released | Swift.org")
+        #expect(sources[0].snippet.contains("approachable concurrency"))
+        #expect(sources[1].domain == "developer.apple.com")
+        #expect(sources[1].title == "Concurrency & Actors")
+
+        let samplePage = """
+        <html><head><style>.x{color:red}</style><script>alert(1)</script></head>
+        <body>
+          <nav>Home | Docs | Login</nav>
+          <article>
+            <h1>Swift 6.2 Concurrency Overview</h1>
+            <p>Swift 6.2 simplifies MainActor isolation defaults and makes async code much easier to adopt across macOS apps.</p>
+            <p>Inline arrays and span types also deliver predictable zero-overhead performance in hot loops.</p>
+          </article>
+          <footer>Copyright 2026</footer>
+        </body></html>
+        """
+        let prose = PrismWebSearchService.extractReadableText(fromHTML: samplePage, maxCharacters: 1200)
+        #expect(prose.contains("MainActor isolation defaults"))
+        #expect(!prose.contains("alert(1)"))
+        #expect(!prose.contains("Copyright 2026"))
+
+        let bundle = PrismWebSearchBundle(query: "swift 6.2", provider: "DuckDuckGo", sources: sources, elapsedMs: 320)
+        let block = bundle.formattedPromptBlock()
+        #expect(block.contains("LIVE WEB SEARCH RESULTS"))
+        #expect(block.contains("[1] Swift 6.2 Released | Swift.org (swift.org)"))
+        #expect(block.contains("https://www.swift.org/blog/swift-6.2-released/"))
+    }
+
+    @Test("PrismChatMode routes .web through fast local tier with live web search and .deep through L3 agent")
+    func prismChatModeMapping() {
+        #expect(PrismChatMode.fast.routingTier == .quickSummary)
+        #expect(!PrismChatMode.fast.usesLiveWebSearch)
+        #expect(PrismChatMode.web.routingTier == .quickSummary)
+        #expect(PrismChatMode.web.usesLiveWebSearch)
+        #expect(PrismChatMode.visual.routingTier == .visualCanvas)
+        #expect(!PrismChatMode.visual.usesLiveWebSearch)
+        #expect(PrismChatMode.deep.routingTier == .agentAction)
+        #expect(PrismChatMode.allCases.map(\.shortcutHint) == ["⌘1", "⌘2", "⌘3", "⌘4"])
     }
 
     @Test("PrismPromptBuilder uses direct Quick Chat / Research prompts and omits empty SELECTED TEXT wrapper")

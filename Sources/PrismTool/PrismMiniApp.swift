@@ -377,31 +377,31 @@ public final class PrismMiniApp: MiniApp {
                     MiniBoxSearchResult(
                         id: "prism.quickchat.ask",
                         title: "Perguntar ao Prism: \"\(preview)\"",
-                        subtitle: "Resposta rápida em um novo Quick Chat (L1 Fast)",
+                        subtitle: "Resposta rápida em um novo Quick Chat (Splash / L1)",
                         category: .action,
                         symbolName: "bubble.left.and.text.bubble.right.fill",
                         accent: accent,
-                        badge: "L1 Fast",
+                        badge: "Rápido",
                         score: 18
                     ) { [weak self] in
-                        self?.openQuickChat(initialPrompt: trimmedQuery, tier: .quickSummary)
+                        self?.openQuickChat(initialPrompt: trimmedQuery, mode: .fast)
                     }
                 )
                 results.append(
                     MiniBoxSearchResult(
                         id: "prism.quickchat.web",
                         title: "Pesquisar na Web (Prism): \"\(preview)\"",
-                        subtitle: "Pesquisa live na web com fontes (L3 Agent)",
+                        subtitle: "Busca live na web + síntese rápida com links",
                         category: .action,
                         symbolName: "globe.americas.fill",
                         accent: Color(red: 0.20, green: 0.72, blue: 0.96),
-                        badge: "Web · L3",
+                        badge: "Web Live",
                         score: 16
                     ) { [weak self] in
                         self?.openQuickChat(
                             initialPrompt: trimmedQuery,
-                            tier: .agentAction,
-                            displayPrompt: "🌐 Pesquisa Web · \(trimmedQuery)"
+                            mode: .web,
+                            displayPrompt: "🌐 Web · \(trimmedQuery)"
                         )
                     }
                 )
@@ -616,7 +616,7 @@ public final class PrismMiniApp: MiniApp {
     /// Opens an empty, auto-focused Prism Quick Chat card (optionally running an initial prompt immediately).
     public func openQuickChat(
         initialPrompt: String? = nil,
-        tier: PrismTier = .quickSummary,
+        mode: PrismChatMode = .fast,
         displayPrompt: String? = nil
     ) {
         if stageController.isPresented && !stageController.isHidden {
@@ -624,7 +624,7 @@ public final class PrismMiniApp: MiniApp {
         }
         cardController.presentQuickChat(
             initialPrompt: initialPrompt,
-            tier: tier,
+            mode: mode,
             displayPrompt: displayPrompt
         )
     }

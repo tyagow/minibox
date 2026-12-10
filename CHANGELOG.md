@@ -3,6 +3,13 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.4.0] — 2026-12-10
+
+### Added
+- **Live Web Search for Splash/Qwen & Local Models (`PrismWebSearchService`)**: Zero-dependency native Swift web search + parallel page-text extraction (Exa/Brave when keys exist, zero-key DuckDuckGo HTML + Wikipedia fallback, 5-min query cache) so local Splash/Qwen models stream live, grounded web answers with clickable source domain pills (`domain ↗`) and inline `[Source](url)` citations in ~1s.
+- **4-Mode On-the-Fly Switching (`⌘1–⌘4`)**: Switch instantaneously mid-conversation between **`⚡ Rápido (⌘1)`**, **`🌐 Web (⌘2)`**, **`✨ Diagrama (⌘3)`**, and **`🧠 Profundo (⌘4)`** via the sleek mode strip docked above the prompt bar, keyboard shortcuts (`⌘1–⌘4`), or slash prefixes (`/fast`, `/web`, `/visual`, `/deep`, `/clip`) — always preserving full conversation history.
+- **Smart Quick Chat Follow-Up Chips**: After any Quick Chat reply, turn the conversation into a live Mermaid diagram (**`Diagramar resposta`**), fact-check online (**`Conferir na Web`**), build an HTML comparison card (**`Card comparativo`**), escalate to L3 reasoning (**`Aprofundar`**), or condense to 3 bullets (**`Mais direto`**) in 1 click.
+
 ## [2.3.2] — 2026-12-10
 
 ### Added
