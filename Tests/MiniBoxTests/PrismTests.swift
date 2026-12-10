@@ -332,7 +332,7 @@ struct PrismTests {
         #expect(brief.ignoredPercent == 78)
         #expect(brief.suggestedReply == "Aprovado max_idle=64")
         #expect(brief.steps.count == 3)
-        #expect(brief.formattedMarkdown.contains("Pode ignorar"))
+        #expect(brief.formattedMarkdown.contains("canary de 48h"))
 
         // Plain markdown fallback ensures 1-click mode switching works on legacy turns too
         let fallback = try #require(PrismCalmBrief.fromMarkdown("**TL;DR:** Build green.\n- Latency dropped 40%\n- Ready to ship"))
@@ -346,5 +346,40 @@ struct PrismTests {
         #expect(PrismReadingMode.current(defaults: defaults) == .relief)
         PrismReadingMode.save(.stepByStep, defaults: defaults)
         #expect(PrismReadingMode.current(defaults: defaults) == .stepByStep)
+    }
+
+    @Test("Calm keeps every structured point alongside details and context")
+    func calmPreservesPointsAndDetails() throws {
+        let raw = """
+        {
+          "needsYou": true,
+          "statusLabel": "Decisions requested",
+          "overview": "Two decisions are open.",
+          "context": "The existing process runs in parallel.",
+          "steps": [
+            { "label": "Decision", "sentence": "Approve all four changes or name the exceptions." },
+            { "label": "Decision", "sentence": "Ask for the statement or hold off." },
+            { "label": "Status", "sentence": "The comparison can run.", "detail": "The VPN is connected." },
+            { "label": "Risk", "sentence": "Avoid posting the sales tax twice." },
+            { "label": "Dependency", "sentence": "Disable the old job at cutover." }
+          ],
+          "detailsMarkdown": "- Two or three emails per day."
+        }
+        """
+        let brief = try #require(PrismCalmBriefParser.parse(raw))
+        #expect(brief.steps.count == 5)
+        for fact in ["name the exceptions", "hold off", "VPN is connected", "sales tax twice", "old job at cutover",
+                     "Two or three emails per day", "runs in parallel"] {
+            #expect(brief.formattedMarkdown.contains(fact))
+        }
+    }
+
+    @Test("Calm keeps later points in a plain Markdown answer")
+    func calmPreservesLaterMarkdownPoints() throws {
+        let markdown = "- First\n- Second\n- Third\n- Fourth\n- Fifth\n- Last dependency"
+        let brief = try #require(PrismCalmBrief.fromMarkdown(markdown))
+        #expect(brief.steps.count == 6)
+        #expect(brief.steps.last?.sentence == "Last dependency")
+        #expect(brief.detailsMarkdown == markdown)
     }
 }
