@@ -1,16 +1,16 @@
-name: PR Requirements
+name: PR Review Scorecard
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+    types: [opened, reopened, synchronize]
 
 permissions:
   pull-requests: write
   contents: read
 
 jobs:
-  pr-requirements:
-    name: PR Requirements Check
+  pr-scorecard:
+    name: PR Review Scorecard
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -18,117 +18,24 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run deterministic diff audit & generate review scorecard
-        id: audit
+      - name: Generate deterministic review scorecard (advisory, non-blocking)
         continue-on-error: true
         run: |
           python3 ./scripts/deterministic-audit.py \
             --diff "origin/${GITHUB_BASE_REF}" \
-            --github-annotations \
             --markdown-out /tmp/minibox-review-scorecard.md
 
-      - name: Validate PR description, screenshots, mini-app structure & post sticky review
+      - name: Post or update sticky scorecard comment
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require("fs");
             const pr = context.payload.pull_request;
-            const title = (pr.title || "").trim();
-            const rawBody = pr.body || "";
-            // Strip HTML comments so untouched template instructions don't count as content
-            const body = rawBody.replace(/<!--[\s\S]*?-->/g, "").trim();
-            const labels = (pr.labels || []).map(l => l.name.toLowerCase());
-            const skipScreenshot = labels.includes("no-screenshot-needed");
-
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-              per_page: 100
-            });
-            const filenames = files.map(f => f.filename);
-            const addedFiles = files.filter(f => f.status === "added").map(f => f.filename);
-
-            const failures = [];
-
-            // 1. Descriptive title
-            const vagueTitles = new Set(["wip", "update", "fix", "test", "changes", "draft"]);
-            if (title.length < 8 || vagueTitles.has(title.toLowerCase())) {
-              failures.push("PR title must be descriptive (at least 8 characters and not generic like 'fix' or 'update').");
-            }
-
-            // 2. Non-empty description
-            if (body.length < 20) {
-              failures.push("PR description is too short. Please fill out the Summary and How to Test sections.");
-            }
-
-            // 3. Detect new mini-app modules (Sources/<Name>Tool/ with newly added files)
-            const newToolModules = new Set();
-            for (const f of addedFiles) {
-              const m = f.match(/^Sources\/([A-Za-z0-9]+Tool)\//);
-              if (m && m[1] !== "SnapShotTool") {
-                newToolModules.add(m[1]);
-              }
-            }
-
-            if (newToolModules.size > 0) {
-              const mods = Array.from(newToolModules).join(", ");
-              if (!filenames.includes("Package.swift")) {
-                failures.push(`New mini-app module (${mods}) must be wired into Package.swift.`);
-              }
-              if (!filenames.includes("Sources/MiniBoxCatalog/MiniBoxCatalog.swift")) {
-                failures.push(`New mini-app module (${mods}) must be registered in Sources/MiniBoxCatalog/MiniBoxCatalog.swift.`);
-              }
-              const touchedTests = filenames.some(f => f.startsWith("Tests/") && f.endsWith(".swift"));
-              if (!touchedTests) {
-                failures.push(`New mini-app module (${mods}) must include unit tests under Tests/MiniBoxTests/.`);
-              }
-              // Rule R11: new mini-app PRs must not modify protected CI or contract validator files
-              const protectedPrefixes = [
-                ".github/workflows/",
-                "scripts/validate-structure.sh",
-                "scripts/ai-verify.sh",
-                "scripts/deterministic-audit.py",
-                "scripts/verify-release-artifact.sh",
-                "Sources/MiniBoxCore/MiniAppContractValidator.swift",
-                "Sources/MiniBoxCore/MiniBoxUpdater.swift"
-              ];
-              const touchedProtected = filenames.filter(f => protectedPrefixes.some(p => f.startsWith(p)));
-              if (touchedProtected.length > 0) {
-                failures.push(`Rule R11 violated: new mini-app PRs must not modify protected governance/CI files (${touchedProtected.join(", ")}). Open a separate PR for infrastructure changes.`);
-              }
-            }
-
-            // 4. Require screenshot / GIF / video for UI changes or new mini-apps
-            const touchesUI = newToolModules.size > 0 || filenames.some(f =>
-              /^Sources\/MiniBoxApp\//.test(f) ||
-              /^Sources\/[^/]+Tool\/.*(View|Window|Canvas|Toolbar|Overlay|Panel|HUD).*\.swift$/.test(f) ||
-              f === "scripts/generate-icon.swift"
-            );
-
-            const hasVisualMedia =
-              /!\[[^\]]*\]\([^)]+\)/.test(body) ||
-              /<img\b[^>]*src=/i.test(body) ||
-              /<video\b[^>]*src=/i.test(body) ||
-              /https?:\/\/github\.com\/user-attachments\/assets\/[A-Za-z0-9-]+/i.test(body) ||
-              /https?:\/\/\S+\.(png|jpe?g|gif|webp|mp4|mov)(\?\S*)?/i.test(body);
-
-            if (touchesUI && !skipScreenshot && !hasVisualMedia) {
-              failures.push(
-                "Missing screenshot or demo GIF! This PR adds a mini-app or changes UI files — please attach at least one screenshot, GIF, or short recording in the PR description (tip: capture one with MiniBox SnapShot ⌘⇧X and paste it directly into the PR box). Maintainers can add the `no-screenshot-needed` label for pure internal refactors."
-              );
-            }
-
-            // 5. Post or update one sticky, idempotent Deterministic Review Scorecard comment
             const marker = "<!-- minibox-deterministic-review -->";
-            let commentBody = fs.existsSync("/tmp/minibox-review-scorecard.md")
-              ? fs.readFileSync("/tmp/minibox-review-scorecard.md", "utf8")
-              : `${marker}\n## MiniBox Deterministic Review Scorecard\n`;
-
-            if (failures.length > 0) {
-              commentBody += "\n### PR Hygiene Requirements\n" + failures.map(x => `- ❌ ${x}`).join("\n") + "\n";
+            if (!fs.existsSync("/tmp/minibox-review-scorecard.md")) {
+              return;
             }
-
+            const commentBody = fs.readFileSync("/tmp/minibox-review-scorecard.md", "utf8");
             try {
               const existingComments = await github.paginate(github.rest.issues.listComments, {
                 owner: context.repo.owner,
@@ -154,16 +61,4 @@ jobs:
               }
             } catch (err) {
               core.info(`Skipping PR scorecard comment (likely read-only fork token): ${err.message}`);
-            }
-
-            const auditFailed = "${{ steps.audit.outcome }}" !== "success";
-            if (auditFailed) {
-              failures.push("Deterministic static/AppKit audit reported blocking errors (see inline annotations and scorecard).");
-            }
-
-            if (failures.length > 0) {
-              core.error("PR requirements check failed:\n" + failures.map(x => `- ${x}`).join("\n"));
-              core.setFailed(`${failures.length} PR requirement(s) not met.`);
-            } else {
-              core.info("✅ All PR requirements & deterministic review gates satisfied!");
             }

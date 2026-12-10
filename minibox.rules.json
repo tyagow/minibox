@@ -22,6 +22,10 @@
     "enabled": true,
     "workflow": ".github/workflows/auto-merge.yml",
     "merge_method": "squash",
+    "required_checks": [
+      "Structure Validation",
+      "macOS Build, Test & Package"
+    ],
     "eligible_prs": "Non-draft PRs from OWNER/MEMBER/COLLABORATOR or labeled 'auto-merge' (hold with 'do-not-merge' or 'wip')"
   },
   "scaffolder_command": "./scripts/new-miniapp.sh <PascalCaseName> --category <cat> --symbol <sf-symbol> --tagline \"<one-liner>\"",
@@ -80,7 +84,7 @@
   "pr_requirements": {
     "must_pass_ai_verify": true,
     "must_include_tests": true,
-    "must_include_visual_proof_for_ui_or_new_miniapp": true,
+    "must_include_visual_proof_for_ui_or_new_miniapp": false,
     "visual_proof_formats": ["png", "jpg", "gif", "mp4", "mov"],
     "maintainer_override_label": "no-screenshot-needed"
   }

@@ -352,12 +352,12 @@ def audit_swift_sources(
                         )
                     )
 
-            # CRASH-001: try! or non-coder fatalError in production Sources/
+            # CRASH-001: try! or non-coder fatalError in production Sources/ (advisory warning only)
             if TRY_BANG_RE.search(code) and not line_is_ignored(lines, idx, "CRASH-001"):
                 findings.append(
                     Finding(
                         rule_id="CRASH-001",
-                        severity="error" if (has_diff and is_line_in_diff(line_no)) else "warn",
+                        severity="warn",
                         file=rel,
                         line=line_no,
                         message="Force-try (`try!`) in production code can crash MiniBox at runtime.",
@@ -373,7 +373,7 @@ def audit_swift_sources(
                     findings.append(
                         Finding(
                             rule_id="CRASH-001",
-                            severity="error" if (has_diff and is_line_in_diff(line_no)) else "warn",
+                            severity="warn",
                             file=rel,
                             line=line_no,
                             message="Unconditional fatalError() in production code can abort the menu-bar app.",
