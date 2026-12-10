@@ -135,6 +135,7 @@ public final class DigestMiniApp: MiniApp {
         registerHandoff()
         registerMCPTools()
         registerCommandSearch()
+        registerCalmRadar()
     }
 
     // MARK: - Shortcuts & Menu Actions
@@ -654,6 +655,63 @@ public final class DigestMiniApp: MiniApp {
             }
 
             return results
+        }
+    }
+
+    private func registerCalmRadar() {
+        MiniBoxCalmRadar.shared.registerProvider(id: "digest") { [weak self] in
+            guard let self else { return [] }
+            let actCount = self.store.count(for: .actToday)
+            if actCount > 0 {
+                return [
+                    MiniBoxRadarSignal(
+                        id: "digest.act-today",
+                        appID: self.id,
+                        label: "\(actCount) Act Today · Digest",
+                        symbolName: "flame.fill",
+                        accent: DigestPriority.actToday.color,
+                        urgency: .urgent
+                    ) { [weak self] in
+                        guard let self else { return }
+                        self.store.activeTab = .queue
+                        NotificationCenter.default.post(
+                            name: MiniAppRegistry.selectToolNotification,
+                            object: self.id
+                        )
+                        if NSApp != nil,
+                           !NSApp.windows.contains(where: { !($0 is NSPanel) && $0.isVisible }) {
+                            self.openDigestWindow(tab: .queue)
+                        }
+                    }
+                ]
+            }
+
+            let decideCount = self.store.count(for: .decide)
+            if decideCount > 0 {
+                return [
+                    MiniBoxRadarSignal(
+                        id: "digest.decide",
+                        appID: self.id,
+                        label: "\(decideCount) para decidir · Digest",
+                        symbolName: "scale.3d",
+                        accent: DigestPriority.decide.color,
+                        urgency: .attention
+                    ) { [weak self] in
+                        guard let self else { return }
+                        self.store.activeTab = .queue
+                        NotificationCenter.default.post(
+                            name: MiniAppRegistry.selectToolNotification,
+                            object: self.id
+                        )
+                        if NSApp != nil,
+                           !NSApp.windows.contains(where: { !($0 is NSPanel) && $0.isVisible }) {
+                            self.openDigestWindow(tab: .queue)
+                        }
+                    }
+                ]
+            }
+
+            return []
         }
     }
 

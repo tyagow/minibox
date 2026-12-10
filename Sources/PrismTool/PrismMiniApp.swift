@@ -211,6 +211,7 @@ public final class PrismMiniApp: MiniApp {
 
         registerMCPTools()
         registerSearchProvider()
+        registerCalmRadarProvider()
     }
 
     private func registerMCPTools() {
@@ -363,6 +364,43 @@ public final class PrismMiniApp: MiniApp {
             }
             return results
         }
+    }
+
+    private func registerCalmRadarProvider() {
+        let accent = accentColor
+        MiniBoxCalmRadar.shared.registerProvider(id: "prism") { [weak self] in
+            guard let self, let latest = PrismSessionStore.shared.sortedIndex.first else {
+                return []
+            }
+            let age = Date().timeIntervalSince(latest.updatedAt)
+            guard age <= 86_400 else {
+                return []
+            }
+            let sessionID = latest.id
+            let relativeLabel = Self.relativeTimeLabel(for: latest.updatedAt)
+            return [
+                MiniBoxRadarSignal(
+                    id: "prism.latest.\(sessionID.uuidString)",
+                    appID: "prism",
+                    label: "Último Prism · \(relativeLabel)",
+                    detail: latest.title,
+                    symbolName: "diamond.fill",
+                    accent: accent,
+                    urgency: .calm
+                ) { [weak self] in
+                    self?.openSavedSession(id: sessionID)
+                }
+            ]
+        }
+    }
+
+    private static func relativeTimeLabel(for date: Date) -> String {
+        let secs = max(0, Int(Date().timeIntervalSince(date)))
+        if secs < 60 { return "agora" }
+        let mins = secs / 60
+        if mins < 60 { return "há \(mins)m" }
+        let hrs = mins / 60
+        return "há \(hrs)h"
     }
 
     public var additionalShortcuts: [MiniAppShortcutAction] {

@@ -1,4 +1,5 @@
 import Foundation
+import MiniBoxCore
 import Observation
 
 private struct DigestPersistencePayload: Codable, Sendable {
@@ -165,6 +166,7 @@ public final class DigestStore {
         )
         items.insert(item, at: 0)
         persist()
+        MiniBoxCalmRadar.shared.notifyChanged()
         return item
     }
 
@@ -172,6 +174,7 @@ public final class DigestStore {
         guard let index = items.firstIndex(where: { $0.id == updated.id }) else { return }
         items[index] = updated
         persist()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     public func updateItem(id: UUID, _ mutate: (inout DigestItem) -> Void) {
@@ -180,6 +183,7 @@ public final class DigestStore {
         mutate(&copy)
         items[index] = copy
         persist()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     public func markProcessing(id: UUID) {
@@ -223,11 +227,24 @@ public final class DigestStore {
     public func delete(id: UUID) {
         items.removeAll(where: { $0.id == id })
         persist()
+        MiniBoxCalmRadar.shared.notifyChanged()
+    }
+
+    public func restoreItem(_ item: DigestItem) {
+        if let existingIndex = items.firstIndex(where: { $0.id == item.id }) {
+            items[existingIndex] = item
+        } else {
+            items.append(item)
+        }
+        items.sort { $0.createdAt > $1.createdAt }
+        persist()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     public func clearArchived() {
         items.removeAll(where: \.isArchived)
         persist()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     public func saveBriefing(_ briefing: ExecutiveBriefing) {
@@ -244,6 +261,7 @@ public final class DigestStore {
 
     public func reload() {
         load()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     // MARK: - Persistence

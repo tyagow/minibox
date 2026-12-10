@@ -193,6 +193,9 @@ public final class PrismCardSession {
         return latestMarkdown.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    @ObservationIgnored
+    public var onTurnCompleted: (@MainActor (_ session: PrismCardSession) -> Void)?
+
     private var activeTask: Task<Void, Never>?
     private var distillTask: Task<Void, Never>?
     private var mermaidHealTask: Task<Void, Never>?
@@ -430,6 +433,9 @@ public final class PrismCardSession {
                     strongSelf.showVisualTab = true
                 }
                 strongSelf.persistToStore()
+                if !strongSelf.isRunning {
+                    strongSelf.onTurnCompleted?(strongSelf)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 strongSelf.updateTurn(id: turnID) { turn in
@@ -438,6 +444,9 @@ public final class PrismCardSession {
                     turn.isRunning = false
                 }
                 strongSelf.persistToStore()
+                if !strongSelf.isRunning {
+                    strongSelf.onTurnCompleted?(strongSelf)
+                }
             }
         }
     }
@@ -693,6 +702,8 @@ public final class PrismCardSession {
 final class PrismCardHostState {
     var activeSession: PrismCardSession
     var showHistorySidebar: Bool = false
+    var historyQuery: String = ""
+    var isHistorySearchFocused: Bool = false
     var historyStack: [UUID] = []
     var historyCursor: Int = -1
 
@@ -712,6 +723,7 @@ final class PrismCardHostState {
 
     func pushSession(_ session: PrismCardSession) {
         let previousPin = activeSession.isPinned
+        activeSession.onTurnCompleted = nil
         activeSession.cancel()
         session.isPinned = previousPin
         activeSession = session
@@ -729,6 +741,7 @@ final class PrismCardHostState {
 
     func setActiveWithoutPushing(_ session: PrismCardSession, cursor: Int) {
         let previousPin = activeSession.isPinned
+        activeSession.onTurnCompleted = nil
         activeSession.cancel()
         session.isPinned = previousPin
         activeSession = session
@@ -871,6 +884,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     /// Closes the card. Pass `cancelActiveSession: false` when handing the live session to another surface
     /// (e.g. Spatial Stage) so an in-flight turn keeps streaming and persisting.
     public func dismiss(cancelActiveSession: Bool) {
+        hostState?.activeSession.onTurnCompleted = nil
         if cancelActiveSession {
             hostState?.activeSession.cancel()
         }
@@ -915,6 +929,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     func handOffToSpatialStage() {
         guard let host = hostState, let handler = onRequestSpatialStage else { return }
         let session = host.activeSession
+        session.onTurnCompleted = nil
         dismiss(cancelActiveSession: false)
         handler(session)
     }
@@ -935,6 +950,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         if let closing = notification.object as? NSWindow {
             savePanelFrame(closing)
         }
+        hostState?.activeSession.onTurnCompleted = nil
         hostState?.activeSession.cancel()
         panel = nil
         hostState = nil
@@ -979,6 +995,33 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         window.level = pinned ? .floating : .normal
     }
 
+    // MARK: - Hidden-Ready Toast Binding
+
+    private func bindTurnCompletionCallback(to session: PrismCardSession) {
+        session.onTurnCompleted = { [weak self] completedSession in
+            self?.handleSessionTurnCompleted(completedSession)
+        }
+    }
+
+    private func handleSessionTurnCompleted(_ session: PrismCardSession) {
+        guard hasOpenCard,
+              !isCardVisible,
+              hostState?.activeSession.sessionID == session.sessionID else {
+            return
+        }
+        let titlePreview = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subtitle = titlePreview.isEmpty ? "Resposta pronta" : String(titlePreview.prefix(56))
+        ToastHUD.shared.show(
+            title: "Prism pronto",
+            subtitle: subtitle,
+            symbolName: "diamond.fill",
+            accent: Color(red: 0.36, green: 0.44, blue: 0.96),
+            actionTitle: "Abrir (⌥⌘E)"
+        ) { [weak self] in
+            self?.showWindow()
+        }
+    }
+
     // MARK: - In-Place Navigation & Session Management
 
     func goBack() {
@@ -988,11 +1031,13 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             let targetID = host.historyStack[targetCursor]
             if let adopted = onResolveLiveSession?(targetID) {
                 host.setActiveWithoutPushing(adopted, cursor: targetCursor)
+                bindTurnCompletionCallback(to: adopted)
                 return
             }
             if let loaded = PrismSessionStore.shared.loadSession(id: targetID) {
                 let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
                 host.setActiveWithoutPushing(restored, cursor: targetCursor)
+                bindTurnCompletionCallback(to: restored)
                 return
             }
             host.historyStack.remove(at: targetCursor)
@@ -1008,11 +1053,13 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             let targetID = host.historyStack[targetCursor]
             if let adopted = onResolveLiveSession?(targetID) {
                 host.setActiveWithoutPushing(adopted, cursor: targetCursor)
+                bindTurnCompletionCallback(to: adopted)
                 return
             }
             if let loaded = PrismSessionStore.shared.loadSession(id: targetID) {
                 let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
                 host.setActiveWithoutPushing(restored, cursor: targetCursor)
+                bindTurnCompletionCallback(to: restored)
                 return
             }
             host.historyStack.remove(at: targetCursor)
@@ -1027,11 +1074,13 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         guard host.activeSession.sessionID != id else { return }
         if let adopted = onResolveLiveSession?(id) {
             host.pushSession(adopted)
+            bindTurnCompletionCallback(to: adopted)
             return
         }
         guard let loaded = PrismSessionStore.shared.loadSession(id: id) else { return }
         let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
         host.pushSession(restored)
+        bindTurnCompletionCallback(to: restored)
     }
 
     func startNewScratchSession() {
@@ -1042,22 +1091,38 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     }
 
     func deleteSession(id: UUID) {
+        let deletedSnapshot = PrismSessionStore.shared.loadSession(id: id)
         PrismSessionStore.shared.deleteSession(id: id)
-        guard let host = hostState else { return }
-        let deletingActive = (host.activeSession.sessionID == id)
-        host.removeSessionIDFromStack(id)
-        if deletingActive {
-            if let next = PrismSessionStore.shared.sortedIndex.first {
-                if let adopted = onResolveLiveSession?(next.id) {
-                    host.pushSession(adopted)
-                } else if let loaded = PrismSessionStore.shared.loadSession(id: next.id) {
-                    let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
-                    host.pushSession(restored)
+        if let host = hostState {
+            let deletingActive = (host.activeSession.sessionID == id)
+            host.removeSessionIDFromStack(id)
+            if deletingActive {
+                if let next = PrismSessionStore.shared.sortedIndex.first {
+                    if let adopted = onResolveLiveSession?(next.id) {
+                        host.pushSession(adopted)
+                        bindTurnCompletionCallback(to: adopted)
+                    } else if let loaded = PrismSessionStore.shared.loadSession(id: next.id) {
+                        let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
+                        host.pushSession(restored)
+                        bindTurnCompletionCallback(to: restored)
+                    } else {
+                        startNewScratchSession()
+                    }
                 } else {
                     startNewScratchSession()
                 }
-            } else {
-                startNewScratchSession()
+            }
+        }
+        if let loaded = deletedSnapshot {
+            ToastHUD.shared.show(
+                title: "Sessão removida",
+                subtitle: String(loaded.record.title.prefix(48)),
+                symbolName: "trash",
+                accent: MiniBoxTheme.signalAmber,
+                actionTitle: "Desfazer"
+            ) { [weak self] in
+                PrismSessionStore.shared.restoreSession(loaded.record, imagePNGData: loaded.imagePNGData)
+                self?.openSession(id: loaded.record.id)
             }
         }
     }
@@ -1078,6 +1143,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         if let existingPanel = panel, let host = hostState {
             visibilityGeneration &+= 1
             host.pushSession(newSession)
+            bindTurnCompletionCallback(to: newSession)
             applyPinLevel(to: existingPanel, pinned: host.activeSession.isPinned)
             existingPanel.alphaValue = 1
             NSApp?.activate(ignoringOtherApps: true)
@@ -1090,6 +1156,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
         let host = PrismCardHostState(initialSession: newSession)
         self.hostState = host
+        bindTurnCompletionCallback(to: newSession)
 
         let initialFrame = resolvedInitialFrame(showSidebar: host.showHistorySidebar)
 
@@ -1117,9 +1184,23 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         cardPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         cardPanel.minSize = NSSize(width: 740, height: 480)
         cardPanel.delegate = self
+        cardPanel.onClearHistorySearchIfFocused = { [weak self] in
+            guard let host = self?.hostState,
+                  host.isHistorySearchFocused,
+                  !host.historyQuery.isEmpty else {
+                return false
+            }
+            host.historyQuery = ""
+            return true
+        }
         cardPanel.onEscape = { [weak self] in
+            guard let self, let host = self.hostState else { return }
+            if !host.historyQuery.isEmpty {
+                host.historyQuery = ""
+                return
+            }
             // Never accidentally dismiss a pinned Prism window on Esc; only close when unpinned.
-            guard let self, self.hostState?.activeSession.isPinned == false else { return }
+            guard host.activeSession.isPinned == false else { return }
             self.dismiss()
         }
 
@@ -1204,11 +1285,18 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
 private final class PrismCardPanel: NSPanel {
     var onEscape: (() -> Void)?
+    var onClearHistorySearchIfFocused: (() -> Bool)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
     override func cancelOperation(_ sender: Any?) {
+        if let onClearHistorySearchIfFocused, onClearHistorySearchIfFocused() {
+            if firstResponder is NSTextView {
+                makeFirstResponder(nil)
+            }
+            return
+        }
         if firstResponder is NSTextView {
             makeFirstResponder(nil)
         } else {
@@ -1262,9 +1350,9 @@ private struct PrismFloatingCardView: View {
 
     @AppStorage(PrismCardSession.autoScrollDefaultsKey) private var autoScrollOnFinish: Bool = true
     @AppStorage(PrismReadingMode.defaultsKey) private var readingModeRaw: String = PrismReadingMode.relief.rawValue
-    @State private var historyQuery: String = ""
     @State private var historyFilter: PrismSessionFilter = .all
     @State private var isDropTargeted: Bool = false
+    @FocusState private var isHistorySearchFocused: Bool
 
     private var readingMode: PrismReadingMode {
         PrismReadingMode(rawValue: readingModeRaw) ?? .relief
@@ -1381,8 +1469,9 @@ private struct PrismFloatingCardView: View {
                     PrismHistoryRailView(
                         activeSessionID: session.sessionID,
                         isTranslucent: session.isTranslucent,
-                        query: $historyQuery,
+                        query: $hostState.historyQuery,
                         filter: $historyFilter,
+                        isSearchFocused: $isHistorySearchFocused,
                         onOpenSession: onOpenSession,
                         onNewSession: onNewScratchSession,
                         onTogglePin: onToggleHistoryPin,
@@ -1420,6 +1509,18 @@ private struct PrismFloatingCardView: View {
             .animation(.easeInOut(duration: 0.18), value: hostState.showHistorySidebar)
         }
         .background(cardBackdrop)
+        .background {
+            Button("") {
+                focusHistorySearch()
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .frame(width: 0, height: 0)
+            .opacity(0.001)
+            .accessibilityHidden(true)
+        }
+        .onChange(of: isHistorySearchFocused) { _, focused in
+            hostState.isHistorySearchFocused = focused
+        }
         .overlay(alignment: .topTrailing) {
             if let hint = hoverHint, hint.placement == .top {
                 hoverLabelPill(hint)
@@ -1533,6 +1634,18 @@ private struct PrismFloatingCardView: View {
         }
     }
 
+    private func focusHistorySearch() {
+        if !hostState.showHistorySidebar {
+            onToggleSidebar()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(40))
+                isHistorySearchFocused = true
+            }
+        } else {
+            isHistorySearchFocused = true
+        }
+    }
+
     // MARK: - Native Draggable Titlebar
 
     private var titleBar: some View {
@@ -1562,58 +1675,60 @@ private struct PrismFloatingCardView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help("Toggle session history rail")
+            .help("Toggle session history rail (⌘F to search)")
             .onHover { hovering in
                 setHover(
                     hovering,
                     id: "header.history",
                     title: "History Rail",
-                    detail: hostState.showHistorySidebar ? "Hide saved sessions" : "Browse & switch saved sessions",
+                    detail: hostState.showHistorySidebar ? "Hide saved sessions" : "Browse & search saved sessions (⌘F)",
                     symbol: "sidebar.left"
                 )
             }
 
-            // Compact Back / Forward Navigation
-            HStack(spacing: 1) {
-                Button(action: onGoBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(hostState.canGoBack ? .white.opacity(0.84) : .white.opacity(0.22))
-                        .frame(width: 22, height: 24)
-                }
-                .buttonStyle(.plain)
-                .disabled(!hostState.canGoBack)
-                .help("Previous item")
-                .onHover { hovering in
-                    setHover(
-                        hovering,
-                        id: "header.back",
-                        title: "Previous Item",
-                        detail: hostState.canGoBack ? "Return to earlier session" : "No previous session",
-                        symbol: "chevron.left"
-                    )
-                }
+            // Compact Back / Forward Navigation (shown only when navigation history exists)
+            if hostState.canGoBack || hostState.canGoForward {
+                HStack(spacing: 1) {
+                    Button(action: onGoBack) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(hostState.canGoBack ? .white.opacity(0.84) : .white.opacity(0.22))
+                            .frame(width: 22, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!hostState.canGoBack)
+                    .help("Previous item")
+                    .onHover { hovering in
+                        setHover(
+                            hovering,
+                            id: "header.back",
+                            title: "Previous Item",
+                            detail: hostState.canGoBack ? "Return to earlier session" : "No previous session",
+                            symbol: "chevron.left"
+                        )
+                    }
 
-                Button(action: onGoForward) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(hostState.canGoForward ? .white.opacity(0.84) : .white.opacity(0.22))
-                        .frame(width: 22, height: 24)
+                    Button(action: onGoForward) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(hostState.canGoForward ? .white.opacity(0.84) : .white.opacity(0.22))
+                            .frame(width: 22, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!hostState.canGoForward)
+                    .help("Next item")
+                    .onHover { hovering in
+                        setHover(
+                            hovering,
+                            id: "header.forward",
+                            title: "Next Item",
+                            detail: hostState.canGoForward ? "Move forward in history" : "At latest session",
+                            symbol: "chevron.right"
+                        )
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(!hostState.canGoForward)
-                .help("Next item")
-                .onHover { hovering in
-                    setHover(
-                        hovering,
-                        id: "header.forward",
-                        title: "Next Item",
-                        detail: hostState.canGoForward ? "Move forward in history" : "At latest session",
-                        symbol: "chevron.right"
-                    )
-                }
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
             }
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
 
             // Brand + Source Pill
             HStack(spacing: 5) {
@@ -1669,7 +1784,7 @@ private struct PrismFloatingCardView: View {
                 )
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
 
             if session.activeVisualArtifact != nil {
                 HStack(spacing: 2) {
@@ -1684,44 +1799,146 @@ private struct PrismFloatingCardView: View {
                 .background(Capsule().fill(Color.white.opacity(0.09)))
             }
 
-            // System Context Pill ("Carregar Sistema")
+            // Calm / Chat Reading Mode Toggle
             Button {
-                showSystemPopover.toggle()
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    readingModeRaw = (readingMode == .classic ? PrismReadingMode.relief : PrismReadingMode.classic).rawValue
+                }
             } label: {
                 HStack(spacing: 4.5) {
-                    Image(systemName: "cpu")
+                    Image(systemName: readingMode == .classic ? "doc.text" : "leaf")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(readingMode == .classic ? "Chat" : "Calm")
                         .font(.system(size: 10.5, weight: .semibold))
-                    if let ctx = session.systemContext {
-                        Text(ctx.shortLabel)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .lineLimit(1)
-                            .frame(maxWidth: 96)
-                    }
                 }
-                .foregroundStyle(session.systemContext != nil ? .white : .white.opacity(0.78))
-                .padding(.horizontal, session.systemContext != nil ? 8 : 7)
+                .foregroundStyle(readingMode == .classic ? .white.opacity(0.80) : .white)
+                .padding(.horizontal, 8.5)
                 .frame(height: 25)
                 .background(
-                    Capsule().fill(session.systemContext != nil ? prismAccent.opacity(0.45) : Color.white.opacity(0.07))
+                    Capsule().fill(
+                        readingMode == .classic
+                            ? Color.white.opacity(hoveredControlID == "header.mode" ? 0.13 : 0.07)
+                            : prismAccent.opacity(hoveredControlID == "header.mode" ? 0.42 : 0.28)
+                    )
                 )
                 .overlay(
                     Capsule().strokeBorder(
-                        session.systemContext != nil ? prismAccent.opacity(0.75) : Color.white.opacity(0.10),
+                        readingMode == .classic ? Color.white.opacity(0.11) : prismAccent.opacity(0.55),
                         lineWidth: 0.7
                     )
                 )
             }
             .buttonStyle(.plain)
-            .help(session.systemContext.map { "System Context: \($0.name)" } ?? "Load System Context (presets, .md/.txt file, or custom)")
+            .help(readingMode == .classic ? "Switch to Calm reading mode (Alívio)" : "Switch to full Chat / Markdown mode")
             .onHover { hovering in
                 setHover(
                     hovering,
-                    id: "header.system",
-                    title: "System Context",
-                    detail: session.systemContext.map { "Active: \($0.name)" } ?? "Load preset, .md/.txt file, or custom instructions",
-                    symbol: "cpu"
+                    id: "header.mode",
+                    title: readingMode == .classic ? "Chat Mode" : "Calm Mode",
+                    detail: readingMode == .classic ? "Switch to Alívio brief view" : "Switch to full Markdown chat view",
+                    symbol: readingMode == .classic ? "doc.text" : "leaf"
                 )
             }
+
+            // Active context indicators only appear when populated (always accessible via Actions menu)
+            if let ctx = session.systemContext {
+                Button {
+                    showSystemPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "cpu")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(ctx.shortLabel)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .frame(maxWidth: 84)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7.5)
+                    .frame(height: 25)
+                    .background(Capsule().fill(prismAccent.opacity(0.36)))
+                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.65), lineWidth: 0.7))
+                }
+                .buttonStyle(.plain)
+                .help("System Context: \(ctx.name)")
+                .onHover { hovering in
+                    setHover(
+                        hovering,
+                        id: "header.system",
+                        title: "System Context",
+                        detail: "Active: \(ctx.name)",
+                        symbol: "cpu"
+                    )
+                }
+            }
+
+            if !session.memory.isEmpty {
+                Button {
+                    showMemoryPopover.toggle()
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("\(session.memory.noteCount)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    }
+                    .foregroundStyle(prismAccent)
+                    .padding(.horizontal, 7.5)
+                    .frame(height: 25)
+                    .background(Capsule().fill(prismAccent.opacity(0.18)))
+                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.48), lineWidth: 0.7))
+                }
+                .buttonStyle(.plain)
+                .help("Persistent memory for this item (\(session.memory.noteCount) notes)")
+                .onHover { hovering in
+                    setHover(
+                        hovering,
+                        id: "header.memory",
+                        title: "Item Memory",
+                        detail: "\(session.memory.noteCount) saved note(s) injected into every turn",
+                        symbol: "bookmark.fill"
+                    )
+                }
+            }
+
+            // Calm Primary Controls: Spatial Stage (⌥⇧E), Pin, and Consolidated Actions Menu
+            HStack(spacing: 3) {
+                if canOpenSpatialStage() {
+                    headerIconButton(
+                        id: "header.stage",
+                        symbol: "cube.transparent",
+                        label: "Spatial Stage",
+                        detail: "Explode this session into 3D floating cards (⌥⇧E)",
+                        accent: prismAccent,
+                        disabled: !session.hasOriginalSourceText && !session.ingested.hasImage && session.latestMarkdown.isEmpty
+                    ) {
+                        onOpenSpatialStage()
+                    }
+                }
+
+                headerIconButton(
+                    id: "header.pin",
+                    symbol: session.isPinned ? "pin.fill" : "pin",
+                    tint: session.isPinned ? .white : .white.opacity(0.80),
+                    label: session.isPinned ? "Pinned on Top" : "Pin on Top",
+                    detail: session.isPinned ? "Floating above apps & Esc-safe · click to unpin" : "Keep floating above all apps",
+                    isActive: session.isPinned
+                ) {
+                    session.isPinned.toggle()
+                    onTogglePin(session.isPinned)
+                }
+
+                headerOverflowMenu
+            }
+            .padding(2.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.white.opacity(0.055))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.65)
+            )
             .popover(isPresented: $showSystemPopover, arrowEdge: .bottom) {
                 PrismSystemContextPopover(
                     activeContext: session.systemContext,
@@ -1740,198 +1957,178 @@ private struct PrismFloatingCardView: View {
                     }
                 )
             }
-
-            // Per-Item Memory Pill
-            Button {
-                showMemoryPopover.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: session.memory.isEmpty ? "bookmark" : "bookmark.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    if !session.memory.isEmpty {
-                        Text("\(session.memory.noteCount)")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    }
-                }
-                .foregroundStyle(session.memory.isEmpty ? .white.opacity(0.78) : prismAccent)
-                .padding(.horizontal, session.memory.isEmpty ? 7 : 8)
-                .frame(height: 25)
-                .background(
-                    Capsule().fill(session.memory.isEmpty ? Color.white.opacity(0.07) : prismAccent.opacity(0.18))
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        session.memory.isEmpty ? Color.white.opacity(0.10) : prismAccent.opacity(0.48),
-                        lineWidth: 0.7
-                    )
-                )
-            }
-            .buttonStyle(.plain)
-            .help("Persistent memory for this item")
-            .onHover { hovering in
-                setHover(
-                    hovering,
-                    id: "header.memory",
-                    title: "Item Memory",
-                    detail: session.memory.isEmpty
-                        ? "Save persistent facts & notes for this item"
-                        : "\(session.memory.noteCount) saved note(s) injected into every turn",
-                    symbol: session.memory.isEmpty ? "bookmark" : "bookmark.fill"
-                )
-            }
             .popover(isPresented: $showMemoryPopover, arrowEdge: .bottom) {
                 PrismItemMemoryPopover(session: session)
             }
-
-            // Entity Actions Group: Spatial Stage, Open File, Capture, Audio Brief, Digest, Ticker Broadcast
-            HStack(spacing: 3) {
-                if canOpenSpatialStage() {
-                    headerIconButton(
-                        id: "header.stage",
-                        symbol: "cube.transparent",
-                        label: "Spatial Stage",
-                        detail: "Explode this session into 3D floating cards (⌥⇧E)",
-                        accent: prismAccent,
-                        disabled: !session.hasOriginalSourceText && !session.ingested.hasImage && session.latestMarkdown.isEmpty
-                    ) {
-                        onOpenSpatialStage()
-                    }
-                }
-
-                headerIconButton(
-                    id: "header.openfile",
-                    symbol: "folder.badge.plus",
-                    label: "Open File / Transcript",
-                    detail: "Load .srt, .vtt, .txt, .md or drag-drop onto card",
-                    accent: prismAccent
-                ) {
-                    openDocumentFromCard()
-                }
-
-                if MiniBoxHandoff.shared.canCaptureScreen {
-                    headerIconButton(
-                        id: "header.capture",
-                        symbol: "camera.viewfinder",
-                        label: "Capture Screen",
-                        detail: "Snap region with SnapShot → Ask Prism",
-                        accent: MiniBoxTheme.vermilion
-                    ) {
-                        MiniBoxHandoff.shared.requestScreenCapture()
-                    }
-                }
-
-                headerIconButton(
-                    id: "header.audio",
-                    symbol: "waveform",
-                    tint: session.audioFilePath != nil ? MiniBoxTheme.signalGreen : .white.opacity(0.84),
-                    label: "Audio Brief",
-                    detail: headerAudioScopeDetail,
-                    accent: AudioBriefTheme.accent,
-                    disabled: !canTriggerAudioBrief() || audioTextForHandoff.isEmpty
-                ) {
-                    triggerAudioBrief(text: audioTextForHandoff)
-                }
-
-                if MiniBoxHandoff.shared.canQueueDigest {
-                    headerIconButton(
-                        id: "header.digest",
-                        symbol: "tray.and.arrow.down",
-                        label: "Drop to Digest",
-                        detail: headerDigestScopeDetail,
-                        accent: Color(red: 0.08, green: 0.72, blue: 0.65),
-                        disabled: digestTextForHandoff.isEmpty
-                    ) {
-                        sendToDigest()
-                    }
-                }
-
-                if MiniBoxHandoff.shared.canBroadcastToTicker {
-                    headerIconButton(
-                        id: "header.ticker",
-                        symbol: "dot.radiowaves.left.and.right",
-                        label: "Broadcast to Ticker",
-                        detail: "Send headline & insight to desktop HUD",
-                        accent: prismAccent,
-                        disabled: broadcastSourceText.isEmpty
-                    ) {
-                        broadcastToTicker()
-                    }
-                }
-
-                MiniAppEntityShareMenu(
-                    kind: .text,
-                    excludingAppID: "prism",
-                    compact: true,
-                    darkChrome: true
-                ) {
-                    let body = digestTextForHandoff
-                    guard !body.isEmpty else { return nil }
-                    return MiniBoxEntity.text(
-                        body,
-                        title: session.title,
-                        sourceAppID: "prism",
-                        sourceName: session.ingested.sourceAppName
-                    )
-                }
-            }
-            .padding(2.5)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.65)
-            )
-
-            // Window Controls Group: Glass, Pin, Maximize
-            HStack(spacing: 3) {
-                headerIconButton(
-                    id: "header.glass",
-                    symbol: session.isTranslucent ? "circle.lefthalf.filled" : "circle.fill",
-                    tint: .white.opacity(0.82),
-                    label: session.isTranslucent ? "Glass Mode" : "Solid Mode",
-                    detail: session.isTranslucent ? "Switch to solid opaque card" : "Switch to translucent glass card"
-                ) {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        session.isTranslucent.toggle()
-                    }
-                }
-
-                headerIconButton(
-                    id: "header.pin",
-                    symbol: session.isPinned ? "pin.fill" : "pin",
-                    tint: session.isPinned ? .white : .white.opacity(0.80),
-                    label: session.isPinned ? "Pinned on Top" : "Pin on Top",
-                    detail: session.isPinned ? "Floating above apps & Esc-safe · click to unpin" : "Keep floating above all apps",
-                    isActive: session.isPinned
-                ) {
-                    session.isPinned.toggle()
-                    onTogglePin(session.isPinned)
-                }
-
-                headerIconButton(
-                    id: "header.zoom",
-                    symbol: "arrow.up.left.and.arrow.down.right",
-                    label: "Maximize / Restore",
-                    detail: "Expand card or restore compact size"
-                ) {
-                    onToggleZoom()
-                }
-            }
-            .padding(2.5)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.65)
-            )
         }
         .padding(.trailing, 14)
         .frame(height: 48)
         .background(WindowDragHandleView())
+    }
+
+    private var headerOverflowMenu: some View {
+        let shareActions = MiniBoxHandoff.shared.actions(for: .text, excludingAppID: "prism")
+        let hasResponse = !session.latestMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return Menu {
+            Section("Handoffs") {
+                Button {
+                    triggerAudioBrief(text: audioTextForHandoff)
+                } label: {
+                    Label("Audio Brief", systemImage: "waveform")
+                }
+                .disabled(!canTriggerAudioBrief() || audioTextForHandoff.isEmpty)
+
+                if MiniBoxHandoff.shared.canQueueDigest {
+                    Button {
+                        sendToDigest()
+                    } label: {
+                        Label("Send to Digest", systemImage: "tray.and.arrow.down")
+                    }
+                    .disabled(digestTextForHandoff.isEmpty)
+                }
+
+                if MiniBoxHandoff.shared.canBroadcastToTicker {
+                    Button {
+                        broadcastToTicker()
+                    } label: {
+                        Label("Broadcast to Ticker", systemImage: "dot.radiowaves.left.and.right")
+                    }
+                    .disabled(broadcastSourceText.isEmpty)
+                }
+
+                if !shareActions.isEmpty {
+                    Menu {
+                        ForEach(shareActions) { action in
+                            Button {
+                                let body = digestTextForHandoff
+                                guard !body.isEmpty else { return }
+                                let entity = MiniBoxEntity.text(
+                                    body,
+                                    title: session.title,
+                                    sourceAppID: "prism",
+                                    sourceName: session.ingested.sourceAppName
+                                )
+                                let dispatched = MiniBoxHandoff.shared.dispatch(entity: entity, toActionID: action.id)
+                                if dispatched {
+                                    ToastHUD.shared.show(
+                                        title: action.title,
+                                        subtitle: entity.title ?? entity.sourceName,
+                                        symbolName: action.symbolName,
+                                        accent: MiniBoxTheme.vermilion
+                                    )
+                                }
+                            } label: {
+                                Label(action.title, systemImage: action.symbolName)
+                            }
+                            .disabled(digestTextForHandoff.isEmpty)
+                        }
+                    } label: {
+                        Label("Send To…", systemImage: "arrow.up.right.square")
+                    }
+                }
+            }
+
+            Section("Copy") {
+                Button {
+                    copyText(session.latestMarkdown, title: "Copied Response")
+                } label: {
+                    Label("Copy Response", systemImage: "doc.on.doc")
+                }
+                .disabled(!hasResponse)
+
+                Button {
+                    copyText(session.ingested.text, title: "Copied Source")
+                } label: {
+                    Label("Copy Source", systemImage: "doc.plaintext")
+                }
+                .disabled(!session.hasOriginalSourceText)
+            }
+
+            Section("Context & Input") {
+                Button {
+                    Task { @MainActor in
+                        showSystemPopover = true
+                    }
+                } label: {
+                    Label(
+                        session.systemContext.map { "System Context (\($0.shortLabel))…" } ?? "System Context…",
+                        systemImage: "cpu"
+                    )
+                }
+
+                Button {
+                    Task { @MainActor in
+                        showMemoryPopover = true
+                    }
+                } label: {
+                    Label(
+                        session.memory.isEmpty ? "Item Memory…" : "Item Memory (\(session.memory.noteCount))…",
+                        systemImage: session.memory.isEmpty ? "bookmark" : "bookmark.fill"
+                    )
+                }
+
+                Button {
+                    openDocumentFromCard()
+                } label: {
+                    Label("Open File / Transcript…", systemImage: "folder.badge.plus")
+                }
+
+                if MiniBoxHandoff.shared.canCaptureScreen {
+                    Button {
+                        MiniBoxHandoff.shared.requestScreenCapture()
+                    } label: {
+                        Label("Capture Screen", systemImage: "camera.viewfinder")
+                    }
+                }
+            }
+
+            Section("Window") {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        session.isTranslucent.toggle()
+                    }
+                } label: {
+                    Label(
+                        session.isTranslucent ? "Switch to Solid Mode" : "Switch to Glass Mode",
+                        systemImage: session.isTranslucent ? "circle.fill" : "circle.lefthalf.filled"
+                    )
+                }
+
+                Button {
+                    onToggleZoom()
+                } label: {
+                    Label("Expand / Restore Size", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(hoveredControlID == "header.more" ? .white : .white.opacity(0.82))
+                .frame(width: 27, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(hoveredControlID == "header.more" ? prismAccent.opacity(0.34) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(hoveredControlID == "header.more" ? prismAccent.opacity(0.62) : Color.clear, lineWidth: 0.75)
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Actions, Handoffs & Window (Audio Brief, Digest, Ticker, Copy, Expand)")
+        .onHover { hovering in
+            setHover(
+                hovering,
+                id: "header.more",
+                title: "More Actions",
+                detail: "Audio Brief, Digest, Ticker, Copy, Context & Window",
+                symbol: "ellipsis.circle",
+                accent: prismAccent,
+                placement: .top
+            )
+        }
     }
 
     private func headerIconButton(
@@ -3007,6 +3204,7 @@ private struct PrismHistoryRailView: View {
     let isTranslucent: Bool
     @Binding var query: String
     @Binding var filter: PrismSessionFilter
+    let isSearchFocused: FocusState<Bool>.Binding
     let onOpenSession: (UUID) -> Void
     let onNewSession: () -> Void
     let onTogglePin: (UUID) -> Void
@@ -3065,6 +3263,7 @@ private struct PrismHistoryRailView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white)
+                    .focused(isSearchFocused)
                 if !query.isEmpty {
                     Button {
                         query = ""

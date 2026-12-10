@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import MiniBoxCore
 import SwiftUI
 
@@ -65,7 +66,12 @@ public struct TickerMainView: View {
 
     // Board tab filters & expansion
     @State private var selectedChannelFilter: String? = nil
+    @State private var searchQuery = ""
+    @State private var selectedItemID: UUID?
     @State private var expandedItemIDs: Set<UUID> = []
+    @State private var keyMonitor: Any?
+    @State private var windowBox = TickerWeakWindowBox()
+    @FocusState private var isSearchFocused: Bool
 
     // Feeds tab composer state
     @State private var draftFeedName = ""
@@ -105,6 +111,16 @@ public struct TickerMainView: View {
             list = list.filter { $0.isPinned || $0.priority == .breaking || $0.priority == .urgent }
         case .unreadOnly:
             list = list.filter { !$0.isRead }
+        }
+        let needle = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !needle.isEmpty {
+            list = list.filter { item in
+                item.text.lowercased().contains(needle)
+                    || (item.details?.lowercased().contains(needle) ?? false)
+                    || item.source.lowercased().contains(needle)
+                    || item.channel.lowercased().contains(needle)
+                    || (item.category?.lowercased().contains(needle) ?? false)
+            }
         }
         return list
     }
@@ -189,38 +205,46 @@ public struct TickerMainView: View {
                     horizontalPadding: 28
                 )
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: MiniAppContentDensity.regular.sectionSpacing) {
-                        switch config.activeTab {
-                        case .board:
-                            composerSection
-                            channelAndFocusFilterBar
-                            liveQueueSection
-                        case .warRoom:
-                            TickerWarRoomView(store: store, streamManager: .shared)
-                        case .design:
-                            liveMiniPreviewSection
-                            themeAndAccentSection
-                            placementAndGeometrySection
-                            typographyAndDisplaySection
-                            motionAndReadingSection
-                        case .feeds:
-                            starterPresetsSection
-                            customFeedFormSection
-                            subscribedFeedsSection
-                            channelMuteControlsSection
-                        case .agents:
-                            agentsTabContent
-                        case .mcp:
-                            mcpOverviewSection
-                            mcpConfigCopySection
-                            mcpToolsReferenceSection
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: MiniAppContentDensity.regular.sectionSpacing) {
+                            switch config.activeTab {
+                            case .board:
+                                composerSection
+                                channelAndFocusFilterBar
+                                liveQueueSection
+                            case .warRoom:
+                                TickerWarRoomView(store: store, streamManager: .shared)
+                            case .design:
+                                liveMiniPreviewSection
+                                themeAndAccentSection
+                                placementAndGeometrySection
+                                typographyAndDisplaySection
+                                motionAndReadingSection
+                            case .feeds:
+                                starterPresetsSection
+                                customFeedFormSection
+                                subscribedFeedsSection
+                                channelMuteControlsSection
+                            case .agents:
+                                agentsTabContent
+                            case .mcp:
+                                mcpOverviewSection
+                                mcpConfigCopySection
+                                mcpToolsReferenceSection
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, MiniAppContentDensity.regular.horizontalPadding)
+                        .padding(.top, MiniAppContentDensity.regular.contentTopPadding)
+                        .padding(.bottom, MiniAppContentDensity.regular.contentBottomPadding)
+                    }
+                    .onChange(of: selectedItemID) { _, newID in
+                        guard let newID, config.activeTab == .board else { return }
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            proxy.scrollTo(newID, anchor: .center)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, MiniAppContentDensity.regular.horizontalPadding)
-                    .padding(.top, MiniAppContentDensity.regular.contentTopPadding)
-                    .padding(.bottom, MiniAppContentDensity.regular.contentBottomPadding)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -245,6 +269,28 @@ public struct TickerMainView: View {
                     KeycapPill("⌘⇧T", compact: true, accent: TickerTheme.accent)
                 }
             }
+        }
+        .background(keyboardShortcutsAnchor)
+        .onAppear {
+            installKeyMonitor()
+        }
+        .onDisappear {
+            removeKeyMonitor()
+        }
+    }
+
+    private var keyboardShortcutsAnchor: some View {
+        ZStack {
+            TickerWindowObserver(box: windowBox)
+
+            Button("") {
+                config.activeTab = .board
+                isSearchFocused = true
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
     }
 
@@ -393,6 +439,8 @@ public struct TickerMainView: View {
 
                     Spacer(minLength: 6)
 
+                    boardSearchField
+
                     Picker("", selection: $config.focusFilter) {
                         ForEach(TickerFocusFilter.allCases) { filter in
                             Text(filter.displayName).tag(filter)
@@ -400,10 +448,60 @@ public struct TickerMainView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 245)
+                    .frame(width: 225)
                 }
             }
         }
+    }
+
+    private var boardSearchField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.tertiary)
+
+            TextField("Filter headlines…", text: $searchQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+                .frame(width: 130)
+                .focused($isSearchFocused)
+                .onExitCommand {
+                    if !searchQuery.isEmpty {
+                        withAnimation(MiniBoxTheme.hoverAnimation) {
+                            searchQuery = ""
+                        }
+                    } else {
+                        isSearchFocused = false
+                    }
+                }
+
+            if !searchQuery.isEmpty {
+                Button {
+                    withAnimation(MiniBoxTheme.hoverAnimation) {
+                        searchQuery = ""
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear filter")
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(
+            Capsule(style: .continuous)
+                .fill(MiniBoxTheme.subtleFill)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    isSearchFocused ? TickerTheme.accent.opacity(0.45) : MiniBoxTheme.hairline,
+                    lineWidth: 0.8
+                )
+        )
     }
 
     private var allChannelPill: some View {
@@ -511,7 +609,7 @@ public struct TickerMainView: View {
                             variant: .ghost,
                             size: .compact
                         ) {
-                            store.clear(keepPinned: false)
+                            clearAllItems()
                         }
                     }
                 }
@@ -538,6 +636,7 @@ public struct TickerMainView: View {
                         if !store.activeItems.isEmpty {
                             MiniAppActionButton("Reset Filters", variant: .secondary, size: .compact) {
                                 selectedChannelFilter = nil
+                                searchQuery = ""
                                 config.focusFilter = .all
                             }
                         }
@@ -547,6 +646,7 @@ public struct TickerMainView: View {
                 VStack(spacing: 8) {
                     ForEach(filteredItems) { item in
                         headlineRow(item)
+                            .id(item.id)
                     }
                 }
             }
@@ -555,13 +655,14 @@ public struct TickerMainView: View {
 
     private func headlineRow(_ item: TickerItem) -> some View {
         let isExpanded = expandedItemIDs.contains(item.id)
+        let isSelected = selectedItemID == item.id
         let isMutedChannel = config.isChannelMuted(item.channel)
 
         return MiniAppSurface(
             cornerRadius: MiniBoxTheme.radiusMD,
             padding: 12,
             elevated: false,
-            highlighted: item.priority == .breaking && !item.isRead
+            highlighted: isSelected || (item.priority == .breaking && !item.isRead)
         ) {
             HStack(alignment: .top, spacing: 10) {
                 Circle()
@@ -693,10 +794,21 @@ public struct TickerMainView: View {
                     }
 
                     MiniAppIconButton(symbolName: "xmark", help: "Dismiss", size: 24, tint: .secondary) {
-                        store.dismiss(id: item.id)
+                        dismissItem(item)
                     }
                 }
             }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
+                .strokeBorder(
+                    isSelected ? TickerTheme.accent.opacity(0.62) : Color.clear,
+                    lineWidth: 1.25
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous))
+        .onTapGesture {
+            selectedItemID = item.id
         }
     }
 
@@ -2249,8 +2361,133 @@ public struct TickerMainView: View {
         }
     }
 
+    private func dismissItem(_ item: TickerItem) {
+        let snapshot = item
+        if selectedItemID == item.id {
+            selectedItemID = nil
+        }
+        guard store.dismiss(id: item.id) else { return }
+        ToastHUD.shared.show(
+            title: "Headline removida · Ticker",
+            subtitle: snapshot.text,
+            symbolName: "xmark.circle.fill",
+            accent: TickerTheme.accent,
+            actionTitle: "Desfazer"
+        ) {
+            store.restoreItems([snapshot])
+        }
+    }
+
     private func clearReadItems() {
-        _ = store.clearRead()
+        let removed = store.items.filter(\.isRead)
+        let count = store.clearRead()
+        guard count > 0, !removed.isEmpty else { return }
+        if let sel = selectedItemID, removed.contains(where: { $0.id == sel }) {
+            selectedItemID = nil
+        }
+        ToastHUD.shared.show(
+            title: count == 1 ? "1 item lido removido" : "\(count) itens lidos removidos",
+            subtitle: "Ticker Board",
+            symbolName: "checkmark.circle.fill",
+            accent: TickerTheme.accent,
+            actionTitle: "Desfazer"
+        ) {
+            store.restoreItems(removed)
+        }
+    }
+
+    private func clearAllItems() {
+        let removed = store.items
+        let count = store.clear(keepPinned: false)
+        guard count > 0, !removed.isEmpty else { return }
+        selectedItemID = nil
+        ToastHUD.shared.show(
+            title: count == 1 ? "1 headline limpa" : "\(count) headlines limpas",
+            subtitle: "Ticker Board",
+            symbolName: "trash.fill",
+            accent: TickerTheme.breaking,
+            actionTitle: "Desfazer"
+        ) {
+            store.restoreItems(removed)
+        }
+    }
+
+    private func installKeyMonitor() {
+        removeKeyMonitor()
+        guard NSApp != nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            handleKeyDown(event)
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
+
+    private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
+        guard let hostWindow = windowBox.window, hostWindow.isKeyWindow else {
+            return event
+        }
+        guard config.activeTab == .board else {
+            return event
+        }
+
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let keyCode = Int(event.keyCode)
+
+        // Esc clears filter when non-empty
+        if keyCode == kVK_Escape, mods.isEmpty {
+            if !searchQuery.isEmpty {
+                withAnimation(MiniBoxTheme.hoverAnimation) {
+                    searchQuery = ""
+                }
+                return nil
+            }
+            if selectedChannelFilter != nil {
+                selectedChannelFilter = nil
+                return nil
+            }
+        }
+
+        // ↑ / ↓ navigates visible headlines when not editing composer text fields
+        if (keyCode == kVK_DownArrow || keyCode == kVK_UpArrow), mods.isEmpty {
+            let isEditingOtherText = !isSearchFocused && (hostWindow.firstResponder is NSTextView)
+            guard !isEditingOtherText else { return event }
+            let items = filteredItems
+            guard !items.isEmpty else { return event }
+            stepSelection(in: items, delta: keyCode == kVK_DownArrow ? 1 : -1)
+            return nil
+        }
+
+        // ⌘C copies selected (or top) headline when no inline text selection is active
+        if keyCode == kVK_ANSI_C, mods == .command {
+            if let textView = hostWindow.firstResponder as? NSTextView,
+               textView.selectedRange().length > 0 {
+                return event
+            }
+            let items = filteredItems
+            let target = selectedItemID.flatMap { id in items.first(where: { $0.id == id }) } ?? items.first
+            if let target {
+                copyText(target.text, toastTitle: "Headline Copied")
+                return nil
+            }
+        }
+
+        return event
+    }
+
+    private func stepSelection(in items: [TickerItem], delta: Int) {
+        guard !items.isEmpty else { return }
+        if let currentID = selectedItemID,
+           let currentIndex = items.firstIndex(where: { $0.id == currentID }) {
+            let nextIndex = ((currentIndex + delta) % items.count + items.count) % items.count
+            selectedItemID = items[nextIndex].id
+        } else {
+            selectedItemID = delta >= 0 ? items.first?.id : items.last?.id
+        }
     }
 
     private func sendItemToDigest(_ item: TickerItem) {
@@ -2338,5 +2575,36 @@ public struct TickerMainView: View {
             symbolName: "doc.on.clipboard.fill",
             accent: MiniBoxTheme.signalGreen
         )
+    }
+}
+
+@MainActor
+private final class TickerWeakWindowBox {
+    weak var window: NSWindow?
+}
+
+private struct TickerWindowObserver: NSViewRepresentable {
+    let box: TickerWeakWindowBox
+
+    func makeNSView(context: Context) -> TickerWindowTrackingNSView {
+        let view = TickerWindowTrackingNSView()
+        view.box = box
+        return view
+    }
+
+    func updateNSView(_ nsView: TickerWindowTrackingNSView, context: Context) {
+        nsView.box = box
+        if let window = nsView.window {
+            box.window = window
+        }
+    }
+}
+
+private final class TickerWindowTrackingNSView: NSView {
+    weak var box: TickerWeakWindowBox?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        box?.window = window
     }
 }

@@ -3,6 +3,21 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.3.0] — 2026-12-10
+
+### Added
+- **Hub Calm Radar (`MiniBoxCalmRadar`)**: Serene 1-row status strip at the top of the MiniBox Hub (`⌘⇧M`) surfacing live clickable signals (`Act Today` / `Decide` in Digest, unread `Breaking`/`Urgent` alerts in Ticker, and recent Prism sessions) — or displaying *"Tudo tranquilo — nada precisa de você agora"* when everything is clear.
+- **Interactive Action Toasts & 1-Click Undo (`Desfazer`)**: Upgraded `ToastHUD` with clickable pill actions, powering 4.4-second Undo (`Desfazer`) across Prism session deletion, Digest archive/delete/clear, and Ticker dismiss/clear, plus interactive **"Abrir (⌥⌘E)" / "Mostrar (⌥⌘E)"** notifications whenever a hidden Prism Card or Spatial Stage finishes generating in the background.
+- **Spatial Stage 10/10 Upgrades (`⌥⇧E`)**:
+  - Per-layout & per-display container frame memory (`minibox.prism.stageSavedFrames`) that remembers your custom panel positions/sizes across reopens and resets cleanly on **Re-align**.
+  - Subtle toggleable Zen backdrop dimmer (`minibox.prism.stageZenDimmer`) for `Theater` & `3D Deck` (never dimming `Orbit` or `Focus Rail`).
+  - Keyboard fluency: `Tab` / `Shift+Tab` cycles focus across Stage panels and `⌘C` copies the focused card.
+- **Natural-Intent Command Palette (`⌘⇧K`)**: PT-BR + EN synonym/intent expansion (`"esconder"`, `"ouvir"`, `"print"`, `"resumo"`, `"fila"`, `"war room"`) plus a clean daily shortcuts footer strip (`⌘⇧E`, `⌥⌘E`, `⌘⇧X`, `⌘⇧D`).
+
+### Improved
+- **Prism Card Chrome Diet (`⌘⇧E`)**: Streamlined the Prism titlebar to calm primary controls (`Calm/Chat`, `Pin`, `Spatial Stage`, `Close`) while grouping secondary handoffs & utilities (`Audio Brief`, `Digest`, `Ticker`, `Copy`, `Zoom`) into a crisp overflow menu.
+- **Consistent Keyboard Ergonomics**: Standardized `⌘F` (focus search), `Esc` (clear filter first), `↑/↓` (list navigation), and `⌘C` (copy selected item) across Prism Card, Digest, and Ticker.
+
 ## [2.2.5] — 2026-12-10
 
 ### Added

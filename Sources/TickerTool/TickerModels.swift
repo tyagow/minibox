@@ -2224,6 +2224,28 @@ public final class TickerStore {
         }
     }
 
+    public func restoreItems(_ restored: [TickerItem]) {
+        guard !restored.isEmpty else { return }
+        var existingIDs = Set(items.map(\.id))
+        var didInsert = false
+        for item in restored where existingIDs.insert(item.id).inserted {
+            items.append(item)
+            didInsert = true
+        }
+        guard didInsert else { return }
+        items.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            if lhs.priority.sortRank != rhs.priority.sortRank {
+                return lhs.priority.sortRank < rhs.priority.sortRank
+            }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+        if items.count > Self.maxStoredItems {
+            items = Array(items.prefix(Self.maxStoredItems))
+        }
+        save()
+    }
+
     // MARK: - Feed Subscriptions Management
 
     @discardableResult
@@ -2264,6 +2286,7 @@ public final class TickerStore {
     public func reload() {
         load()
         loadFeeds()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     private func load() {
@@ -2291,6 +2314,7 @@ public final class TickerStore {
         if let data = try? encoder.encode(items) {
             try? data.write(to: storageURL, options: .atomic)
         }
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     private func loadFeeds() {

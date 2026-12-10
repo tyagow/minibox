@@ -270,6 +270,106 @@ final class PrismStageCardContainerView: NSView {
     }
 }
 
+// MARK: - Subtle Zen Focus Backdrop Dimmer
+
+/// Full-screen, click-through translucent backdrop ordered strictly beneath both Stage cards
+/// (`.floating`) and luminous tethers (`floating - 1`). Only active in `Theater` and `Deck`.
+@MainActor
+final class PrismStageZenDimmerController {
+    private var panel: NSPanel?
+    private var isVisible = false
+    private var visibilityGeneration: UInt64 = 0
+
+    var isShown: Bool { panel?.isVisible == true && isVisible }
+
+    func show(on screen: NSScreen, animated: Bool, reduceMotion: Bool) {
+        let frame = screen.frame
+        let backdrop: NSPanel
+        if let existing = panel {
+            backdrop = existing
+        } else {
+            backdrop = NSPanel(
+                contentRect: frame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            backdrop.isOpaque = false
+            backdrop.backgroundColor = NSColor.black.withAlphaComponent(0.24)
+            backdrop.hasShadow = false
+            backdrop.hidesOnDeactivate = false
+            backdrop.isReleasedWhenClosed = false
+            backdrop.isFloatingPanel = false
+            backdrop.ignoresMouseEvents = true
+            // Strictly below connector overlay (`floating - 1`) and Stage panels (`floating`).
+            backdrop.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 2)
+            backdrop.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+            backdrop.animationBehavior = .none
+            panel = backdrop
+        }
+        if backdrop.frame != frame {
+            backdrop.setFrame(frame, display: false)
+        }
+
+        let wasVisible = isVisible && backdrop.isVisible
+        isVisible = true
+        visibilityGeneration &+= 1
+
+        let shouldAnimate = animated && !reduceMotion
+        if !wasVisible {
+            backdrop.alphaValue = shouldAnimate ? 0 : 1
+            backdrop.orderFront(nil)
+        }
+        if shouldAnimate {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.24
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                backdrop.animator().alphaValue = 1
+            }
+        } else {
+            backdrop.alphaValue = 1
+        }
+    }
+
+    func syncScreen(_ screen: NSScreen) {
+        guard let panel else { return }
+        let frame = screen.frame
+        if panel.frame != frame {
+            panel.setFrame(frame, display: false)
+        }
+    }
+
+    func hide(animated: Bool, reduceMotion: Bool) {
+        guard let panel else { return }
+        isVisible = false
+        visibilityGeneration &+= 1
+        let gen = visibilityGeneration
+        guard animated && !reduceMotion else {
+            panel.alphaValue = 0
+            panel.orderOut(nil)
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.20
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.visibilityGeneration == gen, !self.isVisible else { return }
+                self.panel?.orderOut(nil)
+            }
+        })
+    }
+
+    func close() {
+        isVisible = false
+        visibilityGeneration &+= 1
+        panel?.orderOut(nil)
+        panel?.close()
+        panel = nil
+    }
+}
+
 // MARK: - Stage Actions (UI → Controller)
 
 @MainActor
@@ -279,6 +379,7 @@ protocol PrismStageActions: AnyObject {
     func submitInput()
     func toggleSound()
     func toggleConnectors()
+    func toggleZenDimmer()
     func toggleLock()
     func toggleAutoNarrate()
     func selectLanguageMode(_ mode: AudioBriefLanguageMode)
@@ -321,6 +422,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     private let defaults: UserDefaults
     let sound: PrismStageSoundEngine
     private let overlay = PrismStageConnectorOverlayController()
+    private let zenDimmer = PrismStageZenDimmerController()
 
     private(set) var model: PrismStageModel?
     private var panels: [PrismStagePanelRole: PrismStagePanel] = [:]
@@ -396,6 +498,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         visibilityGeneration &+= 1
         let gen = visibilityGeneration
         overlay.hide(animated: true)
+        zenDimmer.hide(animated: true, reduceMotion: model?.reduceMotion ?? false)
         let currentPanels = Array(panels.values)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.14
@@ -428,6 +531,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         if let model, model.showConnectors, let screen = activeScreen() {
             overlay.show(on: screen, below: ordered, animated: true)
         }
+        syncZenDimmer(animated: true)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -522,6 +626,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             languageMode: audioConfig.languageMode,
             soundEnabled: PrismStagePreferences.soundEnabled(defaults: defaults),
             showConnectors: PrismStagePreferences.showConnectors(defaults: defaults),
+            zenDimmerEnabled: PrismStagePreferences.zenDimmerEnabled(defaults: defaults),
             autoNarrate: PrismStagePreferences.autoNarrate(defaults: defaults),
             isLocked: PrismStagePreferences.locked(defaults: defaults),
             reduceMotion: reduceMotion
@@ -554,24 +659,40 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         currentLayout = layoutResult
         model.visibleRoles = Set(layoutResult.roles)
 
+        let resolved = resolveSavedFrames(for: layoutResult, on: screen, isAssistantExpanded: model.isAssistantExpanded)
+        userMovedRoles = resolved.restoredRoles
+        userResizedRoles = resolved.restoredRoles
+
         sound.isEnabled = model.soundEnabled
         sound.prewarm()
 
         NSApp?.activate(ignoringOtherApps: true)
+        isApplyingProgrammaticLayout = true
         for placement in layoutResult.placements {
-            let panel = makePanel(for: placement, model: model, reduceMotion: reduceMotion)
+            let cardFrame = resolved.frames[placement.role] ?? placement.frame
+            let effectivePlacement = PrismStagePanelPlacement(
+                role: placement.role,
+                frame: cardFrame,
+                yawDegrees: placement.yawDegrees,
+                pitchDegrees: placement.pitchDegrees,
+                entranceYawDegrees: placement.entranceYawDegrees,
+                entrancePitchDegrees: placement.entrancePitchDegrees
+            )
+            let panel = makePanel(for: effectivePlacement, model: model, reduceMotion: reduceMotion)
             panels[placement.role] = panel
             panel.orderFront(nil)
         }
+        isApplyingProgrammaticLayout = false
         panels[.dock]?.makeKey()
 
         overlay.model.reduceMotion = reduceMotion
         overlay.model.highlightedRole = nil
         overlay.model.narratedRole = nil
-        overlay.model.morph(to: layoutResult.frames, connectors: layoutResult.connectors, animated: false)
+        overlay.model.morph(to: resolved.frames, connectors: layoutResult.connectors, animated: false)
         if model.showConnectors {
             overlay.show(on: screen, below: Array(panels.values), animated: true)
         }
+        syncZenDimmer(animated: true)
 
         for placement in layoutResult.placements {
             let delay = Double(placement.role.entranceOrder) * PrismStageMetrics.entranceStagger
@@ -669,8 +790,93 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         panels[.dock]?.screen ?? panels.values.first?.screen ?? stageScreen ?? NSScreen.main
     }
 
+    private func displayKey(for screen: NSScreen) -> String {
+        "\(Int(screen.visibleFrame.width))x\(Int(screen.visibleFrame.height))"
+    }
+
+    /// Resolves persisted per-layout panel frames for `(layout.mode, screen)` only when they fit cleanly
+    /// inside `screen.visibleFrame`, satisfy min/max dimensions, and never overlap another panel.
+    private func resolveSavedFrames(
+        for layout: PrismStageLayout,
+        on screen: NSScreen,
+        isAssistantExpanded: Bool
+    ) -> (frames: [PrismStagePanelRole: CGRect], restoredRoles: Set<PrismStagePanelRole>) {
+        let saved = PrismStagePreferences.savedFrames(
+            for: layout.mode,
+            displayKey: displayKey(for: screen),
+            defaults: defaults
+        )
+        guard !saved.isEmpty else { return (layout.frames, []) }
+
+        let bounds = screen.visibleFrame
+        var validCandidates: [PrismStagePanelRole: CGRect] = [:]
+        for role in layout.roles {
+            guard let raw = saved[role], let base = layout.frame(for: role) else { continue }
+            let minSize = PrismStageMetrics.minCardSize(for: role)
+            let maxSize = PrismStageMetrics.maxCardSize(for: role)
+            let width = raw.width
+            let height = (role == .dock && isAssistantExpanded) ? max(raw.height, base.height) : raw.height
+            guard width >= minSize.width - 1, width <= maxSize.width + 1,
+                  height >= minSize.height - 1, height <= maxSize.height + 1 else { continue }
+            let candidate = CGRect(x: raw.minX, y: raw.minY, width: width, height: height)
+            guard bounds.contains(candidate) else { continue }
+            validCandidates[role] = candidate
+        }
+        guard !validCandidates.isEmpty else { return (layout.frames, []) }
+
+        // First try applying all valid saved frames together so mutually moved pairs stay intact.
+        var combined = layout.frames
+        for (role, frame) in validCandidates {
+            combined[role] = frame
+        }
+        let roles = Array(combined.keys)
+        var hasAnyOverlap = false
+        outer: for i in 0..<roles.count {
+            for j in (i + 1)..<roles.count {
+                if let a = combined[roles[i]], let b = combined[roles[j]],
+                   a.intersects(b.insetBy(dx: 4, dy: 4)) {
+                    hasAnyOverlap = true
+                    break outer
+                }
+            }
+        }
+        if !hasAnyOverlap {
+            return (combined, Set(validCandidates.keys))
+        }
+
+        // Fall back to greedy per-role acceptance when part of the saved set collides.
+        var greedy = layout.frames
+        var restored: Set<PrismStagePanelRole> = []
+        for role in layout.roles {
+            guard let candidate = validCandidates[role] else { continue }
+            let collides = greedy.contains { otherRole, otherFrame in
+                otherRole != role && candidate.intersects(otherFrame.insetBy(dx: 4, dy: 4))
+            }
+            if !collides {
+                greedy[role] = candidate
+                restored.insert(role)
+            }
+        }
+        return (greedy, restored)
+    }
+
+    private func syncZenDimmer(animated: Bool) {
+        guard let model, isPresented, !isHidden,
+              model.zenDimmerEnabled, model.layoutMode.supportsZenDimmer,
+              let screen = activeScreen() else {
+            zenDimmer.hide(animated: animated, reduceMotion: model?.reduceMotion ?? false)
+            return
+        }
+        zenDimmer.show(on: screen, animated: animated, reduceMotion: model.reduceMotion)
+    }
+
     /// Computes the current formation and morphs every panel (frames + resting tilt + tethers).
-    private func applyLayout(animated: Bool, spring: Bool = false, respectUserMoves: Bool) {
+    private func applyLayout(
+        animated: Bool,
+        spring: Bool = false,
+        respectUserMoves: Bool,
+        loadSavedFrames: Bool = false
+    ) {
         guard let model, let screen = activeScreen() else { return }
         let layout = PrismStageGeometryCalculator.layout(
             mode: model.layoutMode,
@@ -682,6 +888,10 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         currentLayout = layout
         stageScreen = screen
         model.visibleRoles = Set(layout.roles)
+        if let focused = model.keyboardFocusedRole, !model.visibleRoles.contains(focused) {
+            model.keyboardFocusedRole = nil
+            overlay.model.highlightedRole = model.hoveredRole
+        }
         let reduceMotion = model.reduceMotion
         let duration = (animated && !reduceMotion) ? PrismStageMetrics.morphDuration : 0
         isApplyingProgrammaticLayout = true
@@ -712,6 +922,12 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         } else {
             userMovedRoles.removeAll()
             userResizedRoles.removeAll()
+            if loadSavedFrames {
+                let resolved = resolveSavedFrames(for: layout, on: screen, isAssistantExpanded: model.isAssistantExpanded)
+                targetFrames = resolved.frames
+                userMovedRoles = resolved.restoredRoles
+                userResizedRoles = resolved.restoredRoles
+            }
         }
 
         // Existing panels morph in place.
@@ -752,7 +968,16 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
 
         // Panels that join this formation enter with the choreographed wave.
         for placement in layout.placements where panels[placement.role] == nil {
-            let panel = makePanel(for: placement, model: model, reduceMotion: reduceMotion)
+            let cardFrame = targetFrames[placement.role] ?? placement.frame
+            let effectivePlacement = PrismStagePanelPlacement(
+                role: placement.role,
+                frame: cardFrame,
+                yawDegrees: placement.yawDegrees,
+                pitchDegrees: placement.pitchDegrees,
+                entranceYawDegrees: placement.entranceYawDegrees,
+                entrancePitchDegrees: placement.entrancePitchDegrees
+            )
+            let panel = makePanel(for: effectivePlacement, model: model, reduceMotion: reduceMotion)
             panels[placement.role] = panel
             panel.orderFront(nil)
             containers[placement.role]?.animateEntrance(
@@ -783,6 +1008,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         overlay.syncScreen(screen)
         overlay.model.morph(to: targetFrames, connectors: layout.connectors, animated: duration > 0)
         overlay.orderBelow(orderedStageWindows)
+        syncZenDimmer(animated: animated)
     }
 
     private func panelHoverChanged(role: PrismStagePanelRole, hovering: Bool) {
@@ -792,7 +1018,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         } else if model.hoveredRole == role {
             model.hoveredRole = nil
         }
-        overlay.model.highlightedRole = model.hoveredRole
+        overlay.model.highlightedRole = model.hoveredRole ?? model.keyboardFocusedRole
         containers[role]?.setHoverFlattened(hovering)
     }
 
@@ -815,6 +1041,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             speechEngine.stop()
         }
 
+        let reduceMotion = model?.reduceMotion ?? false
         let closing = panels
         let closingContainers = containers
         panels = [:]
@@ -829,6 +1056,11 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         overlay.model.highlightedRole = nil
         overlay.model.narratedRole = nil
         overlay.hide(animated: animated)
+        if animated {
+            zenDimmer.hide(animated: true, reduceMotion: reduceMotion)
+        } else {
+            zenDimmer.close()
+        }
 
         // Immediately detach delegates, hover handlers & mouse input so outgoing panels can never interfere.
         for (role, panel) in closing {
@@ -874,8 +1106,19 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         if let movedScreen = panel.screen, role == .dock {
             stageScreen = movedScreen
             overlay.syncScreen(movedScreen)
+            zenDimmer.syncScreen(movedScreen)
         }
-        overlay.model.setLiveFrame(PrismStageMetrics.cardFrame(forWindowFrame: panel.frame), for: role)
+        let cardFrame = PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)
+        overlay.model.setLiveFrame(cardFrame, for: role)
+        if let model, let screen = panel.screen ?? activeScreen() {
+            PrismStagePreferences.saveFrame(
+                cardFrame,
+                for: role,
+                mode: model.layoutMode,
+                displayKey: displayKey(for: screen),
+                defaults: defaults
+            )
+        }
     }
 
     public func windowDidResize(_ notification: Notification) {
@@ -884,7 +1127,17 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
               panels[role] === panel else { return }
         guard !isApplyingProgrammaticLayout else { return }
         userResizedRoles.insert(role)
-        overlay.model.setLiveFrame(PrismStageMetrics.cardFrame(forWindowFrame: panel.frame), for: role)
+        let cardFrame = PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)
+        overlay.model.setLiveFrame(cardFrame, for: role)
+        if let model, let screen = panel.screen ?? activeScreen() {
+            PrismStagePreferences.saveFrame(
+                cardFrame,
+                for: role,
+                mode: model.layoutMode,
+                displayKey: displayKey(for: screen),
+                defaults: defaults
+            )
+        }
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {
@@ -940,6 +1193,37 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             return nil
         }
 
+        // ⌘C: copy focused role's primary content when not editing text and no text range is selected.
+        if !isEditingText, flags == .command, chars.lowercased() == "c" {
+            if let textView = responderTextView, textView.selectedRange().length > 0 {
+                return event
+            }
+            let targetRole = model.keyboardFocusedRole ?? model.hoveredRole ?? window.role ?? .signal
+            if copyPrimaryContent(for: targetRole, model: model) {
+                return nil
+            }
+            return event
+        }
+
+        // Tab / Shift+Tab: cycle keyboard focus across visible Stage panels.
+        if !isEditingText, event.keyCode == 48, (flags.isEmpty || flags == .shift) {
+            let orderedRoles: [PrismStagePanelRole] = [.signal, .insights, .context, .dock]
+                .filter { model.visibleRoles.contains($0) }
+            guard !orderedRoles.isEmpty else { return nil }
+            let backward = flags == .shift
+            let nextRole: PrismStagePanelRole
+            if let current = model.keyboardFocusedRole, let idx = orderedRoles.firstIndex(of: current) {
+                let delta = backward ? -1 : 1
+                nextRole = orderedRoles[(idx + delta + orderedRoles.count) % orderedRoles.count]
+            } else {
+                nextRole = backward ? orderedRoles[orderedRoles.count - 1] : orderedRoles[0]
+            }
+            model.keyboardFocusedRole = nextRole
+            overlay.model.highlightedRole = nextRole
+            sound.play(.cardSelect, pan: pan(for: nextRole))
+            return nil
+        }
+
         guard !isEditingText, flags.isEmpty else { return event }
 
         if let digit = Int(chars), let mode = PrismStageLayoutMode(keyNumber: digit) {
@@ -967,6 +1251,59 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         model.inputFocusRequest &+= 1
     }
 
+    @discardableResult
+    private func copyPrimaryContent(for role: PrismStagePanelRole, model: PrismStageModel) -> Bool {
+        switch role {
+        case .signal:
+            guard let plan = model.plan else { return false }
+            copyToClipboard(plan.formattedMarkdown, label: "Brief copied")
+            return true
+        case .insights:
+            guard let plan = model.plan else { return false }
+            let cards = plan.insightCards.isEmpty ? plan.cards : plan.insightCards
+            let markdown = cards.map { card -> String in
+                var line = "- **\(card.kind.label(portuguese: plan.isPortuguese)) · \(card.title)**"
+                if !card.body.isEmpty { line += " — \(card.body)" }
+                if let badge = card.badge, !badge.isEmpty { line += " `\(badge)`" }
+                return line
+            }.joined(separator: "\n")
+            guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            copyToClipboard(markdown, label: "Insights copied")
+            return true
+        case .context:
+            let text = model.session.ingested.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return false }
+            copyToClipboard(text, label: "Context copied")
+            return true
+        case .dock:
+            if let turn = model.activeAssistantTurn {
+                let reply = (turn.deSlopReport?.formattedMarkdown ?? turn.markdown)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !reply.isEmpty {
+                    copyToClipboard(reply, label: "Answer copied")
+                    return true
+                }
+            }
+            guard let plan = model.plan else { return false }
+            copyToClipboard(plan.formattedMarkdown, label: "Brief copied")
+            return true
+        }
+    }
+
+    private func notifyHiddenStageReady(headlinePreview: String) {
+        guard isHidden else { return }
+        let preview = headlinePreview.trimmingCharacters(in: .whitespacesAndNewlines)
+        ToastHUD.shared.show(
+            title: "Spatial Stage pronto",
+            subtitle: String(preview.prefix(56)),
+            symbolName: "cube.transparent",
+            accent: PrismStageModel.accent,
+            actionTitle: "Mostrar (⌥⌘E)"
+        ) { [weak self] in
+            self?.showStage()
+        }
+    }
+
     // MARK: Screen changes
 
     private func observeScreenChanges() {
@@ -978,7 +1315,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isPresented else { return }
-                self.applyLayout(animated: true, respectUserMoves: false)
+                self.applyLayout(animated: true, respectUserMoves: false, loadSavedFrames: true)
             }
         }
     }
@@ -1070,6 +1407,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
                 model.session.persistToStore()
 
                 self.sound.play(.assistantReady)
+                self.notifyHiddenStageReady(headlinePreview: plan.headline)
                 if model.autoNarrate {
                     self.speak(text: plan.narrationScript, target: .brief)
                 }
@@ -1092,6 +1430,10 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
                 if !turn.isRunning {
                     if turn.error == nil {
                         self.sound.play(.assistantReady, pan: self.pan(for: .dock))
+                        let preview = [turn.displayPrompt, turn.prompt, model.plan?.headline]
+                            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .first(where: { !$0.isEmpty }) ?? ""
+                        self.notifyHiddenStageReady(headlinePreview: preview)
                     }
                     return
                 }
@@ -1230,7 +1572,7 @@ extension PrismStageController: PrismStageActions {
         }
         PrismStagePreferences.setLayoutMode(mode, defaults: defaults)
         sound.play(.modeSwitch)
-        applyLayout(animated: true, respectUserMoves: false)
+        applyLayout(animated: true, respectUserMoves: false, loadSavedFrames: true)
     }
 
     func ask(prompt: String, displayPrompt: String?, tier: PrismTier, origin: PrismStagePanelRole?) {
@@ -1286,6 +1628,14 @@ extension PrismStageController: PrismStageActions {
         }
     }
 
+    func toggleZenDimmer() {
+        guard let model else { return }
+        model.zenDimmerEnabled.toggle()
+        defaults.set(model.zenDimmerEnabled, forKey: PrismStagePreferences.zenDimmerKey)
+        sound.play(.cardSelect)
+        syncZenDimmer(animated: true)
+    }
+
     func toggleLock() {
         guard let model else { return }
         model.isLocked.toggle()
@@ -1326,8 +1676,15 @@ extension PrismStageController: PrismStageActions {
     }
 
     func realign() {
+        if let model, let screen = activeScreen() {
+            PrismStagePreferences.clearSavedFrames(
+                for: model.layoutMode,
+                displayKey: displayKey(for: screen),
+                defaults: defaults
+            )
+        }
         sound.play(.cardSelect)
-        applyLayout(animated: true, spring: true, respectUserMoves: false)
+        applyLayout(animated: true, spring: true, respectUserMoves: false, loadSavedFrames: false)
     }
 
     func broadcastToTicker() {

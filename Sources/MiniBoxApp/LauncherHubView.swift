@@ -45,6 +45,12 @@ struct LauncherHubView: View {
                         .frame(height: 1)
                 }
 
+                CalmRadarStrip(registry: registry)
+
+                Rectangle()
+                    .fill(MiniBoxTheme.hairline)
+                    .frame(height: 1)
+
                 detailStage
                     .id(selection)
                     .transition(.opacity)
@@ -1132,5 +1138,147 @@ private struct FilmstripOverlayButton: View {
             }
         }
         .help(help)
+    }
+}
+
+// MARK: - Hub Calm Radar Strip
+
+private struct CalmRadarStrip: View {
+    let registry: MiniAppRegistry
+    @Bindable private var radar = MiniBoxCalmRadar.shared
+
+    var body: some View {
+        let _ = radar.revision
+        let enabledIDs = Set(registry.enabledApps.map(\.id))
+        let signals = radar.collectSignals(allowedAppIDs: enabledIDs)
+        let attentionSignals = signals.filter { $0.urgency >= .attention }
+        let calmSignals = signals.filter { $0.urgency == .calm }
+
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if attentionSignals.isEmpty {
+                    allClearPill
+                } else {
+                    ForEach(attentionSignals) { signal in
+                        CalmRadarPill(signal: signal)
+                    }
+                }
+
+                if !calmSignals.isEmpty {
+                    if !attentionSignals.isEmpty {
+                        Rectangle()
+                            .fill(MiniBoxTheme.hairline)
+                            .frame(width: 1, height: 14)
+                            .padding(.horizontal, 2)
+                    }
+                    ForEach(calmSignals) { signal in
+                        CalmRadarPill(signal: signal)
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(MiniBoxTheme.subtleFill.opacity(0.45))
+    }
+
+    private var allClearPill: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(MiniBoxTheme.signalGreen)
+                .frame(width: 6, height: 6)
+
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(MiniBoxTheme.signalGreen)
+
+            Text("Tudo tranquilo — nada precisa de você agora")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.86))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4.5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(MiniBoxTheme.signalGreen.opacity(0.10))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(MiniBoxTheme.signalGreen.opacity(0.26), lineWidth: 0.75)
+        )
+    }
+}
+
+private struct CalmRadarPill: View {
+    let signal: MiniBoxRadarSignal
+
+    @State private var isHovering = false
+
+    private var isElevated: Bool {
+        signal.urgency >= .attention
+    }
+
+    var body: some View {
+        Button {
+            signal.onTap()
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(signal.accent)
+                    .frame(width: 6, height: 6)
+
+                Image(systemName: signal.symbolName)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(signal.accent)
+
+                Text(signal.label)
+                    .font(.system(size: 11.5, weight: isElevated ? .semibold : .medium))
+                    .foregroundStyle(Color.primary.opacity(isHovering ? 0.98 : 0.88))
+                    .lineLimit(1)
+
+                if let detail = signal.detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 160, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4.5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(pillFill)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(pillBorder, lineWidth: 0.75)
+            )
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(MiniBoxTheme.hoverAnimation) {
+                isHovering = hovering
+            }
+        }
+        .help(signal.detail.map { "\(signal.label) — \($0)" } ?? signal.label)
+    }
+
+    private var pillFill: Color {
+        if isElevated {
+            return signal.accent.opacity(isHovering ? 0.20 : 0.12)
+        }
+        return isHovering ? MiniBoxTheme.subtleHover : MiniBoxTheme.subtleFill
+    }
+
+    private var pillBorder: Color {
+        if isElevated {
+            return signal.accent.opacity(isHovering ? 0.52 : 0.34)
+        }
+        return isHovering ? MiniBoxTheme.hairlineStrong : MiniBoxTheme.hairline
     }
 }

@@ -78,10 +78,13 @@ struct PrismStageTests {
         #expect(PrismStagePreferences.soundEnabledKey == "minibox.prism.stageSoundEnabled")
         #expect(PrismStagePreferences.autoNarrateKey == "minibox.prism.stageAutoNarrate")
         #expect(PrismStagePreferences.showConnectorsKey == "minibox.prism.stageShowConnectors")
+        #expect(PrismStagePreferences.savedFramesKey == "minibox.prism.stageSavedFrames")
+        #expect(PrismStagePreferences.zenDimmerKey == "minibox.prism.stageZenDimmer")
 
         #expect(PrismStagePreferences.layoutMode(defaults: defaults) == .orbit)
         #expect(PrismStagePreferences.soundEnabled(defaults: defaults))
         #expect(PrismStagePreferences.showConnectors(defaults: defaults))
+        #expect(PrismStagePreferences.zenDimmerEnabled(defaults: defaults))
         #expect(!PrismStagePreferences.autoNarrate(defaults: defaults))
         #expect(!PrismStagePreferences.locked(defaults: defaults))
 
@@ -535,7 +538,8 @@ struct PrismStageTests {
             "speaker.wave.2", "speaker.wave.2.fill", "speaker.slash", "dot.radiowaves.left.and.right",
             "arrow.up.left.and.arrow.down.right", "arrow.up.forward.square", "waveform", "pause.fill", "play.fill",
             "diamond.fill", "leaf", "arrowshape.turn.up.left", "doc.on.doc", "chevron.down", "play.rectangle.fill",
-            "text.alignleft", "photo", "doc.text", "scope", "square.stack.3d.up", "doc.text.magnifyingglass"
+            "text.alignleft", "photo", "doc.text", "scope", "square.stack.3d.up", "doc.text.magnifyingglass",
+            "moon", "moon.fill", "eye.slash"
         ])
         for symbol in symbols {
             #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "Missing SF Symbol: \(symbol)")
@@ -749,5 +753,57 @@ struct PrismStageTests {
         #expect(menu.shortcutHint == "⌥⌘E")
         #expect(app.stageController.isHidden == false)
         #expect(app.stageController.toggleVisibility() == false)
+    }
+
+    @Test("Per-layout frame memory round-trips under minibox.prism.* keys and clears per layout/display")
+    func perLayoutFrameMemoryRoundTrip() throws {
+        let suite = "com.tiago.minibox.stage-frames-tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(PrismStagePreferences.allKeys.contains(PrismStagePreferences.savedFramesKey))
+        #expect(PrismStagePreferences.allKeys.contains(PrismStagePreferences.zenDimmerKey))
+        #expect(PrismStagePreferences.savedFramesKey.hasPrefix("minibox.prism."))
+        #expect(PrismStagePreferences.zenDimmerKey.hasPrefix("minibox.prism."))
+
+        #expect(PrismStagePreferences.savedFrames(for: .orbit, displayKey: "1512x944", defaults: defaults).isEmpty)
+
+        let orbitSignal = CGRect(x: 42, y: 210, width: 390, height: 480)
+        let orbitInsights = CGRect(x: 1060, y: 190, width: 410, height: 520)
+        let theaterSignal = CGRect(x: 310, y: 660, width: 880, height: 220)
+        let wideOrbitSignal = CGRect(x: 120, y: 300, width: 440, height: 560)
+
+        PrismStagePreferences.saveFrame(orbitSignal, for: .signal, mode: .orbit, displayKey: "1512x944", defaults: defaults)
+        PrismStagePreferences.saveFrame(orbitInsights, for: .insights, mode: .orbit, displayKey: "1512x944", defaults: defaults)
+        PrismStagePreferences.saveFrame(theaterSignal, for: .signal, mode: .theater, displayKey: "1512x944", defaults: defaults)
+        PrismStagePreferences.saveFrame(wideOrbitSignal, for: .signal, mode: .orbit, displayKey: "2560x1415", defaults: defaults)
+        // Degenerate frames must be ignored rather than corrupting storage.
+        PrismStagePreferences.saveFrame(CGRect(x: 10, y: 10, width: 0, height: 200), for: .context, mode: .orbit, displayKey: "1512x944", defaults: defaults)
+
+        let loadedOrbit = PrismStagePreferences.savedFrames(for: .orbit, displayKey: "1512x944", defaults: defaults)
+        #expect(loadedOrbit.count == 2)
+        #expect(loadedOrbit[.signal] == orbitSignal)
+        #expect(loadedOrbit[.insights] == orbitInsights)
+        #expect(loadedOrbit[.context] == nil)
+
+        #expect(PrismStagePreferences.savedFrames(for: .theater, displayKey: "1512x944", defaults: defaults)[.signal] == theaterSignal)
+        #expect(PrismStagePreferences.savedFrames(for: .orbit, displayKey: "2560x1415", defaults: defaults)[.signal] == wideOrbitSignal)
+
+        PrismStagePreferences.clearSavedFrames(for: .orbit, displayKey: "1512x944", defaults: defaults)
+        #expect(PrismStagePreferences.savedFrames(for: .orbit, displayKey: "1512x944", defaults: defaults).isEmpty)
+        #expect(PrismStagePreferences.savedFrames(for: .theater, displayKey: "1512x944", defaults: defaults)[.signal] == theaterSignal)
+        #expect(PrismStagePreferences.savedFrames(for: .orbit, displayKey: "2560x1415", defaults: defaults)[.signal] == wideOrbitSignal)
+
+        #expect(PrismStagePreferences.zenDimmerEnabled(defaults: defaults) == true)
+        defaults.set(false, forKey: PrismStagePreferences.zenDimmerKey)
+        #expect(PrismStagePreferences.zenDimmerEnabled(defaults: defaults) == false)
+    }
+
+    @Test("Zen focus backdrop dimmer is supported only for Theater and Deck modes")
+    func zenDimmerSupportedModes() {
+        #expect(PrismStageLayoutMode.theater.supportsZenDimmer == true)
+        #expect(PrismStageLayoutMode.deck.supportsZenDimmer == true)
+        #expect(PrismStageLayoutMode.orbit.supportsZenDimmer == false)
+        #expect(PrismStageLayoutMode.rail.supportsZenDimmer == false)
     }
 }

@@ -12,6 +12,138 @@ private final class CommandPalettePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+// MARK: - Natural-Intent PT-BR + EN Query Expander
+
+enum CommandPaletteIntentExpander {
+    struct IntentRule: Sendable {
+        let triggers: [String]
+        let expansions: [String]
+    }
+
+    private static let phraseRules: [IntentRule] = [
+        IntentRule(
+            triggers: ["war room", "warroom", "sala de guerra"],
+            expansions: ["war room", "ticker"]
+        ),
+        IntentRule(
+            triggers: ["ler depois", "read later"],
+            expansions: ["digest", "queue", "drop"]
+        ),
+        IntentRule(
+            triggers: ["print screen", "captura de tela", "tirar print"],
+            expansions: ["capture", "screenshot", "snapshot"]
+        ),
+        IntentRule(
+            triggers: ["em voz alta", "ler texto", "audio brief"],
+            expansions: ["audio", "listen", "brief"]
+        )
+    ]
+
+    private static let tokenRules: [IntentRule] = [
+        IntentRule(
+            triggers: ["esconder", "ocultar", "sumir", "minimizar", "mostrar", "aparecer", "toggle", "hide", "show"],
+            expansions: ["toggle", "hide", "show"]
+        ),
+        IntentRule(
+            triggers: ["ouvir", "voz", "falar", "audio", "escutar", "narrar", "narracao", "listen", "speak", "voice", "pausar", "play", "pause"],
+            expansions: ["audio", "listen", "play"]
+        ),
+        IntentRule(
+            triggers: ["print", "captura", "capturar", "tela", "recorte", "foto", "screenshot", "snap", "colar", "galeria"],
+            expansions: ["capture", "screenshot", "snapshot", "paste"]
+        ),
+        IntentRule(
+            triggers: ["resumo", "resumir", "explicar", "explica", "entender", "analisar", "analise", "visao", "diagrama", "espacial", "3d", "ultimo", "reabrir", "explain", "summarize", "summary", "analyze"],
+            expansions: ["prism", "summarize", "analyze", "spatial", "reopen"]
+        ),
+        IntentRule(
+            triggers: ["fila", "briefing", "executivo", "pauta", "triagem", "guardar", "salvar", "inbox", "queue", "digest", "triage"],
+            expansions: ["digest", "queue", "briefing", "drop"]
+        ),
+        IntentRule(
+            triggers: ["noticias", "noticia", "alerta", "alertas", "urgente", "breaking", "hud", "barra", "letreiro", "feed", "rss", "news", "alert", "ticker", "agentes", "mcp", "incidente", "incidentes", "guerra"],
+            expansions: ["ticker", "hud", "breaking", "war room", "agents", "mcp"]
+        ),
+        IntentRule(
+            triggers: ["config", "configuracoes", "preferencias", "atalhos", "atalho", "chave", "api", "atualizar", "novidades", "inicio", "home"],
+            expansions: ["settings", "shortcuts", "ai", "update", "changelog", "hub"]
+        )
+    ]
+
+    static func normalize(_ raw: String) -> String {
+        raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Returns `(expandedQuery, scorePenalty)` pairs for natural PT-BR + EN verbs/phrases.
+    static func expandedQueries(for rawQuery: String) -> [(query: String, penalty: Int)] {
+        let normalized = normalize(rawQuery)
+        guard normalized.count >= 2 else { return [] }
+
+        var candidates: [(String, Int)] = []
+        var seen: Set<String> = [normalized]
+
+        func appendCandidate(_ candidate: String, penalty: Int) {
+            let norm = normalize(candidate)
+            guard !norm.isEmpty, seen.insert(norm).inserted else { return }
+            candidates.append((norm, penalty))
+        }
+
+        // 1. Phrase-level matches (e.g. "war room", "ler depois")
+        for rule in phraseRules {
+            let matched = rule.triggers.contains { trigger in
+                normalized == trigger
+                    || normalized.contains(trigger)
+                    || (normalized.count >= 3 && trigger.hasPrefix(normalized))
+            }
+            if matched {
+                for expansion in rule.expansions {
+                    appendCandidate(expansion, penalty: 3)
+                }
+            }
+        }
+
+        // 2. Token-level matches (supports both single verbs like "esconder" and combos like "esconder prism")
+        let tokens = normalized.split(whereSeparator: \.isWhitespace).map(String.init)
+        if tokens.count == 1, let token = tokens.first {
+            for rule in tokenRules where matchesToken(token, triggers: rule.triggers) {
+                for expansion in rule.expansions {
+                    appendCandidate(expansion, penalty: 4)
+                }
+            }
+        } else if tokens.count > 1 {
+            var matchedAnyToken = false
+            for (index, token) in tokens.enumerated() {
+                for rule in tokenRules where matchesToken(token, triggers: rule.triggers) {
+                    matchedAnyToken = true
+                    for expansion in rule.expansions.prefix(2) {
+                        var rewritten = tokens
+                        rewritten[index] = expansion
+                        appendCandidate(rewritten.joined(separator: " "), penalty: 3)
+                    }
+                }
+            }
+            if matchedAnyToken && candidates.isEmpty {
+                for token in tokens {
+                    for rule in tokenRules where matchesToken(token, triggers: rule.triggers) {
+                        for expansion in rule.expansions.prefix(2) {
+                            appendCandidate(expansion, penalty: 6)
+                        }
+                    }
+                }
+            }
+        }
+
+        return candidates
+    }
+
+    private static func matchesToken(_ token: String, triggers: [String]) -> Bool {
+        triggers.contains { trigger in
+            token == trigger || (token.count >= 3 && trigger.hasPrefix(token))
+        }
+    }
+}
+
 // MARK: - Palette ViewModel
 
 @MainActor
@@ -52,11 +184,51 @@ final class CommandPaletteModel {
     }
 
     func refreshResults(resetSelection: Bool = false) {
-        let allMatches = MiniBoxCommandSearch.shared.search(
-            query: query,
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var mergedByID: [String: MiniBoxSearchResult] = [:]
+
+        let directMatches = MiniBoxCommandSearch.shared.search(
+            query: trimmed,
             category: nil,
             limit: 200
         )
+        for item in directMatches {
+            mergedByID[item.id] = item
+        }
+
+        if !trimmed.isEmpty {
+            let expanded = CommandPaletteIntentExpander.expandedQueries(for: trimmed)
+            for (expandedQuery, penalty) in expanded {
+                let synonymMatches = MiniBoxCommandSearch.shared.search(
+                    query: expandedQuery,
+                    category: nil,
+                    limit: 60
+                )
+                for item in synonymMatches {
+                    let adjustedScore = max(1, item.score - penalty)
+                    if let existing = mergedByID[item.id], existing.score >= adjustedScore {
+                        continue
+                    }
+                    mergedByID[item.id] = MiniBoxSearchResult(
+                        id: item.id,
+                        title: item.title,
+                        subtitle: item.subtitle,
+                        category: item.category,
+                        symbolName: item.symbolName,
+                        accent: item.accent,
+                        badge: item.badge,
+                        score: adjustedScore,
+                        perform: item.perform
+                    )
+                }
+            }
+        }
+
+        let allMatches = mergedByID.values.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+
         totalCount = allMatches.count
 
         var counts: [MiniBoxSearchCategory: Int] = [:]
@@ -66,11 +238,7 @@ final class CommandPaletteModel {
         categoryCounts = counts
 
         if let selectedCategory {
-            results = MiniBoxCommandSearch.shared.search(
-                query: query,
-                category: selectedCategory,
-                limit: 50
-            )
+            results = Array(allMatches.filter { $0.category == selectedCategory }.prefix(50))
         } else {
             results = Array(allMatches.prefix(50))
         }
@@ -103,7 +271,7 @@ final class CommandPaletteModel {
 
 @MainActor
 final class CommandPaletteController: NSObject, NSWindowDelegate {
-    private static let panelSize = NSSize(width: 640, height: 440)
+    private static let panelSize = NSSize(width: 640, height: 468)
 
     private let model = CommandPaletteModel()
     private var panel: CommandPalettePanel?
@@ -283,9 +451,15 @@ struct CommandPaletteView: View {
                 .fill(MiniBoxTheme.hudHairline)
                 .frame(height: 1)
 
+            dailyShortcutsStrip
+
+            Rectangle()
+                .fill(MiniBoxTheme.hudHairline.opacity(0.6))
+                .frame(height: 1)
+
             footerBar
         }
-        .frame(width: 640, height: 440)
+        .frame(width: 640, height: 468)
         .background(
             ZStack {
                 VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow, state: .active)
@@ -481,7 +655,50 @@ struct CommandPaletteView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Footer Bar
+    // MARK: - Daily Shortcuts Strip & Footer Bar
+
+    private var dailyShortcutsStrip: some View {
+        HStack(spacing: 12) {
+            Text("DAILY")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .tracking(0.8)
+                .foregroundStyle(Color.white.opacity(0.36))
+
+            HStack(spacing: 10) {
+                dailyShortcutChip(keys: "⌘⇧E", label: "Prism")
+                dailyShortcutChip(keys: "⌥⌘E", label: "Toggle")
+                dailyShortcutChip(keys: "⌘⇧X", label: "Snap")
+                dailyShortcutChip(keys: "⌘⇧D", label: "Digest")
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6.5)
+        .background(Color.white.opacity(0.02))
+    }
+
+    private func dailyShortcutChip(keys: String, label: String) -> some View {
+        HStack(spacing: 5) {
+            Text(KeycapPill.spacedSymbols(keys))
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.72))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.white.opacity(0.07))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65)
+                )
+
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.52))
+        }
+    }
 
     private var footerBar: some View {
         HStack(spacing: 10) {

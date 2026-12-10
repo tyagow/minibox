@@ -83,6 +83,38 @@ public final class TickerMiniApp: MiniApp {
             self?.commandSearchResults(for: query) ?? []
         }
 
+        MiniBoxCalmRadar.shared.registerProvider(id: "ticker") { [weak self] in
+            guard let self else { return [] }
+            let unreadAlerts = self.store.activeItems.filter {
+                !$0.isRead && ($0.priority == .breaking || $0.priority == .urgent)
+            }
+            guard !unreadAlerts.isEmpty else { return [] }
+            let hasBreaking = unreadAlerts.contains(where: { $0.priority == .breaking })
+            let count = unreadAlerts.count
+            let label = count == 1 ? "1 alerta · Ticker" : "\(count) alertas · Ticker"
+            return [
+                MiniBoxRadarSignal(
+                    id: "ticker.alerts",
+                    appID: self.id,
+                    label: label,
+                    detail: unreadAlerts.first?.source,
+                    symbolName: "dot.radiowaves.left.and.right",
+                    accent: hasBreaking ? TickerTheme.breaking : TickerTheme.urgent,
+                    urgency: hasBreaking ? .urgent : .attention
+                ) { [weak self] in
+                    guard let self else { return }
+                    self.config.activeTab = .board
+                    NotificationCenter.default.post(
+                        name: MiniAppRegistry.selectToolNotification,
+                        object: self.id
+                    )
+                    if NSApp != nil {
+                        self.hudController.showHUD()
+                    }
+                }
+            ]
+        }
+
         // Start embedded MCP server, feed poller & secure remote streams only when running inside the live macOS app (not headless tests)
         if startServerAutomatically && NSApp != nil {
             if config.mcpEnabled {
@@ -205,6 +237,39 @@ public final class TickerMiniApp: MiniApp {
                     score: query.isEmpty ? 58 : toggleScore + 5
                 ) { [weak self] in
                     self?.triggerPrimaryAction()
+                }
+            )
+        }
+
+        if let warRoomScore = MiniBoxCommandSearch.matchScore(
+            query: query,
+            title: "Open Ticker War Room",
+            subtitle: "Live encrypted team streams & incident monitoring board",
+            extra: "ticker war room warroom stream incident alerts live"
+        ) {
+            results.append(
+                MiniBoxSearchResult(
+                    id: "ticker.action.open-war-room",
+                    title: "Open Ticker War Room",
+                    subtitle: "Live encrypted team streams & incident monitoring board",
+                    category: .action,
+                    symbolName: "shield.lefthalf.filled",
+                    accent: TickerTheme.accent,
+                    badge: "War Room",
+                    score: query.isEmpty ? 52 : warRoomScore + 5
+                ) { [weak self] in
+                    guard let self else { return }
+                    self.config.activeTab = .warRoom
+                    NotificationCenter.default.post(
+                        name: MiniAppRegistry.selectToolNotification,
+                        object: self.id
+                    )
+                    if NSApp != nil {
+                        NSApp.activate(ignoringOtherApps: true)
+                        if let hubWindow = NSApp.windows.first(where: { !($0 is NSPanel) }) {
+                            hubWindow.makeKeyAndOrderFront(nil)
+                        }
+                    }
                 }
             )
         }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MiniBoxCore
 import Observation
 import SwiftUI
 
@@ -628,6 +629,42 @@ public final class PrismSessionStore {
         }
 
         persistIndex()
+        MiniBoxCalmRadar.shared.notifyChanged()
+    }
+
+    /// Restores a previously deleted session record (and optional screenshot PNG) back to disk and index.
+    public func restoreSession(_ record: PrismSessionRecord, imagePNGData: Data? = nil) {
+        ensureDirectories()
+
+        var recordToRestore = record
+        if let png = imagePNGData, !png.isEmpty {
+            let fileName = record.imageFileName ?? "\(record.id.uuidString).png"
+            let imageURL = imagesDirectory.appendingPathComponent(fileName, isDirectory: false)
+            try? png.write(to: imageURL, options: .atomic)
+            recordToRestore.imageFileName = fileName
+        }
+
+        let sessionURL = sessionsDirectory.appendingPathComponent("\(recordToRestore.id.uuidString).json", isDirectory: false)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(recordToRestore) {
+            try? data.write(to: sessionURL, options: .atomic)
+        }
+
+        let summary = recordToRestore.makeSummary()
+        if let idx = index.firstIndex(where: { $0.id == recordToRestore.id }) {
+            index[idx] = summary
+        } else {
+            index.append(summary)
+        }
+        index.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+
+        persistIndex()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     /// Lazy-loads the full session record and optional screenshot PNG only when selected.
@@ -658,6 +695,7 @@ public final class PrismSessionStore {
         if let idx = index.firstIndex(where: { $0.id == id }) {
             index[idx].isPinned.toggle()
             persistIndex()
+            MiniBoxCalmRadar.shared.notifyChanged()
         }
     }
 
@@ -665,6 +703,7 @@ public final class PrismSessionStore {
         deleteSessionFilesOnly(id: id)
         index.removeAll(where: { $0.id == id })
         persistIndex()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     public func clearUnpinned() {
@@ -674,6 +713,7 @@ public final class PrismSessionStore {
         }
         index.removeAll(where: { !$0.isPinned })
         persistIndex()
+        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     /// Remembers a recently loaded system file or custom system context for 1-click reuse across items.

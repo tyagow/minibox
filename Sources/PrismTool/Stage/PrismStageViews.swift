@@ -78,6 +78,7 @@ final class PrismStageModel {
     var languageMode: AudioBriefLanguageMode
     var soundEnabled: Bool
     var showConnectors: Bool
+    var zenDimmerEnabled: Bool
     var autoNarrate: Bool
     var isLocked: Bool
     var reduceMotion: Bool
@@ -92,6 +93,7 @@ final class PrismStageModel {
     var inputFocusRequest: Int = 0
 
     var hoveredRole: PrismStagePanelRole?
+    var keyboardFocusedRole: PrismStagePanelRole?
     var narration: NarrationTarget?
     var narrationSourceText: String = ""
     var narrationText: String = ""
@@ -111,6 +113,7 @@ final class PrismStageModel {
         languageMode: AudioBriefLanguageMode = .auto,
         soundEnabled: Bool,
         showConnectors: Bool,
+        zenDimmerEnabled: Bool = true,
         autoNarrate: Bool,
         isLocked: Bool,
         reduceMotion: Bool
@@ -121,6 +124,7 @@ final class PrismStageModel {
         self.languageMode = languageMode
         self.soundEnabled = soundEnabled
         self.showConnectors = showConnectors
+        self.zenDimmerEnabled = zenDimmerEnabled
         self.autoNarrate = autoNarrate
         self.isLocked = isLocked
         self.reduceMotion = reduceMotion
@@ -303,6 +307,7 @@ struct PrismStageGlassCard<Content: View>: View {
     }
 
     private var isHovered: Bool { model.hoveredRole == role }
+    private var isFocused: Bool { isHovered || model.keyboardFocusedRole == role }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: PrismStageMetrics.cornerRadius, style: .continuous)
@@ -327,12 +332,12 @@ struct PrismStageGlassCard<Content: View>: View {
             .clipShape(shape)
             .overlay(
                 shape
-                    .strokeBorder(borderGradient, lineWidth: isHovered ? 1.15 : 0.8)
+                    .strokeBorder(borderGradient, lineWidth: isFocused ? 1.15 : 0.8)
                     .allowsHitTesting(false)
             )
             .overlay(alignment: .top) {
                 LinearGradient(
-                    colors: [Color.white.opacity(0), Color.white.opacity(isHovered ? 0.34 : 0.18), Color.white.opacity(0)],
+                    colors: [Color.white.opacity(0), Color.white.opacity(isFocused ? 0.34 : 0.18), Color.white.opacity(0)],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
@@ -356,11 +361,11 @@ struct PrismStageGlassCard<Content: View>: View {
             }
             .shadow(color: .black.opacity(0.48), radius: 20, x: 0, y: 12)
             .shadow(color: .black.opacity(0.24), radius: 4, x: 0, y: 2)
-            .animation(.easeOut(duration: 0.18), value: isHovered)
+            .animation(.easeOut(duration: 0.18), value: isFocused)
     }
 
     private var borderGradient: LinearGradient {
-        if isHovered {
+        if isFocused {
             return LinearGradient(
                 colors: [PrismStageStyle.accent.opacity(0.9), Color.white.opacity(0.38), PrismStageStyle.violet.opacity(0.55)],
                 startPoint: .topLeading,
@@ -1270,7 +1275,7 @@ struct PrismStageDockView: View {
                     .foregroundStyle(.white)
             }
         }
-        .help("Prism Spatial Stage (⌥⇧E) · drag any card · 1–4 switch layouts · Space speaks · Esc closes")
+        .help("Prism Spatial Stage (⌥⇧E) · drag any card · 1–4 switch layouts · Tab focuses · ⌘C copies · Space speaks · Esc closes")
     }
 
     @ViewBuilder
@@ -1286,6 +1291,15 @@ struct PrismStageDockView: View {
             isActive: model.showConnectors,
             help: model.showConnectors ? "Hide luminous tethers" : "Show luminous tethers"
         ) { model.actions?.toggleConnectors() }
+
+        if model.layoutMode.supportsZenDimmer {
+            PrismStageIconButton(
+                symbol: model.zenDimmerEnabled ? "moon.fill" : "moon",
+                isActive: model.zenDimmerEnabled,
+                activeTint: PrismStageStyle.violet,
+                help: model.zenDimmerEnabled ? "Zen focus backdrop on — click to brighten desktop" : "Dim desktop behind \(model.layoutMode.title) stage"
+            ) { model.actions?.toggleZenDimmer() }
+        }
 
         PrismStageIconButton(
             symbol: model.autoNarrate ? "megaphone.fill" : "megaphone",

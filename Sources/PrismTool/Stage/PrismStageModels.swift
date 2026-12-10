@@ -94,6 +94,10 @@ public enum PrismStageLayoutMode: String, CaseIterable, Identifiable, Codable, S
         let idx = all.firstIndex(of: self) ?? 0
         return all[(idx + 1) % all.count]
     }
+
+    /// Only immersive formations (`Theater` and `Deck`) support the subtle Zen backdrop dimmer.
+    /// `Orbit` and `Rail` keep the live desktop completely untouched.
+    public var supportsZenDimmer: Bool { self == .theater || self == .deck }
 }
 
 // MARK: - Panel Roles
@@ -1772,8 +1776,63 @@ public enum PrismStagePreferences {
     public static let autoNarrateKey = "minibox.prism.stageAutoNarrate"
     public static let showConnectorsKey = "minibox.prism.stageShowConnectors"
     public static let lockedKey = "minibox.prism.stageLocked"
+    public static let savedFramesKey = "minibox.prism.stageSavedFrames"
+    public static let zenDimmerKey = "minibox.prism.stageZenDimmer"
 
-    public static let allKeys = [layoutModeKey, soundEnabledKey, autoNarrateKey, showConnectorsKey, lockedKey]
+    public static let allKeys = [
+        layoutModeKey,
+        soundEnabledKey,
+        autoNarrateKey,
+        showConnectorsKey,
+        lockedKey,
+        savedFramesKey,
+        zenDimmerKey
+    ]
+
+    private struct PersistedRect: Codable, Sendable {
+        let x: Double
+        let y: Double
+        let width: Double
+        let height: Double
+
+        init?(_ rect: CGRect) {
+            let s = rect.standardized
+            guard s.origin.x.isFinite, s.origin.y.isFinite,
+                  s.size.width.isFinite, s.size.height.isFinite,
+                  s.size.width > 0, s.size.height > 0 else { return nil }
+            self.x = Double(s.origin.x)
+            self.y = Double(s.origin.y)
+            self.width = Double(s.size.width)
+            self.height = Double(s.size.height)
+        }
+
+        var cgRect: CGRect? {
+            guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
+    }
+
+    private static func frameBucketKey(mode: PrismStageLayoutMode, displayKey: String) -> String {
+        "\(mode.rawValue)|\(displayKey)"
+    }
+
+    private static func loadFrameStore(defaults: UserDefaults) -> [String: [String: PersistedRect]] {
+        guard let data = defaults.data(forKey: savedFramesKey),
+              let decoded = try? JSONDecoder().decode([String: [String: PersistedRect]].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private static func saveFrameStore(_ store: [String: [String: PersistedRect]], defaults: UserDefaults) {
+        if store.isEmpty {
+            defaults.removeObject(forKey: savedFramesKey)
+            return
+        }
+        if let data = try? JSONEncoder().encode(store) {
+            defaults.set(data, forKey: savedFramesKey)
+        }
+    }
 
     public static func layoutMode(defaults: UserDefaults = .standard) -> PrismStageLayoutMode {
         PrismStageLayoutMode(lenient: defaults.string(forKey: layoutModeKey)) ?? .orbit
@@ -1797,6 +1856,52 @@ public enum PrismStagePreferences {
 
     public static func locked(defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: lockedKey) as? Bool ?? false
+    }
+
+    public static func zenDimmerEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: zenDimmerKey) as? Bool ?? true
+    }
+
+    public static func savedFrames(
+        for mode: PrismStageLayoutMode,
+        displayKey: String,
+        defaults: UserDefaults = .standard
+    ) -> [PrismStagePanelRole: CGRect] {
+        let store = loadFrameStore(defaults: defaults)
+        guard let bucket = store[frameBucketKey(mode: mode, displayKey: displayKey)] else { return [:] }
+        var result: [PrismStagePanelRole: CGRect] = [:]
+        for (rawRole, persisted) in bucket {
+            guard let role = PrismStagePanelRole(rawValue: rawRole), let rect = persisted.cgRect else { continue }
+            result[role] = rect
+        }
+        return result
+    }
+
+    public static func saveFrame(
+        _ frame: CGRect,
+        for role: PrismStagePanelRole,
+        mode: PrismStageLayoutMode,
+        displayKey: String,
+        defaults: UserDefaults = .standard
+    ) {
+        guard let persisted = PersistedRect(frame) else { return }
+        var store = loadFrameStore(defaults: defaults)
+        let key = frameBucketKey(mode: mode, displayKey: displayKey)
+        var bucket = store[key] ?? [:]
+        bucket[role.rawValue] = persisted
+        store[key] = bucket
+        saveFrameStore(store, defaults: defaults)
+    }
+
+    public static func clearSavedFrames(
+        for mode: PrismStageLayoutMode,
+        displayKey: String,
+        defaults: UserDefaults = .standard
+    ) {
+        var store = loadFrameStore(defaults: defaults)
+        let key = frameBucketKey(mode: mode, displayKey: displayKey)
+        guard store.removeValue(forKey: key) != nil else { return }
+        saveFrameStore(store, defaults: defaults)
     }
 }
 

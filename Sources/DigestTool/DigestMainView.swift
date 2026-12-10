@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import MiniBoxCore
 import SwiftUI
 
@@ -17,11 +18,15 @@ public struct DigestMainView: View {
 
     @State private var selectedFilter: DigestQueueFilter = .all
     @State private var searchQuery = ""
+    @State private var selectedItemID: UUID?
     @State private var localModelDetected: String?
     @State private var expandedRawItemIDs: Set<UUID> = []
     @State private var showQuickDropBox = false
     @State private var quickDropText = ""
     @State private var quickDropSource = "Manual Drop"
+    @State private var keyMonitor: Any?
+    @State private var windowBox = DigestWeakWindowBox()
+    @FocusState private var isSearchFocused: Bool
 
     public init(
         store: DigestStore = .shared,
@@ -167,8 +172,38 @@ public struct DigestMainView: View {
             }
         }
         .environment(\.miniAppAccent, DigestAccent.emeraldTeal)
+        .background(keyboardShortcutsAnchor)
+        .onAppear {
+            installKeyMonitor()
+        }
+        .onDisappear {
+            removeKeyMonitor()
+        }
         .task(id: "\(config.aiProfile.backend.rawValue):\(config.aiProfile.resolvedEndpointURL)") {
             await probeLocalEngineIfNeeded()
+        }
+    }
+
+    private var visibleQueueItems: [DigestItem] {
+        store.filteredItems(
+            filter: selectedFilter,
+            query: searchQuery,
+            sortOrder: config.sortOrder
+        )
+    }
+
+    private var keyboardShortcutsAnchor: some View {
+        ZStack {
+            DigestWindowObserver(box: windowBox)
+
+            Button("") {
+                store.activeTab = .queue
+                isSearchFocused = true
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
     }
 
@@ -201,11 +236,7 @@ public struct DigestMainView: View {
                 .frame(height: 1)
 
             let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            let visibleItems = store.filteredItems(
-                filter: selectedFilter,
-                query: searchQuery,
-                sortOrder: config.sortOrder
-            )
+            let visibleItems = visibleQueueItems
             if visibleItems.isEmpty {
                 if trimmedQuery.isEmpty {
                     emptyQueueState
@@ -213,45 +244,54 @@ public struct DigestMainView: View {
                     emptySearchState
                 }
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if selectedFilter == .all && trimmedQuery.isEmpty && config.sortOrder == .priority {
-                            groupedQueueSections(for: visibleItems)
-                        } else {
-                            let sectionTitle: String = {
-                                if !trimmedQuery.isEmpty {
-                                    return "Search · \(trimmedQuery)"
-                                }
-                                if selectedFilter == .all && config.sortOrder == .newest {
-                                    return "Newest First"
-                                }
-                                return selectedFilter.rawValue
-                            }()
-                            VStack(alignment: .leading, spacing: 10) {
-                                MiniAppSectionHeader(
-                                    sectionTitle,
-                                    count: visibleItems.count
-                                ) {
-                                    if selectedFilter == .archived && trimmedQuery.isEmpty {
-                                        MiniAppActionButton(
-                                            "Clear Archived",
-                                            symbolName: "trash",
-                                            variant: .destructive,
-                                            size: .compact
-                                        ) {
-                                            store.clearArchived()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if selectedFilter == .all && trimmedQuery.isEmpty && config.sortOrder == .priority {
+                                groupedQueueSections(for: visibleItems)
+                            } else {
+                                let sectionTitle: String = {
+                                    if !trimmedQuery.isEmpty {
+                                        return "Search · \(trimmedQuery)"
+                                    }
+                                    if selectedFilter == .all && config.sortOrder == .newest {
+                                        return "Newest First"
+                                    }
+                                    return selectedFilter.rawValue
+                                }()
+                                VStack(alignment: .leading, spacing: 10) {
+                                    MiniAppSectionHeader(
+                                        sectionTitle,
+                                        count: visibleItems.count
+                                    ) {
+                                        if selectedFilter == .archived && trimmedQuery.isEmpty {
+                                            MiniAppActionButton(
+                                                "Clear Archived",
+                                                symbolName: "trash",
+                                                variant: .destructive,
+                                                size: .compact
+                                            ) {
+                                                clearArchivedWithUndo()
+                                            }
                                         }
                                     }
-                                }
 
-                                ForEach(visibleItems) { item in
-                                    itemCard(item)
+                                    ForEach(visibleItems) { item in
+                                        itemCard(item)
+                                            .id(item.id)
+                                    }
                                 }
                             }
                         }
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 18)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 18)
+                    .onChange(of: selectedItemID) { _, newID in
+                        guard let newID else { return }
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            proxy.scrollTo(newID, anchor: .center)
+                        }
+                    }
                 }
             }
         }
@@ -362,6 +402,16 @@ public struct DigestMainView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
                 .frame(width: 130)
+                .focused($isSearchFocused)
+                .onExitCommand {
+                    if !searchQuery.isEmpty {
+                        withAnimation(MiniBoxTheme.hoverAnimation) {
+                            searchQuery = ""
+                        }
+                    } else {
+                        isSearchFocused = false
+                    }
+                }
 
             if !searchQuery.isEmpty {
                 Button {
@@ -479,6 +529,7 @@ public struct DigestMainView: View {
                     MiniAppSectionHeader(priority.displayName, count: sectionItems.count)
                     ForEach(sectionItems) { item in
                         itemCard(item)
+                            .id(item.id)
                     }
                 }
             }
@@ -487,6 +538,7 @@ public struct DigestMainView: View {
 
     private func itemCard(_ item: DigestItem) -> some View {
         let isExpanded = expandedRawItemIDs.contains(item.id)
+        let isSelected = selectedItemID == item.id
         let canPrism = onOpenInPrism != nil || MiniBoxHandoff.shared.canOpenInPrism
         let canListen = onListenText != nil || MiniBoxHandoff.shared.canListenAudioBrief
 
@@ -494,8 +546,8 @@ public struct DigestMainView: View {
             cornerRadius: MiniBoxTheme.radiusMD,
             padding: 14,
             elevated: true,
-            highlighted: item.priority == .actToday && !item.isArchived,
-            accent: item.priority == .actToday ? DigestPriority.actToday.color : DigestAccent.emeraldTeal
+            highlighted: isSelected || (item.priority == .actToday && !item.isArchived),
+            accent: isSelected ? DigestAccent.emeraldTeal : (item.priority == .actToday ? DigestPriority.actToday.color : DigestAccent.emeraldTeal)
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 // Header row: priority dot, title, status, actions
@@ -622,7 +674,7 @@ public struct DigestMainView: View {
                             if item.isArchived {
                                 store.unarchive(id: item.id)
                             } else {
-                                store.archive(id: item.id)
+                                archiveItemWithUndo(item)
                             }
                         }
 
@@ -632,7 +684,7 @@ public struct DigestMainView: View {
                             size: 26,
                             tint: MiniBoxTheme.signalRed
                         ) {
-                            store.delete(id: item.id)
+                            deleteItemWithUndo(item)
                         }
                     }
                 }
@@ -761,6 +813,17 @@ public struct DigestMainView: View {
                     }
                 }
             }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
+                .strokeBorder(
+                    isSelected ? DigestAccent.emeraldTeal.opacity(0.62) : Color.clear,
+                    lineWidth: 1.25
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous))
+        .onTapGesture {
+            selectedItemID = item.id
         }
     }
 
@@ -1157,6 +1220,162 @@ public struct DigestMainView: View {
             symbolName: "doc.on.doc.fill",
             accent: DigestAccent.emeraldTeal
         )
+    }
+
+    // MARK: - Undo Actions & Keyboard Ergonomics
+
+    private func archiveItemWithUndo(_ item: DigestItem) {
+        let snapshot = item
+        if selectedItemID == item.id {
+            selectedItemID = nil
+        }
+        store.archive(id: item.id)
+        ToastHUD.shared.show(
+            title: "Arquivado · Digest",
+            subtitle: snapshot.displayTitle,
+            symbolName: "archivebox.fill",
+            accent: DigestAccent.emeraldTeal,
+            actionTitle: "Desfazer"
+        ) {
+            store.restoreItem(snapshot)
+        }
+    }
+
+    private func deleteItemWithUndo(_ item: DigestItem) {
+        let snapshot = item
+        if selectedItemID == item.id {
+            selectedItemID = nil
+        }
+        store.delete(id: item.id)
+        ToastHUD.shared.show(
+            title: "Removido · Digest",
+            subtitle: snapshot.displayTitle,
+            symbolName: "trash.fill",
+            accent: MiniBoxTheme.signalRed,
+            actionTitle: "Desfazer"
+        ) {
+            store.restoreItem(snapshot)
+        }
+    }
+
+    private func clearArchivedWithUndo() {
+        let removed = store.archivedItems
+        guard !removed.isEmpty else { return }
+        store.clearArchived()
+        ToastHUD.shared.show(
+            title: removed.count == 1 ? "1 arquivado removido" : "\(removed.count) arquivados removidos",
+            subtitle: "Digest",
+            symbolName: "trash.fill",
+            accent: MiniBoxTheme.signalRed,
+            actionTitle: "Desfazer"
+        ) {
+            for item in removed {
+                store.restoreItem(item)
+            }
+        }
+    }
+
+    private func installKeyMonitor() {
+        removeKeyMonitor()
+        guard NSApp != nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            handleKeyDown(event)
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
+
+    private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
+        guard let hostWindow = windowBox.window, hostWindow.isKeyWindow else {
+            return event
+        }
+        guard store.activeTab == .queue else {
+            return event
+        }
+
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let keyCode = Int(event.keyCode)
+
+        // Esc clears search query when non-empty
+        if keyCode == kVK_Escape, mods.isEmpty, !searchQuery.isEmpty {
+            withAnimation(MiniBoxTheme.hoverAnimation) {
+                searchQuery = ""
+            }
+            return nil
+        }
+
+        // ↑ / ↓ steps through visible queue items (skipped while typing in Quick Drop)
+        if (keyCode == kVK_DownArrow || keyCode == kVK_UpArrow), mods.isEmpty {
+            let isEditingOtherText = !isSearchFocused && (hostWindow.firstResponder is NSTextView)
+            guard !showQuickDropBox, !isEditingOtherText else { return event }
+            let items = visibleQueueItems
+            guard !items.isEmpty else { return event }
+            stepSelection(in: items, delta: keyCode == kVK_DownArrow ? 1 : -1)
+            return nil
+        }
+
+        // ⌘C copies selected item's action/TL;DR when no inline text selection is active
+        if keyCode == kVK_ANSI_C, mods == .command {
+            if let textView = hostWindow.firstResponder as? NSTextView,
+               textView.selectedRange().length > 0 {
+                return event
+            }
+            let items = visibleQueueItems
+            if let selectedID = selectedItemID,
+               let selected = items.first(where: { $0.id == selectedID }) {
+                copyQuickAction(for: selected)
+                return nil
+            }
+        }
+
+        return event
+    }
+
+    private func stepSelection(in items: [DigestItem], delta: Int) {
+        guard !items.isEmpty else { return }
+        if let currentID = selectedItemID,
+           let currentIndex = items.firstIndex(where: { $0.id == currentID }) {
+            let nextIndex = ((currentIndex + delta) % items.count + items.count) % items.count
+            selectedItemID = items[nextIndex].id
+        } else {
+            selectedItemID = delta >= 0 ? items.first?.id : items.last?.id
+        }
+    }
+}
+
+@MainActor
+private final class DigestWeakWindowBox {
+    weak var window: NSWindow?
+}
+
+private struct DigestWindowObserver: NSViewRepresentable {
+    let box: DigestWeakWindowBox
+
+    func makeNSView(context: Context) -> DigestWindowTrackingNSView {
+        let view = DigestWindowTrackingNSView()
+        view.box = box
+        return view
+    }
+
+    func updateNSView(_ nsView: DigestWindowTrackingNSView, context: Context) {
+        nsView.box = box
+        if let window = nsView.window {
+            box.window = window
+        }
+    }
+}
+
+private final class DigestWindowTrackingNSView: NSView {
+    weak var box: DigestWeakWindowBox?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        box?.window = window
     }
 }
 
