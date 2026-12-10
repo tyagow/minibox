@@ -1,7 +1,6 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
-@preconcurrency import ScreenCaptureKit
 
 @MainActor
 public enum Permissions {
@@ -23,23 +22,15 @@ public enum Permissions {
         }
     }
 
-    /// Fast synchronous check. Note: macOS can cache `false` in `CGPreflightScreenCaptureAccess()`
-    /// until the process restarts, so prefer `checkScreenRecordingAccess()` when refreshing UI.
+    /// Status-only check. macOS may require an app relaunch after the user changes this grant.
     public static var hasScreenRecordingPermission: Bool {
         CGPreflightScreenCaptureAccess()
     }
 
-    /// Live async check via ScreenCaptureKit so granting permission is reflected without stale cache.
+    /// Safe to call when opening a view or regaining focus. Enumerating ScreenCaptureKit content
+    /// can request permission, so leave it to explicit capture actions.
     public static func checkScreenRecordingAccess() async -> Bool {
-        if CGPreflightScreenCaptureAccess() {
-            return true
-        }
-        do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            return !content.displays.isEmpty
-        } catch {
-            return false
-        }
+        hasScreenRecordingPermission
     }
 
     @discardableResult

@@ -1156,23 +1156,16 @@ public actor PrismHarnessRunner {
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
         let bin = try resolveExecutable("codex")
-        let outFile = FileManager.default.temporaryDirectory
-            .appendingPathComponent("prism-codex-\(UUID().uuidString).txt")
-        defer { try? FileManager.default.removeItem(at: outFile) }
+        let workspace = try MiniBoxCodexWorkspace()
+        defer { workspace.remove() }
+        let outFile = workspace.directory.appendingPathComponent("answer.txt")
 
         var tempImageFile: URL?
         if let imagePNGData, !imagePNGData.isEmpty {
-            let imgURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("prism-codex-img-\(UUID().uuidString).png")
+            let imgURL = workspace.directory.appendingPathComponent("image.png")
             try imagePNGData.write(to: imgURL, options: .atomic)
             tempImageFile = imgURL
         }
-        defer {
-            if let tempImageFile {
-                try? FileManager.default.removeItem(at: tempImageFile)
-            }
-        }
-
         let effortValue: String
         switch profile.effort {
         case .off, .low: effortValue = "low"
@@ -1201,6 +1194,7 @@ public actor PrismHarnessRunner {
             executablePath: bin,
             arguments: args,
             stdinText: fullPrompt,
+            workingDirectory: workspace.directory,
             timeoutSeconds: profile.timeoutSeconds,
             startTime: startTime,
             onStdoutChunk: nil
@@ -1371,6 +1365,7 @@ public actor PrismHarnessRunner {
         arguments: [String],
         stdinText: String?,
         extraEnv: [String: String] = [:],
+        workingDirectory: URL? = nil,
         timeoutSeconds: Int,
         startTime: ContinuousClock.Instant,
         onStdoutChunk: (@Sendable (String) -> Void)?
@@ -1378,6 +1373,9 @@ public actor PrismHarnessRunner {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
+        if let workingDirectory {
+            process.currentDirectoryURL = workingDirectory
+        }
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         var env = ProcessInfo.processInfo.environment

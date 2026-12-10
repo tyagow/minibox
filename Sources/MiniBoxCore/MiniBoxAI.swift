@@ -573,6 +573,8 @@ public actor MiniBoxAIRunner {
 
         case .codexCLI:
             onStatus?("Running Codex CLI (\(effective.model))…")
+            let workspace = try MiniBoxCodexWorkspace()
+            defer { workspace.remove() }
             (raw, ttftMs) = try await runCLI(
                 executable: "codex",
                 argsBuilder: { outFile in
@@ -590,6 +592,7 @@ public actor MiniBoxAIRunner {
                 },
                 stdinPrompt: "\(systemPrompt)\n\n---\n\n\(userPrompt)",
                 useOutputFile: true,
+                workingDirectory: workspace.directory,
                 startTime: startTime,
                 onPartial: onPartial
             )
@@ -913,11 +916,12 @@ public actor MiniBoxAIRunner {
         argsBuilder: (URL) -> [String],
         stdinPrompt: String,
         useOutputFile: Bool,
+        workingDirectory: URL? = nil,
         startTime: ContinuousClock.Instant,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
         let bin = try resolveExecutable(executable)
-        let outFile = FileManager.default.temporaryDirectory
+        let outFile = (workingDirectory ?? FileManager.default.temporaryDirectory)
             .appendingPathComponent("minibox-ai-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: outFile) }
 
@@ -925,7 +929,8 @@ public actor MiniBoxAIRunner {
             executablePath: bin,
             arguments: argsBuilder(outFile),
             stdinText: stdinPrompt,
-            environment: nil
+            environment: nil,
+            workingDirectory: workingDirectory
         )
         guard code == 0 else {
             throw MiniBoxAIRunnerError.processFailed(code, stderr.isEmpty ? stdout : stderr)
@@ -976,12 +981,16 @@ public actor MiniBoxAIRunner {
         executablePath: String,
         arguments: [String],
         stdinText: String,
-        environment: [String: String]?
+        environment: [String: String]?,
+        workingDirectory: URL? = nil
     ) async throws -> (Int32, String, String) {
         try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: executablePath)
             process.arguments = arguments
+            if let workingDirectory {
+                process.currentDirectoryURL = workingDirectory
+            }
             if let environment {
                 process.environment = environment
             }

@@ -37,9 +37,9 @@ public enum ScreenCaptureService {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         } catch {
             if !CGPreflightScreenCaptureAccess() {
-                _ = CGRequestScreenCaptureAccess()
+                throw ScreenCaptureError.permissionDenied
             }
-            throw ScreenCaptureError.permissionDenied
+            throw ScreenCaptureError.captureFailed(error.localizedDescription)
         }
 
         let screens = NSScreen.screens
