@@ -17,10 +17,16 @@ public final class PrismMiniApp: MiniApp {
     public static let audioToggleActionID = "prism.audiobrief.toggle"
     public static let reopenHistoryActionID = "prism.history"
     public static let spatialStageActionID = "prism.spatial-stage"
-    /// ⌥⇧E — Prism Spatial Stage (never collides with ⌘⇧E card, ⌃⇧E clipboard, ⌃⇧T ticker, ⌘⇧L audio).
+    public static let toggleVisibilityActionID = "prism.toggle-visibility"
+    /// ⌥⇧E — Prism Spatial Stage (never collides with ⌘⇧E card, ⌃⇧E clipboard, ⌃⇧T ticker, ⌘⇧L audio, ⌥⌘E toggle).
     public static let spatialStageHotkey = HotkeyDescriptor(
         keyCode: UInt32(kVK_ANSI_E),
         carbonModifiers: UInt32(optionKey | shiftKey)
+    )
+    /// ⌥⌘E — Toggle Prism window visibility (hide / show active Prism Card or Spatial Stage without losing the session).
+    public static let toggleVisibilityHotkey = HotkeyDescriptor(
+        keyCode: UInt32(kVK_ANSI_E),
+        carbonModifiers: UInt32(optionKey | cmdKey)
     )
     public static let tickerTTLDefaultsKey = "minibox.prism.tickerStreamTTLMinutes"
     public static let defaultTickerTTLMinutes = 45
@@ -411,6 +417,14 @@ public final class PrismMiniApp: MiniApp {
                 self?.toggleAudioPlayback()
             },
             MiniAppShortcutAction(
+                id: Self.toggleVisibilityActionID,
+                title: "Toggle Prism Window Visibility",
+                symbolName: "eye.slash",
+                defaultHotkey: Self.toggleVisibilityHotkey
+            ) { [weak self] in
+                self?.toggleWindowVisibility()
+            },
+            MiniAppShortcutAction(
                 id: Self.reopenHistoryActionID,
                 title: "Reopen Last Prism Session",
                 symbolName: "clock.arrow.circlepath",
@@ -462,6 +476,14 @@ public final class PrismMiniApp: MiniApp {
                 shortcutHint: "⌃⇧E"
             ) { [weak self] in
                 self?.analyzeClipboard()
+            },
+            MiniAppMenuAction(
+                id: Self.toggleVisibilityActionID,
+                title: "Toggle Prism Window (Hide / Show)",
+                symbolName: "eye.slash",
+                shortcutHint: "⌥⌘E"
+            ) { [weak self] in
+                self?.toggleWindowVisibility()
             },
             MiniAppMenuAction(
                 id: Self.reopenHistoryActionID,
@@ -833,6 +855,18 @@ public final class PrismMiniApp: MiniApp {
             return
         }
         cardController.presentSavedSession(id: id)
+    }
+
+    /// ⌥⌘E: Hide / show the active Prism Card or Spatial Stage without closing or cancelling the session.
+    /// If no Prism window is currently open, seamlessly reopens the most recent saved session.
+    public func toggleWindowVisibility() {
+        if stageController.toggleVisibility() {
+            return
+        }
+        if cardController.toggleVisibility() {
+            return
+        }
+        _ = reopenLastSession()
     }
 
     @discardableResult

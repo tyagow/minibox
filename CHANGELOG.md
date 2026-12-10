@@ -3,6 +3,11 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.2.5] — 2026-12-10
+
+### Added
+- **Toggle Prism Window Visibility (`⌥⌘E`)**: Global shortcut (customizable in Settings → Shortcuts) and Menu Bar action to smoothly hide or show the active Prism Floating Card (`⌘⇧E`) or Spatial Stage (`⌥⇧E`) without closing or cancelling the live session — and automatically reopen the most recent session if no Prism window is currently open.
+
 ## [2.2.4] — 2026-12-10
 
 ### Added

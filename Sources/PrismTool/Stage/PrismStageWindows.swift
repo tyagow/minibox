@@ -311,6 +311,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     public var onDismissed: (@MainActor () -> Void)?
 
     public private(set) var isPresented: Bool = false
+    public private(set) var isHidden: Bool = false
     public var currentLayoutMode: PrismStageLayoutMode? { model?.layoutMode }
     public var activeSessionID: UUID? { model?.session.sessionID }
     public var activeSession: PrismCardSession? { model?.session }
@@ -340,6 +341,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     private var planCache: [String: PrismStagePlan] = [:]
     private var planCacheOrder: [String] = []
     private var presentationGeneration: UInt64 = 0
+    private var visibilityGeneration: UInt64 = 0
     private static let maxPlanCacheEntries = 16
 
     public init(
@@ -375,12 +377,76 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
 
     public func focusExisting() {
         guard isPresented else { return }
+        if isHidden {
+            showStage()
+            return
+        }
         NSApp?.activate(ignoringOtherApps: true)
         for panel in orderedStageWindows {
             panel.orderFront(nil)
         }
         panels[.dock]?.makeKey()
         overlay.orderBelow(orderedStageWindows)
+    }
+
+    /// Temporarily hides all Spatial Stage windows WITHOUT cancelling the live session, plan, or narration.
+    public func hideStage() {
+        guard isPresented, !isHidden else { return }
+        isHidden = true
+        visibilityGeneration &+= 1
+        let gen = visibilityGeneration
+        overlay.hide(animated: true)
+        let currentPanels = Array(panels.values)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for panel in currentPanels {
+                panel.animator().alphaValue = 0
+            }
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.visibilityGeneration == gen, self.isHidden else { return }
+                for panel in currentPanels {
+                    panel.orderOut(nil)
+                }
+            }
+        })
+    }
+
+    /// Restores a temporarily hidden Spatial Stage with every panel frame and live session preserved.
+    public func showStage() {
+        guard isPresented, isHidden else { return }
+        isHidden = false
+        visibilityGeneration &+= 1
+        NSApp?.activate(ignoringOtherApps: true)
+        let ordered = orderedStageWindows
+        for panel in ordered {
+            panel.alphaValue = 0
+            panel.orderFront(nil)
+        }
+        panels[.dock]?.makeKey()
+        if let model, model.showConnectors, let screen = activeScreen() {
+            overlay.show(on: screen, below: ordered, animated: true)
+        }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for panel in ordered {
+                panel.animator().alphaValue = 1
+            }
+        }
+    }
+
+    /// Toggles visibility of the active Spatial Stage without losing the session.
+    @discardableResult
+    public func toggleVisibility() -> Bool {
+        guard isPresented else { return false }
+        if isHidden {
+            showStage()
+        } else {
+            hideStage()
+        }
+        return true
     }
 
     private func flushExitingPanels() {
@@ -463,6 +529,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         model.actions = self
         self.model = model
         isPresented = true
+        isHidden = false
 
         // Rebuild browsable assistant drawer turns from the session's follow-up history (and any in-flight turn).
         let followUpTurns = session.turns.filter { $0.displayPrompt != PrismStagePromptBuilder.displayPrompt }
@@ -756,6 +823,8 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         model?.actions = nil
         model = nil
         isPresented = false
+        isHidden = false
+        visibilityGeneration &+= 1
         isApplyingProgrammaticLayout = false
         overlay.model.highlightedRole = nil
         overlay.model.narratedRole = nil

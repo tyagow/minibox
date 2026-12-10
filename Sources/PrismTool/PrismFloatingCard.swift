@@ -768,6 +768,63 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
     private var panel: PrismCardPanel?
     private var hostState: PrismCardHostState?
+    private var visibilityGeneration: UInt64 = 0
+
+    /// Whether a live Prism Card window currently exists (visible or temporarily hidden).
+    public var hasOpenCard: Bool {
+        panel != nil
+    }
+
+    /// Whether the Prism Card window is currently visible on screen.
+    public var isCardVisible: Bool {
+        panel?.isVisible == true
+    }
+
+    /// Smoothly hides the active Prism window WITHOUT closing or cancelling its live session.
+    public func hideWindow() {
+        guard let currentPanel = panel, currentPanel.isVisible else { return }
+        savePanelFrame(currentPanel)
+        visibilityGeneration &+= 1
+        let gen = visibilityGeneration
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            currentPanel.animator().alphaValue = 0
+        }, completionHandler: { [weak self, weak currentPanel] in
+            Task { @MainActor in
+                guard let self, let currentPanel, self.visibilityGeneration == gen else { return }
+                currentPanel.orderOut(nil)
+            }
+        })
+    }
+
+    /// Smoothly brings a temporarily hidden Prism window back on screen with its exact live session intact.
+    public func showWindow() {
+        guard let currentPanel = panel else { return }
+        visibilityGeneration &+= 1
+        applyPinLevel(to: currentPanel, pinned: hostState?.activeSession.isPinned ?? false)
+        currentPanel.alphaValue = 0
+        NSApp?.activate(ignoringOtherApps: true)
+        currentPanel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            currentPanel.animator().alphaValue = 1
+        }
+    }
+
+    /// Toggles visibility of the active Prism window without losing its live session.
+    /// Returns `true` if an active Prism window was toggled, or `false` if no card is currently open.
+    @discardableResult
+    public func toggleVisibility() -> Bool {
+        guard let currentPanel = panel else { return false }
+        if currentPanel.isVisible {
+            hideWindow()
+        } else {
+            showWindow()
+        }
+        return true
+    }
 
     public override init() {
         super.init()
@@ -1019,6 +1076,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         shouldAutoRun: Bool
     ) {
         if let existingPanel = panel, let host = hostState {
+            visibilityGeneration &+= 1
             host.pushSession(newSession)
             applyPinLevel(to: existingPanel, pinned: host.activeSession.isPinned)
             existingPanel.alphaValue = 1

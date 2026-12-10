@@ -732,4 +732,22 @@ struct PrismStageTests {
         #expect(forcedEN.isPortuguese == false)
         #expect(forcedEN.statusLabel == "FYI only")
     }
+
+    @MainActor
+    @Test("PrismMiniApp registers ⌥⌘E Toggle Prism Window Visibility shortcut with zero collisions")
+    func toggleVisibilityShortcutWiring() throws {
+        let app = PrismMiniApp()
+        #expect(MiniAppContractValidator.validate([app]).isEmpty)
+
+        let toggle = try #require(app.additionalShortcuts.first(where: { $0.id == PrismMiniApp.toggleVisibilityActionID }))
+        let hotkey = try #require(toggle.defaultHotkey)
+        #expect(hotkey.keyCode == UInt32(kVK_ANSI_E))
+        #expect(hotkey.carbonModifiers == UInt32(optionKey | cmdKey))
+        #expect(hotkey.displayString == "⌥⌘E")
+
+        let menu = try #require(app.menuActions.first(where: { $0.id == PrismMiniApp.toggleVisibilityActionID }))
+        #expect(menu.shortcutHint == "⌥⌘E")
+        #expect(app.stageController.isHidden == false)
+        #expect(app.stageController.toggleVisibility() == false)
+    }
 }
