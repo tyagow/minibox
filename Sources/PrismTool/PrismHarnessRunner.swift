@@ -248,12 +248,100 @@ public enum PrismMultimodalPayloadBuilder {
     }
 }
 
+public enum PrismQuickCommandPrefix: Equatable, Sendable {
+    case none
+    case webResearch
+    case visual
+    case clipboard
+}
+
+public struct PrismParsedCommand: Equatable, Sendable {
+    public let prefix: PrismQuickCommandPrefix
+    public let prompt: String
+    public let displayPrompt: String?
+    public let overrideTier: PrismTier?
+    public let attachClipboard: Bool
+
+    public init(
+        prefix: PrismQuickCommandPrefix,
+        prompt: String,
+        displayPrompt: String?,
+        overrideTier: PrismTier?,
+        attachClipboard: Bool
+    ) {
+        self.prefix = prefix
+        self.prompt = prompt
+        self.displayPrompt = displayPrompt
+        self.overrideTier = overrideTier
+        self.attachClipboard = attachClipboard
+    }
+
+    /// Parses fast slash prefixes (`/web`, `/pesquisa`, `/search`, `/visual`, `/diagram`, `/clip`)
+    /// so users can trigger web research, diagrams, or clipboard attachment straight from the keyboard.
+    public static func parse(_ raw: String) -> PrismParsedCommand {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else {
+            return PrismParsedCommand(
+                prefix: .none,
+                prompt: trimmed,
+                displayPrompt: nil,
+                overrideTier: nil,
+                attachClipboard: false
+            )
+        }
+
+        let parts = trimmed.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+        let token = String(parts.first ?? "").lowercased()
+        let remainder = parts.count > 1
+            ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+
+        switch token {
+        case "/web", "/search", "/pesquisa", "/pesquisar", "/google":
+            let body = remainder
+            return PrismParsedCommand(
+                prefix: .webResearch,
+                prompt: body,
+                displayPrompt: body.isEmpty ? nil : "🌐 Pesquisa Web · \(body)",
+                overrideTier: .agentAction,
+                attachClipboard: false
+            )
+        case "/visual", "/diagram", "/diagrama", "/mermaid":
+            let body = remainder
+            return PrismParsedCommand(
+                prefix: .visual,
+                prompt: body,
+                displayPrompt: body.isEmpty ? nil : "✨ Visual · \(body)",
+                overrideTier: .visualCanvas,
+                attachClipboard: false
+            )
+        case "/clip", "/clipboard":
+            return PrismParsedCommand(
+                prefix: .clipboard,
+                prompt: remainder,
+                displayPrompt: remainder.isEmpty ? "📋 Resumir Clipboard" : "📋 \(remainder)",
+                overrideTier: nil,
+                attachClipboard: true
+            )
+        default:
+            return PrismParsedCommand(
+                prefix: .none,
+                prompt: trimmed,
+                displayPrompt: nil,
+                overrideTier: nil,
+                attachClipboard: false
+            )
+        }
+    }
+}
+
 public enum PrismPromptBuilder {
     public static func systemPrompt(
         for tier: PrismTier,
         hasUserInstruction: Bool = false,
         activeModelLabel: String? = nil,
         hasImage: Bool = false,
+        hasSourceText: Bool = true,
         customSystemContext: String? = nil,
         calmMode: Bool = false
     ) -> String {
@@ -273,6 +361,40 @@ public enum PrismPromptBuilder {
             """
         } else {
             loadedSystemBlock = ""
+        }
+
+        // Pure Quick Chat / Quick Research mode (no selected text and no screenshot attached).
+        if !hasSourceText && !hasImage {
+            let chatPrompt: String
+            switch tier {
+            case .quickSummary:
+                chatPrompt = """
+                You are Prism, a fast, razor-sharp macOS AI assistant inside MiniBox.
+                \(identityLine)
+                Answer the user's question or request directly, accurately, and concisely in the SAME language as the user's message.
+                Lead with the direct answer first — no filler, no preamble, no forced "TL;DR:" wrapper unless helpful.
+                Use clean Markdown (short paragraphs, crisp bullet points, tables, or fenced code blocks when useful).
+                """
+            case .visualCanvas:
+                chatPrompt = """
+                You are Prism Visual Studio inside MiniBox. Your job is to turn the user's request into a clean, immediately renderable visual artifact.
+                \(identityLine)
+                Rules:
+                - Prefer a single fenced ```mermaid code block for flowcharts, architecture, sequences, state machines, or timelines.
+                - In Mermaid, ALWAYS wrap node labels containing parentheses, colons, brackets, or punctuation in double quotes, e.g. A["Client (macOS)"]. Avoid HTML tags in Mermaid labels.
+                - If the user asks for a comparison card, dashboard, chart, timeline card, or custom visual layout, output a single self-contained ```html code block (dark macOS aesthetic, clean system-ui typography, inline CSS/SVG, zero external JS required).
+                - Optionally include a 1–2 line caption above the fenced block. Keep output crisp and syntactically valid.
+                """
+            case .agentAction:
+                chatPrompt = """
+                You are Prism Research, a fast, thorough AI research assistant inside MiniBox with live web search and tools.
+                \(identityLine)
+                Answer the user's question directly and accurately in the SAME language as the user's message.
+                Use web search whenever up-to-date facts, versions, prices, release dates, documentation, or verification are helpful.
+                Lead with the crisp answer first, follow with concise structured bullets, and include clean Markdown source links [Title](url) when citing web findings. No filler.
+                """
+            }
+            return chatPrompt + loadedSystemBlock
         }
 
         if hasUserInstruction && tier == .quickSummary {
@@ -385,6 +507,10 @@ public enum PrismPromptBuilder {
             """
         }
 
+        if trimmedText.isEmpty && !trimmedInstruction.isEmpty {
+            return trimmedInstruction
+        }
+
         if trimmedInstruction.isEmpty {
             return """
             SELECTED TEXT (CONTEXT):
@@ -438,15 +564,19 @@ public enum PrismPromptBuilder {
         let trimmedText = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if let instruction, !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let trimmedInstruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !hasImage && trimmedText.isEmpty {
+                return "\(preamble)\(trimmedInstruction)"
+            }
             if hasImage && trimmedText.isEmpty {
                 return """
                 \(preamble)USER REQUEST (referring to the attached screenshot):
-                \(instruction)
+                \(trimmedInstruction)
                 """
             }
             return """
             \(preamble)USER REQUEST:
-            \(instruction)
+            \(trimmedInstruction)
 
             SELECTED TEXT (CONTEXT):
             \"\"\"
@@ -612,14 +742,16 @@ public actor PrismHarnessRunner {
         }
 
         // Keep system prompt stable across multi-turn chats on the same tier so prefix KV-cache stays hot.
-        let useConversationalSystem = hasInstruction && tier == .quickSummary && priorTurns.isEmpty
+        let hasSourceText = !effectiveSelectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let useConversationalSystem = hasInstruction && tier == .quickSummary && (priorTurns.isEmpty || (!hasSourceText && !hasImage))
         let system = PrismPromptBuilder.systemPrompt(
             for: tier,
             hasUserInstruction: useConversationalSystem,
             activeModelLabel: "\(effectiveProfile.backend.displayName) — model `\(effectiveProfile.model)` (effort: \(effectiveProfile.effort.label))",
             hasImage: hasImage,
+            hasSourceText: hasSourceText,
             customSystemContext: customSystemContext,
-            calmMode: calmMode
+            calmMode: calmMode && (hasSourceText || hasImage)
         )
         let user = PrismPromptBuilder.userPrompt(
             selectedText: effectiveSelectedText,
@@ -669,8 +801,9 @@ public actor PrismHarnessRunner {
             )
 
         case .codexCLI:
-            onStatus?("Running Codex CLI (\(effectiveProfile.model))…")
+            onStatus?(tier == .agentAction ? "Pesquisando com Codex CLI (\(effectiveProfile.model))…" : "Running Codex CLI (\(effectiveProfile.model))…")
             (raw, ttftMs) = try await runCodexCLI(
+                tier: tier,
                 profile: effectiveProfile,
                 system: system,
                 user: user,
@@ -1148,6 +1281,7 @@ public actor PrismHarnessRunner {
     // MARK: - Codex CLI Adapter
 
     private func runCodexCLI(
+        tier: PrismTier,
         profile: PrismProfile,
         system: String,
         user: String,
@@ -1174,13 +1308,18 @@ public actor PrismHarnessRunner {
         case .xhigh: effortValue = "xhigh"
         }
 
-        var args = [
+        var args: [String] = []
+        // Enable native live web search on L3 Agent/Research turns (read-only L1/L2 keep web off).
+        if tier == .agentAction {
+            args.append("--search")
+        }
+        args.append(contentsOf: [
             "exec",
             "--skip-git-repo-check",
             "--ephemeral",
             "-o", outFile.path,
             "-c", "model_reasoning_effort=\"\(effortValue)\""
-        ]
+        ])
         if let tempImageFile {
             args.append(contentsOf: ["-i", tempImageFile.path])
         }

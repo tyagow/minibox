@@ -66,7 +66,14 @@ public struct HotkeyDescriptor: Codable, Equatable, Hashable, Sendable {
     }
 
     public var keyEquivalent: String {
-        Self.keyLabel(for: keyCode).lowercased()
+        switch Int(keyCode) {
+        case kVK_Space: return " "
+        case kVK_Return: return "\r"
+        case kVK_Escape: return "\u{1b}"
+        case kVK_Tab: return "\t"
+        case kVK_Delete: return "\u{08}"
+        default: return Self.keyLabel(for: keyCode).lowercased()
+        }
     }
 
     public static func keyLabel(for keyCode: UInt32) -> String {

@@ -3,6 +3,17 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.3.2] — 2026-12-10
+
+### Added
+- **Prism Quick Chat AI (`⌥⇧Space`)**: Global shortcut that opens a clean, empty, immediately focused Prism chat card from anywhere on macOS — press `⌥⇧Space`, type your question, and hit `Enter` with zero friction (plus `⌘N` inside Prism for a fresh Quick Chat).
+- **1-Click Live Web Research (`Web` / `/web`)**: Toggle live web search directly in the Quick Chat starter or command bar (or prefix any prompt with `/web`, `/pesquisa`, `/visual`, or `/clip`). Codex CLI L3 turns automatically enable native `--search` live web lookup with clean source links.
+- **Direct Ask & Web Search from `⌘⇧K` Command Palette**: Typing any question directly into `⌘⇧K` now offers instant **`Perguntar ao Prism`** (`L1 Fast`) and **`Pesquisar na Web (Prism)`** (`L3 Web`) rows, plus `⌥⇧Space` Quick Chat at the top of Quick Actions.
+
+### Improved
+- **Pure Quick Chat Prompts & Multi-Turn Stability**: Fixed empty-source chats so `PrismPromptBuilder` never wraps direct questions in an empty `SELECTED TEXT` block or reverts follow-up turns to summary mode, and auto-titles Quick Chat sessions in history from your question.
+- **Special Key `keyEquivalent` Formatting**: Fixed `HotkeyDescriptor.keyEquivalent` for `Space` (`" "`), `Return`, `Escape`, `Tab`, and `Delete` so macOS menubar items render `⌥⇧Space` cleanly.
+
 ## [2.3.1] — 2026-12-10
 
 ### Added

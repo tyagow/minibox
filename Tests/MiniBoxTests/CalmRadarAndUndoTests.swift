@@ -294,4 +294,103 @@ struct CalmRadarAndUndoTests {
         let diskHit = try #require(await reloaded.transcript(for: transcript.videoID))
         #expect(diskHit == transcript)
     }
+
+    @MainActor
+    @Test("HotkeyDescriptor maps Space to single-space keyEquivalent and displayString")
+    func spaceHotkeyDescriptorFormatting() {
+        let hk = PrismMiniApp.quickChatHotkey
+        #expect(hk.displayString == "⌥⇧Space")
+        #expect(hk.keyEquivalent == " ")
+    }
+
+    @Test("PrismParsedCommand parses /web, /visual, /clip, and plain prompts cleanly")
+    func prismCommandPrefixParsing() {
+        let web = PrismParsedCommand.parse("/web melhor pneu 26 dirt jump")
+        #expect(web.prefix == .webResearch)
+        #expect(web.overrideTier == .agentAction)
+        #expect(web.prompt == "melhor pneu 26 dirt jump")
+        #expect(web.displayPrompt?.contains("Pesquisa Web") == true)
+        #expect(!web.attachClipboard)
+
+        let pesquisa = PrismParsedCommand.parse("/pesquisa swift 6.2 release notes")
+        #expect(pesquisa.prefix == .webResearch)
+        #expect(pesquisa.overrideTier == .agentAction)
+        #expect(pesquisa.prompt == "swift 6.2 release notes")
+
+        let visual = PrismParsedCommand.parse("/diagram fluxo de cache")
+        #expect(visual.prefix == .visual)
+        #expect(visual.overrideTier == .visualCanvas)
+        #expect(visual.prompt == "fluxo de cache")
+
+        let clip = PrismParsedCommand.parse("/clip traduzir para ingles")
+        #expect(clip.prefix == .clipboard)
+        #expect(clip.attachClipboard)
+        #expect(clip.overrideTier == nil)
+        #expect(clip.prompt == "traduzir para ingles")
+
+        let bareWeb = PrismParsedCommand.parse("/web")
+        #expect(bareWeb.prefix == .webResearch)
+        #expect(bareWeb.prompt.isEmpty)
+        #expect(bareWeb.overrideTier == .agentAction)
+
+        let plain = PrismParsedCommand.parse("diferença entre actor e class em Swift")
+        #expect(plain.prefix == .none)
+        #expect(plain.overrideTier == nil)
+        #expect(plain.prompt == "diferença entre actor e class em Swift")
+        #expect(plain.displayPrompt == nil)
+    }
+
+    @Test("PrismPromptBuilder uses direct Quick Chat / Research prompts and omits empty SELECTED TEXT wrapper")
+    func prismQuickChatPrompts() {
+        let fastSystem = PrismPromptBuilder.systemPrompt(
+            for: .quickSummary,
+            hasUserInstruction: true,
+            hasImage: false,
+            hasSourceText: false
+        )
+        #expect(fastSystem.contains("Lead with the direct answer first"))
+        #expect(!fastSystem.contains("Given selected text"))
+
+        let researchSystem = PrismPromptBuilder.systemPrompt(
+            for: .agentAction,
+            hasUserInstruction: true,
+            hasImage: false,
+            hasSourceText: false
+        )
+        #expect(researchSystem.contains("Prism Research"))
+        #expect(researchSystem.contains("web search"))
+
+        let turn0 = PrismPromptBuilder.initialSourceUserTurn(
+            selectedText: "",
+            instruction: "Qual a diferença entre struct e class?",
+            hasImage: false
+        )
+        #expect(turn0 == "Qual a diferença entre struct e class?")
+        #expect(!turn0.contains("SELECTED TEXT"))
+
+        let userPrompt = PrismPromptBuilder.userPrompt(
+            selectedText: "",
+            instruction: "Me dê um exemplo curto.",
+            priorTurns: [(question: "O que é actor?", answer: "Um tipo de referência isolado.")],
+            hasImage: false
+        )
+        #expect(userPrompt.contains("PRIOR CONVERSATION"))
+        #expect(userPrompt.contains("Me dê um exemplo curto."))
+        #expect(!userPrompt.contains("SELECTED TEXT"))
+    }
+
+    @MainActor
+    @Test("PrismMiniApp registers ⌥⇧Space Quick Chat shortcut and menu action cleanly")
+    func prismQuickChatShortcutRegistration() throws {
+        let app = PrismMiniApp()
+        let quickShortcut = try #require(
+            app.additionalShortcuts.first(where: { $0.id == PrismMiniApp.quickChatActionID })
+        )
+        #expect(quickShortcut.defaultHotkey == PrismMiniApp.quickChatHotkey)
+
+        let quickMenu = try #require(
+            app.menuActions.first(where: { $0.id == PrismMiniApp.quickChatActionID })
+        )
+        #expect(quickMenu.shortcutHint == "⌥⇧Space")
+    }
 }

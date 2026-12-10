@@ -18,7 +18,13 @@ public final class PrismMiniApp: MiniApp {
     public static let reopenHistoryActionID = "prism.history"
     public static let spatialStageActionID = "prism.spatial-stage"
     public static let toggleVisibilityActionID = "prism.toggle-visibility"
-    /// ⌥⇧E — Prism Spatial Stage (never collides with ⌘⇧E card, ⌃⇧E clipboard, ⌃⇧T ticker, ⌘⇧L audio, ⌥⌘E toggle).
+    public static let quickChatActionID = "prism.quick-chat"
+    /// ⌥⇧Space — Prism Quick Chat (opens an empty, immediately focused AI chat & web research card from anywhere).
+    public static let quickChatHotkey = HotkeyDescriptor(
+        keyCode: UInt32(kVK_Space),
+        carbonModifiers: UInt32(optionKey | shiftKey)
+    )
+    /// ⌥⇧E — Prism Spatial Stage (never collides with ⌘⇧E card, ⌃⇧E clipboard, ⌃⇧T ticker, ⌘⇧L audio, ⌥⌘E toggle, ⌥⇧Space chat).
     public static let spatialStageHotkey = HotkeyDescriptor(
         keyCode: UInt32(kVK_ANSI_E),
         carbonModifiers: UInt32(optionKey | shiftKey)
@@ -362,6 +368,44 @@ public final class PrismMiniApp: MiniApp {
                     )
                 }
             }
+            let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedQuery.count >= 3 {
+                let preview = trimmedQuery.count > 56
+                    ? String(trimmedQuery.prefix(54)).trimmingCharacters(in: .whitespaces) + "…"
+                    : trimmedQuery
+                results.append(
+                    MiniBoxSearchResult(
+                        id: "prism.quickchat.ask",
+                        title: "Perguntar ao Prism: \"\(preview)\"",
+                        subtitle: "Resposta rápida em um novo Quick Chat (L1 Fast)",
+                        category: .action,
+                        symbolName: "bubble.left.and.text.bubble.right.fill",
+                        accent: accent,
+                        badge: "L1 Fast",
+                        score: 18
+                    ) { [weak self] in
+                        self?.openQuickChat(initialPrompt: trimmedQuery, tier: .quickSummary)
+                    }
+                )
+                results.append(
+                    MiniBoxSearchResult(
+                        id: "prism.quickchat.web",
+                        title: "Pesquisar na Web (Prism): \"\(preview)\"",
+                        subtitle: "Pesquisa live na web com fontes (L3 Agent)",
+                        category: .action,
+                        symbolName: "globe.americas.fill",
+                        accent: Color(red: 0.20, green: 0.72, blue: 0.96),
+                        badge: "Web · L3",
+                        score: 16
+                    ) { [weak self] in
+                        self?.openQuickChat(
+                            initialPrompt: trimmedQuery,
+                            tier: .agentAction,
+                            displayPrompt: "🌐 Pesquisa Web · \(trimmedQuery)"
+                        )
+                    }
+                )
+            }
             return results
         }
     }
@@ -405,6 +449,14 @@ public final class PrismMiniApp: MiniApp {
 
     public var additionalShortcuts: [MiniAppShortcutAction] {
         [
+            MiniAppShortcutAction(
+                id: Self.quickChatActionID,
+                title: "Quick Chat AI (Prism)",
+                symbolName: "bubble.left.and.text.bubble.right.fill",
+                defaultHotkey: Self.quickChatHotkey
+            ) { [weak self] in
+                self?.openQuickChat()
+            },
             MiniAppShortcutAction(
                 id: Self.clipboardActionID,
                 title: "Analyze Clipboard with Prism",
@@ -484,6 +536,14 @@ public final class PrismMiniApp: MiniApp {
                 self?.analyzeSelectedText()
             },
             MiniAppMenuAction(
+                id: Self.quickChatActionID,
+                title: "Quick Chat AI (Ask / Research)",
+                symbolName: "bubble.left.and.text.bubble.right.fill",
+                shortcutHint: "⌥⇧Space"
+            ) { [weak self] in
+                self?.openQuickChat()
+            },
+            MiniAppMenuAction(
                 id: Self.spatialStageActionID,
                 title: "Spatial Stage (3D) — Selected Text",
                 symbolName: "cube.transparent",
@@ -553,6 +613,22 @@ public final class PrismMiniApp: MiniApp {
 
     // MARK: - Prism Card Actions
 
+    /// Opens an empty, auto-focused Prism Quick Chat card (optionally running an initial prompt immediately).
+    public func openQuickChat(
+        initialPrompt: String? = nil,
+        tier: PrismTier = .quickSummary,
+        displayPrompt: String? = nil
+    ) {
+        if stageController.isPresented && !stageController.isHidden {
+            stageController.hideStage()
+        }
+        cardController.presentQuickChat(
+            initialPrompt: initialPrompt,
+            tier: tier,
+            displayPrompt: displayPrompt
+        )
+    }
+
     public func analyzeSelectedText() {
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -569,10 +645,13 @@ public final class PrismMiniApp: MiniApp {
             } else {
                 ToastHUD.shared.show(
                     title: "No Text Selected",
-                    subtitle: "Highlight text or copy a YouTube URL / transcript, then press ⌘⇧E",
+                    subtitle: "Selecione texto (⌘⇧E) ou abra o Quick Chat direto",
                     symbolName: "text.cursor",
-                    accent: MiniBoxTheme.signalAmber
-                )
+                    accent: MiniBoxTheme.signalAmber,
+                    actionTitle: "Quick Chat"
+                ) { [weak self] in
+                    self?.openQuickChat()
+                }
             }
         }
     }

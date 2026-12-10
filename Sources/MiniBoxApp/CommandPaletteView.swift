@@ -34,6 +34,10 @@ enum CommandPaletteIntentExpander {
             expansions: ["capture", "screenshot", "snapshot"]
         ),
         IntentRule(
+            triggers: ["quick chat", "chat rapido", "pesquisa rapida", "perguntar ia", "ask ai"],
+            expansions: ["quick chat", "prism"]
+        ),
+        IntentRule(
             triggers: ["em voz alta", "ler texto", "audio brief"],
             expansions: ["audio", "listen", "brief"]
         )
@@ -51,6 +55,10 @@ enum CommandPaletteIntentExpander {
         IntentRule(
             triggers: ["print", "captura", "capturar", "tela", "recorte", "foto", "screenshot", "snap", "colar", "galeria"],
             expansions: ["capture", "screenshot", "snapshot", "paste"]
+        ),
+        IntentRule(
+            triggers: ["chat", "perguntar", "pergunta", "pesquisar", "pesquisa", "buscar", "duvida", "ask", "research", "question", "ia", "ai"],
+            expansions: ["quick chat", "prism", "research"]
         ),
         IntentRule(
             triggers: ["resumo", "resumir", "explicar", "explica", "entender", "analisar", "analise", "visao", "diagrama", "espacial", "3d", "ultimo", "reabrir", "explain", "summarize", "summary", "analyze"],
@@ -150,7 +158,7 @@ enum CommandPaletteIntentExpander {
 @Observable
 final class CommandPaletteModel {
     private static let preferredQuickShortcutOrder: [String] = [
-        "⌘⇧E", "⌥⌘E", "⌥⇧E", "⌘⇧X", "⌘⇧D", "⌘⇧T", "⌘⇧L", "⌘⇧M"
+        "⌥⇧SPACE", "⌘⇧E", "⌥⌘E", "⌥⇧E", "⌘⇧X", "⌘⇧D", "⌘⇧T", "⌘⇧L", "⌘⇧M"
     ]
 
     private static let shortcutModifierSymbols: Set<Character> = ["⌘", "⌥", "⌃", "⇧"]
@@ -210,7 +218,7 @@ final class CommandPaletteModel {
     }
 
     private static func normalizedShortcutKey(_ badge: String) -> String {
-        badge.filter { !$0.isWhitespace }
+        badge.filter { !$0.isWhitespace }.uppercased()
     }
 
     func resetAndRefresh() {
@@ -242,6 +250,8 @@ final class CommandPaletteModel {
                     limit: 60
                 )
                 for item in synonymMatches {
+                    // Never synthesize dynamic Quick Chat ask rows from expanded synonym tokens.
+                    if item.id.hasPrefix("prism.quickchat.") { continue }
                     let adjustedScore = max(1, item.score - penalty)
                     if let existing = mergedByID[item.id], existing.score >= adjustedScore {
                         continue
