@@ -119,4 +119,179 @@ struct CalmRadarAndUndoTests {
         #expect(reloaded.record.title == "Architecture Spec")
         #expect(reloaded.imagePNGData == png)
     }
+
+    @Test("PrismContentFingerprint normalizes whitespace deterministically and differentiates inputs")
+    func prismContentFingerprintDeterminism() {
+        let empty = PrismContentFingerprint.make(sourceText: "   \n\t  ")
+        #expect(empty.isEmpty)
+
+        let a = PrismContentFingerprint.make(sourceText: "  Deploy   v2.4\n\tnow  ")
+        let b = PrismContentFingerprint.make(sourceText: "Deploy v2.4 now")
+        #expect(a == b)
+        #expect(a.count == 64)
+
+        let differentText = PrismContentFingerprint.make(sourceText: "Deploy v2.5 now")
+        #expect(a != differentText)
+
+        let withLangPT = PrismContentFingerprint.make(sourceText: "Deploy v2.4 now", extraKey: "pt-BR")
+        let withLangEN = PrismContentFingerprint.make(sourceText: "Deploy v2.4 now", extraKey: "en-US")
+        #expect(withLangPT != withLangEN)
+        #expect(withLangPT != a)
+
+        let withSys = PrismContentFingerprint.make(sourceText: "Deploy v2.4 now", systemContextID: "preset.staff-engineer")
+        #expect(withSys != a)
+
+        let img1 = Data([0x89, 0x50, 0x4E, 0x47, 0x01])
+        let img2 = Data([0x89, 0x50, 0x4E, 0x47, 0x02])
+        let fpImg1 = PrismContentFingerprint.make(sourceText: "", imagePNGData: img1)
+        let fpImg2 = PrismContentFingerprint.make(sourceText: "", imagePNGData: img2)
+        #expect(fpImg1.count == 64)
+        #expect(fpImg1 != fpImg2)
+    }
+
+    @MainActor
+    @Test("PrismSessionStore.findCachedSession matches completed sessions by content hash and ignores empty or error sessions")
+    func prismSessionStoreFindCachedSession() throws {
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minibox-prism-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        let store = PrismSessionStore(rootDirectory: tmpRoot)
+
+        // Empty session (no turns) must NOT be returned by cache lookup
+        let emptyRecord = PrismSessionRecord(
+            title: "Unfinished",
+            sourceAppName: "Arc",
+            captureMethod: "Accessibility",
+            sourceText: "Release checklist for Q4 launch"
+        )
+        store.saveSession(emptyRecord)
+        #expect(store.findCachedSession(sourceText: "Release checklist for Q4 launch") == nil)
+
+        // Error-only session must NOT be returned by cache lookup
+        let errorTurn = PrismStoredTurn(
+            prompt: nil,
+            markdown: "",
+            error: "Network timeout",
+            tier: .quickSummary
+        )
+        let errorRecord = PrismSessionRecord(
+            title: "Failed",
+            sourceAppName: "Arc",
+            captureMethod: "Accessibility",
+            sourceText: "Release checklist for Q4 launch",
+            turns: [errorTurn]
+        )
+        store.saveSession(errorRecord)
+        #expect(store.findCachedSession(sourceText: "Release checklist for Q4 launch") == nil)
+
+        // Completed valid session MUST match even with varied whitespace
+        let validTurn = PrismStoredTurn(
+            prompt: nil,
+            markdown: "**TL;DR:** Ready to ship after DB migration.",
+            metrics: "Fast · 120ms",
+            tier: .quickSummary
+        )
+        let validRecord = PrismSessionRecord(
+            title: "Q4 Launch Checklist",
+            sourceAppName: "Arc",
+            captureMethod: "Accessibility",
+            sourceText: "  Release   checklist\nfor Q4 launch  ",
+            turns: [validTurn]
+        )
+        store.saveSession(validRecord)
+
+        let hit = try #require(store.findCachedSession(sourceText: "Release checklist for Q4 launch"))
+        #expect(hit.id == validRecord.id)
+        #expect(hit.contentFingerprint != nil)
+
+        // Different system context must not collide
+        #expect(store.findCachedSession(sourceText: "Release checklist for Q4 launch", systemContextID: "preset.staff-engineer") == nil)
+
+        // Reloading store from disk preserves contentFingerprint in index.json
+        let reloadedStore = PrismSessionStore(rootDirectory: tmpRoot)
+        let reloadedHit = try #require(reloadedStore.findCachedSession(sourceText: "Release checklist for Q4 launch"))
+        #expect(reloadedHit.id == validRecord.id)
+    }
+
+    @MainActor
+    @Test("PrismStagePlanCache persists and reloads PrismStagePlan cleanly from disk")
+    func prismStagePlanCachePersistence() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minibox-stage-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let cacheFile = tmpDir.appendingPathComponent("stage-plan-cache.json")
+        let key = PrismContentFingerprint.make(sourceText: "Architecture RFC for cache layer", extraKey: "auto")
+        let plan = PrismStagePlan(
+            needsYou: true,
+            statusLabel: "Needs you · 1 decision",
+            headline: "Approve deterministic cache layer",
+            coreTakeaway: "Content-hashed cache gives 0ms repeat loads across Prism Card and Spatial Stage.",
+            whatYouCanIgnore: "Boilerplate migration notes.",
+            ignoredPercent: 60,
+            suggestedReply: "Approved — ship with 64-entry cap.",
+            spokenBrief: "Approve the deterministic cache layer for instant repeat loads.",
+            cards: [
+                PrismStageInsightCard(
+                    id: "c1",
+                    kind: .decision,
+                    title: "Cache key format",
+                    body: "SHA-256 of normalized text + image + language.",
+                    badge: "0ms",
+                    followUpPrompt: "Explain cache invalidation."
+                )
+            ],
+            quickOptions: [
+                PrismStageQuickOption(
+                    id: "q1",
+                    label: "Diagram flow",
+                    symbolName: "wand.and.stars",
+                    prompt: "Draw the cache lookup flow.",
+                    tier: .visualCanvas
+                )
+            ],
+            isPortuguese: false
+        )
+
+        let cache = PrismStagePlanCache(fileURL: cacheFile)
+        #expect(cache.plan(forKey: key) == nil)
+        cache.store(plan, forKey: key)
+        #expect(cache.plan(forKey: key) == plan)
+
+        let reloaded = PrismStagePlanCache(fileURL: cacheFile)
+        let diskPlan = try #require(reloaded.plan(forKey: key))
+        #expect(diskPlan == plan)
+
+        reloaded.remove(forKey: key)
+        #expect(reloaded.plan(forKey: key) == nil)
+        let afterRemove = PrismStagePlanCache(fileURL: cacheFile)
+        #expect(afterRemove.plan(forKey: key) == nil)
+    }
+
+    @Test("PrismYouTubeTranscriptCache persists and reloads transcripts cleanly from disk")
+    func prismYouTubeTranscriptCachePersistence() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minibox-yt-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let cacheFile = tmpDir.appendingPathComponent("youtube-transcript-cache.json")
+        let transcript = PrismYouTubeTranscript(
+            videoID: "dQw4w9WgXcQ",
+            title: "Deterministic Caching Deep Dive",
+            author: "MiniBox Lab",
+            durationSeconds: 325,
+            languageCode: "en",
+            transcriptText: "[00:00] Welcome to deterministic caching."
+        )
+
+        let cache = PrismYouTubeTranscriptCache(fileURL: cacheFile)
+        #expect(await cache.transcript(for: transcript.videoID) == nil)
+        await cache.store(transcript)
+        #expect(await cache.transcript(for: transcript.videoID) == transcript)
+
+        let reloaded = PrismYouTubeTranscriptCache(fileURL: cacheFile)
+        let diskHit = try #require(await reloaded.transcript(for: transcript.videoID))
+        #expect(diskHit == transcript)
+    }
 }

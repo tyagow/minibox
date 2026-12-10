@@ -1,8 +1,53 @@
 import AppKit
+import CryptoKit
 import Foundation
 import MiniBoxCore
 import Observation
 import SwiftUI
+
+// MARK: - Deterministic Content Fingerprinting
+
+public enum PrismContentFingerprint {
+    /// Normalizes `sourceText` (trims + collapses consecutive whitespace to `" "`) and computes
+    /// a deterministic 64-character lowercase hex SHA-256 fingerprint across text, image, system context, and extra key.
+    /// Returns `""` when both normalized text and image are empty.
+    public static func make(
+        sourceText: String,
+        imagePNGData: Data? = nil,
+        systemContextID: String? = nil,
+        extraKey: String? = nil
+    ) -> String {
+        let normalizedText = normalizeWhitespace(sourceText)
+        let hasImage = imagePNGData.map { !$0.isEmpty } ?? false
+        guard !normalizedText.isEmpty || hasImage else { return "" }
+
+        var hasher = SHA256()
+        hasher.update(data: Data("v1|text:".utf8))
+        hasher.update(data: Data(normalizedText.utf8))
+        hasher.update(data: Data("|img:".utf8))
+        if let imagePNGData, !imagePNGData.isEmpty {
+            let imageHash = hexString(SHA256.hash(data: imagePNGData))
+            hasher.update(data: Data(imageHash.utf8))
+        } else {
+            hasher.update(data: Data("none".utf8))
+        }
+        hasher.update(data: Data("|sys:".utf8))
+        hasher.update(data: Data((systemContextID ?? "none").utf8))
+        hasher.update(data: Data("|extra:".utf8))
+        hasher.update(data: Data((extraKey ?? "").utf8))
+        return hexString(hasher.finalize())
+    }
+
+    private static func normalizeWhitespace(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return trimmed.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+    }
+
+    private static func hexString(_ digest: SHA256.Digest) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
+    }
+}
 
 // MARK: - Lightweight Per-Item Memory & Reusable System Contexts
 
@@ -244,6 +289,7 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
     public var memoryNoteCount: Int
     public var systemContextName: String?
     public var isPinned: Bool
+    public var contentFingerprint: String?
 
     public init(
         id: UUID,
@@ -261,7 +307,8 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         memorySummary: String = "",
         memoryNoteCount: Int = 0,
         systemContextName: String? = nil,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        contentFingerprint: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -279,12 +326,14 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         self.memoryNoteCount = memoryNoteCount
         self.systemContextName = systemContextName
         self.isPinned = isPinned
+        self.contentFingerprint = contentFingerprint
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, sourceAppName, captureMethod, wordCount, preview
         case createdAt, updatedAt, turnCount, hasImage, hasVisual
         case audioFilePath, memorySummary, memoryNoteCount, systemContextName, isPinned
+        case contentFingerprint
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,6 +354,7 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         memoryNoteCount = try c.decodeIfPresent(Int.self, forKey: .memoryNoteCount) ?? 0
         systemContextName = try c.decodeIfPresent(String.self, forKey: .systemContextName)
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        contentFingerprint = try c.decodeIfPresent(String.self, forKey: .contentFingerprint)
     }
 
     public var isYouTube: Bool {
@@ -419,7 +469,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         self.isPinned = isPinned
     }
 
-    public func makeSummary() -> PrismSessionSummary {
+    public func makeSummary(contentFingerprint: String? = nil) -> PrismSessionSummary {
         let firstAnswer = turns.first(where: { !$0.markdown.isEmpty })?.markdown ?? ""
         let previewSource = !memory.summary.isEmpty
             ? memory.summary
@@ -447,7 +497,8 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
             memorySummary: memory.summary,
             memoryNoteCount: memory.noteCount,
             systemContextName: systemContext?.shortLabel,
-            isPinned: isPinned
+            isPinned: isPinned,
+            contentFingerprint: contentFingerprint
         )
     }
 
@@ -522,7 +573,7 @@ public final class PrismSessionStore {
     public let rootDirectory: URL
     private let defaults: UserDefaults
 
-    public static var defaultRootDirectory: URL {
+    public nonisolated static var defaultRootDirectory: URL {
         // Never allow unit test runs (`swift test` / `xctest`) to pollute the user's real Prism history!
         let env = ProcessInfo.processInfo.environment
         let procName = ProcessInfo.processInfo.processName.lowercased()
@@ -589,6 +640,23 @@ public final class PrismSessionStore {
         return index.reduce(0) { $0 + ($1.matches(filter) ? 1 : 0) }
     }
 
+    /// Finds the newest completed cached session matching the deterministic content fingerprint in O(N) over `sortedIndex`.
+    public func findCachedSession(
+        sourceText: String,
+        imagePNGData: Data? = nil,
+        systemContextID: String? = nil
+    ) -> PrismSessionSummary? {
+        let fingerprint = PrismContentFingerprint.make(
+            sourceText: sourceText,
+            imagePNGData: imagePNGData,
+            systemContextID: systemContextID
+        )
+        guard !fingerprint.isEmpty else { return nil }
+        return sortedIndex.first { summary in
+            summary.turnCount > 0 && summary.contentFingerprint == fingerprint
+        }
+    }
+
     /// Saves a session document lazily to `sessions/<id>.json` (and PNG image to `images/<id>.png`)
     /// and updates the lightweight `index.json`.
     public func saveSession(_ record: PrismSessionRecord, imagePNGData: Data? = nil) {
@@ -612,7 +680,9 @@ public final class PrismSessionStore {
             try? data.write(to: sessionURL, options: .atomic)
         }
 
-        let summary = recordToSave.makeSummary()
+        let summary = recordToSave.makeSummary(
+            contentFingerprint: resolvedFingerprint(for: recordToSave, imagePNGData: imagePNGData)
+        )
         if let idx = index.firstIndex(where: { $0.id == recordToSave.id }) {
             index[idx] = summary
         } else {
@@ -652,7 +722,9 @@ public final class PrismSessionStore {
             try? data.write(to: sessionURL, options: .atomic)
         }
 
-        let summary = recordToRestore.makeSummary()
+        let summary = recordToRestore.makeSummary(
+            contentFingerprint: resolvedFingerprint(for: recordToRestore, imagePNGData: imagePNGData)
+        )
         if let idx = index.firstIndex(where: { $0.id == recordToRestore.id }) {
             index[idx] = summary
         } else {
@@ -882,6 +954,28 @@ public final class PrismSessionStore {
         }
     }
 
+    private func resolvedFingerprint(for record: PrismSessionRecord, imagePNGData: Data?) -> String? {
+        let hasCompletedValidTurn = record.turns.contains { turn in
+            turn.error == nil && !turn.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard hasCompletedValidTurn else { return nil }
+        let effectiveImageData: Data?
+        if let png = imagePNGData, !png.isEmpty {
+            effectiveImageData = png
+        } else if let fileName = record.imageFileName {
+            let url = imagesDirectory.appendingPathComponent(fileName, isDirectory: false)
+            effectiveImageData = try? Data(contentsOf: url)
+        } else {
+            effectiveImageData = nil
+        }
+        let fp = PrismContentFingerprint.make(
+            sourceText: record.sourceText,
+            imagePNGData: effectiveImageData,
+            systemContextID: record.systemContext?.id
+        )
+        return fp.isEmpty ? nil : fp
+    }
+
     private func loadRecentSystemContexts() {
         guard let data = defaults.data(forKey: Self.recentSystemsKey),
               let decoded = try? JSONDecoder().decode([PrismSystemContext].self, from: data) else {
@@ -889,5 +983,82 @@ public final class PrismSessionStore {
             return
         }
         recentSystemContexts = decoded
+    }
+}
+
+// MARK: - Persistent Spatial Stage Plan Cache
+
+/// Disk-backed cache of recent `PrismStagePlan` payloads keyed by deterministic `PrismContentFingerprint`,
+/// so reopening Spatial Stage (`⌥⇧E`) on the same text, screenshot, or YouTube transcript renders in 0ms.
+@MainActor
+public final class PrismStagePlanCache {
+    public static let shared = PrismStagePlanCache()
+    public nonisolated static let maxEntries = 64
+
+    private struct Entry: Codable, Sendable {
+        let plan: PrismStagePlan
+        let updatedAt: Date
+    }
+
+    public let fileURL: URL
+    private var entries: [String: Entry] = [:]
+
+    public init(
+        fileURL: URL = PrismSessionStore.defaultRootDirectory
+            .appendingPathComponent("stage-plan-cache.json", isDirectory: false)
+    ) {
+        self.fileURL = fileURL
+        load()
+    }
+
+    public func plan(forKey key: String) -> PrismStagePlan? {
+        guard !key.isEmpty else { return nil }
+        return entries[key]?.plan
+    }
+
+    public func store(_ plan: PrismStagePlan, forKey key: String) {
+        guard !key.isEmpty else { return }
+        entries[key] = Entry(plan: plan, updatedAt: Date())
+        if entries.count > Self.maxEntries {
+            let keepKeys = Set(
+                entries
+                    .sorted { $0.value.updatedAt > $1.value.updatedAt }
+                    .prefix(Self.maxEntries)
+                    .map(\.key)
+            )
+            entries = entries.filter { keepKeys.contains($0.key) }
+        }
+        persist()
+    }
+
+    public func remove(forKey key: String) {
+        guard !key.isEmpty, entries.removeValue(forKey: key) != nil else { return }
+        persist()
+    }
+
+    public func clear() {
+        entries.removeAll()
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: fileURL) else {
+            entries = [:]
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        entries = (try? decoder.decode([String: Entry].self, from: data)) ?? [:]
+    }
+
+    private func persist() {
+        let parent = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(entries) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
     }
 }

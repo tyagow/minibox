@@ -388,6 +388,7 @@ protocol PrismStageActions: AnyObject {
     func broadcastToTicker()
     func expandToFullCard(showVisual: Bool, turnID: UUID?)
     func healMermaid(turnID: UUID, brokenSource: String, errorMessage: String)
+    func hideStageWindow()
     func closeStage()
     func retryPlan()
     func toggleNarration()
@@ -566,12 +567,13 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     }
 
     private func planCacheKey(for session: PrismCardSession) -> String {
-        let textHash = session.ingested.text.hashValue
-        let sysID = session.systemContext?.id ?? "none"
-        let sysBodyHash = session.systemContext?.instructions.hashValue ?? 0
-        let imgCount = session.ingested.imagePNGData?.count ?? 0
-        let lang = audioConfig.languageMode.rawValue
-        return "\(session.sessionID.uuidString)|\(textHash)|\(imgCount)|\(sysID)|\(sysBodyHash)|\(lang)"
+        let sourceText = session.hasOriginalSourceText ? session.ingested.text : session.latestMarkdown
+        return PrismContentFingerprint.make(
+            sourceText: sourceText,
+            imagePNGData: session.ingested.imagePNGData,
+            systemContextID: session.systemContext?.id,
+            extraKey: audioConfig.languageMode.rawValue
+        )
     }
 
     private func contentHints(for plan: PrismStagePlan?, session: PrismCardSession) -> PrismStageContentHints {
@@ -584,6 +586,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     }
 
     private func storeCachedPlan(_ plan: PrismStagePlan, forKey key: String) {
+        guard !key.isEmpty else { return }
         planCache[key] = plan
         planCacheOrder.removeAll(where: { $0 == key })
         planCacheOrder.append(key)
@@ -591,6 +594,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             let evicted = planCacheOrder.removeFirst()
             planCache.removeValue(forKey: evicted)
         }
+        PrismStagePlanCache.shared.store(plan, forKey: key)
     }
 
     /// Adopts an existing live `PrismCardSession` (e.g. handed off from the Prism Card) — zero context loss.
@@ -648,7 +652,19 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         }
 
         let cacheKey = planCacheKey(for: session)
-        let cachedPlan = planCache[cacheKey]
+        let cachedPlan: PrismStagePlan?
+        if !cacheKey.isEmpty {
+            if let mem = planCache[cacheKey] {
+                cachedPlan = mem
+            } else if let disk = PrismStagePlanCache.shared.plan(forKey: cacheKey) {
+                planCache[cacheKey] = disk
+                cachedPlan = disk
+            } else {
+                cachedPlan = nil
+            }
+        } else {
+            cachedPlan = nil
+        }
         let layoutResult = PrismStageGeometryCalculator.layout(
             mode: mode,
             visibleFrame: screen.visibleFrame,
@@ -709,7 +725,20 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
 
         if let cached = cachedPlan {
             model.plan = cached
+            model.wasLoadedFromCache = true
             model.phase = .ready
+            if !model.session.turns.contains(where: { $0.displayPrompt == PrismStagePromptBuilder.displayPrompt }) {
+                let cachedTurn = PrismConversationTurn(
+                    prompt: nil,
+                    displayPrompt: PrismStagePromptBuilder.displayPrompt,
+                    markdown: cached.formattedMarkdown,
+                    status: "",
+                    metrics: "Cache · 0ms",
+                    isRunning: false,
+                    tier: .quickSummary
+                )
+                model.session.turns.insert(cachedTurn, at: 0)
+            }
             if model.autoNarrate { speak(text: cached.narrationScript, target: .brief) }
         } else {
             generatePlan()
@@ -1332,6 +1361,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     private func generatePlan() {
         guard let model else { return }
         planTask?.cancel()
+        model.wasLoadedFromCache = false
         model.phase = .composing
         model.composeStatus = "Composing spatial brief…"
         model.composeCharacters = 0
@@ -1344,6 +1374,12 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             return
         }
         let preferredLanguageMode = audioConfig.languageMode
+        let cacheKey = PrismContentFingerprint.make(
+            sourceText: sourceText,
+            imagePNGData: imagePNGData,
+            systemContextID: session.systemContext?.id,
+            extraKey: preferredLanguageMode.rawValue
+        )
         let instruction = PrismStagePromptBuilder.instruction(
             hasImage: session.ingested.hasImage,
             languageMode: preferredLanguageMode
@@ -1378,7 +1414,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
                     fallbackSource: sourceText,
                     preferredLanguageMode: preferredLanguageMode
                 )
-                self.storeCachedPlan(plan, forKey: self.planCacheKey(for: model.session))
+                self.storeCachedPlan(plan, forKey: cacheKey)
                 let fallbackPrefix = result.usedFallback ? "Fallback → " : ""
                 let metrics = "\(fallbackPrefix)\(result.profile.badgeLabel) · TTFT \(result.ttftMs)ms · \(result.totalMs)ms"
                 withAnimation(.easeOut(duration: 0.28)) {
@@ -1670,7 +1706,10 @@ extension PrismStageController: PrismStageActions {
     /// Explicit opt-in action from the language menu to regenerate the Stage cards in the active language.
     func rebriefInCurrentLanguage() {
         guard let model else { return }
-        planCache.removeValue(forKey: planCacheKey(for: model.session))
+        let key = planCacheKey(for: model.session)
+        planCache.removeValue(forKey: key)
+        PrismStagePlanCache.shared.remove(forKey: key)
+        model.wasLoadedFromCache = false
         sound.play(.cardSelect)
         generatePlan()
     }
@@ -1741,13 +1780,21 @@ extension PrismStageController: PrismStageActions {
         model?.session.healMermaidIfNeeded(turnID: turnID, brokenSource: brokenSource, errorMessage: errorMessage)
     }
 
+    func hideStageWindow() {
+        sound.play(.cardSelect)
+        hideStage()
+    }
+
     func closeStage() {
         dismiss(animated: true)
     }
 
     func retryPlan() {
         guard let model else { return }
-        planCache.removeValue(forKey: planCacheKey(for: model.session))
+        let key = planCacheKey(for: model.session)
+        planCache.removeValue(forKey: key)
+        PrismStagePlanCache.shared.remove(forKey: key)
+        model.wasLoadedFromCache = false
         sound.play(.cardSelect)
         generatePlan()
     }

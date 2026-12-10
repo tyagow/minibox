@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 // MARK: - YouTube URL Detection & Native Transcript Fetcher (Zero Dependencies)
 
-public struct PrismYouTubeTranscript: Equatable, Sendable {
+public struct PrismYouTubeTranscript: Equatable, Codable, Sendable {
     public let videoID: String
     public let title: String
     public let author: String?
@@ -75,6 +75,86 @@ public enum PrismYouTubeError: Error, LocalizedError, Sendable {
     }
 }
 
+public actor PrismYouTubeTranscriptCache {
+    public static let shared = PrismYouTubeTranscriptCache()
+    public nonisolated static let maxEntries = 32
+
+    private struct Entry: Codable, Sendable {
+        let transcript: PrismYouTubeTranscript
+        let updatedAt: Date
+    }
+
+    private let fileURL: URL
+    private var entries: [String: Entry] = [:]
+    private var didLoad = false
+
+    public init(
+        fileURL: URL = PrismSessionStore.defaultRootDirectory
+            .appendingPathComponent("youtube-transcript-cache.json", isDirectory: false)
+    ) {
+        self.fileURL = fileURL
+    }
+
+    public func transcript(for videoID: String) -> PrismYouTubeTranscript? {
+        guard !videoID.isEmpty else { return nil }
+        loadIfNeeded()
+        return entries[videoID]?.transcript
+    }
+
+    public func store(_ transcript: PrismYouTubeTranscript) {
+        guard !transcript.videoID.isEmpty else { return }
+        loadIfNeeded()
+        entries[transcript.videoID] = Entry(transcript: transcript, updatedAt: Date())
+        if entries.count > Self.maxEntries {
+            let keepIDs = Set(
+                entries
+                    .sorted { $0.value.updatedAt > $1.value.updatedAt }
+                    .prefix(Self.maxEntries)
+                    .map(\.key)
+            )
+            entries = entries.filter { keepIDs.contains($0.key) }
+        }
+        persist()
+    }
+
+    public func remove(videoID: String) {
+        guard !videoID.isEmpty else { return }
+        loadIfNeeded()
+        if entries.removeValue(forKey: videoID) != nil {
+            persist()
+        }
+    }
+
+    public func clear() {
+        didLoad = true
+        entries.removeAll()
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    private func loadIfNeeded() {
+        guard !didLoad else { return }
+        didLoad = true
+        guard let data = try? Data(contentsOf: fileURL) else {
+            entries = [:]
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        entries = (try? decoder.decode([String: Entry].self, from: data)) ?? [:]
+    }
+
+    private func persist() {
+        let parent = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(entries) {
+            try? data.write(to: fileURL, options: .atomic)
+        }
+    }
+}
+
 public enum PrismYouTubeTranscriptFetcher {
     /// Returns the 11-char YouTube video ID if `raw` is a standalone YouTube URL (or URL with brief surrounding whitespace/quotes).
     public static func extractVideoID(from raw: String) -> String? {
@@ -123,18 +203,26 @@ public enum PrismYouTubeTranscriptFetcher {
         }
     }
 
-    /// Fetches title, metadata, and timestamped transcript for a YouTube video (native HTTP first, `yt-dlp` fallback if installed).
+    /// Fetches title, metadata, and timestamped transcript for a YouTube video (disk cache first, then native HTTP, then `yt-dlp` fallback if installed).
     public static func fetchTranscript(for videoID: String) async throws -> PrismYouTubeTranscript {
         guard isValidVideoID(videoID) else { throw PrismYouTubeError.invalidURL }
 
+        if let cached = await PrismYouTubeTranscriptCache.shared.transcript(for: videoID) {
+            return cached
+        }
+
+        let fetched: PrismYouTubeTranscript
         do {
-            return try await fetchNative(videoID: videoID)
+            fetched = try await fetchNative(videoID: videoID)
         } catch let nativeError {
             if let ytdlpResult = try? await fetchViaYTDLP(videoID: videoID) {
-                return ytdlpResult
+                fetched = ytdlpResult
+            } else {
+                throw nativeError
             }
-            throw nativeError
         }
+        await PrismYouTubeTranscriptCache.shared.store(fetched)
+        return fetched
     }
 
     // MARK: - Stage 1: Native Swift Watch Page + Innertube IOS/ANDROID Player + Caption Parser

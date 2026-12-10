@@ -3,6 +3,16 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.3.1] — 2026-12-10
+
+### Added
+- **Persistent SHA-256 Content Cache (Prism Card, Spatial Stage & YouTube)**: Re-running `⌘⇧E` or `⌥⇧E` on text, screenshots, or YouTube videos you already analyzed now loads **instantly in `0ms`** from disk-backed caches (`PrismContentFingerprint`, `PrismStagePlanCache`, `PrismYouTubeTranscriptCache`) with a 1-click **`Re-executar` / `Cached ↻`** button whenever you want a fresh run.
+- **1-Click Hide (`Esconder · ⌥⌘E`) While Running**: Added a dedicated `eye.slash` hide control in both the Prism Card header and Spatial Stage Dock, plus a prominent **`Esconder · ⌥⌘E`** pill inside the live thinking/streaming bar so you can tuck Prism into the background while it finishes generating.
+- **Compact Prism Shortcuts Helper (`?`)**: Added a clean `questionmark.circle` popover in both Prism Card and Spatial Stage Dock listing Prism's most useful global and in-window shortcuts.
+
+### Improved
+- **Command Palette (`⌘⇧K`) Zen Redesign**: Slimmed to `580 × 412`, removed visual clutter (no counter pill, no redundant `Esc` box, no stacked double footer, hidden category bar until searching/filtering), and replaced the 50-item wall on open with a calm curated view (`6` Quick Actions with clean keycaps + `3` Recent items).
+
 ## [2.3.0] — 2026-12-10
 
 ### Added

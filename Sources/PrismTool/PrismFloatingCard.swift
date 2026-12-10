@@ -165,6 +165,7 @@ public final class PrismCardSession {
     public var audioFilePath: String?
     public var isDistillingMemory: Bool = false
     public var isHealingMermaid: Bool = false
+    public var loadedFromCache: Bool = false
     public var isTranslucent: Bool {
         didSet {
             UserDefaults.standard.set(isTranslucent, forKey: Self.glassModeDefaultsKey)
@@ -843,7 +844,35 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    public func present(ingested: IngestedText, initialInstruction: String? = nil) {
+    public func present(
+        ingested: IngestedText,
+        initialInstruction: String? = nil,
+        forceRefresh: Bool = false
+    ) {
+        if initialInstruction == nil,
+           !forceRefresh,
+           let cached = PrismSessionStore.shared.findCachedSession(
+               sourceText: ingested.text,
+               imagePNGData: ingested.imagePNGData,
+               systemContextID: nil
+           ),
+           let loaded = PrismSessionStore.shared.loadSession(id: cached.id),
+           loaded.record.turns.contains(where: { $0.error == nil && !$0.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
+            restored.loadedFromCache = true
+            presentSession(restored, autoRunInstruction: nil, shouldAutoRun: false)
+            ToastHUD.shared.show(
+                title: "Prism · Cache (0ms)",
+                subtitle: String(cached.title.prefix(48)),
+                symbolName: "bolt.fill",
+                accent: MiniBoxTheme.signalGreen,
+                actionTitle: "Re-executar"
+            ) { [weak self] in
+                self?.present(ingested: ingested, initialInstruction: nil, forceRefresh: true)
+            }
+            return
+        }
+
         let newSession = PrismCardSession(ingested: ingested)
         presentSession(newSession, autoRunInstruction: initialInstruction, shouldAutoRun: true)
     }
@@ -1262,6 +1291,13 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             },
             canOpenSpatialStage: { [weak self] in
                 self?.onRequestSpatialStage != nil
+            },
+            onHideWindow: { [weak self] in
+                self?.hideWindow()
+            },
+            onReRunFresh: { [weak self] in
+                guard let self, let current = self.hostState?.activeSession else { return }
+                self.present(ingested: current.ingested, initialInstruction: nil, forceRefresh: true)
             }
         )
 
@@ -1347,6 +1383,8 @@ private struct PrismFloatingCardView: View {
     let onLoadNewIngested: (IngestedText) -> Void
     let onOpenSpatialStage: () -> Void
     let canOpenSpatialStage: () -> Bool
+    let onHideWindow: () -> Void
+    let onReRunFresh: () -> Void
 
     @AppStorage(PrismCardSession.autoScrollDefaultsKey) private var autoScrollOnFinish: Bool = true
     @AppStorage(PrismReadingMode.defaultsKey) private var readingModeRaw: String = PrismReadingMode.relief.rawValue
@@ -1359,6 +1397,7 @@ private struct PrismFloatingCardView: View {
     }
     @State private var showSystemPopover: Bool = false
     @State private var showMemoryPopover: Bool = false
+    @State private var showShortcutsPopover: Bool = false
     @State private var scratchInputText: String = ""
     @State private var hoverHint: PrismHoverHint?
     @State private var hoveredControlID: String?
@@ -1799,6 +1838,40 @@ private struct PrismFloatingCardView: View {
                 .background(Capsule().fill(Color.white.opacity(0.09)))
             }
 
+            if session.loadedFromCache {
+                Button(action: onReRunFresh) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        Text("Cached")
+                            .font(.system(size: 10, weight: .semibold))
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .foregroundStyle(MiniBoxTheme.signalGreen)
+                    .padding(.horizontal, 7.5)
+                    .frame(height: 24)
+                    .background(
+                        Capsule().fill(MiniBoxTheme.signalGreen.opacity(hoveredControlID == "header.cached" ? 0.24 : 0.14))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(MiniBoxTheme.signalGreen.opacity(hoveredControlID == "header.cached" ? 0.60 : 0.36), lineWidth: 0.7)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Loaded instantly from cache — click to re-run fresh")
+                .onHover { hovering in
+                    setHover(
+                        hovering,
+                        id: "header.cached",
+                        title: "Cached (0ms)",
+                        detail: "Click to re-run fresh from the model",
+                        symbol: "bolt.fill",
+                        accent: MiniBoxTheme.signalGreen
+                    )
+                }
+            }
+
             // Calm / Chat Reading Mode Toggle
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) {
@@ -1901,7 +1974,7 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
-            // Calm Primary Controls: Spatial Stage (⌥⇧E), Pin, and Consolidated Actions Menu
+            // Calm Primary Controls: Spatial Stage (⌥⇧E), Hide (⌥⌘E), Shortcuts (?), Pin, and Consolidated Actions Menu
             HStack(spacing: 3) {
                 if canOpenSpatialStage() {
                     headerIconButton(
@@ -1914,6 +1987,28 @@ private struct PrismFloatingCardView: View {
                     ) {
                         onOpenSpatialStage()
                     }
+                }
+
+                headerIconButton(
+                    id: "header.hide",
+                    symbol: "eye.slash",
+                    label: "Hide Prism (⌥⌘E)",
+                    detail: "keeps running in background"
+                ) {
+                    onHideWindow()
+                }
+
+                headerIconButton(
+                    id: "header.shortcuts",
+                    symbol: "questionmark.circle",
+                    label: "Shortcuts",
+                    detail: "Prism & Stage keyboard shortcuts (?)",
+                    isActive: showShortcutsPopover
+                ) {
+                    showShortcutsPopover.toggle()
+                }
+                .popover(isPresented: $showShortcutsPopover, arrowEdge: .bottom) {
+                    PrismShortcutsHelperPopover()
                 }
 
                 headerIconButton(
@@ -2083,6 +2178,20 @@ private struct PrismFloatingCardView: View {
             }
 
             Section("Window") {
+                if session.loadedFromCache {
+                    Button {
+                        onReRunFresh()
+                    } label: {
+                        Label("Re-run Fresh (Bypass Cache)", systemImage: "arrow.clockwise")
+                    }
+                }
+
+                Button {
+                    onHideWindow()
+                } label: {
+                    Label("Hide Prism (⌥⌘E)", systemImage: "eye.slash")
+                }
+
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         session.isTranslucent.toggle()
@@ -3141,6 +3250,23 @@ private struct PrismFloatingCardView: View {
                 }
 
             if session.isRunning {
+                Button(action: onHideWindow) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "eye.slash")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("Esconder · ⌥⌘E")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(prismAccent.opacity(0.24)))
+                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.50), lineWidth: 0.7))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Hide Prism (⌥⌘E) — keeps running in background")
+
                 Button {
                     session.cancel()
                 } label: {
@@ -3857,6 +3983,106 @@ private struct PrismItemMemoryPopover: View {
         guard !trimmed.isEmpty else { return }
         session.addMemoryNote(trimmed)
         newNoteText = ""
+    }
+}
+
+// MARK: - Compact Prism & Stage Shortcuts Helper Popover
+
+struct PrismShortcutsHelperPopover: View {
+    private struct ShortcutRow: Identifiable {
+        let id: String
+        let keys: [String]
+        let label: String
+    }
+
+    private static let globalShortcuts: [ShortcutRow] = [
+        ShortcutRow(id: "g.prism", keys: ["⌘⇧E"], label: "Resumir seleção"),
+        ShortcutRow(id: "g.hide", keys: ["⌥⌘E"], label: "Esconder / Mostrar"),
+        ShortcutRow(id: "g.stage", keys: ["⌥⇧E"], label: "Spatial Stage 3D"),
+        ShortcutRow(id: "g.audio", keys: ["⌘⇧L"], label: "Audio Brief"),
+        ShortcutRow(id: "g.ticker", keys: ["⌃⇧T"], label: "Mandar pro Ticker"),
+        ShortcutRow(id: "g.palette", keys: ["⌘⇧K"], label: "Command Palette")
+    ]
+
+    private static let localShortcuts: [ShortcutRow] = [
+        ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar histórico"),
+        ShortcutRow(id: "l.esc", keys: ["Esc"], label: "Limpar / Fechar"),
+        ShortcutRow(id: "l.space", keys: ["Space"], label: "Ouvir (Stage)"),
+        ShortcutRow(id: "l.layouts", keys: ["1–4"], label: "Layouts (Stage)"),
+        ShortcutRow(id: "l.focus", keys: ["Tab", "⌘C"], label: "Focar / Copiar")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 6) {
+                Image(systemName: "keyboard")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(prismAccent)
+                Text("Atalhos Prism")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("?")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+
+            section(title: "Global", rows: Self.globalShortcuts)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 1)
+
+            section(title: "No Prism / Stage", rows: Self.localShortcuts)
+        }
+        .padding(13)
+        .frame(width: 280)
+        .preferredColorScheme(.dark)
+    }
+
+    private func section(title: String, rows: [ShortcutRow]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title.uppercased())
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .tracking(0.8)
+                .foregroundStyle(.white.opacity(0.48))
+
+            ForEach(rows) { row in
+                HStack(spacing: 8) {
+                    Text(row.label)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    HStack(spacing: 3) {
+                        ForEach(Array(row.keys.enumerated()), id: \.offset) { idx, key in
+                            if idx > 0 {
+                                Text("+")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.35))
+                            }
+                            keycap(key)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func keycap(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 6)
+            .frame(height: 19)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.white.opacity(0.09))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.65)
+            )
     }
 }
 

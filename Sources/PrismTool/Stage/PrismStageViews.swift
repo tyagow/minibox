@@ -73,6 +73,7 @@ final class PrismStageModel {
     var composeCharacters: Int = 0
     var composeMetrics: String?
     var plan: PrismStagePlan?
+    var wasLoadedFromCache: Bool = false
 
     var layoutMode: PrismStageLayoutMode
     var languageMode: AudioBriefLanguageMode
@@ -591,6 +592,28 @@ struct PrismStageComposingView: View {
                     height: index == 0 ? 16 : 10
                 )
             }
+            HStack(spacing: 8) {
+                Button {
+                    model.actions?.hideStageWindow()
+                } label: {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "eye.slash")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Esconder · ⌥⌘E")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(Capsule().fill(PrismStageStyle.accent.opacity(0.22)))
+                    .overlay(Capsule().strokeBorder(PrismStageStyle.accent.opacity(0.45), lineWidth: 0.75))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Hide Stage (⌥⌘E) — keeps composing in background")
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
         }
     }
 }
@@ -689,6 +712,9 @@ struct PrismStageSignalView: View {
             VStack(alignment: .leading, spacing: 12) {
                 PrismStageCardHeader(symbol: "scope", title: "Signal", tint: PrismStageStyle.accent) {
                     if let plan = model.plan {
+                        if model.wasLoadedFromCache {
+                            cachedPill
+                        }
                         statusPill(plan)
                         PrismStageSpeakToggle(model: model, target: .brief, help: "Speak the brief") {
                             model.actions?.speakBrief()
@@ -717,6 +743,28 @@ struct PrismStageSignalView: View {
             .padding(16)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
+    }
+
+    private var cachedPill: some View {
+        Button {
+            model.actions?.retryPlan()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 8.5, weight: .bold))
+                Text("Cached")
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(PrismStageStyle.green)
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(Capsule().fill(PrismStageStyle.green.opacity(0.14)))
+            .overlay(Capsule().strokeBorder(PrismStageStyle.green.opacity(0.38), lineWidth: 0.75))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Loaded instantly from cache — click to regenerate")
     }
 
     private func statusPill(_ plan: PrismStagePlan) -> some View {
@@ -1198,6 +1246,7 @@ struct PrismStageDockView: View {
     @Bindable var model: PrismStageModel
     @FocusState private var inputFocused: Bool
     @Namespace private var modeNamespace
+    @State private var showShortcutsPopover = false
 
     var body: some View {
         GeometryReader { geo in
@@ -1340,6 +1389,18 @@ struct PrismStageDockView: View {
             symbol: "arrow.up.left.and.arrow.down.right",
             help: "Expand to Full Prism Card (keeps the whole session)"
         ) { model.actions?.expandToFullCard(showVisual: false, turnID: nil) }
+        PrismStageIconButton(
+            symbol: "questionmark.circle",
+            isActive: showShortcutsPopover,
+            help: "Keyboard shortcuts (?)"
+        ) { showShortcutsPopover.toggle() }
+        .popover(isPresented: $showShortcutsPopover, arrowEdge: .top) {
+            PrismShortcutsHelperPopover()
+        }
+        PrismStageIconButton(
+            symbol: "eye.slash",
+            help: "Hide Stage (⌥⌘E) — keeps running in background"
+        ) { model.actions?.hideStageWindow() }
         PrismStageIconButton(
             symbol: "xmark",
             hoverTint: PrismStageStyle.red,

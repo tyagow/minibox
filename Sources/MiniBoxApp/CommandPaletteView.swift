@@ -149,6 +149,12 @@ enum CommandPaletteIntentExpander {
 @MainActor
 @Observable
 final class CommandPaletteModel {
+    private static let preferredQuickShortcutOrder: [String] = [
+        "⌘⇧E", "⌥⌘E", "⌥⇧E", "⌘⇧X", "⌘⇧D", "⌘⇧T", "⌘⇧L", "⌘⇧M"
+    ]
+
+    private static let shortcutModifierSymbols: Set<Character> = ["⌘", "⌥", "⌃", "⇧"]
+
     var query: String = "" {
         didSet {
             if query != oldValue {
@@ -166,14 +172,45 @@ final class CommandPaletteModel {
     }
 
     private(set) var results: [MiniBoxSearchResult] = []
+    private(set) var quickActionCount: Int = 0
     private(set) var categoryCounts: [MiniBoxSearchCategory: Int] = [:]
     private(set) var totalCount: Int = 0
     var selectedIndex: Int = 0
     var focusTrigger: Int = 0
 
+    var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var isCuratedDefaultMode: Bool {
+        trimmedQuery.isEmpty && selectedCategory == nil
+    }
+
+    var showsCategoryBar: Bool {
+        !isCuratedDefaultMode
+    }
+
+    var visibleCategories: [MiniBoxSearchCategory] {
+        if trimmedQuery.isEmpty {
+            return MiniBoxSearchCategory.allCases
+        }
+        return MiniBoxSearchCategory.allCases.filter { category in
+            (categoryCounts[category] ?? 0) > 0 || selectedCategory == category
+        }
+    }
+
     var selectedResult: MiniBoxSearchResult? {
         guard results.indices.contains(selectedIndex) else { return nil }
         return results[selectedIndex]
+    }
+
+    static func isShortcutBadge(_ badge: String?) -> Bool {
+        guard let badge, !badge.isEmpty else { return false }
+        return badge.contains { shortcutModifierSymbols.contains($0) }
+    }
+
+    private static func normalizedShortcutKey(_ badge: String) -> String {
+        badge.filter { !$0.isWhitespace }
     }
 
     func resetAndRefresh() {
@@ -184,7 +221,7 @@ final class CommandPaletteModel {
     }
 
     func refreshResults(resetSelection: Bool = false) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = trimmedQuery
         var mergedByID: [String: MiniBoxSearchResult] = [:]
 
         let directMatches = MiniBoxCommandSearch.shared.search(
@@ -237,10 +274,17 @@ final class CommandPaletteModel {
         }
         categoryCounts = counts
 
-        if let selectedCategory {
-            results = Array(allMatches.filter { $0.category == selectedCategory }.prefix(50))
+        if trimmed.isEmpty && selectedCategory == nil {
+            let curated = curateDefaultResults(from: allMatches)
+            results = curated.results
+            quickActionCount = curated.quickActionCount
         } else {
-            results = Array(allMatches.prefix(50))
+            quickActionCount = 0
+            if let selectedCategory {
+                results = Array(allMatches.filter { $0.category == selectedCategory }.prefix(16))
+            } else {
+                results = Array(allMatches.prefix(16))
+            }
         }
 
         if resetSelection {
@@ -252,6 +296,50 @@ final class CommandPaletteModel {
         }
     }
 
+    private func curateDefaultResults(
+        from allMatches: [MiniBoxSearchResult]
+    ) -> (results: [MiniBoxSearchResult], quickActionCount: Int) {
+        let sortedActions = allMatches
+            .filter { $0.category == .action }
+            .sorted { lhs, rhs in
+                let lhsRank = quickActionRank(for: lhs)
+                let rhsRank = quickActionRank(for: rhs)
+                if lhsRank != rhsRank { return lhsRank < rhsRank }
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            }
+
+        var quickActions: [MiniBoxSearchResult] = []
+        var seenShortcutKeys: Set<String> = []
+        for action in sortedActions {
+            guard quickActions.count < 6 else { break }
+            if let badge = action.badge, Self.isShortcutBadge(badge) {
+                let normalizedKey = Self.normalizedShortcutKey(badge)
+                guard seenShortcutKeys.insert(normalizedKey).inserted else { continue }
+            }
+            quickActions.append(action)
+        }
+
+        let recentItems = Array(
+            allMatches
+                .filter { $0.category != .action }
+                .prefix(3)
+        )
+
+        return (quickActions + recentItems, quickActions.count)
+    }
+
+    private func quickActionRank(for item: MiniBoxSearchResult) -> Int {
+        guard let badge = item.badge, Self.isShortcutBadge(badge) else {
+            return 200
+        }
+        let normalizedKey = Self.normalizedShortcutKey(badge)
+        if let preferredIndex = Self.preferredQuickShortcutOrder.firstIndex(of: normalizedKey) {
+            return preferredIndex
+        }
+        return 100
+    }
+
     func moveSelection(by delta: Int) {
         let count = results.count
         guard count > 0 else { return }
@@ -259,7 +347,8 @@ final class CommandPaletteModel {
     }
 
     func cycleCategory(forward: Bool) {
-        let options: [MiniBoxSearchCategory?] = [nil] + MiniBoxSearchCategory.allCases.map { Optional($0) }
+        let options: [MiniBoxSearchCategory?] = [nil] + visibleCategories.map { Optional($0) }
+        guard options.count > 1 else { return }
         let currentIdx = options.firstIndex(where: { $0 == selectedCategory }) ?? 0
         let delta = forward ? 1 : -1
         let nextIdx = ((currentIdx + delta) % options.count + options.count) % options.count
@@ -271,7 +360,7 @@ final class CommandPaletteModel {
 
 @MainActor
 final class CommandPaletteController: NSObject, NSWindowDelegate {
-    private static let panelSize = NSSize(width: 640, height: 468)
+    private static let panelSize = NSSize(width: 580, height: 412)
 
     private let model = CommandPaletteModel()
     private var panel: CommandPalettePanel?
@@ -409,7 +498,13 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
             }
             return nil
         case kVK_Escape:
-            dismiss()
+            if !model.query.isEmpty {
+                model.query = ""
+            } else if model.selectedCategory != nil {
+                model.selectedCategory = nil
+            } else {
+                dismiss()
+            }
             return nil
         case kVK_Tab:
             let forward = !event.modifierFlags.contains(.shift)
@@ -439,36 +534,32 @@ struct CommandPaletteView: View {
                 .fill(MiniBoxTheme.hudHairline)
                 .frame(height: 1)
 
-            categoryBar
+            if model.showsCategoryBar {
+                categoryBar
 
-            Rectangle()
-                .fill(MiniBoxTheme.hudHairline.opacity(0.65))
-                .frame(height: 1)
+                Rectangle()
+                    .fill(MiniBoxTheme.hudHairline.opacity(0.65))
+                    .frame(height: 1)
+            }
 
             resultsList
 
             Rectangle()
-                .fill(MiniBoxTheme.hudHairline)
-                .frame(height: 1)
-
-            dailyShortcutsStrip
-
-            Rectangle()
-                .fill(MiniBoxTheme.hudHairline.opacity(0.6))
+                .fill(MiniBoxTheme.hudHairline.opacity(0.85))
                 .frame(height: 1)
 
             footerBar
         }
-        .frame(width: 640, height: 468)
+        .frame(width: 580, height: 412)
         .background(
             ZStack {
                 VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow, state: .active)
-                MiniBoxTheme.hudFill.opacity(0.62)
+                MiniBoxTheme.hudFill.opacity(0.64)
             }
         )
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(MiniBoxTheme.hudHairlineStrong, lineWidth: 0.9)
         )
         .shadow(color: Color.black.opacity(0.45), radius: 28, y: 14)
@@ -484,17 +575,17 @@ struct CommandPaletteView: View {
     // MARK: - Search Bar
 
     private var searchHeader: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(model.query.isEmpty ? Color.white.opacity(0.55) : MiniBoxTheme.vermilion)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(model.query.isEmpty ? Color.white.opacity(0.48) : MiniBoxTheme.vermilion)
 
             TextField(
-                "Search Prism sessions, Digest, Screenshots, Ticker, or run an action…",
+                "Search or type a command…",
                 text: $model.query
             )
             .textFieldStyle(.plain)
-            .font(.system(size: 15.5, weight: .regular))
+            .font(.system(size: 15, weight: .regular))
             .foregroundStyle(Color.white.opacity(0.96))
             .focused($isSearchFocused)
 
@@ -505,51 +596,21 @@ struct CommandPaletteView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 13))
-                        .foregroundStyle(Color.white.opacity(0.42))
+                        .foregroundStyle(Color.white.opacity(0.38))
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
             }
-
-            Text("\(model.results.count)")
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.56))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-                )
-
-            Button {
-                onDismiss()
-            } label: {
-                Text("Esc")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.72))
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help("Close Command Palette")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 11.5)
     }
 
     // MARK: - Category Filter Pills
 
     private var categoryBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 CategoryFilterPill(
                     title: "All",
                     symbolName: nil,
@@ -559,7 +620,7 @@ struct CommandPaletteView: View {
                     model.selectedCategory = nil
                 }
 
-                ForEach(MiniBoxSearchCategory.allCases) { category in
+                ForEach(model.visibleCategories) { category in
                     CategoryFilterPill(
                         title: category.rawValue,
                         symbolName: category.symbolName,
@@ -571,9 +632,9 @@ struct CommandPaletteView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6.5)
         }
-        .background(Color.white.opacity(0.025))
+        .background(Color.white.opacity(0.02))
     }
 
     // MARK: - Live Results List
@@ -585,27 +646,11 @@ struct CommandPaletteView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 3) {
-                            ForEach(Array(model.results.enumerated()), id: \.element.id) { index, item in
-                                CommandPaletteRow(
-                                    item: item,
-                                    isSelected: index == model.selectedIndex,
-                                    isHovered: hoveredID == item.id,
-                                    showCategoryTag: model.selectedCategory == nil
-                                ) {
-                                    onExecute(item)
-                                }
-                                .id(item.id)
-                                .onHover { hovering in
-                                    hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
-                                    if hovering {
-                                        model.selectedIndex = index
-                                    }
-                                }
-                            }
+                        if model.isCuratedDefaultMode {
+                            curatedResultsContent
+                        } else {
+                            filteredResultsContent
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
                     }
                     .onChange(of: model.selectedIndex) { _, newIndex in
                         guard model.results.indices.contains(newIndex) else { return }
@@ -620,19 +665,91 @@ struct CommandPaletteView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var curatedResultsContent: some View {
+        let quickCount = min(model.quickActionCount, model.results.count)
+        let quickItems = Array(model.results.prefix(quickCount).enumerated())
+        let recentItems = Array(model.results.dropFirst(quickCount).enumerated())
+
+        return LazyVStack(alignment: .leading, spacing: 1.5) {
+            if !quickItems.isEmpty {
+                sectionHeader("QUICK ACTIONS", topPadding: 2)
+
+                ForEach(quickItems, id: \.element.id) { index, item in
+                    resultRow(item: item, index: index, presentation: .quickAction)
+                }
+            }
+
+            if !recentItems.isEmpty {
+                sectionHeader("RECENT", topPadding: quickItems.isEmpty ? 2 : 7)
+
+                ForEach(recentItems, id: \.element.id) { offset, item in
+                    resultRow(item: item, index: quickCount + offset, presentation: .recentItem)
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+    }
+
+    private var filteredResultsContent: some View {
+        LazyVStack(spacing: 2) {
+            ForEach(Array(model.results.enumerated()), id: \.element.id) { index, item in
+                resultRow(
+                    item: item,
+                    index: index,
+                    presentation: .searchResult(showCategoryTag: model.selectedCategory == nil)
+                )
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+    }
+
+    private func sectionHeader(_ title: String, topPadding: CGFloat) -> some View {
+        Text(title)
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .tracking(0.9)
+            .foregroundStyle(Color.white.opacity(0.35))
+            .padding(.horizontal, 9)
+            .padding(.top, topPadding)
+            .padding(.bottom, 2)
+    }
+
+    private func resultRow(
+        item: MiniBoxSearchResult,
+        index: Int,
+        presentation: CommandPaletteRow.Presentation
+    ) -> some View {
+        CommandPaletteRow(
+            item: item,
+            isSelected: index == model.selectedIndex,
+            isHovered: hoveredID == item.id,
+            presentation: presentation
+        ) {
+            onExecute(item)
+        }
+        .id(item.id)
+        .onHover { hovering in
+            hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
+            if hovering {
+                model.selectedIndex = index
+            }
+        }
+    }
+
     private var emptyState: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 8) {
             Image(systemName: model.selectedCategory?.symbolName ?? "magnifyingglass")
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.32))
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.28))
 
-            Text(model.query.isEmpty ? "No items in this category yet" : "No matches for \"\(model.query)\"")
+            Text(model.trimmedQuery.isEmpty ? "No items in this category yet" : "No matches for \"\(model.trimmedQuery)\"")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.78))
+                .foregroundStyle(Color.white.opacity(0.76))
 
-            Text("Try another keyword, or switch category filters with Tab.")
+            Text("Try another keyword, or switch categories with Tab.")
                 .font(.system(size: 11.5))
-                .foregroundStyle(Color.white.opacity(0.45))
+                .foregroundStyle(Color.white.opacity(0.42))
 
             if model.selectedCategory != nil {
                 Button {
@@ -642,7 +759,7 @@ struct CommandPaletteView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.92))
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 4.5)
                         .background(
                             Capsule(style: .continuous)
                                 .fill(MiniBoxTheme.vermilion.opacity(0.85))
@@ -655,69 +772,26 @@ struct CommandPaletteView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Daily Shortcuts Strip & Footer Bar
-
-    private var dailyShortcutsStrip: some View {
-        HStack(spacing: 12) {
-            Text("DAILY")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .tracking(0.8)
-                .foregroundStyle(Color.white.opacity(0.36))
-
-            HStack(spacing: 10) {
-                dailyShortcutChip(keys: "⌘⇧E", label: "Prism")
-                dailyShortcutChip(keys: "⌥⌘E", label: "Toggle")
-                dailyShortcutChip(keys: "⌘⇧X", label: "Snap")
-                dailyShortcutChip(keys: "⌘⇧D", label: "Digest")
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6.5)
-        .background(Color.white.opacity(0.02))
-    }
-
-    private func dailyShortcutChip(keys: String, label: String) -> some View {
-        HStack(spacing: 5) {
-            Text(KeycapPill.spacedSymbols(keys))
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.72))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1.5)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.white.opacity(0.07))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65)
-                )
-
-            Text(label)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.52))
-        }
-    }
+    // MARK: - Footer Bar
 
     private var footerBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                MiniBoxLogoMark(size: 14)
-                Text("MiniBox Command")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.54))
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                MiniBoxLogoMark(size: 12)
+                Text("MiniBox")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.38))
             }
 
             Spacer()
 
             Text("↑↓ Navigate · ↩ Run · Tab Filter · Esc Close")
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.48))
+                .font(.system(size: 10, weight: .regular, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.38))
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8.5)
-        .background(Color.black.opacity(0.18))
+        .padding(.vertical, 6.5)
+        .background(Color.black.opacity(0.16))
     }
 
     private func focusSearchField() {
@@ -742,37 +816,37 @@ private struct CategoryFilterPill: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4.5) {
                 if let symbolName {
                     Image(systemName: symbolName)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(isSelected ? MiniBoxTheme.vermilion : Color.white.opacity(0.55))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(isSelected ? MiniBoxTheme.vermilion : Color.white.opacity(0.50))
                 }
 
                 Text(title)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.white : Color.white.opacity(isHovered ? 0.88 : 0.68))
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.white : Color.white.opacity(isHovered ? 0.86 : 0.64))
 
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.88) : Color.white.opacity(0.44))
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.white.opacity(0.40))
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
             .background(
                 Capsule(style: .continuous)
                     .fill(
                         isSelected
-                            ? MiniBoxTheme.vermilion.opacity(0.22)
-                            : (isHovered ? Color.white.opacity(0.09) : Color.white.opacity(0.045))
+                            ? MiniBoxTheme.vermilion.opacity(0.20)
+                            : (isHovered ? Color.white.opacity(0.08) : Color.white.opacity(0.04))
                     )
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        isSelected ? MiniBoxTheme.vermilion.opacity(0.55) : Color.white.opacity(0.10),
+                        isSelected ? MiniBoxTheme.vermilion.opacity(0.50) : Color.white.opacity(0.09),
                         lineWidth: 0.75
                     )
             )
@@ -790,59 +864,98 @@ private struct CategoryFilterPill: View {
 // MARK: - Result Row
 
 private struct CommandPaletteRow: View {
+    enum Presentation {
+        case quickAction
+        case recentItem
+        case searchResult(showCategoryTag: Bool)
+    }
+
     let item: MiniBoxSearchResult
     let isSelected: Bool
     let isHovered: Bool
-    let showCategoryTag: Bool
+    let presentation: Presentation
     let action: () -> Void
+
+    private var isSingleLineCurated: Bool {
+        switch presentation {
+        case .quickAction, .recentItem:
+            return true
+        case .searchResult:
+            return false
+        }
+    }
+
+    private var displayTitle: String {
+        guard let badge = item.badge, !badge.isEmpty else { return item.title }
+        let redundantSuffix = " (\(badge))"
+        if item.title.hasSuffix(redundantSuffix) {
+            return String(item.title.dropLast(redundantSuffix.count))
+        }
+        return item.title
+    }
+
+    private var displaySubtitle: String? {
+        guard case .searchResult = presentation else { return nil }
+        let cleaned = item.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        if cleaned.caseInsensitiveCompare(displayTitle) == .orderedSame {
+            return nil
+        }
+        return cleaned
+    }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 11) {
+            HStack(spacing: isSingleLineCurated ? 9.5 : 10) {
                 iconBadge
                 titleStack
                 Spacer(minLength: 8)
                 trailingMetadata
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7.5)
+            .padding(.horizontal, 9)
+            .padding(.vertical, isSingleLineCurated ? 4.5 : 6)
             .background(rowFill)
             .overlay(alignment: .leading) { selectionBar }
             .overlay(rowBorder)
-            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
     private var iconBadge: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(item.accent.opacity(isSelected ? 0.24 : 0.14))
+        let boxSize: CGFloat = isSingleLineCurated ? 22 : 25
+        let cornerRadius: CGFloat = isSingleLineCurated ? 5.5 : 6.5
+        let symbolSize: CGFloat = isSingleLineCurated ? 11 : 12
+
+        return ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(item.accent.opacity(isSelected ? 0.22 : 0.13))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .strokeBorder(
-                            item.accent.opacity(isSelected ? 0.50 : 0.24),
-                            lineWidth: 0.75
+                            item.accent.opacity(isSelected ? 0.44 : 0.20),
+                            lineWidth: 0.7
                         )
                 )
             Image(systemName: item.symbolName)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(isSelected ? item.accent : item.accent.opacity(0.90))
+                .font(.system(size: symbolSize, weight: .semibold))
+                .foregroundStyle(isSelected ? item.accent : item.accent.opacity(0.88))
         }
-        .frame(width: 28, height: 28)
+        .frame(width: boxSize, height: boxSize)
     }
 
     private var titleStack: some View {
-        VStack(alignment: .leading, spacing: 1.5) {
-            Text(item.title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(isSelected ? 0.98 : 0.88))
+        VStack(alignment: .leading, spacing: 1) {
+            Text(displayTitle)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Color.white.opacity(isSelected ? 0.98 : 0.86))
                 .lineLimit(1)
+                .truncationMode(.tail)
 
-            if !item.subtitle.isEmpty {
-                Text(item.subtitle)
-                    .font(.system(size: 11.5, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(isSelected ? 0.68 : 0.50))
+            if let subtitle = displaySubtitle {
+                Text(subtitle)
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(isSelected ? 0.60 : 0.44))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -851,55 +964,69 @@ private struct CommandPaletteRow: View {
 
     @ViewBuilder
     private var trailingMetadata: some View {
-        if showCategoryTag {
-            Text(item.category.rawValue)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.42))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.05))
-                )
-        }
+        switch presentation {
+        case .quickAction:
+            if let badge = item.badge, !badge.isEmpty {
+                badgePill(badge)
+            }
 
-        if let badge = item.badge, !badge.isEmpty {
-            badgePill(badge)
+        case .recentItem:
+            mutedAppLabel(item.category.rawValue)
+
+        case .searchResult(let showCategoryTag):
+            if let badge = item.badge, CommandPaletteModel.isShortcutBadge(badge) {
+                badgePill(badge)
+            } else if !showCategoryTag, let badge = item.badge, !badge.isEmpty {
+                badgePill(badge)
+            } else if showCategoryTag {
+                if item.category == .action, let badge = item.badge, !badge.isEmpty {
+                    badgePill(badge)
+                } else {
+                    mutedAppLabel(item.category.rawValue)
+                }
+            }
         }
 
         if isSelected {
             Text("↩")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(MiniBoxTheme.vermilion)
         }
     }
 
+    private func mutedAppLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .regular))
+            .foregroundStyle(Color.white.opacity(isSelected ? 0.56 : 0.36))
+            .lineLimit(1)
+    }
+
     private func badgePill(_ raw: String) -> some View {
         let formatted = KeycapPill.spacedSymbols(raw)
-        let fgOpacity = isSelected ? 0.95 : 0.72
-        let bgOpacity = isSelected ? 0.14 : 0.075
-        let borderOpacity = isSelected ? 0.24 : 0.13
+        let fgOpacity = isSelected ? 0.92 : 0.68
+        let bgOpacity = isSelected ? 0.13 : 0.065
+        let borderOpacity = isSelected ? 0.22 : 0.11
 
         return Text(formatted)
-            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
             .foregroundStyle(Color.white.opacity(fgOpacity))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2.5)
             .background(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(Color.white.opacity(bgOpacity))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.7)
             )
     }
 
     private var rowFill: some View {
         let fill: Color = isSelected
-            ? Color.white.opacity(0.11)
-            : (isHovered ? Color.white.opacity(0.055) : Color.clear)
-        return RoundedRectangle(cornerRadius: 8.5, style: .continuous).fill(fill)
+            ? Color.white.opacity(0.10)
+            : (isHovered ? Color.white.opacity(0.05) : Color.clear)
+        return RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill)
     }
 
     @ViewBuilder
@@ -907,13 +1034,13 @@ private struct CommandPaletteRow: View {
         if isSelected {
             Capsule(style: .continuous)
                 .fill(item.accent)
-                .frame(width: 2.5, height: 18)
+                .frame(width: 2.5, height: isSingleLineCurated ? 15 : 17)
                 .padding(.leading, 2.5)
         }
     }
 
     private var rowBorder: some View {
-        RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-            .strokeBorder(isSelected ? Color.white.opacity(0.16) : Color.clear, lineWidth: 0.75)
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(isSelected ? Color.white.opacity(0.14) : Color.clear, lineWidth: 0.7)
     }
 }
