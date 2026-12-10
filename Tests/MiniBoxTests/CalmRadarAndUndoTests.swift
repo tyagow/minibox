@@ -471,4 +471,42 @@ struct CalmRadarAndUndoTests {
         )
         #expect(quickMenu.shortcutHint == "⌥⇧Space")
     }
+
+    @Test("HotkeyDescriptor formats ANSI punctuation and arrow keys cleanly without Key(N) fallback")
+    func punctuationHotkeyFormatting() {
+        let slash = HotkeyDescriptor(keyCode: 44, carbonModifiers: 2560)
+        #expect(slash.displayString == "⌥⇧/")
+        #expect(slash.keyEquivalent == "/")
+
+        let period = HotkeyDescriptor(keyCode: 47, carbonModifiers: 768)
+        #expect(period.displayString == "⇧⌘.")
+        #expect(period.keyEquivalent == ".")
+
+        let grave = HotkeyDescriptor(keyCode: 50, carbonModifiers: 2304)
+        #expect(grave.displayString == "⌥⌘`")
+        #expect(grave.keyEquivalent == "`")
+    }
+
+    @MainActor
+    @Test("MiniAppRegistry.conflictingActionTitle detects collisions across system and secondary shortcuts")
+    func registryConflictDetection() {
+        let suiteName = "minibox.conflict.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
+        registry.registerSystemShortcut(
+            MiniAppShortcutAction(
+                id: MiniBoxCommandSearch.openPaletteActionID,
+                title: "Command Palette",
+                symbolName: "magnifyingglass",
+                defaultHotkey: .cmdShiftK
+            ) {}
+        )
+        registry.register(PrismMiniApp())
+
+        #expect(registry.conflictingActionTitle(for: .cmdShiftK, excluding: PrismMiniApp.quickChatActionID) == "Command Palette")
+        #expect(registry.conflictingActionTitle(for: PrismMiniApp.quickChatHotkey, excluding: PrismMiniApp.quickChatActionID) == nil)
+        #expect(registry.conflictingActionTitle(for: PrismMiniApp.spatialStageHotkey, excluding: PrismMiniApp.quickChatActionID) == "Spatial Stage (3D) — Selected Text")
+    }
 }

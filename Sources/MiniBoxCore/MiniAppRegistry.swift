@@ -114,8 +114,45 @@ public final class MiniAppRegistry {
         resyncHotkey(forActionID: actionID)
     }
 
+    public static func persistedHotkeyDisplayString(
+        forActionID actionID: String,
+        defaultHotkey: HotkeyDescriptor?,
+        defaults: UserDefaults = .standard
+    ) -> String? {
+        if let cleared = defaults.array(forKey: Self.clearedHotkeysKey) as? [String],
+           cleared.contains(actionID) {
+            return nil
+        }
+        if let data = defaults.data(forKey: Self.hotkeysKey),
+           let decoded = try? JSONDecoder().decode([String: HotkeyDescriptor].self, from: data),
+           let custom = decoded[actionID] {
+            return custom.displayString
+        }
+        return defaultHotkey?.displayString
+    }
+
     public func isHotkeyRegistered(for actionID: String) -> Bool {
         hotkeyActiveByID[actionID] ?? false
+    }
+
+    /// Returns the human-readable title of another enabled MiniBox action currently using `hotkey`, if any.
+    public func conflictingActionTitle(for hotkey: HotkeyDescriptor, excluding actionID: String) -> String? {
+        for sys in systemShortcuts where sys.id != actionID {
+            if self.hotkey(for: sys) == hotkey {
+                return sys.title
+            }
+        }
+        for app in apps where isEnabled(app.id) {
+            if app.id != actionID, self.hotkey(for: app) == hotkey {
+                return app.name
+            }
+            for extra in app.additionalShortcuts where extra.id != actionID {
+                if self.hotkey(for: extra) == hotkey {
+                    return extra.title
+                }
+            }
+        }
+        return nil
     }
 
     // MARK: - Launching & URL Dispatch

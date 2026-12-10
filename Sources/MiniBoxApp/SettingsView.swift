@@ -475,6 +475,12 @@ struct SettingsView: View {
                     ShortcutRecorderView(
                         hotkey: hotkey,
                         defaultHotkey: action.defaultHotkey,
+                        conflictCheck: { candidate in
+                            registry.conflictingActionTitle(for: candidate, excluding: action.id)
+                        },
+                        isRegisteredCheck: {
+                            registry.isHotkeyRegistered(for: action.id)
+                        },
                         onChange: { newHotkey in
                             registry.setHotkey(newHotkey, for: action.id)
                         },
@@ -553,6 +559,12 @@ struct SettingsView: View {
                         ShortcutRecorderView(
                             hotkey: hotkey,
                             defaultHotkey: app.defaultHotkey,
+                            conflictCheck: { candidate in
+                                registry.conflictingActionTitle(for: candidate, excluding: app.id)
+                            },
+                            isRegisteredCheck: {
+                                registry.isHotkeyRegistered(for: app.id)
+                            },
                             onChange: { newHotkey in
                                 registry.setHotkey(newHotkey, for: app.id)
                             },
@@ -607,6 +619,12 @@ struct SettingsView: View {
                                 ShortcutRecorderView(
                                     hotkey: actionHotkey,
                                     defaultHotkey: action.defaultHotkey,
+                                    conflictCheck: { candidate in
+                                        registry.conflictingActionTitle(for: candidate, excluding: action.id)
+                                    },
+                                    isRegisteredCheck: {
+                                        registry.isHotkeyRegistered(for: action.id)
+                                    },
                                     onChange: { newHotkey in
                                         registry.setHotkey(newHotkey, for: action.id)
                                     },

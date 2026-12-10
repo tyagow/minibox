@@ -910,10 +910,10 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     public func showWindow() {
         guard let currentPanel = panel else { return }
         visibilityGeneration &+= 1
+        movePanelToActiveScreenIfNeeded(currentPanel)
         applyPinLevel(to: currentPanel, pinned: hostState?.activeSession.isPinned ?? false)
         currentPanel.alphaValue = 0
-        NSApp?.activate(ignoringOtherApps: true)
-        currentPanel.makeKeyAndOrderFront(nil)
+        bringPanelToFront(currentPanel)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.14
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -1085,30 +1085,63 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(NSStringFromRect(frame), forKey: PrismCardSession.windowFrameDefaultsKey)
     }
 
-    private func resolvedInitialFrame(showSidebar: Bool) -> NSRect {
+    private func activeCursorScreenVisibleFrame() -> NSRect {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    private func resolvedInitialFrame(showSidebar: Bool) -> NSRect {
+        let activeVisible = activeCursorScreenVisibleFrame()
 
         if let savedRaw = UserDefaults.standard.string(forKey: PrismCardSession.windowFrameDefaultsKey) {
             let saved = NSRectFromString(savedRaw)
             if saved.width >= 740, saved.height >= 480 {
-                // Clamp cleanly onto the screen containing the saved frame (or active screen if disconnected)
-                let targetScreen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(saved) })?.visibleFrame ?? visible
-                let w = min(saved.width, max(740, targetScreen.width - 32))
-                let h = min(saved.height, max(480, targetScreen.height - 32))
-                let x = max(targetScreen.minX + 16, min(targetScreen.maxX - w - 16, saved.origin.x))
-                let y = max(targetScreen.minY + 16, min(targetScreen.maxY - h - 16, saved.origin.y))
+                let w = min(saved.width, max(740, activeVisible.width - 32))
+                let h = min(saved.height, max(480, activeVisible.height - 32))
+                // If the saved frame is already on the active monitor, keep its exact position;
+                // otherwise center cleanly on the active monitor where the cursor currently is!
+                if activeVisible.intersects(saved) {
+                    let x = max(activeVisible.minX + 16, min(activeVisible.maxX - w - 16, saved.origin.x))
+                    let y = max(activeVisible.minY + 16, min(activeVisible.maxY - h - 16, saved.origin.y))
+                    return NSRect(x: x, y: y, width: w, height: h)
+                }
+                let x = activeVisible.midX - w / 2
+                let y = activeVisible.midY - h / 2
                 return NSRect(x: x, y: y, width: w, height: h)
             }
         }
 
         let desiredWidth: CGFloat = showSidebar ? 1080 : 900
-        let width: CGFloat = min(desiredWidth, max(740, visible.width - 48))
-        let height: CGFloat = min(650, max(500, visible.height - 64))
-        let x = visible.midX - width / 2
-        let y = visible.midY - height / 2
+        let width: CGFloat = min(desiredWidth, max(740, activeVisible.width - 48))
+        let height: CGFloat = min(650, max(500, activeVisible.height - 64))
+        let x = activeVisible.midX - width / 2
+        let y = activeVisible.midY - height / 2
         return NSRect(x: x, y: y, width: width, height: height)
+    }
+
+    /// Moves an existing Prism panel onto the monitor containing the mouse cursor when triggered
+    /// from a different screen so Quick Chat / Prism never appears silently off on another display.
+    private func movePanelToActiveScreenIfNeeded(_ window: NSWindow) {
+        let activeVisible = activeCursorScreenVisibleFrame()
+        let current = window.frame
+        if activeVisible.intersects(current) {
+            return
+        }
+        let w = min(current.width, max(740, activeVisible.width - 32))
+        let h = min(current.height, max(480, activeVisible.height - 32))
+        let x = activeVisible.midX - w / 2
+        let y = activeVisible.midY - h / 2
+        window.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true, animate: false)
+    }
+
+    /// Reliably activates MiniBox (even as a background Menu Bar accessory app on macOS 14/15/26)
+    /// and orders the Prism card to the front as key window.
+    private func bringPanelToFront(_ window: NSWindow) {
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp?.activate(ignoringOtherApps: true)
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func applyPinLevel(to window: NSWindow?, pinned: Bool) {
@@ -1222,10 +1255,10 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
            !host.activeSession.ingested.hasImage {
             visibilityGeneration &+= 1
             host.activeSession.setChatMode(mode)
+            movePanelToActiveScreenIfNeeded(existingPanel)
             applyPinLevel(to: existingPanel, pinned: host.activeSession.isPinned)
             existingPanel.alphaValue = 1
-            NSApp?.activate(ignoringOtherApps: true)
-            existingPanel.makeKeyAndOrderFront(nil)
+            bringPanelToFront(existingPanel)
             host.commandFocusTrigger &+= 1
             return
         }
@@ -1314,10 +1347,10 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             visibilityGeneration &+= 1
             host.pushSession(newSession)
             bindTurnCompletionCallback(to: newSession)
+            movePanelToActiveScreenIfNeeded(existingPanel)
             applyPinLevel(to: existingPanel, pinned: host.activeSession.isPinned)
             existingPanel.alphaValue = 1
-            NSApp?.activate(ignoringOtherApps: true)
-            existingPanel.makeKeyAndOrderFront(nil)
+            bringPanelToFront(existingPanel)
             if shouldAutoRun {
                 newSession.run(tier: .quickSummary, instruction: autoRunInstruction)
             }
@@ -1446,8 +1479,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         self.panel = cardPanel
 
         cardPanel.alphaValue = 0
-        NSApp?.activate(ignoringOtherApps: true)
-        cardPanel.makeKeyAndOrderFront(nil)
+        bringPanelToFront(cardPanel)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -1973,6 +2005,13 @@ private struct PrismFloatingCardView: View {
         case .visual: return "Mermaid / HTML"
         case .deep: return routing[.agentAction].badgeLabel
         }
+    }
+
+    private static var liveQuickChatShortcutLabel: String {
+        MiniAppRegistry.persistedHotkeyDisplayString(
+            forActionID: PrismMiniApp.quickChatActionID,
+            defaultHotkey: PrismMiniApp.quickChatHotkey
+        ) ?? "—"
     }
 
     private func focusHistorySearch() {
@@ -3152,7 +3191,7 @@ private struct PrismFloatingCardView: View {
                             Text("Prism Quick Chat")
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(.white)
-                            Text("⌥⇧Space")
+                            Text(Self.liveQuickChatShortcutLabel)
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.62))
                                 .padding(.horizontal, 6.5)
@@ -4564,15 +4603,24 @@ struct PrismShortcutsHelperPopover: View {
         let label: String
     }
 
-    private static let globalShortcuts: [ShortcutRow] = [
-        ShortcutRow(id: "g.chat", keys: ["⌥⇧Space"], label: "Quick Chat AI"),
-        ShortcutRow(id: "g.prism", keys: ["⌘⇧E"], label: "Resumir seleção"),
-        ShortcutRow(id: "g.hide", keys: ["⌥⌘E"], label: "Esconder / Mostrar"),
-        ShortcutRow(id: "g.stage", keys: ["⌥⇧E"], label: "Spatial Stage 3D"),
-        ShortcutRow(id: "g.audio", keys: ["⌘⇧L"], label: "Audio Brief"),
-        ShortcutRow(id: "g.ticker", keys: ["⌃⇧T"], label: "Mandar pro Ticker"),
-        ShortcutRow(id: "g.palette", keys: ["⌘⇧K"], label: "Command Palette")
-    ]
+    private static func resolvedShortcutLabel(for actionID: String, fallback: String) -> String {
+        MiniAppRegistry.persistedHotkeyDisplayString(
+            forActionID: actionID,
+            defaultHotkey: nil
+        ) ?? fallback
+    }
+
+    private static var globalShortcuts: [ShortcutRow] {
+        [
+            ShortcutRow(id: "g.chat", keys: [resolvedShortcutLabel(for: PrismMiniApp.quickChatActionID, fallback: "⌥⇧Space")], label: "Quick Chat AI"),
+            ShortcutRow(id: "g.prism", keys: [resolvedShortcutLabel(for: "prism", fallback: "⌘⇧E")], label: "Resumir seleção"),
+            ShortcutRow(id: "g.hide", keys: [resolvedShortcutLabel(for: PrismMiniApp.toggleVisibilityActionID, fallback: "⌥⌘E")], label: "Esconder / Mostrar"),
+            ShortcutRow(id: "g.stage", keys: [resolvedShortcutLabel(for: PrismMiniApp.spatialStageActionID, fallback: "⌥⇧E")], label: "Spatial Stage 3D"),
+            ShortcutRow(id: "g.audio", keys: [resolvedShortcutLabel(for: PrismMiniApp.audioBriefActionID, fallback: "⌘⇧L")], label: "Audio Brief"),
+            ShortcutRow(id: "g.ticker", keys: [resolvedShortcutLabel(for: PrismMiniApp.sendToTickerActionID, fallback: "⌃⇧T")], label: "Mandar pro Ticker"),
+            ShortcutRow(id: "g.palette", keys: [resolvedShortcutLabel(for: MiniBoxCommandSearch.openPaletteActionID, fallback: "⌘⇧K")], label: "Command Palette")
+        ]
+    }
 
     private static let localShortcuts: [ShortcutRow] = [
         ShortcutRow(id: "l.modes", keys: ["⌘1–4"], label: "Rápido / Web / Diagrama / Profundo"),

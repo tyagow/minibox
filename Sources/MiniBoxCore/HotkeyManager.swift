@@ -7,8 +7,9 @@ public final class HotkeyManager {
 
     private struct Entry {
         let id: String
+        let hotkey: HotkeyDescriptor
         let hotKeyID: UInt32
-        let ref: EventHotKeyRef
+        var ref: EventHotKeyRef?
         let handler: @MainActor () -> Void
     }
 
@@ -16,6 +17,7 @@ public final class HotkeyManager {
     private var appIDByNumericID: [UInt32: String] = [:]
     private var nextNumericID: UInt32 = 1
     private var eventHandlerRef: EventHandlerRef?
+    private var suspensionDepth: Int = 0
 
     private static let signature: OSType = 0x4D424F58 // 'MBOX'
 
@@ -52,13 +54,50 @@ public final class HotkeyManager {
         }
 
         InstallEventHandler(
-            GetApplicationEventTarget(),
+            GetEventDispatcherTarget(),
             callback,
             1,
             &eventType,
             nil,
             &eventHandlerRef
         )
+    }
+
+    /// Temporarily suspends all global Carbon hotkeys (e.g. while `ShortcutRecorderView` is capturing a new combo)
+    /// so pressing an existing MiniBox shortcut records it cleanly instead of firing the old action.
+    public func setSuspended(_ suspended: Bool) {
+        if suspended {
+            suspensionDepth += 1
+            guard suspensionDepth == 1 else { return }
+            for (id, var entry) in entriesByAppID {
+                if let ref = entry.ref {
+                    UnregisterEventHotKey(ref)
+                    entry.ref = nil
+                    entriesByAppID[id] = entry
+                }
+            }
+        } else {
+            guard suspensionDepth > 0 else { return }
+            suspensionDepth -= 1
+            guard suspensionDepth == 0 else { return }
+            for (id, var entry) in entriesByAppID {
+                guard entry.ref == nil else { continue }
+                let eventHotKeyID = EventHotKeyID(signature: Self.signature, id: entry.hotKeyID)
+                var hotKeyRef: EventHotKeyRef?
+                let status = RegisterEventHotKey(
+                    entry.hotkey.keyCode,
+                    entry.hotkey.carbonModifiers,
+                    eventHotKeyID,
+                    GetEventDispatcherTarget(),
+                    0,
+                    &hotKeyRef
+                )
+                if status == noErr, let ref = hotKeyRef {
+                    entry.ref = ref
+                    entriesByAppID[id] = entry
+                }
+            }
+        }
     }
 
     @discardableResult
@@ -69,8 +108,34 @@ public final class HotkeyManager {
     ) -> Bool {
         unregister(id: id)
 
+        // Prevent silent intra-process collisions where RegisterEventHotKey fails with eventHotKeyExistsErr.
+        if entriesByAppID.values.contains(where: { $0.id != id && $0.hotkey == hotkey }) {
+            return false
+        }
+
         let numericID = nextNumericID
         nextNumericID &+= 1
+
+        if suspensionDepth > 0 {
+            // While suspended for shortcut recording, validate registration temporarily on Carbon, then release until resume.
+            let probeID = EventHotKeyID(signature: Self.signature, id: numericID)
+            var probeRef: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                hotkey.keyCode,
+                hotkey.carbonModifiers,
+                probeID,
+                GetEventDispatcherTarget(),
+                0,
+                &probeRef
+            )
+            if let probeRef {
+                UnregisterEventHotKey(probeRef)
+            }
+            guard status == noErr else { return false }
+            entriesByAppID[id] = Entry(id: id, hotkey: hotkey, hotKeyID: numericID, ref: nil, handler: handler)
+            appIDByNumericID[numericID] = id
+            return true
+        }
 
         let eventHotKeyID = EventHotKeyID(signature: Self.signature, id: numericID)
         var hotKeyRef: EventHotKeyRef?
@@ -78,7 +143,7 @@ public final class HotkeyManager {
             hotkey.keyCode,
             hotkey.carbonModifiers,
             eventHotKeyID,
-            GetApplicationEventTarget(),
+            GetEventDispatcherTarget(),
             0,
             &hotKeyRef
         )
@@ -87,7 +152,7 @@ public final class HotkeyManager {
             return false
         }
 
-        entriesByAppID[id] = Entry(id: id, hotKeyID: numericID, ref: ref, handler: handler)
+        entriesByAppID[id] = Entry(id: id, hotkey: hotkey, hotKeyID: numericID, ref: ref, handler: handler)
         appIDByNumericID[numericID] = id
         return true
     }
@@ -95,19 +160,24 @@ public final class HotkeyManager {
     public func unregister(id: String) {
         guard let existing = entriesByAppID.removeValue(forKey: id) else { return }
         appIDByNumericID.removeValue(forKey: existing.hotKeyID)
-        UnregisterEventHotKey(existing.ref)
+        if let ref = existing.ref {
+            UnregisterEventHotKey(ref)
+        }
     }
 
     public func unregisterAll() {
         for (_, entry) in entriesByAppID {
-            UnregisterEventHotKey(entry.ref)
+            if let ref = entry.ref {
+                UnregisterEventHotKey(ref)
+            }
         }
         entriesByAppID.removeAll()
         appIDByNumericID.removeAll()
     }
 
     private func dispatch(numericID: UInt32) {
-        guard let id = appIDByNumericID[numericID],
+        guard suspensionDepth == 0,
+              let id = appIDByNumericID[numericID],
               let entry = entriesByAppID[id] else {
             return
         }

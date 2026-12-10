@@ -6,8 +6,26 @@ import SwiftUI
 struct ShortcutRecorderView: View {
     let hotkey: HotkeyDescriptor?
     let defaultHotkey: HotkeyDescriptor?
+    let conflictCheck: ((HotkeyDescriptor) -> String?)?
+    let isRegisteredCheck: (() -> Bool)?
     let onChange: (HotkeyDescriptor?) -> Void
     let onReset: () -> Void
+
+    init(
+        hotkey: HotkeyDescriptor?,
+        defaultHotkey: HotkeyDescriptor?,
+        conflictCheck: ((HotkeyDescriptor) -> String?)? = nil,
+        isRegisteredCheck: (() -> Bool)? = nil,
+        onChange: @escaping (HotkeyDescriptor?) -> Void,
+        onReset: @escaping () -> Void
+    ) {
+        self.hotkey = hotkey
+        self.defaultHotkey = defaultHotkey
+        self.conflictCheck = conflictCheck
+        self.isRegisteredCheck = isRegisteredCheck
+        self.onChange = onChange
+        self.onReset = onReset
+    }
 
     @State private var isRecording = false
     @State private var isHoveringRow = false
@@ -16,6 +34,7 @@ struct ShortcutRecorderView: View {
     @State private var isHoveringClear = false
     @State private var recordingPulse = false
     @State private var monitor: Any?
+    @State private var didSuspendHotkeys = false
 
     var body: some View {
         HStack(spacing: MiniBoxTheme.spaceXS) {
@@ -170,6 +189,10 @@ struct ShortcutRecorderView: View {
         withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
             recordingPulse = true
         }
+        if !didSuspendHotkeys {
+            HotkeyManager.shared.setSuspended(true)
+            didSuspendHotkeys = true
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == UInt16(kVK_Escape) {
                 stopRecording()
@@ -184,13 +207,35 @@ struct ShortcutRecorderView: View {
 
             let descriptor = HotkeyDescriptor(keyCode: event.keyCode, modifierFlags: modifiers)
             stopRecording()
+
+            if let conflictOwner = conflictCheck?(descriptor) {
+                NSSound.beep()
+                ToastHUD.shared.show(
+                    title: "Shortcut Already Used",
+                    subtitle: "\(KeycapPill.spacedSymbols(descriptor.displayString)) is assigned to \(conflictOwner)",
+                    symbolName: "exclamationmark.triangle.fill",
+                    accent: MiniBoxTheme.signalAmber
+                )
+                return nil
+            }
+
             onChange(descriptor)
-            ToastHUD.shared.show(
-                title: "Shortcut Updated",
-                subtitle: KeycapPill.spacedSymbols(descriptor.displayString),
-                symbolName: "command",
-                accent: MiniBoxTheme.vermilion
-            )
+            let active = isRegisteredCheck?() ?? true
+            if active {
+                ToastHUD.shared.show(
+                    title: "Shortcut Updated",
+                    subtitle: KeycapPill.spacedSymbols(descriptor.displayString),
+                    symbolName: "command",
+                    accent: MiniBoxTheme.signalGreen
+                )
+            } else {
+                ToastHUD.shared.show(
+                    title: "Shortcut Reserved by macOS",
+                    subtitle: "\(KeycapPill.spacedSymbols(descriptor.displayString)) could not be registered — try another combo",
+                    symbolName: "exclamationmark.triangle.fill",
+                    accent: MiniBoxTheme.signalAmber
+                )
+            }
             return nil
         }
     }
@@ -203,6 +248,10 @@ struct ShortcutRecorderView: View {
         if let monitor {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
+        }
+        if didSuspendHotkeys {
+            HotkeyManager.shared.setSuspended(false)
+            didSuspendHotkeys = false
         }
     }
 }

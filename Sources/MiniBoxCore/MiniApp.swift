@@ -72,7 +72,15 @@ public struct HotkeyDescriptor: Codable, Equatable, Hashable, Sendable {
         case kVK_Escape: return "\u{1b}"
         case kVK_Tab: return "\t"
         case kVK_Delete: return "\u{08}"
-        default: return Self.keyLabel(for: keyCode).lowercased()
+        case kVK_ForwardDelete: return "\u{7f}"
+        case kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow,
+             kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown,
+             kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6,
+             kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12:
+            return ""
+        default:
+            let label = Self.keyLabel(for: keyCode)
+            return label.count == 1 ? label.lowercased() : ""
         }
     }
 
@@ -114,11 +122,32 @@ public struct HotkeyDescriptor: Codable, Equatable, Hashable, Sendable {
         case kVK_ANSI_7: return "7"
         case kVK_ANSI_8: return "8"
         case kVK_ANSI_9: return "9"
+        case kVK_ANSI_Slash: return "/"
+        case kVK_ANSI_Backslash: return "\\"
+        case kVK_ANSI_Period: return "."
+        case kVK_ANSI_Comma: return ","
+        case kVK_ANSI_Semicolon: return ";"
+        case kVK_ANSI_Quote: return "'"
+        case kVK_ANSI_LeftBracket: return "["
+        case kVK_ANSI_RightBracket: return "]"
+        case kVK_ANSI_Minus: return "-"
+        case kVK_ANSI_Equal: return "="
+        case kVK_ANSI_Grave: return "`"
+        case kVK_ISO_Section: return "§"
         case kVK_Space: return "Space"
         case kVK_Return: return "↩"
         case kVK_Escape: return "⎋"
         case kVK_Tab: return "⇥"
         case kVK_Delete: return "⌫"
+        case kVK_ForwardDelete: return "⌦"
+        case kVK_UpArrow: return "↑"
+        case kVK_DownArrow: return "↓"
+        case kVK_LeftArrow: return "←"
+        case kVK_RightArrow: return "→"
+        case kVK_Home: return "↖"
+        case kVK_End: return "↘"
+        case kVK_PageUp: return "⇞"
+        case kVK_PageDown: return "⇟"
         case kVK_F1: return "F1"
         case kVK_F2: return "F2"
         case kVK_F3: return "F3"

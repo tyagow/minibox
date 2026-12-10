@@ -3,6 +3,13 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.4.1] — 2026-12-10
+
+### Fixed
+- **Multi-Monitor Active-Screen Placement for Prism & Quick Chat**: Prism Card and Quick Chat now open and relocate directly onto the **active monitor containing your mouse cursor** (instead of silently appearing on another display where `cardFrame` was last saved), and reliably surface above all apps via `NSRunningApplication.current.activate` + `orderFrontRegardless()`.
+- **Global Hotkey Reliability & Rebinding (`HotkeyManager` / `ShortcutRecorderView`)**: Switched Carbon hotkey target to `GetEventDispatcherTarget()`, added automatic hotkey suspension while recording a new shortcut, added intra-MiniBox collision detection (`MiniAppRegistry.conflictingActionTitle`) with clear Amber conflict toasts, and mapped all ANSI punctuation & symbol keyCodes (`/`, `.`, `,`, `;`, `'`, `[`, `]`, `-`, `=`, `` ` ``, `\`, arrows) so custom shortcuts like `⌥⇧/` render and register cleanly.
+- **Live Shortcut Labels in Prism**: Quick Chat header pill and the `?` shortcuts helper popover now reflect your custom rebound shortcuts immediately instead of hardcoded defaults.
+
 ## [2.4.0] — 2026-12-10
 
 ### Added
