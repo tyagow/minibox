@@ -1411,16 +1411,16 @@ private struct PrismFloatingCardView: View {
     }
 
     private static let deSlopPrompt = """
-    Remove verbal filler while preserving every material point in the source. Use the SAME language as the input and return ONLY a single fenced ```json block with this schema:
+    Strip all LLM fluff, filler, hedging, and preamble. Distill the core signal in the SAME language as the input and return ONLY a single fenced ```json block with this exact schema:
     ```json
     {
-      "tldr": "One short sentence that gives the overview",
-      "decisions": ["One choice explicitly requested of the reader, with options, conditions, and deadlines"],
-      "facts": ["Material facts, updates, supporting context, dates, numbers, and next steps"],
-      "risks": ["Risks, blockers, dependencies, caveats, and uncertainties supported by the source"]
+      "tldr": "One razor-sharp sentence (max 22 words)",
+      "decisions": ["Concrete decision that actually requires the user's call"],
+      "facts": ["Hard fact, number, date, or concrete change — zero filler"],
+      "risks": ["Hidden risk, caveat, edge case, or blind spot buried in the content"]
     }
     ```
-    Keep separate decisions separate. Put status updates and work that can already proceed under facts. Keep qualifiers and tradeoffs that change meaning. Use as many entries as needed and leave approvals and choices to the reader. An empty array means the source has no items of that kind.
+    Keep each array to 2–5 crisp, high-signal strings. Use an empty array [] only if genuinely nothing applies.
     """
 
     private static let autoVisualPrompt = """
@@ -2650,7 +2650,7 @@ private struct PrismFloatingCardView: View {
         } else {
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
-                    calmReadingModeStrip(proxy: proxy)
+                    calmReadingModeStrip
                     Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
 
                     ZStack(alignment: .bottomTrailing) {
@@ -2663,10 +2663,6 @@ private struct PrismFloatingCardView: View {
                                 Color.clear
                                     .frame(height: 1)
                                     .id("prism-thread-bottom")
-                                if showsOriginalSource {
-                                    PrismOriginalSourceView(source: session.ingested)
-                                        .id("prism-original-source")
-                                }
                             }
                             .padding(.horizontal, 18)
                             .padding(.top, 16)
@@ -2773,16 +2769,8 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    private var showsOriginalSource: Bool {
-        guard !session.ingested.text.isEmpty || session.ingested.hasImage else { return false }
-        return session.turns.contains { turn in
-            turn.tier == .quickSummary && !turn.isRunning && turn.error == nil && !turn.markdown.isEmpty
-                && (turn.prompt == nil || turn.calmBrief != nil || turn.deSlopReport != nil
-                    || turn.displayPrompt?.hasPrefix("De-Slop") == true)
-        }
-    }
-
-    private func calmReadingModeStrip(proxy: ScrollViewProxy) -> some View {
+    /// Quiet 1-click switcher between Alívio (Mode 3), 1 por Vez (Mode 2), and Completo (Full Markdown).
+    private var calmReadingModeStrip: some View {
         HStack(spacing: 8) {
             HStack(spacing: 3) {
                 ForEach(PrismReadingMode.allCases) { mode in
@@ -2815,18 +2803,10 @@ private struct PrismFloatingCardView: View {
 
             Spacer()
 
-            if showsOriginalSource {
-                Button {
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        proxy.scrollTo("prism-original-source", anchor: .top)
-                    }
-                } label: {
-                    Label("Original source", systemImage: "doc.text")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.78))
-                }
-                .buttonStyle(.plain)
-            }
+            Text(readingMode == .relief ? "Só o que importa + o que ignorar" : (readingMode == .stepByStep ? "Um pensamento por vez" : "Markdown completo"))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.38))
+                .lineLimit(1)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 7)
@@ -3019,7 +2999,7 @@ private struct PrismFloatingCardView: View {
                     } else if !turn.isRunning,
                               readingMode != .classic,
                               turn.prompt == nil || turn.calmBrief != nil,
-                              let brief = turn.calmBrief ?? (readingMode == .stepByStep ? PrismCalmBrief.fromMarkdown(turn.markdown) : nil) {
+                              let brief = turn.calmBrief ?? PrismCalmBrief.fromMarkdown(turn.markdown) {
                         PrismCalmBriefView(
                             brief: brief,
                             mode: readingMode,

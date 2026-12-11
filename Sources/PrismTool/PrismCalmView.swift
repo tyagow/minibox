@@ -34,7 +34,7 @@ public enum PrismReadingMode: String, CaseIterable, Identifiable, Codable, Senda
     public var description: String {
         switch self {
         case .relief:
-            return "Shows a concise overview followed by every extracted point and its context."
+            return "Shows only what matters now and explicitly tells you what you can ignore guilt-free."
         case .stepByStep:
             return "One calm thought at a time with generous breathing room — zero wall of text."
         case .classic:
@@ -104,31 +104,32 @@ public struct PrismCalmBrief: Codable, Equatable, Sendable {
         self.detailsMarkdown = detailsMarkdown
     }
 
-    /// Markdown shared by the full reading mode, Copy, Audio Brief, and conversation history.
+    /// Clean Markdown equivalent so "Completo" mode, Copy, Audio Brief, and multi-turn history work seamlessly.
     public var formattedMarkdown: String {
-        ["**\(statusLabel):** \(onlyThingThatMatters)", supportingMarkdown]
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
-    }
-
-    var supportingMarkdown: String {
-        var sections: [String] = []
-        let points = steps.map { step in
-            let detail = step.detail.isEmpty ? "" : " — \(step.detail)"
-            return "- **\(step.label):** \(step.sentence)\(detail)"
-        }
-        if !points.isEmpty {
-            sections.append(points.joined(separator: "\n"))
-        }
         if let details = detailsMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines),
            !details.isEmpty {
-            sections.append(details)
+            return """
+            **\(statusLabel):** \(onlyThingThatMatters)
+
+            \(details)
+
+            > *Pode ignorar:* \(whatYouCanIgnore)
+            """
         }
-        let context = whatYouCanIgnore.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !context.isEmpty {
-            sections.append(context)
+
+        var lines: [String] = ["**\(statusLabel):** \(onlyThingThatMatters)"]
+        if !steps.isEmpty {
+            lines.append("")
+            for step in steps {
+                let extra = step.detail.isEmpty ? "" : " — \(step.detail)"
+                lines.append("- **\(step.label):** \(step.sentence)\(extra)")
+            }
         }
-        return sections.joined(separator: "\n\n")
+        if !whatYouCanIgnore.isEmpty {
+            lines.append("")
+            lines.append("> *Pode ignorar:* \(whatYouCanIgnore)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Synthesizes a calm brief on the fly from plain Markdown (for older sessions or classic turns)
@@ -156,15 +157,24 @@ public struct PrismCalmBrief: Codable, Equatable, Sendable {
         let plainLines = rawLines.map(stripMD).filter { !$0.isEmpty }
         guard let first = plainLines.first else { return nil }
 
-        let builtSteps = plainLines.enumerated().map { index, line in
-            PrismCalmStep(label: "Ponto \(index + 1)", sentence: line)
+        let rest = Array(plainLines.dropFirst())
+        let stepLabels = ["Essencial", "Contexto", "Ponto de atenção", "Próximo passo"]
+        var builtSteps: [PrismCalmStep] = []
+        let sourceForSteps = ([first] + rest).prefix(4)
+        for (idx, line) in sourceForSteps.enumerated() {
+            let label = stepLabels[min(idx, stepLabels.count - 1)]
+            builtSteps.append(PrismCalmStep(label: label, sentence: line, detail: ""))
         }
+
+        let ignoreNote = rest.isEmpty
+            ? "Não há itens extras pendentes além deste ponto."
+            : "O restante são detalhes de apoio que você só precisa abrir se quiser aprofundar."
 
         return PrismCalmBrief(
             needsYou: false,
             statusLabel: "Resumo calmo",
             onlyThingThatMatters: first,
-            whatYouCanIgnore: "",
+            whatYouCanIgnore: ignoreNote,
             ignoredPercent: nil,
             suggestedReply: nil,
             steps: builtSteps,
@@ -187,8 +197,6 @@ public enum PrismCalmBriefParser {
         let needs_you: Bool?
         let statusLabel: String?
         let status_label: String?
-        let overview: String?
-        let context: String?
         let onlyThingThatMatters: String?
         let only_thing_that_matters: String?
         let whatYouCanIgnore: String?
@@ -210,7 +218,7 @@ public enum PrismCalmBriefParser {
             return nil
         }
 
-        let matters = (wire.overview ?? wire.onlyThingThatMatters ?? wire.only_thing_that_matters ?? "")
+        let matters = (wire.onlyThingThatMatters ?? wire.only_thing_that_matters ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !matters.isEmpty else { return nil }
 
@@ -219,8 +227,11 @@ public enum PrismCalmBriefParser {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedStatus = status.isEmpty ? (needs ? "Precisa de você" : "Só ciência") : status
 
-        let ignore = (wire.context ?? wire.whatYouCanIgnore ?? wire.what_you_can_ignore ?? "")
+        let ignore = (wire.whatYouCanIgnore ?? wire.what_you_can_ignore ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedIgnore = ignore.isEmpty
+            ? "O restante do texto é contexto secundário — nada mais exige atenção agora."
+            : ignore
 
         let rawPct = wire.ignoredPercent ?? wire.ignored_percent
         let clampedPct = rawPct.map { min(98, max(5, $0)) }
@@ -237,7 +248,7 @@ public enum PrismCalmBriefParser {
             return PrismCalmStep(label: l.isEmpty ? "Ponto" : l, sentence: s, detail: d)
         }
         if steps.isEmpty {
-            steps = [PrismCalmStep(label: resolvedStatus, sentence: matters, detail: "")]
+            steps = [PrismCalmStep(label: resolvedStatus, sentence: matters, detail: resolvedIgnore)]
         }
 
         let detailsRaw = (wire.detailsMarkdown ?? wire.details_markdown ?? "")
@@ -247,10 +258,10 @@ public enum PrismCalmBriefParser {
             needsYou: needs,
             statusLabel: resolvedStatus,
             onlyThingThatMatters: matters,
-            whatYouCanIgnore: ignore,
+            whatYouCanIgnore: resolvedIgnore,
             ignoredPercent: clampedPct,
             suggestedReply: reply,
-            steps: steps,
+            steps: Array(steps.prefix(4)),
             detailsMarkdown: detailsRaw.isEmpty ? nil : detailsRaw
         )
     }
@@ -283,6 +294,8 @@ struct PrismCalmBriefView: View {
     let accent: Color
 
     @State private var currentStepIndex: Int = 0
+    @State private var showFullContext: Bool = false
+    @State private var copiedReply: Bool = false
 
     var body: some View {
         Group {
@@ -297,28 +310,144 @@ struct PrismCalmBriefView: View {
         }
         .onChange(of: brief) { _, _ in
             currentStepIndex = 0
+            showFullContext = false
         }
     }
 
+    // MARK: - Mode 3: Filtro de Alívio (What Matters · What You Can Ignore)
+
     private var reliefView: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 20) {
+            // Quiet status line + discarded %
             HStack(spacing: 8) {
                 Circle()
                     .fill(brief.needsYou ? accent : Color.white.opacity(0.35))
                     .frame(width: 6.5, height: 6.5)
+
                 Text(brief.statusLabel)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(.white.opacity(brief.needsYou ? 0.92 : 0.72))
+
+                Spacer()
+
+                if let pct = brief.ignoredPercent {
+                    Text("\(pct)% descartado")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.42))
+                }
             }
 
-            Text(brief.onlyThingThatMatters)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.white.opacity(0.96))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            // The ONLY thing that matters now
+            HStack(alignment: .top, spacing: 16) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.white.opacity(0.88))
+                    .frame(width: 2)
 
-            if !brief.supportingMarkdown.isEmpty {
-                SelectableMarkdownView(markdown: brief.supportingMarkdown, accent: NSColor(accent))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("A ÚNICA COISA QUE IMPORTA AGORA")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.8)
+                        .foregroundStyle(.white.opacity(0.45))
+
+                    Text(brief.onlyThingThatMatters)
+                        .font(.system(size: 17, weight: .medium))
+                        .lineSpacing(5)
+                        .foregroundStyle(.white.opacity(0.96))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            // Explicit permission to let go of the rest
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Você pode ignorar o resto sem culpa.")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.84))
+                Text(brief.whatYouCanIgnore)
+                    .font(.system(size: 13))
+                    .lineSpacing(4)
+                    .foregroundStyle(.white.opacity(0.58))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.white.opacity(0.045))
+            )
+
+            // Quiet action row: optional 1-click reply copy + progressive disclosure for details
+            if brief.suggestedReply != nil || brief.detailsMarkdown != nil || brief.steps.count > 1 {
+                HStack(spacing: 14) {
+                    if let reply = brief.suggestedReply {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(reply, forType: .string)
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                copiedReply = true
+                            }
+                            ToastHUD.shared.show(
+                                title: "Copied Suggested Reply",
+                                subtitle: String(reply.prefix(56)),
+                                symbolName: "doc.on.clipboard.fill",
+                                accent: MiniBoxTheme.signalGreen
+                            )
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(1600))
+                                copiedReply = false
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: copiedReply ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(copiedReply ? "Resposta copiada" : "Copiar: “\(String(reply.prefix(38)))\(reply.count > 38 ? "…" : "")”")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(Color(red: 0.08, green: 0.09, blue: 0.11))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.92)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showFullContext.toggle()
+                        }
+                    } label: {
+                        Text(showFullContext ? "Recolher contexto ‹" : "Ver contexto completo ›")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.56))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if showFullContext {
+                VStack(alignment: .leading, spacing: 8) {
+                    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                    if let details = brief.detailsMarkdown, !details.isEmpty {
+                        SelectableMarkdownView(markdown: details, accent: NSColor(accent))
+                    } else {
+                        ForEach(brief.steps) { step in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(step.label)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.65))
+                                Text(step.detail.isEmpty ? step.sentence : "\(step.sentence) — \(step.detail)")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.white.opacity(0.76))
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+                .transition(.opacity)
             }
         }
         .padding(.vertical, 8)
@@ -376,6 +505,21 @@ struct PrismCalmBriefView: View {
                 .padding(.bottom, 14)
 
             HStack {
+                HStack(spacing: 7) {
+                    ForEach(0..<safeSteps.count, id: \.self) { idx in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                currentStepIndex = idx
+                            }
+                        } label: {
+                            Capsule()
+                                .fill(idx == clamped ? Color.white.opacity(0.92) : Color.white.opacity(0.20))
+                                .frame(width: idx == clamped ? 22 : 6, height: 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 Spacer()
 
                 HStack(spacing: 8) {
@@ -412,37 +556,5 @@ struct PrismCalmBriefView: View {
             }
         }
         .padding(.vertical, 8)
-    }
-}
-
-/// Displays captured content verbatim rather than asking the model to reconstruct it.
-struct PrismOriginalSourceView: View {
-    let source: IngestedText
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Original source", systemImage: "doc.text")
-                .font(.system(size: 12, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-
-            if let data = source.imagePNGData, let image = NSImage(data: data) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 340)
-                    .accessibilityLabel("Captured image")
-            }
-
-            if !source.text.isEmpty {
-                Text(verbatim: source.text)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
     }
 }

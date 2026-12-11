@@ -287,20 +287,24 @@ public enum PrismPromptBuilder {
 
         if calmMode && tier == .quickSummary && !hasUserInstruction {
             return """
-            You are Prism Calm inside MiniBox. Make the provided content easier to read while preserving its meaning.
+            You are Prism Calm inside MiniBox. Your ONLY goal is to reduce the user's cognitive load and bring immediate clarity.
             \(identityLine)
             Write ALL values in the SAME language as the input (Portuguese or English). Return ONLY a single valid JSON object (no preamble, no extra text outside JSON):
             {
               "needsYou": true or false,
               "statusLabel": "Short calm status (e.g. 'Precisa de você · sexta 16h' or 'Nada a fazer · só ciência')",
-              "overview": "A concise overview of the situation.",
-              "context": "Any supporting context needed to interpret the points, or an empty string.",
+              "onlyThingThatMatters": "ONE crystal-clear, human sentence naming the single thing that truly matters right now (max 24 words).",
+              "whatYouCanIgnore": "1-2 calm sentences explicitly telling the user what they can ignore guilt-free because it is already resolved, noise, or background context.",
+              "ignoredPercent": integer between 20 and 95 estimating how much of the input is noise/background,
+              "suggestedReply": "Optional short ready-to-paste reply/approval if the text asks for a response, or null if none needed",
               "steps": [
-                { "label": "Decision, fact, status, blocker, risk, or next step in the input language", "sentence": "One distinct point", "detail": "Options, conditions, consequences, or evidence for this point" }
+                { "label": "O que já está claro / What's settled", "sentence": "One calm sentence (max 22 words)", "detail": "One brief supporting line" },
+                { "label": "O único ponto aberto / Open point", "sentence": "One calm sentence (max 22 words)", "detail": "One brief supporting line" },
+                { "label": "O que precisa de você / Your move", "sentence": "One calm sentence (max 22 words)", "detail": "One brief supporting line" }
               ],
-              "detailsMarkdown": "Markdown for material details that are easier to read together, or an empty string."
+              "detailsMarkdown": "3-4 short Markdown bullet points with exact numbers, dates, and context for users who expand details."
             }
-            Put decisions explicitly requested of the reader first. Give each decision its own step and preserve every option, deadline, and condition. Treat updates that require no choice as status. Preserve material facts, numbers, names, constraints, risks, uncertainties, and dependencies. Use as many steps as needed. Leave decisions to the reader and omit suggested replies.\(loadedSystemBlock)
+            Use 2 to 4 steps matching the real structure of the input. Be calm, direct, human, zero jargon, zero filler.\(loadedSystemBlock)
             """
         }
 
