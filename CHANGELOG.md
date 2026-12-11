@@ -3,6 +3,18 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.7.0] — 2026-12-11
+
+### Added
+- **MiniBox Universal Draggable Hover Widget (`MiniBoxUniversalWidgetWindow`)**:
+  - Transforms MiniBox into a sleek, freely draggable **Spatial Orbit Glass Pill** floating across all monitors and Spaces (`NSPanel` with `.nonactivatingPanel`, `hidesOnDeactivate = false`, zero Space switching, 120Hz non-blocking native AppKit drag).
+  - **Auto-Hide on Idle + Smart Edge-Aware Hover Expansion**: Rests as a compact active-app status pill (`App Name · live Ticker action badge / DND / rule summary`) and blooms on hover into translucent Orbit islands showing live Calm Radar signals, the active app's linked `⚡ Pi` project folder + quick prompt draft, 1-click mini-app launchpad (`Ticker`, `⚡ Pi`, `SnapShot`, `Digest`), `📌` Pin toggle, and 1-click `⚙ Configurar` for the active app.
+- **Per-App Hover & Context OS (`MiniBoxAppContextEngine` + `MiniBoxAppProfilesView`)**:
+  - Live `NSWorkspace` frontmost app tracking in pure `MiniBoxCore` (ignores MiniBox itself so clicking MiniBox UI never drops your working app's context).
+  - Configure rules for **any macOS application** — pick from currently running apps, `/Applications` discovery, or **any `.app` bundle via Finder (`NSOpenPanel`)**, with 6 editable starter presets (`Cursor`, `Xcode`, `Google Chrome`, `Slack`, `zoom.us`, `Terminal`).
+  - Per-app configurable rules: **Ticker HUD behavior** (`Manter atual`, `Spatial Inbox`, `Calm Pill`, `Ticker Strip`, `Auto-Hide (Hover)`, `Ocultar HUD`), **Automatic DND** (e.g., Zoom meetings — saves and cleanly restores your exact pre-override baseline when leaving), **Focus Channels**, **Universal Hover Widget visibility**, **Default `⚡ Pi` Quick Chat project folder**, and **Quick Hover Prompt draft** (always staged safely with `autoRun: false`).
+  - Integrated directly into Hub Sidebar (**Workspace OS → Hover & Apps**), Menu Bar, and `⌘⇧K` Command Palette.
+
 ## [2.6.0] — 2026-12-10
 
 ### Added

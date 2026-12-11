@@ -154,11 +154,15 @@ public final class PrismMiniApp: MiniApp {
                 }
                 return raw
             }()
-            // Security (P1): Only use an explicit trusted workspacePath or the user's own pinned project —
-            // never let untrusted Ticker card text auto-execute shell/filesystem tools before user review.
+            // Security (P1): Only use an explicit trusted workspacePath, the user's configured active app folder,
+            // or the user's own pinned project — never let untrusted Ticker card text auto-execute shell tools.
             let targetWorkspace: String? = {
                 if let explicit = workspacePath, PrismWorkspaceStore.validateDirectory(explicit) != nil {
                     return explicit
+                }
+                if let appWorkspace = MiniBoxAppContextStore.shared.activeDefaultWorkspacePath,
+                   PrismWorkspaceStore.validateDirectory(appWorkspace) != nil {
+                    return appWorkspace
                 }
                 return PrismWorkspaceStore.shared.savedProjects.first?.path
             }()
@@ -685,13 +689,31 @@ public final class PrismMiniApp: MiniApp {
         if stageController.isPresented && !stageController.isHidden {
             stageController.hideStage()
         }
+        // Security (P1): Never silently switch an auto-running prompt (e.g. Command Palette Splash / L1 query)
+        // to Pi Full Power with shell/filesystem tools. Only auto-attach the active app's linked project folder
+        // when opening an interactive empty Quick Chat (`⌥⇧Space`, Hover Widget `⚡ Pi`) or a non-auto-running draft (`autoRun == false`).
+        let isAutoRunningPrompt = autoRun
+            && !(initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let resolvedWorkspace: String? = {
+            if let explicit = workspacePath, PrismWorkspaceStore.validateDirectory(explicit) != nil {
+                return explicit
+            }
+            guard !isAutoRunningPrompt else { return nil }
+            if let appWorkspace = MiniBoxAppContextStore.shared.activeDefaultWorkspacePath,
+               PrismWorkspaceStore.validateDirectory(appWorkspace) != nil {
+                return appWorkspace
+            }
+            return nil
+        }()
+        let shouldPreferPi = preferPiFullPower
+            || (!isAutoRunningPrompt && resolvedWorkspace != nil && PrismWorkspaceStore.shared.autoActivatePiOnFolderAttach)
         cardController.presentQuickChat(
             initialPrompt: initialPrompt,
             mode: mode,
             displayPrompt: displayPrompt,
-            workspacePath: workspacePath,
+            workspacePath: resolvedWorkspace,
             sessionTitle: sessionTitle,
-            preferPiFullPower: preferPiFullPower,
+            preferPiFullPower: shouldPreferPi,
             autoRun: autoRun
         )
     }

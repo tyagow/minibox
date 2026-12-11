@@ -27,6 +27,26 @@ public final class TickerMiniApp: MiniApp {
     public let mcpHandler: TickerMCPHandler
     public let mcpServer: TickerMCPServer
 
+    private struct TickerAppContextBaseline: Codable, Equatable {
+        var dndEnabled: Bool?
+        var lastAppliedDND: Bool?
+
+        var viewMode: TickerHUDViewMode?
+        var autoHideOnIdle: Bool?
+        var isHUDVisible: Bool?
+
+        var lastAppliedViewMode: TickerHUDViewMode?
+        var lastAppliedAutoHide: Bool?
+        var lastAppliedHUDVisible: Bool?
+
+        var isEmpty: Bool {
+            dndEnabled == nil && viewMode == nil && autoHideOnIdle == nil && isHUDVisible == nil
+        }
+    }
+
+    private var activeAppContextBaseline = TickerAppContextBaseline()
+    public var isHUDSuppressedByAppProfile: Bool { config.isHUDSuppressedByAppProfile }
+
     public init(
         store: TickerStore = .shared,
         config: TickerConfigStore = .shared,
@@ -89,12 +109,16 @@ public final class TickerMiniApp: MiniApp {
             if item.hasPendingInteraction
                 && self.config.autoPromoteInteractiveToInbox
                 && !TickerUrgencyStore.shared.dndEnabled
+                && !self.isHUDSuppressedByAppProfile
                 && !self.config.isChannelMuted(item.channel)
                 && TickerHUDModeStore.shared.viewMode == .calmPill {
                 TickerHUDModeStore.shared.viewMode = .inboxStack
                 self.hudController.refreshLayout()
             }
-            if decision.wakeHUD && self.config.autoShowOnIncoming && NSApp != nil {
+            if decision.wakeHUD
+                && self.config.autoShowOnIncoming
+                && !self.isHUDSuppressedByAppProfile
+                && NSApp != nil {
                 self.showHUD()
             }
         }
@@ -187,8 +211,10 @@ public final class TickerMiniApp: MiniApp {
             return signals
         }
 
-        // Start embedded MCP server, feed poller & secure remote streams only when running inside the live macOS app (not headless tests)
+        // Recover any persisted per-app override baseline from a prior session that quit inside a profiled app,
+        // then start embedded services & subscribe to per-app Hover OS context with initial delivery enabled.
         if startServerAutomatically && NSApp != nil {
+            recoverPersistedAppContextBaseline()
             if config.mcpEnabled {
                 mcpServer.start(port: config.mcpPort, allowExternalBind: config.allowExternalBind)
             }
@@ -196,6 +222,9 @@ public final class TickerMiniApp: MiniApp {
             TickerRemoteStreamManager.shared.startAllEnabled()
             if config.isHUDVisible {
                 hud.showHUD()
+            }
+            MiniBoxAppContextStore.shared.addObserver(id: "ticker.app-context", deliverInitial: true) { [weak self] snapshot in
+                self?.applyAppContextSnapshot(snapshot)
             }
         }
     }
@@ -270,6 +299,290 @@ public final class TickerMiniApp: MiniApp {
 
     public func showHUD() {
         hudController.showHUD()
+    }
+
+    /// Recovers and clears any persisted per-app override baseline left over if the app quit while
+    /// inside an active app profile (e.g. Zoom auto-DND or Keynote `.hidden`), respecting manual changes.
+    public func recoverPersistedAppContextBaseline(
+        urgencyStore: TickerUrgencyStore = .shared,
+        modeStore: TickerHUDModeStore = .shared
+    ) {
+        guard let data = config.loadAppContextBaselineData(),
+              let persisted = try? JSONDecoder().decode(TickerAppContextBaseline.self, from: data) else {
+            return
+        }
+        activeAppContextBaseline = persisted
+        restoreDNDIfUnmodified(urgencyStore: urgencyStore)
+        restoreHUDIfUnmodified(modeStore: modeStore, applyVisuals: false)
+        config.isHUDSuppressedByAppProfile = false
+        config.appContextFocusChannels = []
+        persistAppContextBaseline()
+    }
+
+    /// Applies per-app Hover OS rules (auto-DND, focus channels, and HUD mode/auto-hide/visibility) while
+    /// persisting and restoring the user's pre-override baseline across app switches and restarts without
+    /// clobbering manual adjustments made while inside a profile.
+    public func applyAppContextSnapshot(
+        _ snapshot: MiniBoxAppContextSnapshot,
+        urgencyStore: TickerUrgencyStore = .shared,
+        modeStore: TickerHUDModeStore = .shared
+    ) {
+        let activeProfile = snapshot.isContextEngineEnabled ? snapshot.profile : nil
+
+        // Before applying the next profile's rules, detect any fields the user manually diverged from our
+        // last applied value so chained profile transitions never erase a manual user choice.
+        reconcileManualDivergence(urgencyStore: urgencyStore, modeStore: modeStore)
+
+        // 0. Live per-app focus channels (transient, never persisted)
+        let newFocusChannels = Set(activeProfile?.focusChannels ?? [])
+        var layoutDirty = false
+        if config.appContextFocusChannels != newFocusChannels {
+            config.appContextFocusChannels = newFocusChannels
+            layoutDirty = true
+        }
+
+        // 1. Automatic DND override with persisted baseline & manual-change preservation
+        if let profile = activeProfile, profile.enableDND {
+            if activeAppContextBaseline.dndEnabled == nil {
+                activeAppContextBaseline.dndEnabled = urgencyStore.dndEnabled
+            }
+            if !urgencyStore.dndEnabled {
+                urgencyStore.dndEnabled = true
+            }
+            activeAppContextBaseline.lastAppliedDND = true
+        } else {
+            restoreDNDIfUnmodified(urgencyStore: urgencyStore)
+        }
+
+        // 2. Per-app Ticker HUD mode / auto-hide / visibility override with persisted baseline
+        let behavior = activeProfile?.tickerBehavior ?? .keep
+        config.isHUDSuppressedByAppProfile = (behavior == .hidden)
+
+        if behavior != .keep {
+            switch behavior {
+            case .keep:
+                break
+            case .inboxStack:
+                if activeAppContextBaseline.viewMode == nil {
+                    activeAppContextBaseline.viewMode = modeStore.viewMode
+                }
+                if activeAppContextBaseline.autoHideOnIdle == nil {
+                    activeAppContextBaseline.autoHideOnIdle = config.autoHideOnIdle
+                }
+                if activeAppContextBaseline.isHUDVisible == nil {
+                    activeAppContextBaseline.isHUDVisible = config.isHUDVisible
+                }
+                if modeStore.viewMode != .inboxStack {
+                    modeStore.viewMode = .inboxStack
+                    layoutDirty = true
+                }
+                if config.autoHideOnIdle {
+                    config.autoHideOnIdle = false
+                    layoutDirty = true
+                }
+                if !config.isHUDVisible {
+                    config.isHUDVisible = true
+                    if NSApp != nil { hudController.showHUD() }
+                    layoutDirty = false
+                }
+                activeAppContextBaseline.lastAppliedViewMode = modeStore.viewMode
+                activeAppContextBaseline.lastAppliedAutoHide = config.autoHideOnIdle
+                activeAppContextBaseline.lastAppliedHUDVisible = config.isHUDVisible
+
+            case .calmPill:
+                if activeAppContextBaseline.viewMode == nil {
+                    activeAppContextBaseline.viewMode = modeStore.viewMode
+                }
+                if activeAppContextBaseline.isHUDVisible == nil {
+                    activeAppContextBaseline.isHUDVisible = config.isHUDVisible
+                }
+                if restoreAutoHideIfUnmodified() {
+                    layoutDirty = true
+                }
+                if modeStore.viewMode != .calmPill {
+                    modeStore.viewMode = .calmPill
+                    layoutDirty = true
+                }
+                if !config.isHUDVisible {
+                    config.isHUDVisible = true
+                    if NSApp != nil { hudController.showHUD() }
+                    layoutDirty = false
+                }
+                activeAppContextBaseline.lastAppliedViewMode = modeStore.viewMode
+                activeAppContextBaseline.lastAppliedHUDVisible = config.isHUDVisible
+
+            case .strip:
+                if activeAppContextBaseline.viewMode == nil {
+                    activeAppContextBaseline.viewMode = modeStore.viewMode
+                }
+                if activeAppContextBaseline.isHUDVisible == nil {
+                    activeAppContextBaseline.isHUDVisible = config.isHUDVisible
+                }
+                if restoreAutoHideIfUnmodified() {
+                    layoutDirty = true
+                }
+                if modeStore.viewMode != .strip {
+                    modeStore.viewMode = .strip
+                    layoutDirty = true
+                }
+                if !config.isHUDVisible {
+                    config.isHUDVisible = true
+                    if NSApp != nil { hudController.showHUD() }
+                    layoutDirty = false
+                }
+                activeAppContextBaseline.lastAppliedViewMode = modeStore.viewMode
+                activeAppContextBaseline.lastAppliedHUDVisible = config.isHUDVisible
+
+            case .autoHide:
+                if activeAppContextBaseline.viewMode == nil {
+                    activeAppContextBaseline.viewMode = modeStore.viewMode
+                }
+                if activeAppContextBaseline.autoHideOnIdle == nil {
+                    activeAppContextBaseline.autoHideOnIdle = config.autoHideOnIdle
+                }
+                if activeAppContextBaseline.isHUDVisible == nil {
+                    activeAppContextBaseline.isHUDVisible = config.isHUDVisible
+                }
+                if modeStore.viewMode != .inboxStack {
+                    modeStore.viewMode = .inboxStack
+                    layoutDirty = true
+                }
+                if !config.autoHideOnIdle {
+                    config.autoHideOnIdle = true
+                    layoutDirty = true
+                }
+                if !config.isHUDVisible {
+                    config.isHUDVisible = true
+                    if NSApp != nil { hudController.showHUD() }
+                    layoutDirty = false
+                }
+                activeAppContextBaseline.lastAppliedViewMode = modeStore.viewMode
+                activeAppContextBaseline.lastAppliedAutoHide = config.autoHideOnIdle
+                activeAppContextBaseline.lastAppliedHUDVisible = config.isHUDVisible
+
+            case .hidden:
+                // Only touch visibility — preserve viewMode and autoHideOnIdle untouched (including manual user edits).
+                if activeAppContextBaseline.isHUDVisible == nil {
+                    activeAppContextBaseline.isHUDVisible = config.isHUDVisible
+                }
+                if config.isHUDVisible {
+                    config.isHUDVisible = false
+                    if NSApp != nil { hudController.hideHUD() }
+                    layoutDirty = false
+                }
+                activeAppContextBaseline.lastAppliedHUDVisible = config.isHUDVisible
+            }
+        } else {
+            let restoredNeedsRefresh = restoreHUDIfUnmodified(modeStore: modeStore, applyVisuals: true)
+            if restoredNeedsRefresh {
+                layoutDirty = true
+            }
+        }
+
+        persistAppContextBaseline()
+
+        if layoutDirty && NSApp != nil && config.isHUDVisible {
+            hudController.refreshLayout()
+        }
+    }
+
+    private func reconcileManualDivergence(urgencyStore: TickerUrgencyStore, modeStore: TickerHUDModeStore) {
+        if let lastDND = activeAppContextBaseline.lastAppliedDND, urgencyStore.dndEnabled != lastDND {
+            activeAppContextBaseline.dndEnabled = nil
+            activeAppContextBaseline.lastAppliedDND = nil
+        }
+        if let lastMode = activeAppContextBaseline.lastAppliedViewMode, modeStore.viewMode != lastMode {
+            activeAppContextBaseline.viewMode = nil
+            activeAppContextBaseline.lastAppliedViewMode = nil
+        }
+        if let lastAutoHide = activeAppContextBaseline.lastAppliedAutoHide, config.autoHideOnIdle != lastAutoHide {
+            activeAppContextBaseline.autoHideOnIdle = nil
+            activeAppContextBaseline.lastAppliedAutoHide = nil
+        }
+        if let lastVisible = activeAppContextBaseline.lastAppliedHUDVisible, config.isHUDVisible != lastVisible {
+            activeAppContextBaseline.isHUDVisible = nil
+            activeAppContextBaseline.lastAppliedHUDVisible = nil
+        }
+    }
+
+    @discardableResult
+    private func restoreAutoHideIfUnmodified() -> Bool {
+        guard let priorAutoHide = activeAppContextBaseline.autoHideOnIdle else { return false }
+        var changed = false
+        if activeAppContextBaseline.lastAppliedAutoHide == nil
+            || config.autoHideOnIdle == activeAppContextBaseline.lastAppliedAutoHide {
+            if config.autoHideOnIdle != priorAutoHide {
+                config.autoHideOnIdle = priorAutoHide
+                changed = true
+            }
+        }
+        activeAppContextBaseline.autoHideOnIdle = nil
+        activeAppContextBaseline.lastAppliedAutoHide = nil
+        return changed
+    }
+
+    private func restoreDNDIfUnmodified(urgencyStore: TickerUrgencyStore) {
+        guard let priorDND = activeAppContextBaseline.dndEnabled else { return }
+        if activeAppContextBaseline.lastAppliedDND == nil
+            || urgencyStore.dndEnabled == activeAppContextBaseline.lastAppliedDND {
+            urgencyStore.dndEnabled = priorDND
+        }
+        activeAppContextBaseline.dndEnabled = nil
+        activeAppContextBaseline.lastAppliedDND = nil
+    }
+
+    @discardableResult
+    private func restoreHUDIfUnmodified(modeStore: TickerHUDModeStore, applyVisuals: Bool) -> Bool {
+        var layoutDirty = false
+        if let priorMode = activeAppContextBaseline.viewMode {
+            if activeAppContextBaseline.lastAppliedViewMode == nil
+                || modeStore.viewMode == activeAppContextBaseline.lastAppliedViewMode {
+                if modeStore.viewMode != priorMode {
+                    modeStore.viewMode = priorMode
+                    layoutDirty = true
+                }
+            }
+        }
+        if let priorAutoHide = activeAppContextBaseline.autoHideOnIdle {
+            if activeAppContextBaseline.lastAppliedAutoHide == nil
+                || config.autoHideOnIdle == activeAppContextBaseline.lastAppliedAutoHide {
+                if config.autoHideOnIdle != priorAutoHide {
+                    config.autoHideOnIdle = priorAutoHide
+                    layoutDirty = true
+                }
+            }
+        }
+        if let priorVisible = activeAppContextBaseline.isHUDVisible {
+            if activeAppContextBaseline.lastAppliedHUDVisible == nil
+                || config.isHUDVisible == activeAppContextBaseline.lastAppliedHUDVisible {
+                if config.isHUDVisible != priorVisible {
+                    config.isHUDVisible = priorVisible
+                    if applyVisuals && NSApp != nil {
+                        if priorVisible {
+                            hudController.showHUD()
+                        } else {
+                            hudController.hideHUD()
+                        }
+                        layoutDirty = false
+                    }
+                }
+            }
+        }
+        activeAppContextBaseline.viewMode = nil
+        activeAppContextBaseline.autoHideOnIdle = nil
+        activeAppContextBaseline.isHUDVisible = nil
+        activeAppContextBaseline.lastAppliedViewMode = nil
+        activeAppContextBaseline.lastAppliedAutoHide = nil
+        activeAppContextBaseline.lastAppliedHUDVisible = nil
+        return layoutDirty
+    }
+
+    private func persistAppContextBaseline() {
+        if activeAppContextBaseline.isEmpty {
+            config.saveAppContextBaselineData(nil)
+        } else if let encoded = try? JSONEncoder().encode(activeAppContextBaseline) {
+            config.saveAppContextBaselineData(encoded)
+        }
     }
 
     public func openQuickPost() {

@@ -14,7 +14,22 @@
 
 ## Shipped & Verified
 
-### `v2.6.0` — Spatial Orbit Ticker OS, Closed-Loop 2-Way, Voice/Text Director & Versatile Pi Quick Chat
+### `v2.7.0` — MiniBox Universal Draggable Hover Widget + Per-App Context OS
+- [x] **Pure `MiniBoxCore` App Context Engine (`Sources/MiniBoxCore/MiniBoxAppContextEngine.swift`)**:
+  - Live `NSWorkspace.didActivateApplicationNotification` tracking ignoring MiniBox self-activation (`lastExternalBundleID` / `lastExternalAppName`), exact bundle-ID precedence over same-name apps (honoring disabled exact bundle IDs), decoupled multi-observer bus (Rule R01/R02), `minibox.appContext.*` scoped persistence (Rule R06).
+  - Editable starter presets (`Cursor`, `Xcode`, `Google Chrome`, `Slack`, `zoom.us`, `Terminal`) + live running app discovery + `/Applications` scan + Finder `.app` picker (`NSOpenPanel`) for **any macOS app** (re-picking an existing app preserves its saved rules).
+- [x] **MiniBox Universal Draggable Hover Widget (`Sources/MiniBoxApp/MiniBoxUniversalWidgetWindow.swift`)**:
+  - Non-activating Orbit Glass floating pill (`NSPanel`, `hidesOnDeactivate = false`, zero Space switching, 120Hz non-blocking AppKit drag across all monitors, persisted origin, zero horizontal/vertical drift near screen edges/midpoint).
+  - Auto-Hide + smart edge-aware hover bloom showing live Calm Radar signals, active app's linked `⚡ Pi` workspace + quick prompt draft, 1-click mini-app launchpad (`Ticker`, `⚡ Pi`, `SnapShot`, `Digest`), `📌` Pin, and 1-click `⚙ Configurar`.
+- [x] **Per-App Hover OS Studio (`Sources/MiniBoxApp/MiniBoxAppProfilesView.swift`)**:
+  - Integrated into Hub Sidebar (`Workspace OS → Hover & Apps`), Menu Bar, and `⌘⇧K` Command Palette.
+  - Full per-app rules: Ticker HUD behavior (`keep` / `inboxStack` / `calmPill` / `strip` / `autoHide` / `hidden`), Automatic DND with persisted baseline save/restore across restarts while preserving manual overrides, live per-app `focusChannels` HUD filtering, Universal Widget per-app visibility, `⚡ Pi` project folder binding, and quick hover prompt.
+- [x] **Decoupled Ticker & Prism Integrations (`TickerMiniApp` + `PrismMiniApp` + `PrismFloatingCard`)**:
+  - `TickerMiniApp` recovers persisted override baseline on launch, applies initial app context, enforces `.hidden` suppression across MCP/REST/local posts, and wires live `focusChannels` into `TickerStore.visibleItems`.
+  - `PrismMiniApp` automatically binds the active app's `defaultWorkspacePath` on interactive Quick Chat / Hover Widget drafts (never silently escalating Command Palette auto-runs), clears stale workspaces when switching to unprofiled apps, and preserves unsent `commandText` drafts across session switches & back/forward navigation.
+- [x] **GPT-6.2 Sol Adversarial Sign-Off (Pass 5 GO) + `AI_VERIFY=PASS` (198/198 tests) + Installed & Pushed.**
+
+### `v2.6.0` — Spatial Orbit Ticker OS, Closed-Loop 2-Way, Voice/Text Director & Versatile Pi Quick Chat (`de3349c`)
 - [x] **Front A — Versatile Quick Chat (`pi` Qwen 4 Full Power + Folders `⌘O`)**:
   - [x] `PrismWorkspaceStore` (`minibox.prism.savedProjects`, `minibox.prism.recentFolders`, `minibox.prism.autoPiFullPower`).
   - [x] `PrismWorkspacePopover` (`⌘O`): pick folder (`NSOpenPanel`), pin projects (⭐), navigate subfolders (`cd` / `↑`), symlink-safe + regular-file-guarded `@file` mention insertion.
@@ -46,20 +61,10 @@
 
 ---
 
-## Active Execution — `v2.7.0` (Building Now)
+## Upcoming Milestones (Captured from Tiago's Vision)
 
-### `v2.7.0` — MiniBox as the Universal Draggable Hover Widget + Per-App Context OS
-- [ ] **MiniBox Universal Hover Widget:** Turn the draggable auto-hide Orbit pill into MiniBox's signature desktop surface — hover expands a calm spatial launcher/canvas showing live mini-app islands (Ticker Pulso/Inbox, Prism Quick Chat `pi`, SnapShot gallery/capture, Digest queue) without opening the full Hub window.
-- [ ] **Per-App Hover & Context Rules (`NSWorkspace.didActivateApplicationNotification`):**
-  - Configure rules for **any macOS app** (Cursor, T3 Code, Xcode, Chrome, Slack, Zoom/Meet, Figma, Terminal, any user-picked `.app`!).
-  - Per-app customizable behavior:
-    - Which Ticker view/widget filters appear when that app is frontmost (e.g., `Deploys + Ações` in IDE, `Calm Pill` in browser, automatic `DND` in Zoom/Meet).
-    - Which default project folder & `pi` / model profile Quick Chat attaches to for that app.
-    - Quick hover shortcuts / actions tailored to that app (e.g., 1-click capture/explain/ask AI about the active app).
-- [ ] **Add Any External App / Workflow to the Hover Widget:**
-  - Simple UI to pick any installed macOS `.app` (or custom URL/script/MCP command), bind an icon, hover behavior, and rules.
 - [ ] **Cross-Machine Agent Wakeup Bridge (Optional Adapter):**
-  - First-class adapter presets for `callback_url` (e.g. waking local scripts, OpenClaw, tmux panes, or remote Tailscale agents when a 2-way button is clicked while the agent is idle).
+  - First-class adapter presets for `callback_url` (waking local scripts, OpenClaw, tmux panes, or remote Tailscale agents when a 2-way button is clicked while the agent is idle).
 
 ### `v2.8.0` — Dynamic AI-Composed Views & Multi-Surface Orchestration
 - [ ] Full `HUD_ASSISTANT_ARCHITECTURE.md` Phase 2: Quick Assistant (`⌘5`) spawning/arranging multi-surface Orbit canvases (side-by-side comparison cards, live incident boards, voice-driven layout choreography) persisted as named **Workspaces / Scenes** (`Deep Work`, `Incident War Room`, `Morning Brief`, `Review Flow`).

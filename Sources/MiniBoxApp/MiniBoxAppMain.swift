@@ -10,6 +10,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
     private let registry = MiniAppRegistry()
     private let commandPalette = CommandPaletteController()
     private let settingsNavigation = SettingsNavigationModel()
+    private var universalWidget: MiniBoxUniversalWidgetController?
     private var statusItem: NSStatusItem?
     private var hubWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -197,6 +198,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             return true
         }
         registerShellCommandSearchProviders()
+        setupUniversalHoverWidget()
         setupStatusItem()
 
         MiniBoxUpdater.shared.onStateDidChange = { [weak self] in
@@ -438,6 +440,25 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         hubItem.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
         menu.addItem(hubItem)
 
+        let widgetItem = NSMenuItem(
+            title: "Universal Hover Widget",
+            action: #selector(toggleUniversalHoverWidget),
+            keyEquivalent: ""
+        )
+        widgetItem.target = self
+        widgetItem.state = MiniBoxAppContextStore.shared.universalWidgetEnabled ? .on : .off
+        widgetItem.image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)
+        menu.addItem(widgetItem)
+
+        let profilesItem = NSMenuItem(
+            title: "Per-App Hover Profiles…",
+            action: #selector(showAppHoverProfiles),
+            keyEquivalent: ""
+        )
+        profilesItem.target = self
+        profilesItem.image = NSImage(systemSymbolName: "app.badge.checkmark", accessibilityDescription: nil)
+        menu.addItem(profilesItem)
+
         let shortcutsItem = NSMenuItem(title: "Change Shortcut & Settings…", action: #selector(showSettingsWindow), keyEquivalent: ",")
         shortcutsItem.target = self
         shortcutsItem.image = NSImage(systemSymbolName: "command.square", accessibilityDescription: nil)
@@ -562,6 +583,54 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                         score: score + 6
                     ) { [weak self] in
                         self?.showHubWindow()
+                    }
+                )
+            }
+
+            if let score = MiniBoxCommandSearch.matchScore(
+                query: query,
+                title: MiniBoxAppContextStore.shared.universalWidgetEnabled
+                    ? "Hide Universal Hover Widget"
+                    : "Show Universal Hover Widget",
+                subtitle: "Toggle the draggable MiniBox Orbit hover pill across apps",
+                extra: "hover widget pill universal floating auto hide autohide"
+            ) {
+                results.append(
+                    MiniBoxSearchResult(
+                        id: "action.shell.universal-widget",
+                        title: MiniBoxAppContextStore.shared.universalWidgetEnabled
+                            ? "Hide Universal Hover Widget"
+                            : "Show Universal Hover Widget",
+                        subtitle: "Toggle the draggable MiniBox Orbit hover pill across apps",
+                        category: .action,
+                        symbolName: "macwindow.on.rectangle",
+                        accent: MiniBoxTheme.signalAmber,
+                        badge: MiniBoxAppContextStore.shared.universalWidgetEnabled ? "ON" : "OFF",
+                        score: score + 6
+                    ) { [weak self] in
+                        self?.toggleUniversalHoverWidget()
+                    }
+                )
+            }
+
+            if let score = MiniBoxCommandSearch.matchScore(
+                query: query,
+                title: "Configure Per-App Hover Profiles",
+                subtitle: "Customize Ticker HUD, DND, and ⚡ Pi project folders for any macOS app",
+                extra: "hover app profile rules zoom cursor xcode chrome slack dnd workspace"
+            ) {
+                results.append(
+                    MiniBoxSearchResult(
+                        id: "action.shell.app-profiles",
+                        title: "Configure Per-App Hover Profiles",
+                        subtitle: "Customize Ticker HUD, DND, and ⚡ Pi project folders for any macOS app",
+                        category: .action,
+                        symbolName: "app.badge.checkmark",
+                        accent: MiniBoxTheme.vermilion,
+                        badge: "\(MiniBoxAppContextStore.shared.profiles.count) apps",
+                        score: score + 6
+                    ) { [weak self] in
+                        self?.showAppHoverProfiles()
                     }
                 )
             }
@@ -741,7 +810,9 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             onOpenSettings: { [weak self] in self?.showSettingsWindow() },
             onOpenCommandPalette: { [weak self] in self?.toggleCommandPalette() },
             onOpenChangelog: { [weak self] in self?.showChangelogWindow() },
-            onPopOutTool: { [weak self] app in self?.openStandaloneWindow(for: app) }
+            onPopOutTool: { [weak self] app in self?.openStandaloneWindow(for: app) },
+            onResetWidgetPosition: { [weak self] in self?.universalWidget?.resetPosition() },
+            onToggleWidgetVisibility: { [weak self] in self?.universalWidget?.syncVisibilityForContext() }
         )
 
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -771,6 +842,34 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
 
     @objc func showSettingsWindow() {
         openSettingsWindow(pane: .shortcuts)
+    }
+
+    private func setupUniversalHoverWidget() {
+        let controller = MiniBoxUniversalWidgetController(
+            registry: registry,
+            contextStore: .shared,
+            onOpenHub: { [weak self] in
+                self?.showHubWindow()
+            },
+            onOpenPalette: { [weak self] in
+                self?.toggleCommandPalette()
+            },
+            onConfigureCurrentApp: { [weak self] in
+                _ = MiniBoxAppContextStore.shared.ensureProfileForCurrentApp()
+                self?.showAppHoverProfiles()
+            }
+        )
+        self.universalWidget = controller
+        controller.syncVisibilityForContext()
+    }
+
+    @objc func toggleUniversalHoverWidget() {
+        universalWidget?.toggle()
+    }
+
+    @objc func showAppHoverProfiles() {
+        showHubWindow()
+        NotificationCenter.default.post(name: MiniBoxAppContextStore.openProfilesNotification, object: nil)
     }
 
     func openSettingsWindow(pane: SettingsPane) {

@@ -60,6 +60,7 @@ public enum TickerDefaultsKey {
     public static let floatingWidgets = "minibox.ticker.floatingWidgets"
     public static let voiceLanguage = "minibox.ticker.voiceLanguage"
     public static let autoHideOnIdle = "minibox.ticker.autoHideOnIdle"
+    public static let appContextBaseline = "minibox.ticker.appContextBaseline"
 }
 
 // MARK: - Editorial Markdown Text Helper
@@ -2117,6 +2118,26 @@ public final class TickerConfigStore {
         recentMCPActivity.removeAll()
     }
 
+    /// Transient per-app focus channels applied by `MiniBoxAppContextStore` (never persisted across restarts).
+    public var appContextFocusChannels: Set<String> = []
+
+    /// Transient suppression flag set when the active macOS app profile requests `.hidden` HUD (never persisted).
+    public var isHUDSuppressedByAppProfile: Bool = false
+
+    /// Reads persisted per-app HUD/DND baseline data so overrides cleanly recover after quit/relaunch.
+    public func loadAppContextBaselineData() -> Data? {
+        defaults.data(forKey: TickerDefaultsKey.appContextBaseline)
+    }
+
+    /// Persists or clears per-app HUD/DND baseline data in this config store's isolated `UserDefaults`.
+    public func saveAppContextBaselineData(_ data: Data?) {
+        if let data {
+            defaults.set(data, forKey: TickerDefaultsKey.appContextBaseline)
+        } else {
+            defaults.removeObject(forKey: TickerDefaultsKey.appContextBaseline)
+        }
+    }
+
     public func isChannelMuted(_ channel: String) -> Bool {
         mutedChannels.contains(TickerItem.normalizeChannel(channel))
     }
@@ -2352,13 +2373,23 @@ public final class TickerStore {
             }
     }
 
-    /// Items visible on the HUD after applying muted channels and focus filter.
+    /// Items visible on the HUD after applying muted channels, focus filter, and active per-app focus channels.
     public func visibleItems(
         mutedChannels: Set<String>,
-        focusFilter: TickerFocusFilter
+        focusFilter: TickerFocusFilter,
+        appContextFocusChannels: Set<String> = []
     ) -> [TickerItem] {
         activeItems.filter { item in
             if mutedChannels.contains(item.channel) { return false }
+            if !appContextFocusChannels.isEmpty {
+                let normalized = TickerItem.normalizeChannel(item.channel)
+                let isCriticalBypass = item.hasPendingInteraction
+                    || item.priority == .breaking
+                    || item.isPinned
+                if !isCriticalBypass && !appContextFocusChannels.contains(normalized) {
+                    return false
+                }
+            }
             switch focusFilter {
             case .all:
                 return true

@@ -1,6 +1,6 @@
 import Foundation
 import MiniBoxCore
-import PrismTool
+@testable import PrismTool
 import Testing
 
 @Suite("Prism Workspace Context, Navigation & Pi CLI Full Power")
@@ -382,5 +382,48 @@ struct PrismWorkspaceAndPiTests {
         #expect(!agentArgs.contains("--no-tools"))
         #expect(agentArgs.contains("--append-system-prompt"))
         #expect(!agentArgs.contains("--system-prompt"))
+    }
+
+    @Test("PrismCardHostState stashes and restores unsent Quick Chat drafts across app switches and back/forward navigation")
+    @MainActor
+    func hostStatePreservesUnsentDraftAcrossSessionSwitches() throws {
+        let dirA = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-draft-a-\(UUID().uuidString)", isDirectory: true)
+        let dirB = FileManager.default.temporaryDirectory
+            .appendingPathComponent("prism-draft-b-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+
+        let sessionA = PrismCardSession(
+            ingested: IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat")
+        )
+        sessionA.setWorkspacePath(dirA.path, autoEnableFullPower: false)
+        sessionA.commandText = "Explain why migration 042 locks the table"
+
+        let sessionB = PrismCardSession(
+            ingested: IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat")
+        )
+        sessionB.setWorkspacePath(dirB.path, autoEnableFullPower: false)
+        sessionB.commandText = "Summarize this Chrome tab"
+
+        let host = PrismCardHostState(initialSession: sessionA)
+        host.pushSession(sessionB)
+        #expect(host.activeSession.sessionID == sessionB.sessionID)
+        #expect(host.canGoBack == true)
+
+        // Back navigation pops App A's stashed live session with unsent draft & workspace intact
+        let restoredA = try #require(host.popStashedDraftSession(id: sessionA.sessionID))
+        host.setActiveWithoutPushing(restoredA, cursor: 0)
+        #expect(host.activeSession.commandText == "Explain why migration 042 locks the table")
+        #expect(host.activeSession.workspacePath == dirA.standardizedFileURL.path)
+
+        // And App B's unsent prompt was stashed cleanly for Forward navigation!
+        let restoredB = try #require(host.popStashedDraftSession(id: sessionB.sessionID))
+        #expect(restoredB.commandText == "Summarize this Chrome tab")
+        #expect(restoredB.workspacePath == dirB.standardizedFileURL.path)
     }
 }

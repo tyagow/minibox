@@ -1994,6 +1994,7 @@ public final class TickerMCPHandler {
         }
 
         if config.autoShowOnIncoming
+            && !config.isHUDSuppressedByAppProfile
             && urgencyStore.evaluate(outcome.item, mutedChannels: config.mutedChannels).wakeHUD {
             onSetHUDVisible?(true)
         }
@@ -2248,6 +2249,7 @@ public final class TickerMCPHandler {
         }
 
         if config.autoShowOnIncoming
+            && !config.isHUDSuppressedByAppProfile
             && urgencyStore.evaluate(outcome.item, mutedChannels: config.mutedChannels).wakeHUD {
             onSetHUDVisible?(true)
         }

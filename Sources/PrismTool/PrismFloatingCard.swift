@@ -1050,6 +1050,11 @@ final class PrismCardHostState {
     var commandFocusTrigger: Int = 0
     var historyStack: [UUID] = []
     var historyCursor: Int = -1
+    /// Preserves live sessions that have unsent `commandText` drafts (including 0-turn Quick Chats
+    /// not yet flushed to disk) across `pushSession` / `goBack` / `goForward` navigation.
+    var stashedDraftSessions: [UUID: PrismCardSession] = [:]
+    private var stashedDraftOrder: [UUID] = []
+    private static let maxStashedDrafts = 12
 
     init(initialSession: PrismCardSession) {
         self.activeSession = initialSession
@@ -1065,10 +1070,39 @@ final class PrismCardHostState {
         historyCursor >= 0 && historyCursor < historyStack.count - 1
     }
 
+    private func stashActiveSessionIfDraft() {
+        let id = activeSession.sessionID
+        let hasUnsentDraft = !activeSession.commandText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
+        if hasUnsentDraft {
+            stashedDraftSessions[id] = activeSession
+            stashedDraftOrder.removeAll(where: { $0 == id })
+            stashedDraftOrder.append(id)
+            while stashedDraftOrder.count > Self.maxStashedDrafts {
+                let oldest = stashedDraftOrder.removeFirst()
+                stashedDraftSessions.removeValue(forKey: oldest)
+            }
+        } else {
+            stashedDraftSessions.removeValue(forKey: id)
+            stashedDraftOrder.removeAll(where: { $0 == id })
+        }
+    }
+
+    func popStashedDraftSession(id: UUID) -> PrismCardSession? {
+        stashedDraftOrder.removeAll(where: { $0 == id })
+        return stashedDraftSessions.removeValue(forKey: id)
+    }
+
     func pushSession(_ session: PrismCardSession) {
         let previousPin = activeSession.isPinned
         activeSession.onTurnCompleted = nil
         activeSession.cancel()
+        if activeSession.sessionID != session.sessionID {
+            stashActiveSessionIfDraft()
+        }
+        stashedDraftSessions.removeValue(forKey: session.sessionID)
+        stashedDraftOrder.removeAll(where: { $0 == session.sessionID })
         session.isPinned = previousPin
         activeSession = session
 
@@ -1087,12 +1121,19 @@ final class PrismCardHostState {
         let previousPin = activeSession.isPinned
         activeSession.onTurnCompleted = nil
         activeSession.cancel()
+        if activeSession.sessionID != session.sessionID {
+            stashActiveSessionIfDraft()
+        }
+        stashedDraftSessions.removeValue(forKey: session.sessionID)
+        stashedDraftOrder.removeAll(where: { $0 == session.sessionID })
         session.isPinned = previousPin
         activeSession = session
         historyCursor = cursor
     }
 
     func removeSessionIDFromStack(_ id: UUID) {
+        stashedDraftSessions.removeValue(forKey: id)
+        stashedDraftOrder.removeAll(where: { $0 == id })
         var newStack: [UUID] = []
         var newCursor = historyCursor
         for (idx, itemID) in historyStack.enumerated() {
@@ -1223,6 +1264,10 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     public func presentSavedSession(id: UUID) {
         if let adopted = onResolveLiveSession?(id) {
             presentSession(adopted, autoRunInstruction: nil, shouldAutoRun: false)
+            return
+        }
+        if let stashed = hostState?.popStashedDraftSession(id: id) {
+            presentSession(stashed, autoRunInstruction: nil, shouldAutoRun: false)
             return
         }
         guard let loaded = PrismSessionStore.shared.loadSession(id: id) else {
@@ -1439,6 +1484,11 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
                 bindTurnCompletionCallback(to: adopted)
                 return
             }
+            if let stashed = host.popStashedDraftSession(id: targetID) {
+                host.setActiveWithoutPushing(stashed, cursor: targetCursor)
+                bindTurnCompletionCallback(to: stashed)
+                return
+            }
             if let loaded = PrismSessionStore.shared.loadSession(id: targetID) {
                 let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
                 host.setActiveWithoutPushing(restored, cursor: targetCursor)
@@ -1461,6 +1511,11 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
                 bindTurnCompletionCallback(to: adopted)
                 return
             }
+            if let stashed = host.popStashedDraftSession(id: targetID) {
+                host.setActiveWithoutPushing(stashed, cursor: targetCursor)
+                bindTurnCompletionCallback(to: stashed)
+                return
+            }
             if let loaded = PrismSessionStore.shared.loadSession(id: targetID) {
                 let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
                 host.setActiveWithoutPushing(restored, cursor: targetCursor)
@@ -1480,6 +1535,11 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         if let adopted = onResolveLiveSession?(id) {
             host.pushSession(adopted)
             bindTurnCompletionCallback(to: adopted)
+            return
+        }
+        if let stashed = host.popStashedDraftSession(id: id) {
+            host.pushSession(stashed)
+            bindTurnCompletionCallback(to: stashed)
             return
         }
         guard let loaded = PrismSessionStore.shared.loadSession(id: id) else { return }
@@ -1509,7 +1569,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             return raw
         }()
 
-        // If no initial prompt and we're already on an untouched empty Quick Chat, just reveal & focus it.
+        // If no initial prompt and we're already on an untouched empty Quick Chat, reveal & focus it.
+        // When the user has an unsent draft in `commandText`, preserve both the draft and its original
+        // workspace/profile untouched (never discard the draft or retarget it to another app's folder).
         if !forceNew,
            trimmedPrompt.isEmpty,
            let existingPanel = panel,
@@ -1517,16 +1579,27 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
            host.activeSession.turns.isEmpty,
            !host.activeSession.hasOriginalSourceText,
            !host.activeSession.ingested.hasImage {
+            let hasUnsentDraft = !host.activeSession.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             visibilityGeneration &+= 1
-            host.activeSession.setChatMode(mode)
-            if let cleanedTitle {
-                host.activeSession.setExplicitTitle(cleanedTitle)
-            }
-            if let workspacePath {
-                host.activeSession.setWorkspacePath(workspacePath, autoEnableFullPower: !preferPiFullPower)
-            }
-            if preferPiFullPower && PrismWorkspaceStore.isPiCLIInstalled() {
-                host.activeSession.activatePiFullPower()
+            if !hasUnsentDraft {
+                host.activeSession.setChatMode(mode)
+                if let cleanedTitle {
+                    host.activeSession.setExplicitTitle(cleanedTitle)
+                }
+                if let workspacePath {
+                    host.activeSession.setWorkspacePath(workspacePath, autoEnableFullPower: !preferPiFullPower)
+                } else {
+                    // Switching to an unprofiled app with no workspace must not carry a previous app's repo or Pi override.
+                    if host.activeSession.workspacePath != nil {
+                        host.activeSession.setWorkspacePath(nil)
+                    }
+                    if !preferPiFullPower && host.activeSession.profileOverride?.backend == .piCLI {
+                        host.activeSession.setProfileOverride(nil)
+                    }
+                }
+                if preferPiFullPower && PrismWorkspaceStore.isPiCLIInstalled() {
+                    host.activeSession.activatePiFullPower()
+                }
             }
             movePanelToActiveScreenIfNeeded(existingPanel)
             applyPinLevel(to: existingPanel, pinned: host.activeSession.isPinned)

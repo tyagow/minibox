@@ -1901,7 +1901,8 @@ private struct TickerHUDMarqueeBarView: View {
     private var items: [TickerItem] {
         store.visibleItems(
             mutedChannels: config.mutedChannels,
-            focusFilter: config.focusFilter
+            focusFilter: config.focusFilter,
+            appContextFocusChannels: config.appContextFocusChannels
         )
     }
 
