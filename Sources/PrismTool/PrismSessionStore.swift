@@ -299,6 +299,7 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
     public var isPinned: Bool
     public var contentFingerprint: String?
     public var modelBadge: String?
+    public var workspacePath: String?
 
     public init(
         id: UUID,
@@ -318,7 +319,8 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         systemContextName: String? = nil,
         isPinned: Bool = false,
         contentFingerprint: String? = nil,
-        modelBadge: String? = nil
+        modelBadge: String? = nil,
+        workspacePath: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -338,13 +340,14 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         self.isPinned = isPinned
         self.contentFingerprint = contentFingerprint
         self.modelBadge = modelBadge
+        self.workspacePath = workspacePath
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, sourceAppName, captureMethod, wordCount, preview
         case createdAt, updatedAt, turnCount, hasImage, hasVisual
         case audioFilePath, memorySummary, memoryNoteCount, systemContextName, isPinned
-        case contentFingerprint, modelBadge
+        case contentFingerprint, modelBadge, workspacePath
     }
 
     public init(from decoder: Decoder) throws {
@@ -367,6 +370,7 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         contentFingerprint = try c.decodeIfPresent(String.self, forKey: .contentFingerprint)
         modelBadge = try c.decodeIfPresent(String.self, forKey: .modelBadge)
+        workspacePath = try c.decodeIfPresent(String.self, forKey: .workspacePath)
     }
 
     public var isChat: Bool {
@@ -462,6 +466,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
     public var selectedTier: PrismTier
     public var chatMode: PrismChatMode?
     public var profileOverride: PrismProfile?
+    public var workspacePath: String?
     public let createdAt: Date
     public var updatedAt: Date
     public var isPinned: Bool
@@ -482,6 +487,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         selectedTier: PrismTier = .quickSummary,
         chatMode: PrismChatMode? = nil,
         profileOverride: PrismProfile? = nil,
+        workspacePath: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         isPinned: Bool = false
@@ -501,6 +507,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         self.selectedTier = selectedTier
         self.chatMode = chatMode
         self.profileOverride = profileOverride?.sanitizedForSessionStorage()
+        self.workspacePath = workspacePath
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.isPinned = isPinned
@@ -510,7 +517,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         case id, title, sourceAppName, captureMethod, sourceText
         case imageFileName, imagePixelWidth, imagePixelHeight
         case turns, memory, systemContext, audioFilePath
-        case selectedTier, chatMode, profileOverride, createdAt, updatedAt, isPinned
+        case selectedTier, chatMode, profileOverride, workspacePath, createdAt, updatedAt, isPinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -530,6 +537,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         selectedTier = try c.decodeIfPresent(PrismTier.self, forKey: .selectedTier) ?? .quickSummary
         chatMode = try c.decodeIfPresent(PrismChatMode.self, forKey: .chatMode)
         profileOverride = try c.decodeIfPresent(PrismProfile.self, forKey: .profileOverride)?.sanitizedForSessionStorage()
+        workspacePath = try c.decodeIfPresent(String.self, forKey: .workspacePath)
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         updatedAt = try c.decode(Date.self, forKey: .updatedAt)
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
@@ -552,6 +560,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         try c.encode(selectedTier, forKey: .selectedTier)
         try c.encodeIfPresent(chatMode, forKey: .chatMode)
         try c.encodeIfPresent(profileOverride?.sanitizedForSessionStorage(), forKey: .profileOverride)
+        try c.encodeIfPresent(workspacePath, forKey: .workspacePath)
         try c.encode(createdAt, forKey: .createdAt)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(isPinned, forKey: .isPinned)
@@ -587,7 +596,8 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
             systemContextName: systemContext?.shortLabel,
             isPinned: isPinned,
             contentFingerprint: contentFingerprint,
-            modelBadge: profileOverride?.badgeLabel
+            modelBadge: profileOverride?.badgeLabel,
+            workspacePath: workspacePath
         )
     }
 
@@ -722,6 +732,7 @@ public final class PrismSessionStore {
                 || item.memorySummary.lowercased().contains(q)
                 || (item.systemContextName?.lowercased().contains(q) ?? false)
                 || (item.modelBadge?.lowercased().contains(q) ?? false)
+                || (item.workspacePath?.lowercased().contains(q) ?? false)
         }
     }
 

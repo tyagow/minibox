@@ -71,7 +71,9 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("Carbon"),
-                .linkedFramework("Network")
+                .linkedFramework("Network"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("Speech")
             ]
         ),
         .target(

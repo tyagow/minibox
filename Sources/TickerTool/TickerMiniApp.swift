@@ -49,6 +49,9 @@ public final class TickerMiniApp: MiniApp {
                     hud.hideHUD()
                 }
             },
+            onLayoutChanged: {
+                hud.refreshLayout()
+            },
             onIncomingItem: { item in
                 guard !TickerUrgencyStore.shared.dndEnabled,
                       !config.isChannelMuted(item.channel),
@@ -82,6 +85,14 @@ public final class TickerMiniApp: MiniApp {
             )
             if decision.sound != .none {
                 TickerUrgencyStore.shared.playSound(decision.sound)
+            }
+            if item.hasPendingInteraction
+                && self.config.autoPromoteInteractiveToInbox
+                && !TickerUrgencyStore.shared.dndEnabled
+                && !self.config.isChannelMuted(item.channel)
+                && TickerHUDModeStore.shared.viewMode == .calmPill {
+                TickerHUDModeStore.shared.viewMode = .inboxStack
+                self.hudController.refreshLayout()
             }
             if decision.wakeHUD && self.config.autoShowOnIncoming && NSApp != nil {
                 self.showHUD()

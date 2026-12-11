@@ -688,6 +688,7 @@ public actor PrismHarnessRunner {
         itemMemoryBlock: String? = nil,
         webSearchContext: String? = nil,
         customSystemContext: String? = nil,
+        workspacePath: String? = nil,
         calmMode: Bool = false,
         allowFallback: Bool = true,
         onStatus: (@Sendable (String) -> Void)? = nil,
@@ -704,6 +705,7 @@ public actor PrismHarnessRunner {
                 itemMemoryBlock: itemMemoryBlock,
                 webSearchContext: webSearchContext,
                 customSystemContext: customSystemContext,
+                workspacePath: workspacePath,
                 calmMode: calmMode,
                 usedFallback: false,
                 fallbackReason: nil,
@@ -728,6 +730,7 @@ public actor PrismHarnessRunner {
                 itemMemoryBlock: itemMemoryBlock,
                 webSearchContext: webSearchContext,
                 customSystemContext: customSystemContext,
+                workspacePath: workspacePath,
                 calmMode: calmMode,
                 usedFallback: true,
                 fallbackReason: reason,
@@ -747,6 +750,7 @@ public actor PrismHarnessRunner {
         itemMemoryBlock: String?,
         webSearchContext: String?,
         customSystemContext: String?,
+        workspacePath: String?,
         calmMode: Bool,
         usedFallback: Bool,
         fallbackReason: String?,
@@ -796,6 +800,20 @@ public actor PrismHarnessRunner {
         }
 
         // Keep system prompt stable across multi-turn chats on the same tier so prefix KV-cache stays hot.
+        let workspaceURL = workspacePath.flatMap { PrismWorkspaceStore.validateDirectory($0) }
+        var effectiveCustomSystemContext = customSystemContext
+        if effectiveProfile.backend.usesHTTP,
+           let workspaceURL,
+           let snapshot = PrismWorkspaceStore.buildReadOnlyContextSnapshot(
+               for: workspaceURL.path,
+               prompt: instruction
+           ) {
+            let trimmedExisting = effectiveCustomSystemContext?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            effectiveCustomSystemContext = trimmedExisting.isEmpty
+                ? snapshot
+                : "\(snapshot)\n\n\(trimmedExisting)"
+        }
+
         let hasSourceText = !effectiveSelectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasWebContext = !(webSearchContext?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let useConversationalSystem = hasInstruction && tier == .quickSummary && (priorTurns.isEmpty || (!hasSourceText && !hasImage))
@@ -806,7 +824,7 @@ public actor PrismHarnessRunner {
             hasImage: hasImage,
             hasSourceText: hasSourceText,
             hasWebSearchContext: hasWebContext,
-            customSystemContext: customSystemContext,
+            customSystemContext: effectiveCustomSystemContext,
             calmMode: calmMode && (hasSourceText || hasImage)
         )
         let user = PrismPromptBuilder.userPrompt(
@@ -860,46 +878,67 @@ public actor PrismHarnessRunner {
             )
 
         case .codexCLI:
-            onStatus?(tier == .agentAction ? "Pesquisando com Codex CLI (\(effectiveProfile.model))…" : "Running Codex CLI (\(effectiveProfile.model))…")
+            if let workspaceURL {
+                onStatus?("Codex Full Power · \(workspaceURL.lastPathComponent)…")
+            } else {
+                onStatus?(tier == .agentAction ? "Pesquisando com Codex CLI (\(effectiveProfile.model))…" : "Running Codex CLI (\(effectiveProfile.model))…")
+            }
             (raw, ttftMs) = try await runCodexCLI(
                 tier: tier,
                 profile: effectiveProfile,
                 system: system,
                 user: user,
                 imagePNGData: imagePNGData,
+                workspaceURL: workspaceURL,
                 startTime: startTime,
                 onPartial: onPartial
             )
 
         case .claudeCLI:
-            onStatus?("Running Claude CLI (\(effectiveProfile.model))…")
+            if let workspaceURL {
+                onStatus?("Claude Full Power · \(workspaceURL.lastPathComponent)…")
+            } else {
+                onStatus?("Running Claude CLI (\(effectiveProfile.model))…")
+            }
             (raw, ttftMs) = try await runClaudeCLI(
                 tier: tier,
                 profile: effectiveProfile,
                 system: system,
                 user: user,
+                workspaceURL: workspaceURL,
                 startTime: startTime,
                 onPartial: onPartial
             )
 
         case .piCLI:
-            onStatus?("Running Pi CLI…")
+            if let workspaceURL {
+                onStatus?("Pi Full Power · \(workspaceURL.lastPathComponent)…")
+            } else {
+                onStatus?("Running Pi CLI…")
+            }
             (raw, ttftMs) = try await runPiCLI(
                 tier: tier,
                 profile: effectiveProfile,
                 system: system,
                 user: user,
+                imagePNGData: imagePNGData,
+                workspaceURL: workspaceURL,
                 startTime: startTime,
                 onPartial: onPartial
             )
 
         case .customCLI:
-            onStatus?("Running custom harness…")
+            if let workspaceURL {
+                onStatus?("Running custom harness · \(workspaceURL.lastPathComponent)…")
+            } else {
+                onStatus?("Running custom harness…")
+            }
             (raw, ttftMs) = try await runCustomCLI(
                 profile: effectiveProfile,
                 system: system,
                 user: user,
                 imagePNGData: imagePNGData,
+                workspaceURL: workspaceURL,
                 startTime: startTime,
                 onPartial: onPartial
             )
@@ -1345,6 +1384,7 @@ public actor PrismHarnessRunner {
         system: String,
         user: String,
         imagePNGData: Data?,
+        workspaceURL: URL?,
         startTime: ContinuousClock.Instant,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
@@ -1392,7 +1432,7 @@ public actor PrismHarnessRunner {
             executablePath: bin,
             arguments: args,
             stdinText: fullPrompt,
-            workingDirectory: workspace.directory,
+            workingDirectory: workspaceURL ?? workspace.directory,
             timeoutSeconds: profile.timeoutSeconds,
             startTime: startTime,
             onStdoutChunk: nil
@@ -1418,6 +1458,7 @@ public actor PrismHarnessRunner {
         profile: PrismProfile,
         system: String,
         user: String,
+        workspaceURL: URL?,
         startTime: ContinuousClock.Instant,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
@@ -1430,8 +1471,8 @@ public actor PrismHarnessRunner {
             let effortVal = profile.effort == .xhigh ? "high" : profile.effort.rawValue
             args.append(contentsOf: ["--effort", effortVal])
         }
-        // Prompt-injection safety: disable tools on L1/L2 read-only tiers
-        if tier != .agentAction {
+        // Prompt-injection safety: disable tools on L1/L2 read-only tiers unless a workspace folder is explicitly attached
+        if tier != .agentAction && workspaceURL == nil {
             args.append(contentsOf: ["--tools", ""])
         }
 
@@ -1439,6 +1480,7 @@ public actor PrismHarnessRunner {
             executablePath: bin,
             arguments: args,
             stdinText: user,
+            workingDirectory: workspaceURL,
             timeoutSeconds: profile.timeoutSeconds,
             startTime: startTime,
             onStdoutChunk: onPartial
@@ -1451,30 +1493,83 @@ public actor PrismHarnessRunner {
 
     // MARK: - Pi CLI Adapter
 
+    /// Builds exact `pi` CLI arguments for Full Power workspace runs, L3 agent runs, and read-only L1/L2 safety runs.
+    public nonisolated static func buildPiCLIArguments(
+        tier: PrismTier,
+        profile: PrismProfile,
+        system: String,
+        user: String,
+        workspaceURL: URL? = nil,
+        imageFilePath: String? = nil
+    ) -> [String] {
+        var args = ["-p", "--no-session", "--thinking", profile.effort.rawValue]
+        let trimmedSystem = system.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let workspaceURL {
+            // Full Power workspace mode: preserve pi's native coding agent prompt and keep all tools enabled.
+            let workspaceLine = "ACTIVE WORKSPACE DIRECTORY: \(workspaceURL.path) (\(PrismWorkspaceStore.shortDisplayPath(workspaceURL.path))). Full local tools (read, bash, edit, write) are enabled in this workspace."
+            let appendedPrompt = trimmedSystem.isEmpty ? workspaceLine : "\(workspaceLine)\n\n\(trimmedSystem)"
+            args.append(contentsOf: ["--append-system-prompt", appendedPrompt])
+        } else if tier == .agentAction {
+            args.append(contentsOf: ["--append-system-prompt", system])
+        } else {
+            // Prompt-injection safety on unattached text captures: custom system prompt + no tools.
+            args.append(contentsOf: ["--system-prompt", system])
+            args.append("--no-tools")
+        }
+
+        let trimmedModel = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedModel.isEmpty && trimmedModel != "default" && trimmedModel != "auto" {
+            args.append(contentsOf: ["--model", trimmedModel])
+        }
+
+        // Always terminate options with `--` so prompts beginning with `-` never break option parsing.
+        args.append("--")
+        if let imageFilePath, !imageFilePath.isEmpty {
+            args.append("@\(imageFilePath)")
+        }
+        args.append(user)
+        return args
+    }
+
     private func runPiCLI(
         tier: PrismTier,
         profile: PrismProfile,
         system: String,
         user: String,
+        imagePNGData: Data?,
+        workspaceURL: URL?,
         startTime: ContinuousClock.Instant,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
         let bin = try resolveExecutable("pi")
-        var args = ["-p", "--no-session", "--system-prompt", system]
-        let thinking = profile.effort == .xhigh ? "high" : profile.effort.rawValue
-        args.append(contentsOf: ["--thinking", thinking])
-        if !profile.model.isEmpty && profile.model != "default" && profile.model != "auto" {
-            args.append(contentsOf: ["--model", profile.model])
+        var tempImageFile: URL?
+        if let imagePNGData, !imagePNGData.isEmpty {
+            let imgURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("prism-pi-img-\(UUID().uuidString).png")
+            try imagePNGData.write(to: imgURL, options: .atomic)
+            tempImageFile = imgURL
         }
-        if tier != .agentAction {
-            args.append("--no-tools")
+        defer {
+            if let tempImageFile {
+                try? FileManager.default.removeItem(at: tempImageFile)
+            }
         }
-        args.append(user)
+
+        let args = Self.buildPiCLIArguments(
+            tier: tier,
+            profile: profile,
+            system: system,
+            user: user,
+            workspaceURL: workspaceURL,
+            imageFilePath: tempImageFile?.path
+        )
 
         let (stdout, stderr, status, firstByteMs) = try await runProcess(
             executablePath: bin,
             arguments: args,
             stdinText: nil,
+            workingDirectory: workspaceURL,
             timeoutSeconds: profile.timeoutSeconds,
             startTime: startTime,
             onStdoutChunk: onPartial
@@ -1492,6 +1587,7 @@ public actor PrismHarnessRunner {
         system: String,
         user: String,
         imagePNGData: Data?,
+        workspaceURL: URL?,
         startTime: ContinuousClock.Instant,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
@@ -1526,12 +1622,16 @@ public actor PrismHarnessRunner {
         if let tempImageFile {
             envExtra["PRISM_IMAGE_FILE"] = tempImageFile.path
         }
+        if let workspaceURL {
+            envExtra["PRISM_WORKSPACE_DIR"] = workspaceURL.path
+        }
 
         let (stdout, stderr, status, firstByteMs) = try await runProcess(
             executablePath: "/bin/zsh",
             arguments: ["-lc", command],
             stdinText: fullPrompt,
             extraEnv: envExtra,
+            workingDirectory: workspaceURL,
             timeoutSeconds: profile.timeoutSeconds,
             startTime: startTime,
             onStdoutChunk: onPartial

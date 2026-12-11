@@ -228,6 +228,7 @@ public final class MiniBoxHandoff {
     public var onTextForAudioBrief: (@MainActor (MiniBoxEntity) -> Void)?
     public var onBroadcastToTicker: (@MainActor (MiniBoxEntity) -> Void)?
     public var onRequestScreenCapture: (@MainActor () -> Void)?
+    public var onOpenQuickChatWithContext: (@MainActor (String, String?, String?) -> Void)?
 
     // Generic discoverable entity actions (any mini-app can register & discover!)
     public private(set) var entityActions: [MiniBoxEntityAction] = []
@@ -242,6 +243,7 @@ public final class MiniBoxHandoff {
     public var canListenAudioBrief: Bool { onTextForAudioBrief != nil }
     public var canBroadcastToTicker: Bool { onBroadcastToTicker != nil }
     public var canCaptureScreen: Bool { onRequestScreenCapture != nil }
+    public var canOpenQuickChatWithContext: Bool { onOpenQuickChatWithContext != nil }
 
     // MARK: - Direct Typed Dispatchers
 
@@ -284,6 +286,17 @@ public final class MiniBoxHandoff {
     public func requestScreenCapture() -> Bool {
         guard let handler = onRequestScreenCapture else { return false }
         handler()
+        return true
+    }
+
+    @discardableResult
+    public func openQuickChatWithContext(
+        prompt: String,
+        title: String? = nil,
+        workspacePath: String? = nil
+    ) -> Bool {
+        guard let handler = onOpenQuickChatWithContext else { return false }
+        handler(prompt, title, workspacePath)
         return true
     }
 

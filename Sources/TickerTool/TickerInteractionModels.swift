@@ -7,7 +7,7 @@ import SwiftUI
 
 // MARK: - Test Environment Helper
 
-private enum TickerInteractionRuntime {
+enum TickerInteractionRuntime {
     static var isRunningTests: Bool {
         let env = ProcessInfo.processInfo.environment
         let procName = ProcessInfo.processInfo.processName.lowercased()
@@ -1047,6 +1047,74 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public enum TickerAgentReceiptPhase: String, CaseIterable, Codable, Equatable, Sendable {
+    case received
+    case completed
+    case failed
+
+    public nonisolated static func normalized(from raw: String?) -> TickerAgentReceiptPhase? {
+        guard let raw else { return nil }
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "received":
+            return .received
+        case "completed":
+            return .completed
+        case "failed":
+            return .failed
+        default:
+            return nil
+        }
+    }
+}
+
+public struct TickerAgentReceipt: Codable, Equatable, Sendable {
+    public let phase: TickerAgentReceiptPhase
+    public let detail: String?
+    public let updatedAt: Date
+
+    public init(
+        phase: TickerAgentReceiptPhase,
+        detail: String? = nil,
+        updatedAt: Date = Date()
+    ) {
+        self.phase = phase
+        let cleaned = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.detail = (cleaned?.isEmpty == false) ? cleaned : nil
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case phase, detail, updatedAt, updated_at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.phase = try c.decode(TickerAgentReceiptPhase.self, forKey: .phase)
+        let rawDetail = try c.decodeIfPresent(String.self, forKey: .detail)
+        let cleaned = rawDetail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.detail = (cleaned?.isEmpty == false) ? cleaned : nil
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
+            ?? c.decodeIfPresent(Date.self, forKey: .updated_at)
+            ?? Date()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(phase, forKey: .phase)
+        try c.encodeIfPresent(detail, forKey: .detail)
+        try c.encode(updatedAt, forKey: .updatedAt)
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "phase": phase.rawValue,
+            "updated_at": TickerInteractionRuntime.iso8601String(from: updatedAt)
+        ]
+        if let detail { dict["detail"] = detail }
+        return dict
+    }
+}
+
 public struct TickerInteractionState: Codable, Equatable, Sendable {
     public let interactionID: String
     public var status: TickerInteractionStatus
@@ -1061,6 +1129,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var blocks: [TickerWidgetBlock]
     public var input: TickerCardInputSpec?
     public var response: TickerUserResponse?
+    public var callbackURL: String?
+    public var agentReceipt: TickerAgentReceipt?
 
     public init(
         interactionID: String = TickerInteractionState.generateInteractionID(),
@@ -1075,7 +1145,9 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         actions: [TickerCardAction] = [],
         blocks: [TickerWidgetBlock] = [],
         input: TickerCardInputSpec? = nil,
-        response: TickerUserResponse? = nil
+        response: TickerUserResponse? = nil,
+        callbackURL: String? = nil,
+        agentReceipt: TickerAgentReceipt? = nil
     ) {
         let cleanedID = interactionID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.interactionID = cleanedID.isEmpty ? Self.generateInteractionID() : cleanedID
@@ -1095,12 +1167,15 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         self.blocks = blocks
         self.input = input
         self.response = response
+        let cleanedCallback = callbackURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.callbackURL = (cleanedCallback?.isEmpty == false) ? cleanedCallback : nil
+        self.agentReceipt = agentReceipt
     }
 
     private enum CodingKeys: String, CodingKey {
         case interactionID, status, templateID, provenance, ownerPrincipalID
         case idempotencyKey, payloadHash, expiresAt, viewedAt
-        case actions, blocks, input, response
+        case actions, blocks, input, response, callbackURL, agentReceipt
     }
 
     public init(from decoder: Decoder) throws {
@@ -1119,6 +1194,48 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         self.blocks = try c.decodeIfPresent([TickerWidgetBlock].self, forKey: .blocks) ?? []
         self.input = try c.decodeIfPresent(TickerCardInputSpec.self, forKey: .input)
         self.response = try c.decodeIfPresent(TickerUserResponse.self, forKey: .response)
+        self.callbackURL = try c.decodeIfPresent(String.self, forKey: .callbackURL)
+        self.agentReceipt = try c.decodeIfPresent(TickerAgentReceipt.self, forKey: .agentReceipt)
+    }
+
+    /// Strict SSRF-safe validator for optional agent webhook callback URLs.
+    /// Allows ONLY:
+    /// - `http` or `https` on loopback (`localhost`, `127.0.0.1`, `::1`, `[::1]`)
+    /// - `https` on Tailscale (`*.ts.net`, excluding bare `.ts.net` and any userinfo)
+    /// Rejects all other schemes, hosts, IPs, metadata endpoints, and userinfo.
+    public nonisolated static func validatedSafeCallbackURL(_ raw: String?) -> URL? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              components.user == nil,
+              components.password == nil,
+              let scheme = components.scheme?.lowercased(),
+              let rawHost = components.host?.lowercased(),
+              !rawHost.isEmpty else {
+            return nil
+        }
+
+        let host = rawHost.hasSuffix(".") ? String(rawHost.dropLast()) : rawHost
+        guard !host.isEmpty else { return nil }
+
+        let isLoopback = (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]")
+        if isLoopback {
+            guard scheme == "http" || scheme == "https" else { return nil }
+            return components.url
+        }
+
+        if scheme == "https",
+           host.hasSuffix(".ts.net"),
+           host != ".ts.net",
+           !host.hasPrefix("."),
+           !host.contains("..") {
+            let prefix = String(host.dropLast(".ts.net".count))
+            guard !prefix.isEmpty else { return nil }
+            return components.url
+        }
+
+        return nil
     }
 
     public static func generateInteractionID() -> String {
@@ -1145,7 +1262,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         templateID: String?,
         blocks: [TickerWidgetBlock],
         actions: [TickerCardAction],
-        input: TickerCardInputSpec?
+        input: TickerCardInputSpec?,
+        callbackURL: String? = nil
     ) -> String {
         struct FingerprintPayload: Encodable {
             let text: String
@@ -1167,6 +1285,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             let blocks: [TickerWidgetBlock]
             let actions: [TickerCardAction]
             let input: TickerCardInputSpec?
+            let callbackURL: String?
         }
         let payload = FingerprintPayload(
             text: text,
@@ -1187,7 +1306,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             templateID: templateID,
             blocks: blocks,
             actions: actions,
-            input: input
+            input: input,
+            callbackURL: callbackURL
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -1213,6 +1333,28 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         effectiveStatus.isOpen && !actions.isEmpty
     }
 
+    public var isSafeBatchAckEligible: Bool {
+        guard effectiveStatus.isOpen,
+              templateID == "read_ack",
+              input == nil else {
+            return false
+        }
+        let hasNoInteractiveFormBlocks = blocks.allSatisfy { block in
+            switch block {
+            case .choiceGroup, .textInput, .checklist:
+                return false
+            case .callout, .keyValue, .codeDiff, .progress:
+                return true
+            }
+        }
+        guard hasNoInteractiveFormBlocks,
+              let canonicalReadAckActions = TickerCardTemplate.builtInTemplates
+                .first(where: { $0.id == "read_ack" })?.actions else {
+            return false
+        }
+        return actions == canonicalReadAckActions
+    }
+
     public func toDictionary() -> [String: Any] {
         var dict: [String: Any] = [
             "interaction_id": interactionID,
@@ -1230,6 +1372,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         if let viewedAt { dict["viewed_at"] = TickerInteractionRuntime.iso8601String(from: viewedAt) }
         if let input { dict["input"] = input.toDictionary() }
         if let response { dict["response"] = response.toDictionary() }
+        if let callbackURL { dict["callback_url"] = callbackURL }
+        if let agentReceipt { dict["agent_receipt"] = agentReceipt.toDictionary() }
         return dict
     }
 }
@@ -1835,6 +1979,16 @@ public enum TickerCommitResult: Equatable, Sendable {
     case notFound
 }
 
+public struct TickerBatchAckResult: Equatable, Sendable {
+    public let confirmedCount: Int
+    public let expiredOrSkippedCount: Int
+
+    public init(confirmedCount: Int, expiredOrSkippedCount: Int) {
+        self.confirmedCount = confirmedCount
+        self.expiredOrSkippedCount = expiredOrSkippedCount
+    }
+}
+
 @MainActor
 public final class TickerResponseBroker {
     public static let shared = TickerResponseBroker()
@@ -1852,6 +2006,11 @@ public final class TickerResponseBroker {
 
     private var waiters: [String: [UUID: WaiterEntry]] = [:]
     private var sseSubscribers: [UUID: SSESubscriberEntry] = [:]
+    private var principalHeartbeats: [String: Date] = [:]
+    private var principalSessions: [String: String] = [:]
+
+    /// Optional testable webhook callback dispatcher (when nil, performs a real 5s JSON POST outside unit tests).
+    public var callbackDispatcher: (@Sendable (URL, Data, String) async -> Void)?
 
     public init() {}
 
@@ -1861,6 +2020,100 @@ public final class TickerResponseBroker {
 
     public var sseSubscriberCount: Int {
         sseSubscribers.count
+    }
+
+    public func noteHeartbeat(principalID: String, sessionID: String? = nil) {
+        let cleanPrincipal = principalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanPrincipal.isEmpty else { return }
+        principalHeartbeats[cleanPrincipal] = Date()
+        if let cleanSession = sessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !cleanSession.isEmpty {
+            principalSessions[cleanPrincipal] = cleanSession
+        }
+    }
+
+    public func lastHeartbeatDate(forPrincipalID principalID: String) -> Date? {
+        let cleanPrincipal = principalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanPrincipal.isEmpty else { return nil }
+        return principalHeartbeats[cleanPrincipal]
+    }
+
+    public func hasSpecificWaiter(for interactionID: String) -> Bool {
+        guard let activeWaiters = waiters[interactionID] else { return false }
+        return !activeWaiters.isEmpty
+    }
+
+    /// Revalidates every candidate ID and safely commits `actionID: "ack"` only on open, clean `read_ack` cards.
+    @discardableResult
+    public func commitBatchAcknowledgements(
+        interactionIDs: [String],
+        responder: String = "Tiago",
+        store: TickerStore = .shared
+    ) -> TickerBatchAckResult {
+        var confirmedCount = 0
+        var expiredOrSkippedCount = 0
+
+        for rawID in interactionIDs {
+            let interactionID = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !interactionID.isEmpty,
+                  let item = store.item(interactionID: interactionID),
+                  let interaction = item.interaction else {
+                expiredOrSkippedCount += 1
+                continue
+            }
+
+            if interaction.isExpiredNow {
+                expireInteraction(
+                    interactionID: interactionID,
+                    itemID: item.id,
+                    ownerPrincipalID: interaction.ownerPrincipalID,
+                    store: store
+                )
+                expiredOrSkippedCount += 1
+                continue
+            }
+
+            guard interaction.isSafeBatchAckEligible else {
+                expiredOrSkippedCount += 1
+                continue
+            }
+
+            let result = commitResponse(
+                interactionID: interactionID,
+                actionID: "ack",
+                responder: responder,
+                store: store
+            )
+            if case .committed = result {
+                confirmedCount += 1
+            } else {
+                expiredOrSkippedCount += 1
+            }
+        }
+
+        return TickerBatchAckResult(
+            confirmedCount: confirmedCount,
+            expiredOrSkippedCount: expiredOrSkippedCount
+        )
+    }
+
+    /// Returns true if an agent is actively long-polling this `interactionID` or subscribed to matching SSE events.
+    public func hasActiveListeners(for interactionID: String, ownerPrincipalID: String) -> Bool {
+        if let activeWaiters = waiters[interactionID], !activeWaiters.isEmpty {
+            return true
+        }
+        let cleanOwner = ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        for entry in sseSubscribers.values {
+            guard let subscriberPrincipal = entry.principalID else {
+                return true
+            }
+            if cleanOwner.isEmpty {
+                if subscriberPrincipal == "local" { return true }
+            } else if cleanOwner == subscriberPrincipal {
+                return true
+            }
+        }
+        return false
     }
 
     public func markViewed(interactionID: String, store: TickerStore = .shared) {
@@ -1974,19 +2227,97 @@ public final class TickerResponseBroker {
         )
         resumeAllWaiters(for: interactionID, outcome: outcome)
 
-        broadcastSSE(
-            TickerResponseStreamEvent(
-                event: "interaction.responded",
-                interactionID: interactionID,
-                itemID: item.id,
-                ownerPrincipalID: interaction.ownerPrincipalID,
-                status: .responded,
-                response: response,
-                timestamp: now
-            )
+        let streamEvent = TickerResponseStreamEvent(
+            event: "interaction.responded",
+            interactionID: interactionID,
+            itemID: item.id,
+            ownerPrincipalID: interaction.ownerPrincipalID,
+            status: .responded,
+            response: response,
+            timestamp: now
         )
+        broadcastSSE(streamEvent)
+
+        if let safeCallbackURL = TickerInteractionState.validatedSafeCallbackURL(interaction.callbackURL) {
+            let payloadData = streamEvent.jsonData()
+            let customDispatcher = self.callbackDispatcher
+            if let customDispatcher {
+                Task {
+                    await customDispatcher(safeCallbackURL, payloadData, interactionID)
+                }
+            } else if !TickerInteractionRuntime.isRunningTests {
+                Task.detached(priority: .utility) {
+                    await Self.postCallbackWebhook(
+                        url: safeCallbackURL,
+                        body: payloadData,
+                        interactionID: interactionID
+                    )
+                }
+            }
+        }
 
         return .committed(response)
+    }
+
+    /// Alias for `commitResponse(...)` for callers using submit terminology.
+    @discardableResult
+    public func submitResponse(
+        interactionID: String,
+        actionID: String,
+        inputText: String? = nil,
+        formValues: [String: String] = [:],
+        checkedIDs: [String: [String]] = [:],
+        selectedChoices: [String: [String]] = [:],
+        responder: String = "Tiago",
+        store: TickerStore = .shared
+    ) -> TickerCommitResult {
+        commitResponse(
+            interactionID: interactionID,
+            actionID: actionID,
+            inputText: inputText,
+            formValues: formValues,
+            checkedIDs: checkedIDs,
+            selectedChoices: selectedChoices,
+            responder: responder,
+            store: store
+        )
+    }
+
+    private final class CallbackNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            // Security: never follow redirects on webhook callbacks so a loopback/Tailscale endpoint
+            // cannot redirect the user's response payload to an arbitrary disallowed host.
+            completionHandler(nil)
+        }
+    }
+
+    private nonisolated static func postCallbackWebhook(
+        url: URL,
+        body: Data,
+        interactionID: String
+    ) async {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 5.0
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(interactionID, forHTTPHeaderField: "X-MiniBox-Interaction-ID")
+        request.httpBody = body
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 5.0
+        config.timeoutIntervalForResource = 5.0
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        let delegate = CallbackNoRedirectDelegate()
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        _ = try? await session.data(for: request)
     }
 
     @discardableResult

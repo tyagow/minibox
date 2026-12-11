@@ -82,6 +82,7 @@ public final class PrismMiniApp: MiniApp {
 
         _ = PrismConfigStore.shared
         _ = PrismSessionStore.shared
+        _ = PrismWorkspaceStore.shared
 
         cardController.onTriggerAudioBrief = { [weak self] text, source, sessionID in
             self?.briefText(text, source: source, sessionID: sessionID)
@@ -139,6 +140,37 @@ public final class PrismMiniApp: MiniApp {
             let text = entity.combinedText
             guard !text.isEmpty else { return }
             self?.briefText(text, source: entity.sourceName)
+        }
+
+        MiniBoxHandoff.shared.onOpenQuickChatWithContext = { [weak self] prompt, title, workspacePath in
+            guard let self else { return }
+            let cleanedTitle: String? = {
+                guard let raw = title?
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                      !raw.isEmpty else { return nil }
+                if raw.count > 76 {
+                    return String(raw.prefix(74)).trimmingCharacters(in: .whitespaces) + "…"
+                }
+                return raw
+            }()
+            // Security (P1): Only use an explicit trusted workspacePath or the user's own pinned project —
+            // never let untrusted Ticker card text auto-execute shell/filesystem tools before user review.
+            let targetWorkspace: String? = {
+                if let explicit = workspacePath, PrismWorkspaceStore.validateDirectory(explicit) != nil {
+                    return explicit
+                }
+                return PrismWorkspaceStore.shared.savedProjects.first?.path
+            }()
+            self.openQuickChat(
+                initialPrompt: prompt,
+                mode: .fast,
+                displayPrompt: cleanedTitle.map { "⚡ \($0)" },
+                workspacePath: targetWorkspace,
+                sessionTitle: cleanedTitle,
+                preferPiFullPower: true,
+                autoRun: false
+            )
         }
 
         MiniBoxHandoff.shared.registerEntityAction(
@@ -342,6 +374,32 @@ public final class PrismMiniApp: MiniApp {
         MiniBoxCommandSearch.shared.registerProvider(id: "prism") { [weak self] query in
             var results: [MiniBoxSearchResult] = []
             let accent = Color(red: 0.36, green: 0.44, blue: 0.96)
+
+            for project in PrismWorkspaceStore.shared.savedProjects {
+                let shortPath = PrismWorkspaceStore.shortDisplayPath(project.path)
+                if let score = MiniBoxCommandSearch.matchScore(
+                    query: query,
+                    title: project.name,
+                    subtitle: shortPath,
+                    extra: "projeto project pasta folder workspace pi full power \(project.path)"
+                ) {
+                    let projectPath = project.path
+                    results.append(
+                        MiniBoxSearchResult(
+                            id: "prism.project.\(project.id.uuidString)",
+                            title: "Quick Chat · \(project.name)",
+                            subtitle: "\(shortPath) · Pi Full Power",
+                            category: .prism,
+                            symbolName: "folder.fill",
+                            accent: MiniBoxTheme.signalGreen,
+                            badge: "Projeto",
+                            score: score + 8
+                        ) { [weak self] in
+                            self?.openQuickChat(workspacePath: projectPath)
+                        }
+                    )
+                }
+            }
 
             for item in PrismSessionStore.shared.index.prefix(30) {
                 let extra = "\(item.sourceAppName) \(item.memorySummary) \(item.preview)"
@@ -613,11 +671,16 @@ public final class PrismMiniApp: MiniApp {
 
     // MARK: - Prism Card Actions
 
-    /// Opens an empty, auto-focused Prism Quick Chat card (optionally running an initial prompt immediately).
+    /// Opens an empty, auto-focused Prism Quick Chat card (optionally running an initial prompt immediately
+    /// and/or attaching a workspace folder with Pi Full Power).
     public func openQuickChat(
         initialPrompt: String? = nil,
         mode: PrismChatMode = .fast,
-        displayPrompt: String? = nil
+        displayPrompt: String? = nil,
+        workspacePath: String? = nil,
+        sessionTitle: String? = nil,
+        preferPiFullPower: Bool = false,
+        autoRun: Bool = true
     ) {
         if stageController.isPresented && !stageController.isHidden {
             stageController.hideStage()
@@ -625,8 +688,65 @@ public final class PrismMiniApp: MiniApp {
         cardController.presentQuickChat(
             initialPrompt: initialPrompt,
             mode: mode,
-            displayPrompt: displayPrompt
+            displayPrompt: displayPrompt,
+            workspacePath: workspacePath,
+            sessionTitle: sessionTitle,
+            preferPiFullPower: preferPiFullPower,
+            autoRun: autoRun
         )
+    }
+
+    /// Matches an incoming Quick Chat handoff's `title` / `prompt` against saved projects and recent
+    /// folders by project name or directory basename before falling back to the primary saved project.
+    private static func resolveQuickChatWorkspace(
+        explicitPath: String?,
+        title: String?,
+        prompt: String
+    ) -> String? {
+        if let explicitPath, let valid = PrismWorkspaceStore.validateDirectory(explicitPath) {
+            return valid.path
+        }
+
+        let store = PrismWorkspaceStore.shared
+        let haystack = "\(title ?? "")\n\(prompt)"
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+
+        var bestMatch: (path: String, score: Int)?
+
+        for project in store.savedProjects {
+            guard PrismWorkspaceStore.validateDirectory(project.path) != nil else { continue }
+            let basename = URL(fileURLWithPath: project.path).lastPathComponent
+            let candidates = [project.name, basename]
+            for raw in candidates {
+                let needle = raw
+                    .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard needle.count >= 3, haystack.contains(needle) else { continue }
+                let score = needle.count + 10 // Prefer saved projects over recents
+                if bestMatch == nil || score > bestMatch!.score {
+                    bestMatch = (project.path, score)
+                }
+            }
+        }
+
+        for folder in store.recentFolders {
+            guard PrismWorkspaceStore.validateDirectory(folder) != nil else { continue }
+            let basename = URL(fileURLWithPath: folder).lastPathComponent
+            let needle = basename
+                .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard needle.count >= 3, haystack.contains(needle) else { continue }
+            let score = needle.count
+            if bestMatch == nil || score > bestMatch!.score {
+                bestMatch = (folder, score)
+            }
+        }
+
+        if let bestMatch {
+            return bestMatch.path
+        }
+
+        return store.savedProjects.first?.path ?? store.recentFolders.first
     }
 
     public func analyzeSelectedText() {

@@ -48,6 +48,37 @@ public enum TickerDefaultsKey {
     public static let principals = "minibox.ticker.principals"
     public static let strictRemoteAuth = "minibox.ticker.strictRemoteAuth"
     public static let autoDismissInspectOnRespond = "minibox.ticker.autoDismissInspectOnRespond"
+    public static let pinnedChannels = "minibox.ticker.pinnedChannels"
+    public static let autoPromoteInteractiveToInbox = "minibox.ticker.autoPromoteInteractiveToInbox"
+    public static let detailSize = "minibox.ticker.detailSize"
+    public static let inboxStackWidth = "minibox.ticker.inboxStackWidth"
+    public static let inboxStackHeight = "minibox.ticker.inboxStackHeight"
+    public static let inboxFrame = "minibox.ticker.inboxFrame"
+    public static let pillOrigin = "minibox.ticker.pillOrigin"
+    public static let aiSynthesisEnabled = "minibox.ticker.aiSynthesisEnabled"
+    public static let readingScale = "minibox.ticker.readingScale"
+    public static let floatingWidgets = "minibox.ticker.floatingWidgets"
+    public static let voiceLanguage = "minibox.ticker.voiceLanguage"
+    public static let autoHideOnIdle = "minibox.ticker.autoHideOnIdle"
+}
+
+// MARK: - Editorial Markdown Text Helper
+
+public enum TickerEditorialText {
+    /// Renders inline Markdown (bold, italic, inline code, links) while preserving line breaks,
+    /// cleanly falling back to plain `Text` if parsing fails.
+    @MainActor
+    public static func markdown(_ raw: String) -> Text {
+        if let attributed = try? AttributedString(
+            markdown: raw,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+        ) {
+            return Text(attributed)
+        }
+        return Text(raw)
+    }
 }
 
 // MARK: - Studio Visual Themes & Typography
@@ -1390,6 +1421,76 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         if let expiresAt { dict["expires_at"] = ISO8601DateFormatter().string(from: expiresAt) }
         return dict
     }
+
+    /// Formats a clean, high-signal PT-BR investigation prompt for 1-click handoff to Quick Chat (Pi).
+    public func quickChatInvestigationPrompt() -> String {
+        var lines: [String] = []
+        lines.append("Analise este item do Ticker e me ajude a decidir ou agir de forma objetiva em português (PT-BR):")
+        lines.append("")
+        lines.append("• Manchete: \(text)")
+        var meta: [String] = ["Canal: #\(channel)", "Fonte: \(interaction?.provenance ?? source)", "Prioridade: \(priority.displayName)"]
+        if let incidentStatus {
+            meta.append("Status: \(incidentStatus.label)")
+        }
+        lines.append("• Contexto: \(meta.joined(separator: " · "))")
+
+        if let details, !details.isEmpty {
+            lines.append("")
+            lines.append("Detalhes:")
+            lines.append(details)
+        }
+
+        if let interaction {
+            if !interaction.blocks.isEmpty {
+                lines.append("")
+                lines.append("Resumo dos blocos do card:")
+                for block in interaction.blocks {
+                    switch block {
+                    case .callout(_, _, let title, let body):
+                        let prefix = title.map { "\($0): " } ?? ""
+                        lines.append("- \(prefix)\(body)")
+                    case .keyValue(_, let title, let rows):
+                        let header = title.map { "\($0) — " } ?? ""
+                        let pairs = rows.prefix(6).map { "\($0.label)=\($0.value)" }.joined(separator: ", ")
+                        lines.append("- \(header)\(pairs)")
+                    case .codeDiff(_, let title, let lang, let snippet):
+                        let preview = snippet.split(separator: "\n").prefix(12).joined(separator: "\n")
+                        lines.append("- Diff (\(title ?? lang ?? "código")):\n```\(lang ?? "")\n\(preview)\n```")
+                    case .progress(_, let label, let value, let detail):
+                        let pct = Int((min(max(value, 0), 1) * 100).rounded())
+                        lines.append("- Progresso \(label): \(pct)%\(detail.map { " (\($0))" } ?? "")")
+                    case .checklist(_, let title, let items):
+                        let done = items.filter(\.checked).count
+                        lines.append("- \(title ?? "Checklist"): \(done)/\(items.count) concluídos")
+                    case .choiceGroup(_, let title, let options, _):
+                        let labels = options.map(\.label).joined(separator: " | ")
+                        lines.append("- \(title ?? "Opções"): \(labels)")
+                    case .textInput(_, let label, let placeholder, _, _):
+                        lines.append("- Campo esperado: \(label ?? placeholder)")
+                    }
+                }
+            }
+
+            if interaction.isPendingAction && !interaction.actions.isEmpty {
+                let actionsList = interaction.actions.map(\.label).joined(separator: ", ")
+                lines.append("")
+                lines.append("• Ações pendentes disponíveis no card: \(actionsList)")
+            }
+        }
+
+        if let visual, !visual.metrics.isEmpty {
+            let summary = visual.metrics.prefix(6).map { "\($0.label): \($0.value)" }.joined(separator: " · ")
+            lines.append("• Métricas: \(summary)")
+        }
+
+        if let urlString, !urlString.isEmpty {
+            lines.append("• Link: \(urlString)")
+        }
+
+        lines.append("")
+        lines.append("Explique em linguagem clara o que realmente importa aqui, qual o risco real e qual ação você recomenda tomar agora.")
+        return lines.joined(separator: "\n")
+    }
 }
 
 // MARK: - RSS / Atom Feed Subscriptions
@@ -1607,9 +1708,96 @@ public final class TickerConfigStore {
         didSet { defaults.set(hasCustomFrame, forKey: TickerDefaultsKey.hasCustomFrame) }
     }
 
+    public var inboxFrame: NSRect? {
+        didSet {
+            if let rect = inboxFrame {
+                defaults.set(
+                    [
+                        "x": Double(rect.origin.x.rounded()),
+                        "y": Double(rect.origin.y.rounded()),
+                        "width": Double(rect.size.width.rounded()),
+                        "height": Double(rect.size.height.rounded())
+                    ],
+                    forKey: TickerDefaultsKey.inboxFrame
+                )
+            } else {
+                defaults.removeObject(forKey: TickerDefaultsKey.inboxFrame)
+            }
+        }
+    }
+
+    public var pillOrigin: NSPoint? {
+        didSet {
+            if let point = pillOrigin {
+                defaults.set(
+                    [
+                        "x": Double(point.x.rounded()),
+                        "y": Double(point.y.rounded())
+                    ],
+                    forKey: TickerDefaultsKey.pillOrigin
+                )
+            } else {
+                defaults.removeObject(forKey: TickerDefaultsKey.pillOrigin)
+            }
+        }
+    }
+
     public var mutedChannels: Set<String> {
         didSet {
             defaults.set(Array(mutedChannels).sorted(), forKey: TickerDefaultsKey.mutedChannels)
+        }
+    }
+
+    public var pinnedChannels: Set<String> {
+        didSet {
+            defaults.set(Array(pinnedChannels).sorted(), forKey: TickerDefaultsKey.pinnedChannels)
+        }
+    }
+
+    public var autoPromoteInteractiveToInbox: Bool {
+        didSet {
+            defaults.set(autoPromoteInteractiveToInbox, forKey: TickerDefaultsKey.autoPromoteInteractiveToInbox)
+        }
+    }
+
+    public var detailWidth: Double {
+        didSet { saveDetailSize() }
+    }
+
+    public var detailHeight: Double {
+        didSet { saveDetailSize() }
+    }
+
+    public var inboxStackWidth: Double {
+        didSet {
+            let clamped = min(max(inboxStackWidth, 360), 760)
+            if clamped != inboxStackWidth {
+                inboxStackWidth = clamped
+                return
+            }
+            defaults.set(clamped, forKey: TickerDefaultsKey.inboxStackWidth)
+        }
+    }
+
+    public var inboxStackHeight: Double {
+        didSet {
+            let clamped = min(max(inboxStackHeight, 260), 820)
+            if clamped != inboxStackHeight {
+                inboxStackHeight = clamped
+                return
+            }
+            defaults.set(clamped, forKey: TickerDefaultsKey.inboxStackHeight)
+        }
+    }
+
+    public var readingScale: Double {
+        didSet {
+            let clamped = min(max((readingScale * 20).rounded() / 20.0, 0.85), 1.35)
+            if abs(clamped - readingScale) > 0.001 {
+                readingScale = clamped
+                return
+            }
+            defaults.set(clamped, forKey: TickerDefaultsKey.readingScale)
         }
     }
 
@@ -1627,6 +1815,10 @@ public final class TickerConfigStore {
 
     public var autoShowOnIncoming: Bool {
         didSet { defaults.set(autoShowOnIncoming, forKey: TickerDefaultsKey.autoShowOnIncoming) }
+    }
+
+    public var autoHideOnIdle: Bool {
+        didSet { defaults.set(autoHideOnIdle, forKey: TickerDefaultsKey.autoHideOnIdle) }
     }
 
     public var mcpEnabled: Bool {
@@ -1794,8 +1986,64 @@ public final class TickerConfigStore {
         self.customWidth = defaults.double(forKey: TickerDefaultsKey.customWidth)
         self.hasCustomFrame = defaults.bool(forKey: TickerDefaultsKey.hasCustomFrame)
 
+        if let rawInbox = defaults.dictionary(forKey: TickerDefaultsKey.inboxFrame),
+           let x = (rawInbox["x"] as? NSNumber)?.doubleValue,
+           let y = (rawInbox["y"] as? NSNumber)?.doubleValue,
+           let w = (rawInbox["width"] as? NSNumber)?.doubleValue,
+           let h = (rawInbox["height"] as? NSNumber)?.doubleValue,
+           w >= 360, h >= 260 {
+            self.inboxFrame = NSRect(
+                x: x,
+                y: y,
+                width: min(max(w, 360), 760),
+                height: min(max(h, 260), 820)
+            )
+        } else {
+            self.inboxFrame = nil
+        }
+
+        if let rawPill = defaults.dictionary(forKey: TickerDefaultsKey.pillOrigin),
+           let x = (rawPill["x"] as? NSNumber)?.doubleValue,
+           let y = (rawPill["y"] as? NSNumber)?.doubleValue {
+            self.pillOrigin = NSPoint(x: x, y: y)
+        } else {
+            self.pillOrigin = nil
+        }
+
         let savedMuted = defaults.stringArray(forKey: TickerDefaultsKey.mutedChannels) ?? []
         self.mutedChannels = Set(savedMuted.map { TickerItem.normalizeChannel($0) })
+
+        let savedPinned = defaults.stringArray(forKey: TickerDefaultsKey.pinnedChannels) ?? []
+        self.pinnedChannels = Set(savedPinned.map { TickerItem.normalizeChannel($0) })
+
+        self.autoPromoteInteractiveToInbox = defaults.object(forKey: TickerDefaultsKey.autoPromoteInteractiveToInbox) != nil
+            ? defaults.bool(forKey: TickerDefaultsKey.autoPromoteInteractiveToInbox)
+            : true
+
+        if let rawSize = defaults.string(forKey: TickerDefaultsKey.detailSize) {
+            let parts = rawSize.split(separator: "x")
+            if parts.count == 2,
+               let w = Double(parts[0]), w >= 420, w <= 960,
+               let h = Double(parts[1]), h >= 320, h <= 860 {
+                self.detailWidth = w
+                self.detailHeight = h
+            } else {
+                self.detailWidth = 0
+                self.detailHeight = 0
+            }
+        } else {
+            self.detailWidth = 0
+            self.detailHeight = 0
+        }
+
+        let storedInboxWidth = defaults.double(forKey: TickerDefaultsKey.inboxStackWidth)
+        self.inboxStackWidth = storedInboxWidth > 0 ? min(max(storedInboxWidth, 360), 760) : 448
+
+        let storedInboxHeight = defaults.double(forKey: TickerDefaultsKey.inboxStackHeight)
+        self.inboxStackHeight = storedInboxHeight > 0 ? min(max(storedInboxHeight, 260), 820) : 520
+
+        let storedReadingScale = defaults.double(forKey: TickerDefaultsKey.readingScale)
+        self.readingScale = storedReadingScale > 0 ? min(max(storedReadingScale, 0.85), 1.35) : 1.0
 
         self.showTimestamps = defaults.object(forKey: TickerDefaultsKey.showTimestamps) != nil
             ? defaults.bool(forKey: TickerDefaultsKey.showTimestamps)
@@ -1812,6 +2060,10 @@ public final class TickerConfigStore {
         self.autoShowOnIncoming = defaults.object(forKey: TickerDefaultsKey.autoShowOnIncoming) != nil
             ? defaults.bool(forKey: TickerDefaultsKey.autoShowOnIncoming)
             : true
+
+        self.autoHideOnIdle = defaults.object(forKey: TickerDefaultsKey.autoHideOnIdle) != nil
+            ? defaults.bool(forKey: TickerDefaultsKey.autoHideOnIdle)
+            : false
 
         self.mcpEnabled = defaults.object(forKey: TickerDefaultsKey.mcpEnabled) != nil
             ? defaults.bool(forKey: TickerDefaultsKey.mcpEnabled)
@@ -1884,6 +2136,50 @@ public final class TickerConfigStore {
         setChannelMuted(channel, muted: !isChannelMuted(channel))
     }
 
+    public func isChannelPinned(_ channel: String) -> Bool {
+        pinnedChannels.contains(TickerItem.normalizeChannel(channel))
+    }
+
+    public func setChannelPinned(_ channel: String, pinned: Bool) {
+        let normalized = TickerItem.normalizeChannel(channel)
+        var copy = pinnedChannels
+        if pinned {
+            copy.insert(normalized)
+        } else {
+            copy.remove(normalized)
+        }
+        pinnedChannels = copy
+    }
+
+    public func toggleChannelPinned(_ channel: String) {
+        setChannelPinned(channel, pinned: !isChannelPinned(channel))
+    }
+
+    public var hasCustomDetailSize: Bool {
+        detailWidth >= 420 && detailHeight >= 320
+    }
+
+    public func saveDetailSize(_ size: NSSize) {
+        let w = min(max(Double(size.width.rounded()), 420), 960)
+        let h = min(max(Double(size.height.rounded()), 320), 860)
+        detailWidth = w
+        detailHeight = h
+    }
+
+    public func clearDetailSize() {
+        detailWidth = 0
+        detailHeight = 0
+        defaults.removeObject(forKey: TickerDefaultsKey.detailSize)
+    }
+
+    private func saveDetailSize() {
+        if detailWidth >= 420 && detailHeight >= 320 {
+            defaults.set("\(Int(detailWidth.rounded()))x\(Int(detailHeight.rounded()))", forKey: TickerDefaultsKey.detailSize)
+        } else {
+            defaults.removeObject(forKey: TickerDefaultsKey.detailSize)
+        }
+    }
+
     public func saveCustomFrame(_ frame: NSRect) {
         customOriginX = Double(frame.origin.x)
         customOriginY = Double(frame.origin.y)
@@ -1893,6 +2189,32 @@ public final class TickerConfigStore {
 
     public func clearCustomFrame() {
         hasCustomFrame = false
+    }
+
+    public func saveInboxFrame(_ frame: NSRect) {
+        let clampedW = min(max(frame.size.width.rounded(), 360), 760)
+        let clampedH = min(max(frame.size.height.rounded(), 260), 820)
+        let normalized = NSRect(
+            x: frame.origin.x.rounded(),
+            y: frame.origin.y.rounded(),
+            width: clampedW,
+            height: clampedH
+        )
+        inboxFrame = normalized
+        inboxStackWidth = Double(clampedW)
+        inboxStackHeight = Double(clampedH)
+    }
+
+    public func clearInboxFrame() {
+        inboxFrame = nil
+    }
+
+    public func savePillOrigin(_ origin: NSPoint) {
+        pillOrigin = NSPoint(x: origin.x.rounded(), y: origin.y.rounded())
+    }
+
+    public func clearPillOrigin() {
+        pillOrigin = nil
     }
 
     public var mcpEndpointURL: String {
@@ -1939,11 +2261,20 @@ public final class TickerConfigStore {
         calmIntervalSeconds = Self.defaultCalmIntervalSeconds
         floatingWidthFraction = Self.defaultFloatingWidthFraction
         hasCustomFrame = false
+        clearInboxFrame()
+        clearPillOrigin()
         mutedChannels = []
+        pinnedChannels = []
+        autoPromoteInteractiveToInbox = true
+        clearDetailSize()
+        inboxStackWidth = 448
+        inboxStackHeight = 520
+        readingScale = 1.0
         showTimestamps = true
         showSourceBadges = true
         pauseOnHover = true
         autoShowOnIncoming = true
+        autoHideOnIdle = false
         mcpEnabled = true
         mcpPort = Self.defaultPort
         allowExternalBind = false

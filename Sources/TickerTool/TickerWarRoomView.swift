@@ -752,6 +752,8 @@ public struct TickerWarRoomView: View {
     @Bindable private var streamManager: TickerRemoteStreamManager
     @Bindable private var templateStore: TickerTemplateStore
     @Bindable private var urgencyStore: TickerUrgencyStore
+    @Bindable private var config: TickerConfigStore
+    @Bindable private var modeStore: TickerHUDModeStore
 
     @State private var selectedItemID: UUID?
     @State private var statusFilter: WarRoomFilter = .all
@@ -760,6 +762,8 @@ public struct TickerWarRoomView: View {
     @State private var showAddStreamSheet = false
     @State private var showProtocolSpec = false
     @State private var showTemplatesPopover = false
+    @State private var showHUDAssistantPopover = false
+    @State private var showUrgencyPopover = false
 
     private enum WarRoomFilter: String, CaseIterable, Identifiable {
         case needsAction = "Ações"
@@ -775,12 +779,16 @@ public struct TickerWarRoomView: View {
         store: TickerStore = .shared,
         streamManager: TickerRemoteStreamManager = .shared,
         templateStore: TickerTemplateStore = .shared,
-        urgencyStore: TickerUrgencyStore = .shared
+        urgencyStore: TickerUrgencyStore = .shared,
+        config: TickerConfigStore = .shared,
+        modeStore: TickerHUDModeStore = .shared
     ) {
         self.store = store
         self.streamManager = streamManager
         self.templateStore = templateStore
         self.urgencyStore = urgencyStore
+        self.config = config
+        self.modeStore = modeStore
     }
 
     private func matches(_ item: TickerItem, filter: WarRoomFilter) -> Bool {
@@ -915,6 +923,40 @@ public struct TickerWarRoomView: View {
                     Spacer(minLength: 16)
 
                     HStack(spacing: 8) {
+                        MiniAppActionButton(
+                            "Assistente de HUD",
+                            symbolName: "sparkles",
+                            variant: .secondary,
+                            size: .compact
+                        ) {
+                            showHUDAssistantPopover.toggle()
+                        }
+                        .popover(isPresented: $showHUDAssistantPopover, arrowEdge: .bottom) {
+                            TickerHUDAssistantPopover(
+                                store: store,
+                                config: config,
+                                modeStore: modeStore,
+                                urgencyStore: urgencyStore,
+                                onClose: { showHUDAssistantPopover = false }
+                            )
+                        }
+
+                        MiniAppActionButton(
+                            urgencyStore.dndEnabled ? "DND Ativo" : "Urgência & Som",
+                            symbolName: urgencyStore.dndEnabled ? "bell.slash.fill" : "bell.badge",
+                            variant: .secondary,
+                            size: .compact
+                        ) {
+                            showUrgencyPopover.toggle()
+                        }
+                        .popover(isPresented: $showUrgencyPopover, arrowEdge: .bottom) {
+                            TickerQuickUrgencyPopover(
+                                config: config,
+                                urgencyStore: urgencyStore,
+                                onClose: { showUrgencyPopover = false }
+                            )
+                        }
+
                         MiniAppActionButton(
                             "Templates",
                             symbolName: "square.grid.2x2",
@@ -1766,6 +1808,24 @@ public struct TickerWarRoomView: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
+
+                Button {
+                    openTickerItemInPiQuickChat(item)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bolt.horizontal.fill")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text("Pi")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundStyle(TickerTheme.accent)
+                    .padding(.horizontal, 9.5)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(TickerTheme.accent.opacity(0.13)))
+                    .overlay(Capsule().strokeBorder(TickerTheme.accent.opacity(0.32), lineWidth: 0.7))
+                }
+                .buttonStyle(.plain)
+                .help("Investigar e agir neste item com o Quick Chat (⚡ Pi)")
 
                 Text(item.updatedAt.formatted(date: .omitted, time: .standard))
                     .font(.system(size: 10.5))

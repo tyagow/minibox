@@ -155,6 +155,7 @@ public final class PrismCardSession {
     public var selectedTier: PrismTier = .quickSummary
     public var chatMode: PrismChatMode = .fast
     public var profileOverride: PrismProfile? = nil
+    public var workspacePath: String? = nil
     public var commandText: String = ""
     public var turns: [PrismConversationTurn] = []
     public var activeVisualArtifact: PrismVisualArtifact?
@@ -181,6 +182,16 @@ public final class PrismCardSession {
 
     public var effectiveProfile: PrismProfile {
         profileOverride ?? PrismConfigStore.shared.routing[chatMode.routingTier]
+    }
+
+    public var workspaceDisplayName: String? {
+        guard let workspacePath, !workspacePath.isEmpty else { return nil }
+        let name = URL(fileURLWithPath: workspacePath).lastPathComponent
+        return name.isEmpty ? "/" : name
+    }
+
+    public var isFullPowerWorkspaceActive: Bool {
+        workspacePath != nil && !effectiveProfile.backend.usesHTTP
     }
 
     /// Resolves the runtime execution profile for a tier, hydrating any inline API key configured for the same
@@ -299,6 +310,7 @@ public final class PrismCardSession {
         self.selectedTier = record.selectedTier
         self.chatMode = record.chatMode ?? PrismChatMode(tier: record.selectedTier)
         self.profileOverride = record.profileOverride?.sanitizedForSessionStorage()
+        self.workspacePath = record.workspacePath
         self.isSessionPinned = record.isPinned
         self.hasDerivedAnswerTitle = record.turns.contains(where: { !$0.markdown.isEmpty })
         self.lastAutoDistilledTurnCount = restoredTurns.filter { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }.count
@@ -322,7 +334,7 @@ public final class PrismCardSession {
     public func persistToStore() -> Bool {
         let completedTurns = turns.filter { !$0.isRunning }
         let hasText = !ingested.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard hasText || ingested.hasImage || !completedTurns.isEmpty || !memory.isEmpty || systemContext != nil || audioFilePath != nil else {
+        guard hasText || ingested.hasImage || !completedTurns.isEmpty || !memory.isEmpty || systemContext != nil || audioFilePath != nil || workspacePath != nil else {
             return false
         }
 
@@ -393,6 +405,7 @@ public final class PrismCardSession {
             selectedTier: selectedTier,
             chatMode: chatMode,
             profileOverride: profileOverride?.sanitizedForSessionStorage(),
+            workspacePath: workspacePath,
             createdAt: createdAt,
             updatedAt: Date(),
             isPinned: isSessionPinned
@@ -413,6 +426,15 @@ public final class PrismCardSession {
         persistToStore()
     }
 
+    public func setExplicitTitle(_ newTitle: String) {
+        let cleaned = newTitle
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        title = cleaned
+        hasDerivedAnswerTitle = true
+    }
+
     public func setChatMode(_ mode: PrismChatMode) {
         let didChange = (chatMode != mode || selectedTier != mode.routingTier)
         chatMode = mode
@@ -428,6 +450,72 @@ public final class PrismCardSession {
         guard profileOverride != sanitized else { return }
         profileOverride = sanitized
         persistToStore()
+    }
+
+    /// Attaches, navigates, or detaches a workspace folder on this session without losing turns or memory.
+    /// When attaching a folder on an HTTP backend with `autoEnableFullPower == true` and `pi` installed,
+    /// automatically activates Pi CLI Full Power (`default`, `.low`).
+    public func setWorkspacePath(_ path: String?, autoEnableFullPower: Bool = true) {
+        guard let rawPath = path else {
+            if workspacePath != nil {
+                workspacePath = nil
+                persistToStore()
+            }
+            return
+        }
+
+        guard let validURL = PrismWorkspaceStore.validateDirectory(rawPath) else {
+            return
+        }
+        let validPath = validURL.path
+        workspacePath = validPath
+        PrismWorkspaceStore.shared.recordRecentFolder(validPath)
+
+        if autoEnableFullPower,
+           PrismWorkspaceStore.shared.autoActivatePiOnFolderAttach,
+           PrismWorkspaceStore.isPiCLIInstalled(),
+           effectiveProfile.backend.usesHTTP {
+            profileOverride = PrismProfile(backend: .piCLI, model: "default", effort: .low)
+            let folderLabel = validURL.lastPathComponent.isEmpty ? "/" : validURL.lastPathComponent
+            ToastHUD.shared.show(
+                title: "Pi Full Power Ativo · \(folderLabel)",
+                subtitle: "Qwen 4 com acesso real a read/bash/edit/write nesta pasta",
+                symbolName: "bolt.fill",
+                accent: MiniBoxTheme.signalGreen
+            )
+        }
+        persistToStore()
+    }
+
+    /// 1-click switch to Pi CLI Full Power (`default` / `.low`) preserving all turns and memory.
+    public func activatePiFullPower() {
+        profileOverride = PrismProfile(backend: .piCLI, model: "default", effort: .low)
+        persistToStore()
+        let folderSuffix = workspaceDisplayName.map { " · \($0)" } ?? ""
+        ToastHUD.shared.show(
+            title: "Pi Full Power Ativo\(folderSuffix)",
+            subtitle: "Pi CLI · Qwen 4 pronto com ferramentas reais",
+            symbolName: "bolt.fill",
+            accent: MiniBoxTheme.signalGreen
+        )
+    }
+
+    /// Appends `@relative/path ` cleanly into `commandText` for quick file references.
+    public func insertFileMention(_ relativePath: String) {
+        var cleaned = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("@") {
+            cleaned.removeFirst()
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !cleaned.isEmpty else { return }
+        let token = "@\(cleaned) "
+        if commandText.isEmpty {
+            commandText = token
+        } else if commandText.last?.isWhitespace == true {
+            commandText += token
+        } else {
+            commandText += " \(token)"
+        }
     }
 
     public func run(
@@ -485,6 +573,7 @@ public final class PrismCardSession {
         let imagePNGData = ingested.imagePNGData
         let memoryBlock = memory.promptBlock()
         let loadedSystemInstructions = systemContext?.instructions
+        let activeWorkspacePath = workspacePath
         let shouldUseCalmMode = normalizedPrompt == nil
             && effectiveTier == .quickSummary
             && !useWebSearch
@@ -533,6 +622,7 @@ public final class PrismCardSession {
                     itemMemoryBlock: memoryBlock,
                     webSearchContext: webContextBlock,
                     customSystemContext: loadedSystemInstructions,
+                    workspacePath: activeWorkspacePath,
                     calmMode: shouldUseCalmMode,
                     onStatus: { [weak strongSelf] status in
                         Task { @MainActor in
@@ -1401,12 +1491,27 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     public func presentQuickChat(
         initialPrompt: String? = nil,
         mode: PrismChatMode = .fast,
-        displayPrompt: String? = nil
+        displayPrompt: String? = nil,
+        workspacePath: String? = nil,
+        sessionTitle: String? = nil,
+        preferPiFullPower: Bool = false,
+        autoRun: Bool = true,
+        forceNew: Bool = false
     ) {
         let trimmedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanedTitle: String? = {
+            guard let raw = sessionTitle?.replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { return nil }
+            if raw.count > 76 {
+                return String(raw.prefix(74)).trimmingCharacters(in: .whitespaces) + "…"
+            }
+            return raw
+        }()
 
         // If no initial prompt and we're already on an untouched empty Quick Chat, just reveal & focus it.
-        if trimmedPrompt.isEmpty,
+        if !forceNew,
+           trimmedPrompt.isEmpty,
            let existingPanel = panel,
            let host = hostState,
            host.activeSession.turns.isEmpty,
@@ -1414,6 +1519,15 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
            !host.activeSession.ingested.hasImage {
             visibilityGeneration &+= 1
             host.activeSession.setChatMode(mode)
+            if let cleanedTitle {
+                host.activeSession.setExplicitTitle(cleanedTitle)
+            }
+            if let workspacePath {
+                host.activeSession.setWorkspacePath(workspacePath, autoEnableFullPower: !preferPiFullPower)
+            }
+            if preferPiFullPower && PrismWorkspaceStore.isPiCLIInstalled() {
+                host.activeSession.activatePiFullPower()
+            }
             movePanelToActiveScreenIfNeeded(existingPanel)
             applyPinLevel(to: existingPanel, pinned: host.activeSession.isPinned)
             existingPanel.alphaValue = 1
@@ -1426,21 +1540,35 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             ingested: IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat")
         )
         chatSession.setChatMode(mode)
+        if let cleanedTitle {
+            chatSession.setExplicitTitle(cleanedTitle)
+        }
+        if let workspacePath {
+            chatSession.setWorkspacePath(workspacePath, autoEnableFullPower: !preferPiFullPower)
+        }
+        if preferPiFullPower && PrismWorkspaceStore.isPiCLIInstalled() {
+            chatSession.activatePiFullPower()
+        }
         presentSession(chatSession, autoRunInstruction: nil, shouldAutoRun: false)
         hostState?.commandFocusTrigger &+= 1
 
         if !trimmedPrompt.isEmpty {
-            let parsed = PrismParsedCommand.parse(trimmedPrompt)
-            let resolvedMode = parsed.overrideChatMode ?? mode
-            let resolvedPrompt = parsed.prompt.isEmpty ? trimmedPrompt : parsed.prompt
-            let resolvedDisplay = displayPrompt ?? parsed.displayPrompt
-            chatSession.setChatMode(resolvedMode)
-            chatSession.run(
-                tier: resolvedMode.routingTier,
-                instruction: resolvedPrompt,
-                displayPrompt: resolvedDisplay,
-                useWebSearch: resolvedMode.usesLiveWebSearch
-            )
+            if autoRun {
+                let parsed = PrismParsedCommand.parse(trimmedPrompt)
+                let resolvedMode = parsed.overrideChatMode ?? mode
+                let resolvedPrompt = parsed.prompt.isEmpty ? trimmedPrompt : parsed.prompt
+                let resolvedDisplay = displayPrompt ?? parsed.displayPrompt
+                chatSession.setChatMode(resolvedMode)
+                chatSession.run(
+                    tier: resolvedMode.routingTier,
+                    instruction: resolvedPrompt,
+                    displayPrompt: resolvedDisplay,
+                    useWebSearch: resolvedMode.usesLiveWebSearch
+                )
+            } else {
+                // Stage draft for explicit user review & Enter confirmation before running CLI tools
+                chatSession.commandText = trimmedPrompt
+            }
         }
     }
 
@@ -1604,6 +1732,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             onNewScratchSession: { [weak self] in
                 self?.startNewScratchSession()
             },
+            onNewQuickChatInWorkspace: { [weak self] path in
+                self?.presentQuickChat(workspacePath: path, forceNew: true)
+            },
             onDeleteSession: { [weak self] id in
                 self?.deleteSession(id: id)
             },
@@ -1729,6 +1860,7 @@ private struct PrismFloatingCardView: View {
     let onGoForward: () -> Void
     let onOpenSession: (UUID) -> Void
     let onNewScratchSession: () -> Void
+    let onNewQuickChatInWorkspace: (String) -> Void
     let onDeleteSession: (UUID) -> Void
     let onToggleHistoryPin: (UUID) -> Void
     let onTriggerAudioBrief: (_ text: String, _ source: String, _ sessionID: UUID?) -> Void
@@ -1752,6 +1884,7 @@ private struct PrismFloatingCardView: View {
     }
     @State private var showSystemPopover: Bool = false
     @State private var showMemoryPopover: Bool = false
+    @State private var showWorkspacePopover: Bool = false
     @State private var showModelSwitcherPopover: Bool = false
     @State private var showShortcutsPopover: Bool = false
     @State private var scratchInputText: String = ""
@@ -1999,6 +2132,11 @@ private struct PrismFloatingCardView: View {
                     showModelSwitcherPopover.toggle()
                 }
                 .keyboardShortcut("m", modifiers: .command)
+
+                Button("") {
+                    showWorkspacePopover.toggle()
+                }
+                .keyboardShortcut("o", modifiers: .command)
             }
             .frame(width: 0, height: 0)
             .opacity(0.001)
@@ -3946,9 +4084,105 @@ private struct PrismFloatingCardView: View {
         case .deep:
             return "Análise profunda / MCP com \(activeBackend) (Enter para enviar)…"
         case .fast:
+            if let folderName = session.workspaceDisplayName {
+                return session.isFullPowerWorkspaceActive
+                    ? "Pergunte ou execute em \(folderName) (@arquivo · Enter)…"
+                    : "Pergunte sobre \(folderName) (@arquivo · ⌘O Full Power)…"
+            }
             return session.hasOriginalSourceText || session.ingested.hasImage
                 ? "Pergunte sobre o texto, peça diagrama ou /web…"
-                : "Pergunte qualquer coisa… (⌘2 Web · ⌘3 Diagrama · ⌘M Modelo)"
+                : "Pergunte qualquer coisa… (⌘O Pasta · ⌘2 Web · ⌘M Modelo)"
+        }
+    }
+
+    private var workspacePillButton: some View {
+        let folderName = session.workspaceDisplayName
+        let isAttached = folderName != nil
+        let isFullPower = session.isFullPowerWorkspaceActive
+        let isHovered = hoveredControlID == "command.workspace"
+        let pillAccent: Color = isFullPower ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
+
+        return Button {
+            showWorkspacePopover.toggle()
+        } label: {
+            HStack(spacing: 4.5) {
+                Image(systemName: isAttached ? (isFullPower ? "folder.fill.badge.gearshape" : "folder.fill") : "folder")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(isAttached ? pillAccent : .white.opacity(isHovered || showWorkspacePopover ? 0.85 : 0.56))
+                if let folderName {
+                    Text(folderName)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.94))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 112, alignment: .leading)
+                    Text("·")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.40))
+                    Text(isFullPower ? "Full Power" : "Leitura")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(pillAccent)
+                        .lineLimit(1)
+                } else {
+                    Text("Pasta")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(isHovered || showWorkspacePopover ? .white : .white.opacity(0.72))
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 4)
+            .background(
+                Capsule().fill(
+                    isAttached
+                        ? pillAccent.opacity(isHovered || showWorkspacePopover ? 0.24 : 0.15)
+                        : Color.white.opacity(isHovered || showWorkspacePopover ? 0.12 : 0.06)
+                )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    isAttached
+                        ? pillAccent.opacity(0.55)
+                        : Color.white.opacity(isHovered || showWorkspacePopover ? 0.22 : 0.10),
+                    lineWidth: 0.7
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showWorkspacePopover, arrowEdge: .top) {
+            PrismWorkspacePopover(
+                session: session,
+                onInsertFileMention: { relativePath in
+                    session.insertFileMention(relativePath)
+                    showWorkspacePopover = false
+                    scheduleCommandFocus()
+                },
+                onNewQuickChatInWorkspace: { path in
+                    showWorkspacePopover = false
+                    onNewQuickChatInWorkspace(path)
+                }
+            )
+        }
+        .help("Anexar pasta / projeto com navegação e Pi Full Power (⌘O)")
+        .onHover { hovering in
+            let detail: String
+            if let path = session.workspacePath {
+                let short = PrismWorkspaceStore.shortDisplayPath(path)
+                detail = isFullPower
+                    ? "\(short) · Full Power (\(session.effectiveProfile.backend.shortName))"
+                    : "\(short) · Modo leitura (HTTP)"
+            } else {
+                detail = "Anexe um projeto ou pasta para dar acesso real ao Pi (Qwen 4)"
+            }
+            setHover(
+                hovering,
+                id: "command.workspace",
+                title: isAttached ? "Pasta / Projeto (⌘O)" : "Anexar Pasta (⌘O)",
+                detail: detail,
+                symbol: isFullPower ? "bolt.fill" : "folder.fill",
+                accent: isAttached ? pillAccent : prismAccent,
+                placement: .bottom
+            )
         }
     }
 
@@ -4040,6 +4274,7 @@ private struct PrismFloatingCardView: View {
 
                 Spacer(minLength: 6)
 
+                workspacePillButton
                 modelSwitcherPillButton
             }
 
@@ -5310,6 +5545,511 @@ private struct PrismModelSwitcherPopover: View {
     }
 }
 
+// MARK: - Workspace / Project Context & Navigation Popover (⌘O)
+
+private struct PrismWorkspacePopover: View {
+    @Bindable var session: PrismCardSession
+    @Bindable private var store = PrismWorkspaceStore.shared
+
+    let onInsertFileMention: (String) -> Void
+    let onNewQuickChatInWorkspace: (String) -> Void
+
+    @State private var entries: [PrismWorkspaceEntry] = []
+    @State private var filterText: String = ""
+    @State private var isPiInstalled: Bool = PrismWorkspaceStore.isPiCLIInstalled()
+
+    private var activePath: String? {
+        session.workspacePath
+    }
+
+    private var filteredEntries: [PrismWorkspaceEntry] {
+        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return entries }
+        return entries.filter { $0.name.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            activeFolderHeader
+
+            if activePath != nil {
+                modeBanner
+            }
+
+            if let path = activePath {
+                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                explorerSection(for: path)
+            }
+
+            if !store.savedProjects.isEmpty {
+                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                pinnedProjectsSection
+            }
+
+            if !store.recentFolders.isEmpty {
+                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                recentFoldersSection
+            }
+
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+
+            Toggle(isOn: $store.autoActivatePiOnFolderAttach) {
+                Text("Auto-ativar Pi Full Power ao anexar pasta")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.76))
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+        }
+        .padding(14)
+        .frame(width: 360)
+        .onAppear {
+            isPiInstalled = PrismWorkspaceStore.isPiCLIInstalled()
+            reloadEntries()
+        }
+        .onChange(of: session.workspacePath) { _, _ in
+            filterText = ""
+            reloadEntries()
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var activeFolderHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: activePath != nil ? "folder.fill" : "folder.badge.plus")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(
+                        activePath != nil
+                            ? (session.isFullPowerWorkspaceActive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
+                            : prismAccent
+                    )
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    if let path = activePath {
+                        Text(session.workspaceDisplayName ?? path)
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(PrismWorkspaceStore.shortDisplayPath(path))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.50))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } else {
+                        Text("Pasta / Projeto")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(.white)
+                        Text("Anexe uma pasta para navegar e ativar Pi Full Power")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.50))
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if let path = activePath {
+                    let parent = PrismWorkspaceStore.parentDirectory(of: path)
+                    Button {
+                        if let parent {
+                            session.setWorkspacePath(parent, autoEnableFullPower: false)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(parent != nil ? .white.opacity(0.86) : .white.opacity(0.24))
+                            .frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(parent == nil)
+                    .help("Subir para a pasta pai")
+
+                    let pinned = store.isPinned(path: path)
+                    Button {
+                        if pinned {
+                            store.unpinProject(path: path)
+                        } else {
+                            store.pinProject(path: path)
+                        }
+                    } label: {
+                        Image(systemName: pinned ? "star.fill" : "star")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(pinned ? MiniBoxTheme.signalAmber : .white.opacity(0.75))
+                            .frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .help(pinned ? "Desafixar projeto" : "Fixar projeto (⭐)")
+
+                    Button {
+                        session.setWorkspacePath(nil)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.66))
+                            .frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Desanexar pasta desta conversa")
+                }
+            }
+
+            HStack(spacing: 6) {
+                Button {
+                    chooseFolderViaPanel()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Escolher…")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(prismAccent.opacity(0.28)))
+                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.60), lineWidth: 0.7))
+                }
+                .buttonStyle(.plain)
+
+                if let path = activePath {
+                    let pinned = store.isPinned(path: path)
+                    Button {
+                        if pinned {
+                            store.unpinProject(path: path)
+                        } else {
+                            store.pinProject(path: path)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: pinned ? "star.fill" : "star")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(pinned ? MiniBoxTheme.signalAmber : .white.opacity(0.72))
+                            Text(pinned ? "Fixado" : "Fixar")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.86))
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color.white.opacity(0.07)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 4)
+            }
+        }
+    }
+
+    private var modeBanner: some View {
+        let isFullPower = session.isFullPowerWorkspaceActive
+        let backend = session.effectiveProfile.backend
+        return VStack(alignment: .leading, spacing: 6) {
+            if isFullPower {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .padding(.top, 1)
+                    Text("Full Power Ativo (\(backend.shortName)) — acesso real a read/bash/edit/write nesta pasta")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(MiniBoxTheme.signalGreen.opacity(0.95))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(MiniBoxTheme.signalGreen.opacity(0.13))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(MiniBoxTheme.signalGreen.opacity(0.36), lineWidth: 0.7)
+                )
+            } else {
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "eye.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(MiniBoxTheme.signalAmber)
+                        Text("Modo Leitura (HTTP)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(MiniBoxTheme.signalAmber)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        session.activatePiFullPower()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 9, weight: .bold))
+                            Text("Ativar Pi Full Power (Qwen 4)")
+                                .font(.system(size: 10, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(MiniBoxTheme.signalGreen.opacity(isPiInstalled ? 0.34 : 0.14)))
+                        .overlay(Capsule().strokeBorder(MiniBoxTheme.signalGreen.opacity(isPiInstalled ? 0.72 : 0.25), lineWidth: 0.7))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!isPiInstalled)
+                    .help(isPiInstalled
+                        ? "Trocar sessão para Pi CLI (Qwen 4) com acesso real a ferramentas nesta pasta"
+                        : "Instale o CLI `pi` em ~/.local/bin/pi para ativar Full Power")
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(MiniBoxTheme.signalAmber.opacity(0.11))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(MiniBoxTheme.signalAmber.opacity(0.32), lineWidth: 0.7)
+                )
+            }
+        }
+    }
+
+    private func explorerSection(for path: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                sectionHeader("EXPLORAR PASTA")
+                Spacer()
+                Text("\(entries.count) itens · clique pasta p/ abrir · arquivo p/ @")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.40))
+                    .lineLimit(1)
+            }
+
+            if entries.count > 10 {
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.45))
+                    TextField("Filtrar arquivos e subpastas…", text: $filterText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white)
+                    if !filterText.isEmpty {
+                        Button {
+                            filterText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4.5)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+            }
+
+            if filteredEntries.isEmpty {
+                Text(entries.isEmpty ? "Pasta vazia" : "Nenhum item corresponde ao filtro")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.42))
+                    .padding(.vertical, 6)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(filteredEntries) { entry in
+                            Button {
+                                if entry.isDirectory {
+                                    session.setWorkspacePath(entry.fullPath, autoEnableFullPower: false)
+                                } else {
+                                    onInsertFileMention(entry.relativePath)
+                                }
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: entry.isDirectory ? "folder.fill" : "doc.text")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(entry.isDirectory ? MiniBoxTheme.signalAmber.opacity(0.88) : .white.opacity(0.58))
+                                        .frame(width: 14)
+
+                                    Text(entry.isDirectory ? "\(entry.name)/" : entry.name)
+                                        .font(.system(size: 11, weight: entry.isDirectory ? .semibold : .regular, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(entry.isDirectory ? 0.92 : 0.80))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+
+                                    Spacer(minLength: 4)
+
+                                    if entry.isDirectory {
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .foregroundStyle(.white.opacity(0.36))
+                                    } else {
+                                        Text("@")
+                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(prismAccent.opacity(0.82))
+                                    }
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4.5)
+                                .contentShape(Rectangle())
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(Color.white.opacity(0.035))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 164)
+            }
+        }
+    }
+
+    private var pinnedProjectsSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            sectionHeader("PROJETOS FIXADOS (⭐)")
+            ForEach(store.savedProjects.prefix(6)) { project in
+                let isCurrent = activePath == project.path
+                HStack(spacing: 6) {
+                    Button {
+                        session.setWorkspacePath(project.path)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isCurrent ? "checkmark.circle.fill" : "star.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(isCurrent ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
+                                .frame(width: 13)
+                            VStack(alignment: .leading, spacing: 0.5) {
+                                Text(project.name)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .lineLimit(1)
+                                Text(PrismWorkspaceStore.shortDisplayPath(project.path))
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.42))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        onNewQuickChatInWorkspace(project.path)
+                    } label: {
+                        Image(systemName: "plus.bubble")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.70))
+                            .frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Abrir um novo Quick Chat em \(project.name)")
+
+                    Button {
+                        store.unpinProject(path: project.path)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remover dos projetos fixados")
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isCurrent ? MiniBoxTheme.signalGreen.opacity(0.11) : Color.white.opacity(0.04))
+                )
+            }
+        }
+    }
+
+    private var recentFoldersSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            sectionHeader("PASTAS RECENTES")
+            ForEach(store.recentFolders.prefix(5), id: \.self) { path in
+                let isCurrent = activePath == path
+                let name = URL(fileURLWithPath: path).lastPathComponent
+                Button {
+                    session.setWorkspacePath(path)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isCurrent ? "checkmark.circle.fill" : "clock")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(isCurrent ? MiniBoxTheme.signalGreen : .white.opacity(0.46))
+                            .frame(width: 13)
+                        Text(name.isEmpty ? "/" : name)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
+                        Text(PrismWorkspaceStore.shortDisplayPath(path))
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.40))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3.5)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(isCurrent ? MiniBoxTheme.signalGreen.opacity(0.09) : Color.white.opacity(0.03))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func reloadEntries() {
+        guard let path = session.workspacePath else {
+            entries = []
+            return
+        }
+        entries = PrismWorkspaceStore.listDirectoryEntries(at: path, maxEntries: 80)
+    }
+
+    private func chooseFolderViaPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Escolher Pasta / Projeto para o Prism"
+        panel.prompt = "Anexar Pasta"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        if let current = session.workspacePath,
+           let url = PrismWorkspaceStore.validateDirectory(current) {
+            panel.directoryURL = url
+        }
+        NSApp?.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        session.setWorkspacePath(url.path)
+    }
+
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            .tracking(0.8)
+            .foregroundStyle(.white.opacity(0.45))
+    }
+}
+
 // MARK: - Compact Prism & Stage Shortcuts Helper Popover
 
 struct PrismShortcutsHelperPopover: View {
@@ -5340,6 +6080,7 @@ struct PrismShortcutsHelperPopover: View {
 
     private static let localShortcuts: [ShortcutRow] = [
         ShortcutRow(id: "l.modes", keys: ["⌘1–4"], label: "Rápido / Web / Diagrama / Profundo"),
+        ShortcutRow(id: "l.folder", keys: ["⌘O"], label: "Pasta / Projeto (Full Power)"),
         ShortcutRow(id: "l.model", keys: ["⌘M"], label: "Trocar modelo / harness / effort"),
         ShortcutRow(id: "l.new", keys: ["⌘N"], label: "Novo Quick Chat"),
         ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar histórico"),

@@ -171,7 +171,10 @@ public final class TickerMCPHandler {
     private let templateStore: TickerTemplateStore
     private let principalStore: TickerPrincipalStore
     private let urgencyStore: TickerUrgencyStore
+    private let modeStore: TickerHUDModeStore
+    private let deckStore: TickerWidgetDeckStore
     private let onSetHUDVisible: (@MainActor (Bool) -> Void)?
+    private let onLayoutChanged: (@MainActor () -> Void)?
     private let onIncomingItem: (@MainActor (TickerItem) -> Void)?
 
     public init(
@@ -181,7 +184,10 @@ public final class TickerMCPHandler {
         templateStore: TickerTemplateStore = .shared,
         principalStore: TickerPrincipalStore = .shared,
         urgencyStore: TickerUrgencyStore = .shared,
+        modeStore: TickerHUDModeStore = .shared,
+        deckStore: TickerWidgetDeckStore = .shared,
         onSetHUDVisible: (@MainActor (Bool) -> Void)? = nil,
+        onLayoutChanged: (@MainActor () -> Void)? = nil,
         onIncomingItem: (@MainActor (TickerItem) -> Void)? = nil
     ) {
         self.store = store
@@ -190,7 +196,10 @@ public final class TickerMCPHandler {
         self.templateStore = templateStore
         self.principalStore = principalStore
         self.urgencyStore = urgencyStore
+        self.modeStore = modeStore
+        self.deckStore = deckStore
         self.onSetHUDVisible = onSetHUDVisible
+        self.onLayoutChanged = onLayoutChanged
         self.onIncomingItem = onIncomingItem
         config.addAuthTokenRotationObserver { [weak broker] in
             broker?.closeSSEStreams(forPrincipalID: "legacy")
@@ -636,6 +645,7 @@ public final class TickerMCPHandler {
 
             if !remainder.isEmpty && !remainder.contains("/") {
                 if request.method == "GET" {
+                    broker.noteHeartbeat(principalID: principal.id)
                     let queryParams = Self.parseQueryParameters(from: request.path)
                     let waitMs = Self.clampedWaitMs(intValue(queryParams["wait_ms"]) ?? 0)
                     let outcome = await broker.waitForResponse(
@@ -989,6 +999,7 @@ public final class TickerMCPHandler {
     ) async -> [String: Any]? {
         switch name {
         case "ticker_get_response":
+            broker.noteHeartbeat(principalID: principal.id)
             guard let interactionID = Self.nonEmptyString(arguments["interaction_id"]) else {
                 let err = mcpToolResponse(text: "Error: 'interaction_id' is required.", isError: true)
                 config.recordMCPActivity(toolName: name, summary: "Missing interaction_id", isError: true)
@@ -1017,6 +1028,7 @@ public final class TickerMCPHandler {
             return result
 
         case "ticker_ask":
+            broker.noteHeartbeat(principalID: principal.id)
             let creation = createInteractiveCard(
                 arguments: arguments,
                 principal: principal,
@@ -1131,6 +1143,7 @@ public final class TickerMCPHandler {
             }
 
         case "ticker_post_interactive":
+            broker.noteHeartbeat(principalID: principal.id)
             let creation = createInteractiveCard(
                 arguments: arguments,
                 principal: principal,
@@ -1234,6 +1247,26 @@ public final class TickerMCPHandler {
                 )
             }
 
+        case "ticker_heartbeat":
+            let sessionID = Self.nonEmptyString(arguments["session_id"])
+            broker.noteHeartbeat(principalID: principal.id, sessionID: sessionID)
+            let pendingCount = store.pendingActionItems.filter { item in
+                guard let interaction = item.interaction else { return false }
+                return Self.canPrincipal(principal, accessInteraction: interaction)
+            }.count
+            var payload: [String: Any] = [
+                "ok": true,
+                "principal": principal.displayName,
+                "principal_id": principal.id,
+                "active_pending_interactions": pendingCount,
+                "timestamp": Self.iso8601String(Date())
+            ]
+            if let sessionID {
+                payload["session_id"] = sessionID
+            }
+            response = mcpToolJSONResponse(payload)
+            activitySummary = "Heartbeat (\(principal.displayName), \(pendingCount) pending)"
+
         case "ticker_update":
             let rawID = (arguments["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let rawDedupeKey = (arguments["dedupe_key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1274,6 +1307,32 @@ public final class TickerMCPHandler {
                 return response
             }
 
+            let rawReceiptPhase = Self.nonEmptyString(arguments["agent_receipt_phase"])
+            let parsedReceiptPhase: TickerAgentReceiptPhase?
+            if let rawReceiptPhase {
+                guard let validPhase = TickerAgentReceiptPhase.normalized(from: rawReceiptPhase) else {
+                    response = mcpToolResponse(
+                        text: "Error: invalid 'agent_receipt_phase' '\(rawReceiptPhase)'. Expected 'received', 'completed', or 'failed'.",
+                        isError: true
+                    )
+                    config.recordMCPActivity(toolName: name, summary: "Invalid agent_receipt_phase", isError: true)
+                    return response
+                }
+                parsedReceiptPhase = validPhase
+            } else {
+                parsedReceiptPhase = nil
+            }
+            let receiptDetail = Self.nonEmptyString(arguments["agent_receipt_detail"])
+
+            if parsedReceiptPhase != nil, let targetItem, targetItem.interaction == nil {
+                response = mcpToolResponse(
+                    text: "Error: item does not have an interactive state to attach 'agent_receipt_phase'.",
+                    isError: true
+                )
+                config.recordMCPActivity(toolName: name, summary: "No interaction for agent_receipt", isError: true)
+                return response
+            }
+
             let text = arguments["text"] as? String
             let details = arguments["details"] as? String
             let priority: TickerPriority? = (arguments["priority"] as? String).map {
@@ -1284,7 +1343,7 @@ public final class TickerMCPHandler {
             let pinned = arguments["pinned"] as? Bool
             let isRead = arguments["read"] as? Bool
 
-            guard let updated = store.updateItem(
+            guard var updated = store.updateItem(
                 id: parsedUUID,
                 dedupeKey: dedupeKey,
                 text: text,
@@ -1298,6 +1357,21 @@ public final class TickerMCPHandler {
                 response = mcpToolResponse(text: "Item not found on board.", isError: true)
                 config.recordMCPActivity(toolName: name, summary: "Item not found", isError: true)
                 return response
+            }
+
+            if let receiptPhase = parsedReceiptPhase,
+               let interactionID = updated.interaction?.interactionID {
+                let receipt = TickerAgentReceipt(
+                    phase: receiptPhase,
+                    detail: receiptDetail,
+                    updatedAt: Date()
+                )
+                if let withReceipt = store.updateInteraction(interactionID: interactionID, { state in
+                    state.agentReceipt = receipt
+                }) {
+                    updated = withReceipt
+                }
+                broker.noteHeartbeat(principalID: principal.id)
             }
 
             response = mcpToolJSONResponse([
@@ -1536,11 +1610,106 @@ public final class TickerMCPHandler {
             ])
             activitySummary = visible ? "Showed HUD" : "Hid HUD"
 
+        case "ticker_set_hud_layout":
+            guard principal.scope == .fullSuite else {
+                let err = mcpToolResponse(
+                    text: "Forbidden: ticker_set_hud_layout requires a Full Suite principal (current scope: \(principal.scope.rawValue)).",
+                    isError: true
+                )
+                config.recordMCPActivity(toolName: name, summary: "Forbidden HUD layout write (\(principal.displayName))", isError: true)
+                return err
+            }
+
+            var appliedPlan: TickerHUDLayoutPlan?
+            if let presetRaw = Self.nonEmptyString(arguments["preset"]) {
+                guard let preset = TickerHUDPreset.fromLooseIdentifier(presetRaw) else {
+                    let err = mcpToolResponse(
+                        text: "Error: unknown preset '\(presetRaw)'. Expected one of: ai_inbox, calm_focus, devops_radar, meeting_silent.",
+                        isError: true
+                    )
+                    config.recordMCPActivity(toolName: name, summary: "Unknown preset '\(presetRaw)'", isError: true)
+                    return err
+                }
+                appliedPlan = preset.layoutPlan
+            }
+
+            if let instructionRaw = Self.nonEmptyString(arguments["instruction"]) {
+                let parsedInstruction = TickerHUDAssistantEngine.parseDeterministicFallback(for: instructionRaw)
+                appliedPlan = parsedInstruction
+            }
+
+            if let explicitPlan = TickerHUDLayoutPlan.parse(from: arguments), explicitPlan.hasChanges {
+                if var base = appliedPlan {
+                    if let v = explicitPlan.viewMode { base.viewMode = v }
+                    if let f = explicitPlan.focusFilter { base.focusFilter = f }
+                    if let d = explicitPlan.dndEnabled { base.dndEnabled = d }
+                    if let den = explicitPlan.density { base.density = den }
+                    if let m = explicitPlan.muteChannels { base.muteChannels = m }
+                    if let u = explicitPlan.unmuteChannels { base.unmuteChannels = u }
+                    if let p = explicitPlan.pinChannels { base.pinChannels = p }
+                    if let up = explicitPlan.unpinChannels { base.unpinChannels = up }
+                    if let r = explicitPlan.upsertUrgencyRules { base.upsertUrgencyRules = r }
+                    if let a = explicitPlan.autoPromoteInteractiveToInbox { base.autoPromoteInteractiveToInbox = a }
+                    if let fd = explicitPlan.fontSizeDelta { base.fontSizeDelta = fd }
+                    if let rs = explicitPlan.readingScale { base.readingScale = rs }
+                    if let op = explicitPlan.opacity { base.opacity = op }
+                    if let uw = explicitPlan.upsertWidgets { base.upsertWidgets = uw }
+                    if let rw = explicitPlan.removeWidgetTitles { base.removeWidgetTitles = rw }
+                    if let hw = explicitPlan.hideAllWidgets { base.hideAllWidgets = hw }
+                    if let ah = explicitPlan.autoHideOnIdle { base.autoHideOnIdle = ah }
+                    appliedPlan = base
+                } else {
+                    appliedPlan = explicitPlan
+                }
+            }
+
+            guard let planToApply = appliedPlan, planToApply.hasChanges else {
+                let err = mcpToolResponse(
+                    text: "Error: provide at least one layout parameter ('preset', 'view_mode', 'focus_filter', 'dnd_enabled', 'density', 'mute_channels', 'unmute_channels', 'auto_promote_interactive_to_inbox', 'upsert_urgency_rules', or 'instruction').",
+                    isError: true
+                )
+                config.recordMCPActivity(toolName: name, summary: "Empty layout patch", isError: true)
+                return err
+            }
+
+            TickerHUDAssistantEngine.apply(
+                plan: planToApply,
+                config: config,
+                modeStore: modeStore,
+                urgencyStore: urgencyStore,
+                deckStore: deckStore,
+                recordUndo: true
+            )
+            onLayoutChanged?()
+
+            response = mcpToolJSONResponse([
+                "ok": true,
+                "summary": planToApply.summary,
+                "view_mode": modeStore.viewMode.rawValue,
+                "focus_filter": config.focusFilter.rawValue,
+                "dnd_enabled": urgencyStore.dndEnabled,
+                "density": config.density.rawValue,
+                "reading_scale": config.readingScale,
+                "opacity": config.opacity,
+                "muted_channels": Array(config.mutedChannels).sorted(),
+                "pinned_channels": Array(config.pinnedChannels).sorted(),
+                "auto_promote_interactive_to_inbox": config.autoPromoteInteractiveToInbox,
+                "auto_hide_on_idle": config.autoHideOnIdle,
+                "urgency_rules_count": urgencyStore.rules.count,
+                "visible_widgets_count": deckStore.visibleWidgets.count
+            ])
+            activitySummary = planToApply.summary
+
         case "ticker_status":
             response = mcpToolJSONResponse([
                 "service": Self.serverName,
                 "version": Self.serverVersion,
                 "hud_visible": config.isHUDVisible,
+                "view_mode": modeStore.viewMode.rawValue,
+                "dnd_enabled": urgencyStore.dndEnabled,
+                "density": config.density.rawValue,
+                "auto_promote_interactive_to_inbox": config.autoPromoteInteractiveToInbox,
+                "auto_hide_on_idle": config.autoHideOnIdle,
                 "position": config.position.rawValue,
                 "speed": config.speed.rawValue,
                 "theme": config.appearanceTheme.rawValue,
@@ -1642,6 +1811,22 @@ public final class TickerMCPHandler {
         let explicitBlocks = TickerWidgetBlock.parseArray(from: arguments["blocks"])
         let explicitActions = TickerCardAction.parseArray(from: arguments["actions"])
         let explicitInput = (arguments["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
+        let rawCallbackURL = Self.nonEmptyString(arguments["callback_url"])
+        let validatedCallbackURL: String?
+        if let rawCallbackURL {
+            guard let safeURL = TickerInteractionState.validatedSafeCallbackURL(rawCallbackURL) else {
+                return .failure(CardCreationError(
+                    message: "Error: unsafe or invalid 'callback_url'. Only http/https loopback (localhost, 127.0.0.1, ::1) or https Tailscale (*.ts.net) URLs without credentials are allowed.",
+                    summary: "Rejected unsafe callback_url",
+                    httpStatusCode: 400,
+                    httpStatusText: "Bad Request"
+                ))
+            }
+            validatedCallbackURL = safeURL.absoluteString
+        } else {
+            validatedCallbackURL = nil
+        }
+
         let hasInteractivePayload = templateID != nil
             || !explicitActions.isEmpty
             || !explicitBlocks.isEmpty
@@ -1704,7 +1889,8 @@ public final class TickerMCPHandler {
                 templateID: compiled.templateID,
                 blocks: compiled.blocks,
                 actions: finalActions,
-                input: compiled.input
+                input: compiled.input,
+                callbackURL: validatedCallbackURL
             )
             let idempotencyKey = Self.nonEmptyString(arguments["idempotency_key"])
             if let idempotencyKey,
@@ -1759,7 +1945,8 @@ public final class TickerMCPHandler {
                 expiresAt: expiresAt,
                 actions: finalActions,
                 blocks: compiled.blocks,
-                input: compiled.input
+                input: compiled.input,
+                callbackURL: validatedCallbackURL
             )
         } else {
             if let rawPriority = Self.nonEmptyString(arguments["priority"]) {
@@ -1854,6 +2041,21 @@ public final class TickerMCPHandler {
         let explicitBlocks = TickerWidgetBlock.parseArray(from: arguments["blocks"])
         let explicitActions = TickerCardAction.parseArray(from: arguments["actions"])
         let explicitInput = (arguments["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
+        let rawCallbackURL = Self.nonEmptyString(arguments["callback_url"])
+        let validatedCallbackURL: String?
+        if let rawCallbackURL {
+            guard let safeURL = TickerInteractionState.validatedSafeCallbackURL(rawCallbackURL) else {
+                return .failure(CardCreationError(
+                    message: "Error: unsafe or invalid 'callback_url'. Only http/https loopback (localhost, 127.0.0.1, ::1) or https Tailscale (*.ts.net) URLs without credentials are allowed.",
+                    summary: "Rejected unsafe callback_url",
+                    httpStatusCode: 400,
+                    httpStatusText: "Bad Request"
+                ))
+            }
+            validatedCallbackURL = safeURL.absoluteString
+        } else {
+            validatedCallbackURL = nil
+        }
 
         let compiled = TickerTemplateCompiler.resolve(
             templateID: templateID,
@@ -1955,7 +2157,8 @@ public final class TickerMCPHandler {
             templateID: compiled.templateID,
             blocks: compiled.blocks,
             actions: finalActions,
-            input: finalInput
+            input: finalInput,
+            callbackURL: validatedCallbackURL
         )
 
         let idempotencyKey = Self.nonEmptyString(arguments["idempotency_key"])
@@ -2015,7 +2218,8 @@ public final class TickerMCPHandler {
             expiresAt: expiresAt,
             actions: finalActions,
             blocks: compiled.blocks,
-            input: finalInput
+            input: finalInput,
+            callbackURL: validatedCallbackURL
         )
 
         guard let outcome = store.postWithOutcome(
@@ -2150,6 +2354,7 @@ public final class TickerMCPHandler {
         body: Data,
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
+        broker.noteHeartbeat(principalID: principal.id)
         guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             return .json(
                 ["error": "JSON object body is required."],
@@ -2185,6 +2390,7 @@ public final class TickerMCPHandler {
         interactionID: String,
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
+        broker.noteHeartbeat(principalID: principal.id)
         guard let item = store.item(interactionID: interactionID),
               let interaction = item.interaction else {
             return .json(
@@ -2337,13 +2543,38 @@ public final class TickerMCPHandler {
             return .json(["error": "JSON object body is required."], statusCode: 400, statusText: "Bad Request")
         }
 
-        if let existing = store.items.first(where: { $0.id == uuid }),
+        let existing = store.items.first(where: { $0.id == uuid })
+        if let existing,
            let interaction = existing.interaction,
            !Self.canPrincipal(principal, accessInteraction: interaction) {
             return .json(
                 ["error": "Forbidden: item belongs to an interaction owned by another principal."],
                 statusCode: 403,
                 statusText: "Forbidden"
+            )
+        }
+
+        let rawReceiptPhase = Self.nonEmptyString(json["agent_receipt_phase"])
+        let parsedReceiptPhase: TickerAgentReceiptPhase?
+        if let rawReceiptPhase {
+            guard let validPhase = TickerAgentReceiptPhase.normalized(from: rawReceiptPhase) else {
+                return .json(
+                    ["error": "Invalid 'agent_receipt_phase' '\(rawReceiptPhase)'. Expected 'received', 'completed', or 'failed'."],
+                    statusCode: 400,
+                    statusText: "Bad Request"
+                )
+            }
+            parsedReceiptPhase = validPhase
+        } else {
+            parsedReceiptPhase = nil
+        }
+        let receiptDetail = Self.nonEmptyString(json["agent_receipt_detail"])
+
+        if parsedReceiptPhase != nil, let existing, existing.interaction == nil {
+            return .json(
+                ["error": "Item does not have an interactive state to attach 'agent_receipt_phase'."],
+                statusCode: 400,
+                statusText: "Bad Request"
             )
         }
 
@@ -2357,7 +2588,7 @@ public final class TickerMCPHandler {
         let pinned = json["pinned"] as? Bool
         let isRead = json["read"] as? Bool
 
-        guard let updated = store.updateItem(
+        guard var updated = store.updateItem(
             id: uuid,
             text: text,
             details: details,
@@ -2368,6 +2599,21 @@ public final class TickerMCPHandler {
             isRead: isRead
         ) else {
             return .json(["error": "Item not found"], statusCode: 404, statusText: "Not Found")
+        }
+
+        if let receiptPhase = parsedReceiptPhase,
+           let interactionID = updated.interaction?.interactionID {
+            let receipt = TickerAgentReceipt(
+                phase: receiptPhase,
+                detail: receiptDetail,
+                updatedAt: Date()
+            )
+            if let withReceipt = store.updateInteraction(interactionID: interactionID, { state in
+                state.agentReceipt = receipt
+            }) {
+                updated = withReceipt
+            }
+            broker.noteHeartbeat(principalID: principal.id)
         }
 
         return .json([
@@ -2874,6 +3120,10 @@ public final class TickerMCPHandler {
                         "type": "string",
                         "description": "Optional idempotency key for safe interactive card retries."
                     ],
+                    "callback_url": [
+                        "type": "string",
+                        "description": "Optional SSRF-safe webhook URL (http/https loopback or https *.ts.net) receiving an automatic JSON POST when the user responds."
+                    ],
                     "url": [
                         "type": "string",
                         "description": "Optional http/https link opened when the user clicks the headline on the HUD."
@@ -2938,6 +3188,10 @@ public final class TickerMCPHandler {
                         "type": "string",
                         "description": "Optional idempotency key per principal; identical replays return the existing interaction_id."
                     ],
+                    "callback_url": [
+                        "type": "string",
+                        "description": "Optional SSRF-safe webhook URL (http/https loopback or https *.ts.net) receiving an automatic JSON POST when the user responds."
+                    ],
                     "dedupe_key": ["type": "string", "description": "Optional stable board dedupe key."],
                     "pinned": ["type": "boolean", "description": "Pin the card on the HUD."],
                     "ttl_minutes": ["type": "integer", "description": "Optional board TTL in minutes."],
@@ -3001,6 +3255,10 @@ public final class TickerMCPHandler {
                     "visual": visualPayloadSchema,
                     "expires_in_seconds": ["type": "integer", "description": "Interaction expiration in seconds (30–86400, default 900)."],
                     "idempotency_key": ["type": "string", "description": "Optional idempotency key for safe retries."],
+                    "callback_url": [
+                        "type": "string",
+                        "description": "Optional SSRF-safe webhook URL (http/https loopback or https *.ts.net) receiving an automatic JSON POST when the user responds."
+                    ],
                     "dedupe_key": ["type": "string"],
                     "pinned": ["type": "boolean"],
                     "ttl_minutes": ["type": "integer"],
@@ -3040,8 +3298,21 @@ public final class TickerMCPHandler {
             ]
         ],
         [
+            "name": "ticker_heartbeat",
+            "description": "Report lightweight live agent presence to the MiniBox Ticker HUD so pending interactive cards display a fresh live signal badge.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "session_id": [
+                        "type": "string",
+                        "description": "Optional agent session identifier."
+                    ]
+                ]
+            ]
+        ],
+        [
             "name": "ticker_update",
-            "description": "Update an existing headline on the Ticker HUD in place by UUID or dedupe_key.",
+            "description": "Update an existing headline on the Ticker HUD in place by UUID or dedupe_key, including optional closed-loop agent_receipt_phase/detail on owned interactive cards.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -3057,7 +3328,16 @@ public final class TickerMCPHandler {
                     "channel": ["type": "string", "description": "Updated channel name."],
                     "url": ["type": "string", "description": "Updated link URL."],
                     "pinned": ["type": "boolean", "description": "Pin or unpin the item."],
-                    "read": ["type": "boolean", "description": "Mark the item as read or unread."]
+                    "read": ["type": "boolean", "description": "Mark the item as read or unread."],
+                    "agent_receipt_phase": [
+                        "type": "string",
+                        "enum": ["received", "completed", "failed"],
+                        "description": "Optional closed-loop execution receipt phase for an interactive card owned by this principal."
+                    ],
+                    "agent_receipt_detail": [
+                        "type": "string",
+                        "description": "Optional human-readable outcome detail (e.g. '18 tests passed') paired with agent_receipt_phase."
+                    ]
                 ]
             ]
         ],
@@ -3164,6 +3444,83 @@ public final class TickerMCPHandler {
             ]
         ],
         [
+            "name": "ticker_set_hud_layout",
+            "description": "Dynamically configure the live Ticker HUD view mode (strip | inbox_stack | calm_pill), apply a built-in contextual preset (ai_inbox | calm_focus | devops_radar | meeting_silent), toggle DND, filter channels/focus, or upsert urgency/sound rules.",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "preset": [
+                        "type": "string",
+                        "enum": ["ai_inbox", "calm_focus", "devops_radar", "meeting_silent"],
+                        "description": "Optional built-in contextual preset to apply."
+                    ],
+                    "view_mode": [
+                        "type": "string",
+                        "enum": ["strip", "inbox_stack", "calm_pill"],
+                        "description": "Target HUD view mode."
+                    ],
+                    "focus_filter": [
+                        "type": "string",
+                        "enum": ["all", "unread", "breaking", "urgent", "pinned"],
+                        "description": "HUD focus filter."
+                    ],
+                    "dnd_enabled": [
+                        "type": "boolean",
+                        "description": "Enable or disable Do Not Disturb (silences sounds & HUD wake)."
+                    ],
+                    "density": [
+                        "type": "string",
+                        "enum": ["slim", "compact", "editorial"],
+                        "description": "HUD density."
+                    ],
+                    "mute_channels": [
+                        "type": "array",
+                        "items": ["type": "string"],
+                        "description": "Channel slugs to mute."
+                    ],
+                    "unmute_channels": [
+                        "type": "array",
+                        "items": ["type": "string"],
+                        "description": "Channel slugs to unmute."
+                    ],
+                    "auto_promote_interactive_to_inbox": [
+                        "type": "boolean",
+                        "description": "Auto-switch Calm Pill to AI Inbox Stack when a 2-way interactive card arrives."
+                    ],
+                    "auto_hide_on_idle": [
+                        "type": "boolean",
+                        "description": "Auto-collapse Spatial Inbox into a sleek draggable pill when idle and expand on hover."
+                    ],
+                    "reading_scale": [
+                        "type": "number",
+                        "description": "Reading scale for cards and detail views (0.85 to 1.35, default 1.0)."
+                    ],
+                    "opacity": [
+                        "type": "number",
+                        "description": "Strip backdrop opacity (0.25 to 1.0)."
+                    ],
+                    "upsert_widgets": [
+                        "type": "array",
+                        "description": "Create or update independent floating widgets with per-widget filters (title, channels, priorities, only_pending_actions, message_types, search_query, compactness, opacity, accent_hex).",
+                        "items": ["type": "object"]
+                    ],
+                    "remove_widget_titles": [
+                        "type": "array",
+                        "items": ["type": "string"],
+                        "description": "Remove floating widgets matching these titles or channel slugs."
+                    ],
+                    "hide_all_widgets": [
+                        "type": "boolean",
+                        "description": "true to hide all floating widgets, false to show them."
+                    ],
+                    "instruction": [
+                        "type": "string",
+                        "description": "Optional natural-language layout instruction (PT-BR or English)."
+                    ]
+                ]
+            ]
+        ],
+        [
             "name": "ticker_status",
             "description": "Read current Ticker HUD visibility, theme, display mode, focus filter, speed, position, channels, feeds, pending interactions, templates, and active headline count.",
             "inputSchema": [
@@ -3255,6 +3612,11 @@ public extension TickerInstructionPackBuilder {
             name: "ticker_templates",
             ownerAppID: "ticker",
             description: "List built-in and custom interactive card templates (or save/delete reusable custom templates)."
+        ),
+        TickerMCPToolSummary(
+            name: "ticker_heartbeat",
+            ownerAppID: "ticker",
+            description: "Send a lightweight live presence heartbeat so open interactive cards show a fresh agent signal."
         )
     ]
 

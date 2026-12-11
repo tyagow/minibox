@@ -3,6 +3,21 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.6.0] — 2026-12-10
+
+### Added
+- **Prism Quick Chat — Full Power `pi` CLI (Qwen 4) + Folder/Project Explorer (`⌘O`)**:
+  - Dedicated **`PrismWorkspaceStore`** (`minibox.prism.savedProjects`, `minibox.prism.recentFolders`, `minibox.prism.autoPiFullPower`) with `PrismWorkspacePopover` (`⌘O`) right next to the `⌘M` model switcher in the Quick Chat command bar.
+  - Attach any folder via `NSOpenPanel`, pin favorite projects (⭐), **navigate subfolders (`cd` / `↑`)**, and click any file to insert `@relative/path` mentions directly into the prompt.
+  - **Auto-activates Full Power `pi` CLI (Qwen 4 local)** when attaching a folder (with 1-click toggle and zero loss of turns/memory), running `pi`, `claude`, `codex`, and custom CLIs with `currentDirectoryURL = workspaceURL` and full tool access (`read`, `bash`, `edit`, `write`, MCP, `AGENTS.md`/`CLAUDE.md`, `--thinking xhigh`, `@image.png`), while HTTP backends receive a safe read-only folder snapshot + symlink-safe `@file` context.
+  - Per-session persistent `workspacePath` across history reloads + pinned projects searchable directly in `⌘⇧K` Command Palette.
+- **Ticker Command Center 2000% UX Upgrade — Editorial Legibility, Multi-Widget Floating Deck & Voice/Text HUD Assistant**:
+  - **AAA Decoupled Reading Surfaces & Rendered Markdown**: Detail Cards, AI Inbox Stack, HUD Assistant, Urgency Popover, and Floating Widgets now stay crisp and legible (`0.96+` frosted contrast) even when the scrolling Strip runs at low opacity (`0.25`), with real inline Markdown rendering, resizable/draggable Detail Panel (`minibox.ticker.detailSize`), and instant **`A− / 100% / A+`** reading scale (`minibox.ticker.readingScale`).
+  - **Fixed 2-Way `requires_input` & `NSPanel` Focus UX**: Clicking any `requires_input: true` action now focuses the note field automatically with clear amber visual cue and `⌘↩` submission, plus explicit `"✓ Resposta enviada ao agente"` confirmation.
+  - **Independent Multi-Widget Floating Deck (`TickerWidgetDeckStore`)**: Spawn freely draggable & resizable floating glass widgets (`minibox.ticker.floatingWidgets`) with independent per-widget filters (`channels`, `priorities`, `onlyPendingActions`, `messageTypes`, `searchQuery`), compactness, accent, and opacity.
+  - **Native macOS Voice (`🎙️`) + Text HUD Assistant (`TickerHUDAssistantEngine` + `TickerVoiceInputController`)**: Speak (PT-BR / EN-US via `Speech` + `AVFoundation`) or type natural-language commands (or pick 4 context-aware presets) to reconfigure HUD mode, reading scale, opacity, urgency/sound rules, DND, and floating widgets live with 1-click **Undo**, plus new MCP tool **`ticker_set_hud_layout`**.
+  - **Calm Zero-Clutter HUD Bar**: Always-visible `Strip · Inbox · Pill` segmented control (with live action badge) + `✨` (Voice/Text Assistant & Widgets) + `🔔` (Quick Urgency/Sound Rules & DND).
+
 ## [2.5.0] — 2026-12-10
 
 ### Added

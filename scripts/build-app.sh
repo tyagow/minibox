@@ -116,6 +116,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>MiniBox uses Screen Recording permission for its SnapShot screenshot and annotation mini-app.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>MiniBox uses the microphone for optional voice commands in the Ticker HUD Assistant.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>MiniBox uses macOS Speech Recognition to transcribe optional voice commands for Ticker HUD layouts and widget filters.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
