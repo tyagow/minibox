@@ -1908,6 +1908,7 @@ private struct TickerHUDMarqueeBarView: View {
     @State private var isAutoHideCollapsed = false
     @State private var autoHideCollapseTask: Task<Void, Never>? = nil
     @State private var activeInlineReplyIDs: Set<UUID> = []
+    @State private var hoveredTooltip: String? = nil
 
     private static let warmAmber = Color(red: 0.98, green: 0.72, blue: 0.26)
 
@@ -2384,6 +2385,30 @@ private struct TickerHUDMarqueeBarView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .topTrailing) {
+            if let tip = hoveredTooltip, !tip.isEmpty {
+                Text(tip)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.isLight ? .white : Color.white.opacity(0.95))
+                    .lineLimit(1)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color(red: 0.06, green: 0.065, blue: 0.09).opacity(0.94))
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
+                    .padding(.top, 54)
+                    .padding(.trailing, 18)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.10), value: hoveredTooltip)
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isAutoHideCollapsed)
     }
 
@@ -2426,7 +2451,8 @@ private struct TickerHUDMarqueeBarView: View {
                 tint: config.autoHideOnIdle ? palette.accent : palette.secondaryText,
                 isActive: config.autoHideOnIdle,
                 palette: palette,
-                help: "Auto-Hide ao tirar o mouse (clique para fixar/soltar)"
+                help: config.autoHideOnIdle ? "Auto-Hide ativo — clique para fixar aberto" : "Fixar aberto — clique para ativar Auto-Hide",
+                onHoverTooltip: { hoveredTooltip = $0 }
             ) {
                 config.autoHideOnIdle.toggle()
             }
@@ -2436,7 +2462,8 @@ private struct TickerHUDMarqueeBarView: View {
                 modeStore: modeStore,
                 config: config,
                 palette: palette,
-                onOpenMissionControl: onOpenMissionControl
+                onOpenMissionControl: onOpenMissionControl,
+                onHoverTooltip: { hoveredTooltip = $0 }
             )
 
             SpatialCapsuleIconButton(
@@ -2447,8 +2474,9 @@ private struct TickerHUDMarqueeBarView: View {
                 isActive: runtimeState.activeUtilityPopover == .urgency,
                 palette: palette,
                 help: urgencyStore.dndEnabled
-                    ? "Não Perturbe ativo — clique para ajustar Urgência, Sons & DND"
-                    : "Urgência, Sons & DND"
+                    ? "Não Perturbe ativo — Urgência, Sons & DND"
+                    : "Urgência, Sons & Não Perturbe (DND)",
+                onHoverTooltip: { hoveredTooltip = $0 }
             ) {
                 onToggleUrgency()
             }
@@ -2466,7 +2494,8 @@ private struct TickerHUDMarqueeBarView: View {
                 tint: palette.secondaryText,
                 isActive: false,
                 palette: palette,
-                help: "Ocultar HUD (⌘⇧T)"
+                help: "Ocultar Ticker HUD (⌘⇧T)",
+                onHoverTooltip: { hoveredTooltip = $0 }
             ) {
                 onHide()
             }
@@ -2782,7 +2811,8 @@ private struct TickerHUDMarqueeBarView: View {
                 tint: isAssistantOpen ? palette.accent : palette.secondaryText,
                 isActive: isAssistantOpen,
                 palette: palette,
-                help: "Comando por voz no Assistente de HUD"
+                help: "Comando por voz no Assistente de HUD",
+                onHoverTooltip: { hoveredTooltip = $0 }
             ) {
                 onToggleAssistant()
             }
@@ -2812,6 +2842,9 @@ private struct TickerHUDMarqueeBarView: View {
                 )
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                hoveredTooltip = hovering ? "Abrir Quick Chat (⚡ Pi) com foco no topo do Inbox" : nil
+            }
             .help("Abrir Quick Chat (⚡ Pi) com foco no topo do Inbox")
         }
         .padding(.leading, 13)
@@ -3373,6 +3406,7 @@ private struct SpatialCapsuleIconButton: View {
     let isActive: Bool
     let palette: TickerHUDPalette
     let help: String
+    var onHoverTooltip: ((String?) -> Void)? = nil
     let action: () -> Void
 
     @State private var isHovered = false
@@ -3398,6 +3432,7 @@ private struct SpatialCapsuleIconButton: View {
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering
             }
+            onHoverTooltip?(hovering ? help : nil)
         }
     }
 }
@@ -3407,6 +3442,7 @@ private struct SpatialInboxModeMenuButton: View {
     @Bindable var config: TickerConfigStore
     let palette: TickerHUDPalette
     let onOpenMissionControl: () -> Void
+    var onHoverTooltip: ((String?) -> Void)? = nil
 
     @State private var isHovered = false
 
@@ -3472,6 +3508,7 @@ private struct SpatialInboxModeMenuButton: View {
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering
             }
+            onHoverTooltip?(hovering ? "Alternar modo do HUD e escala de leitura" : nil)
         }
     }
 }

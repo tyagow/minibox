@@ -803,6 +803,7 @@ private struct TickerFloatingWidgetCardView: View {
 
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var showFilterPopover = false
+    @State private var hoveredTooltip: String? = nil
     @State private var isWidgetHovered = false
     @State private var isAutoHideCollapsed = false
     @State private var autoHideCollapseTask: Task<Void, Never>? = nil
@@ -1108,6 +1109,11 @@ private struct TickerFloatingWidgetCardView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredTooltip = hovering
+                            ? (spec.autoHideOnIdle ? "Auto-Hide ativo — clique para fixar" : "Fixar aberto — clique para Auto-Hide")
+                            : nil
+                    }
                     .help(
                         spec.autoHideOnIdle
                             ? "Auto-Hide ativo (expande no hover) — clique para fixar aberto"
@@ -1129,6 +1135,9 @@ private struct TickerFloatingWidgetCardView: View {
                         .background(Capsule().fill(showFilterPopover ? spec.accentColor : itemSurface))
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredTooltip = hovering ? "Configurar filtros, canais e estilo deste widget" : nil
+                    }
                     .help("Configurar filtros, canais, opacidade e estilo deste widget")
                     .popover(isPresented: $showFilterPopover, arrowEdge: .bottom) {
                         TickerFloatingWidgetFilterPopover(
@@ -1154,6 +1163,9 @@ private struct TickerFloatingWidgetCardView: View {
                             .background(Circle().fill(isWidgetHovered ? itemSurface : Color.clear))
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredTooltip = hovering ? "Ocultar widget (reative no Assistente ✨)" : nil
+                    }
                     .help("Ocultar widget (reative no Assistente ✨)")
 
                     Button {
@@ -1166,13 +1178,27 @@ private struct TickerFloatingWidgetCardView: View {
                             .background(Circle().fill(isWidgetHovered ? itemSurface : Color.clear))
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        hoveredTooltip = hovering ? "Remover widget" : nil
+                    }
                     .help("Remover widget")
                 }
                 .opacity(controlsVisible ? 1.0 : 0.22)
                 .animation(.easeOut(duration: 0.16), value: controlsVisible)
             }
 
-            if !displayChips.isEmpty {
+            if let tip = hoveredTooltip, !tip.isEmpty {
+                HStack {
+                    Text(tip)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(primaryText.opacity(0.88))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 2)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            } else if !displayChips.isEmpty {
                 HStack(spacing: 5) {
                     ForEach(displayChips, id: \.self) { chip in
                         Text(chip)

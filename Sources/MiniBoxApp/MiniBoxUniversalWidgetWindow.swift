@@ -885,6 +885,7 @@ private struct MiniBoxLivingCapsuleView: View {
     @FocusState private var isBrainFieldFocused: Bool
     @FocusState private var isInlineNoteFocused: Bool
     @State private var hoveredToolID: String?
+    @State private var hoveredTooltip: String?
 
     private static let obsidian = Color(red: 0.045, green: 0.05, blue: 0.075)
     private static let warmAmber = Color(red: 0.98, green: 0.72, blue: 0.26)
@@ -1137,6 +1138,11 @@ private struct MiniBoxLivingCapsuleView: View {
                             .background(Capsule().fill(Color.white.opacity(0.10)))
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.1)) {
+                            hoveredTooltip = hovering ? "Alternar idioma de voz (PT / EN)" : nil
+                        }
+                    }
                     .help("Alternar idioma PT / EN")
                 }
 
@@ -1154,7 +1160,12 @@ private struct MiniBoxLivingCapsuleView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .onHover { hoveredToolID = $0 ? "bar.mic" : nil }
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.1)) {
+                        hoveredToolID = hovering ? "bar.mic" : nil
+                        hoveredTooltip = hovering ? (isListening ? "Parar e enviar voz" : "Falar por voz (PT/EN) · ⌥⇧V") : nil
+                    }
+                }
                 .help(isListening ? "Parar e enviar" : "Falar (⌥⇧V)")
 
                 if !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1166,6 +1177,11 @@ private struct MiniBoxLivingCapsuleView: View {
                             .background(Circle().fill(Color.white.opacity(0.94)))
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.1)) {
+                            hoveredTooltip = hovering ? "Enviar comando · Return" : nil
+                        }
+                    }
                     .help("Enviar (Return)")
                 }
             }
@@ -1240,47 +1256,60 @@ private struct MiniBoxLivingCapsuleView: View {
                 pendingDecisionSlot(item)
             }
 
-            // ROW 3: Quiet Whisper Footer (Monochrome Chrome — Zero Clutter)
+            // ROW 3: Quiet Whisper Footer (Left slot doubles as instant hover tooltip on non-activating panel!)
             hairlineDivider
             HStack(spacing: 8) {
-                Button(action: onConfigureCurrentApp) {
-                    HStack(spacing: 6) {
-                        if let icon = activeAppIcon {
-                            Image(nsImage: icon)
-                                .resizable()
-                                .interpolation(.high)
-                                .frame(width: 13, height: 13)
-                                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                        } else {
-                            Image(systemName: "sparkle")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.44))
-                        }
-                        Text(activeAppLabel)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.56))
-                            .lineLimit(1)
-
-                        if let folder = contextStore.activeDefaultWorkspacePath {
-                            Text("· \(URL(fileURLWithPath: folder).lastPathComponent)")
-                                .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.38))
+                if let tip = hoveredTooltip {
+                    Text(tip)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                        .transition(.opacity)
+                } else {
+                    Button(action: onConfigureCurrentApp) {
+                        HStack(spacing: 6) {
+                            if let icon = activeAppIcon {
+                                Image(nsImage: icon)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 13, height: 13)
+                                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                            } else {
+                                Image(systemName: "sparkle")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.44))
+                            }
+                            Text(activeAppLabel)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.56))
                                 .lineLimit(1)
+
+                            if let folder = contextStore.activeDefaultWorkspacePath {
+                                Text("· \(URL(fileURLWithPath: folder).lastPathComponent)")
+                                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.38))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.1)) {
+                            hoveredTooltip = hovering ? "Configurar perfil de \(activeAppLabel)" : nil
                         }
                     }
-                    .contentShape(Rectangle())
+                    .help("Configurar perfil de \(activeAppLabel)")
                 }
-                .buttonStyle(.plain)
-                .help("Configurar perfil de \(activeAppLabel)")
 
                 Spacer(minLength: 8)
 
                 HStack(spacing: 2) {
-                    whisperIcon("diamond", id: "foot.prism", help: "Abrir Prism / ⚡ Pi", action: onOpenPrism)
-                    whisperIcon("dot.radiowaves.left.and.right", id: "foot.ticker", help: "Abrir Ticker HUD") {
+                    whisperIcon("diamond", id: "foot.prism", help: "Abrir Prism / ⚡ Pi · ⌥⇧Space", action: onOpenPrism)
+                    whisperIcon("dot.radiowaves.left.and.right", id: "foot.ticker", help: "Alternar Ticker HUD · ⌘⇧T") {
                         onLaunchMiniApp("ticker")
                     }
-                    whisperIcon("camera.viewfinder", id: "foot.snap", help: "Capturar tela (SnapShot)") {
+                    whisperIcon("camera.viewfinder", id: "foot.snap", help: "Capturar tela (SnapShot) · ⌘⇧X") {
                         onLaunchMiniApp("snapshot")
                     }
                     whisperIcon(
@@ -1290,7 +1319,7 @@ private struct MiniBoxLivingCapsuleView: View {
                         help: contextStore.universalWidgetPinned ? "Desafixar cápsula" : "Fixar cápsula aberta",
                         action: onTogglePin
                     )
-                    whisperIcon("square.grid.2x2", id: "foot.hub", help: "Abrir MiniBox Hub", action: onOpenHub)
+                    whisperIcon("square.grid.2x2", id: "foot.hub", help: "Abrir MiniBox Hub · ⌘⇧M", action: onOpenHub)
                 }
             }
             .padding(.horizontal, 14)
@@ -1538,7 +1567,12 @@ private struct MiniBoxLivingCapsuleView: View {
                 )
         }
         .buttonStyle(.plain)
-        .onHover { hoveredToolID = $0 ? id : nil }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.1)) {
+                hoveredToolID = hovering ? id : nil
+                hoveredTooltip = hovering ? help : nil
+            }
+        }
         .help(help)
     }
 

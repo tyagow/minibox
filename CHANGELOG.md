@@ -3,6 +3,11 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.8.1] — 2026-12-11
+
+### Fixed
+- **Instant Hover Tooltips on All Floating Non-Activating Surfaces:** Replaced reliance on macOS `.help()` (which fails to appear on `.nonactivatingPanel` windows when MiniBox isn't focused) with instant in-panel hover tooltips across the **Living Capsule** footer/voice bar, **Ticker Spatial Inbox** header & dock, and **Ticker Floating Widgets**.
+
 ## [2.8.0] — 2026-12-11
 
 ### Added & Redesigned
