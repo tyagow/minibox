@@ -595,4 +595,50 @@ struct TickerHUDAssistantTests {
         #expect(voice.state.isListening == false)
         #expect(voice.state.errorMessage != nil)
     }
+
+    @Test("TickerHUDController.toggleHUD breaks out of Living Capsule calmPill deadlock and selectViewMode switches all 3 modes cleanly")
+    @MainActor
+    func tickerHUDToggleAndModeSwitchNoDeadlock() throws {
+        let env = try makeIsolatedEnvironment(tag: "hud-toggle-mode")
+        defer { env.cleanup() }
+
+        let priorWidgetEnabled = MiniBoxAppContextStore.shared.universalWidgetEnabled
+        MiniBoxAppContextStore.shared.universalWidgetEnabled = true
+        defer { MiniBoxAppContextStore.shared.universalWidgetEnabled = priorWidgetEnabled }
+
+        // Start stuck in calmPill while Living Capsule is enabled (exact deadlock scenario)
+        env.modeStore.viewMode = .calmPill
+        let controller = TickerHUDController(
+            store: env.store,
+            config: env.config,
+            modeStore: env.modeStore,
+            deckStore: env.deckStore
+        )
+        #expect(controller.isDelegatedToLivingCapsule == true)
+
+        // Explicit toggleHUD() MUST promote out of delegated calmPill into a visible mode
+        controller.toggleHUD()
+        #expect(env.modeStore.viewMode != .calmPill)
+        #expect(controller.isDelegatedToLivingCapsule == false)
+        #expect(env.config.isHUDVisible == true)
+
+        // Explicit user mode switches inside open Ticker work for Strip, Inbox, AND standalone Pill
+        controller.selectViewMode(.strip, userInitiated: true)
+        #expect(env.modeStore.viewMode == .strip)
+        #expect(controller.isDelegatedToLivingCapsule == false)
+
+        controller.selectViewMode(.calmPill, userInitiated: true)
+        #expect(env.modeStore.viewMode == .calmPill)
+        #expect(controller.isDelegatedToLivingCapsule == false)
+
+        // Hiding resets standalone Pill override back to Living Capsule delegation
+        controller.hideHUD()
+        #expect(env.config.isHUDVisible == false)
+        #expect(controller.isDelegatedToLivingCapsule == true)
+
+        // Re-opening via toggleHUD() promotes back to last visible mode (.strip)
+        controller.toggleHUD()
+        #expect(env.modeStore.viewMode == .strip)
+        #expect(controller.isDelegatedToLivingCapsule == false)
+    }
 }

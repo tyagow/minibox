@@ -126,6 +126,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private var isResizingHUD = false
     private var isInboxAutoHideCollapsed = false
     private var autoHideAnimGeneration: UInt64 = 0
+    private var lastVisibleHUDMode: TickerHUDViewMode = .inboxStack
+    private var allowStandaloneCalmPill: Bool = false
 
     private static let minFloatingWidth: CGFloat = 360
     private static let magneticSnapThreshold: CGFloat = 24
@@ -146,6 +148,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         self.deckStore = deckStore
         self.runtimeState = runtimeState
         self.lastAppliedWidthFraction = config.floatingWidthFraction
+        if modeStore.viewMode != .calmPill {
+            self.lastVisibleHUDMode = modeStore.viewMode
+        }
         super.init()
 
         let widgetsCtrl = TickerFloatingWidgetWindowController(
@@ -169,19 +174,54 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         hudPanel?.isVisible ?? false
     }
 
+    public var isDelegatedToLivingCapsule: Bool {
+        isCalmPillDelegatedToLivingCapsule
+    }
+
     public func toggleHUD() {
         if isVisible {
             hideHUD()
         } else {
-            showHUD()
+            showHUD(userInitiated: true)
+        }
+    }
+
+    public func selectViewMode(_ mode: TickerHUDViewMode, userInitiated: Bool = true) {
+        if mode != .calmPill {
+            lastVisibleHUDMode = mode
+            allowStandaloneCalmPill = false
+        } else if userInitiated {
+            allowStandaloneCalmPill = true
+        }
+        let modeChanged = (modeStore.viewMode != mode)
+        if modeChanged {
+            modeStore.viewMode = mode
+        }
+        if userInitiated && !isVisible {
+            showHUD(userInitiated: false)
+        } else {
+            refreshLayout()
         }
     }
 
     private var isCalmPillDelegatedToLivingCapsule: Bool {
-        modeStore.viewMode == .calmPill && MiniBoxAppContextStore.shared.universalWidgetEnabled
+        modeStore.viewMode == .calmPill
+            && MiniBoxAppContextStore.shared.universalWidgetEnabled
+            && !allowStandaloneCalmPill
     }
 
-    public func showHUD() {
+    public func showHUD(userInitiated: Bool = false) {
+        if userInitiated && isCalmPillDelegatedToLivingCapsule {
+            let promoted: TickerHUDViewMode = !store.pendingActionItems.isEmpty
+                ? .inboxStack
+                : (lastVisibleHUDMode == .calmPill ? .strip : lastVisibleHUDMode)
+            modeStore.viewMode = promoted
+            lastVisibleHUDMode = promoted
+            allowStandaloneCalmPill = false
+        } else if modeStore.viewMode != .calmPill {
+            lastVisibleHUDMode = modeStore.viewMode
+        }
+
         config.isHUDVisible = true
         store.pruneExpired()
         startExpiryTimer()
@@ -199,6 +239,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             widgetWindowController?.syncWindows()
             return
         }
+
+        guard NSApp != nil else { return }
 
         lastAppliedWidthFraction = config.floatingWidthFraction
         let initialFrame = computeTargetFrame(for: config.position)
@@ -238,6 +280,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             onToggleAssistant: { [weak self] in self?.toggleUtilityPopover(.assistant) },
             onToggleUrgency: { [weak self] in self?.toggleUtilityPopover(.urgency) },
             onOpenMissionControl: { [weak self] in self?.openMissionControl() },
+            onSelectViewMode: { [weak self] mode in
+                self?.selectViewMode(mode, userInitiated: true)
+            },
             onHide: { [weak self] in self?.hideHUD() },
             onRequestLayoutRefresh: { [weak self] in
                 guard let self, !self.isApplyingLayout else { return }
@@ -276,6 +321,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     public func hideHUD() {
         config.isHUDVisible = false
         isInboxAutoHideCollapsed = false
+        allowStandaloneCalmPill = false
         hudMovePersistTask?.cancel()
         hudMovePersistTask = nil
         stopExpiryTimer()
@@ -1888,6 +1934,7 @@ private struct TickerHUDMarqueeBarView: View {
     let onToggleAssistant: () -> Void
     let onToggleUrgency: () -> Void
     let onOpenMissionControl: () -> Void
+    let onSelectViewMode: (TickerHUDViewMode) -> Void
     let onHide: () -> Void
     let onRequestLayoutRefresh: () -> Void
     let onBeginEdgeResize: () -> Void
@@ -2445,6 +2492,9 @@ private struct TickerHUDMarqueeBarView: View {
 
             Spacer(minLength: 6)
 
+            // Direct 1-click mode switcher (Strip | Inbox | Pill) — pure SwiftUI buttons work 100% reliably on nonactivatingPanel!
+            hudModeSwitcher(compact: true)
+
             // 1-click Auto-Hide on Hover toggle (pin open vs auto-collapse into draggable 36pt pill)
             SpatialCapsuleIconButton(
                 symbol: config.autoHideOnIdle ? "eye.slash.fill" : "pin.fill",
@@ -2456,15 +2506,6 @@ private struct TickerHUDMarqueeBarView: View {
             ) {
                 config.autoHideOnIdle.toggle()
             }
-
-            // Compact mode & reading scale menu (replaces entire sub-bar + dividers)
-            SpatialInboxModeMenuButton(
-                modeStore: modeStore,
-                config: config,
-                palette: palette,
-                onOpenMissionControl: onOpenMissionControl,
-                onHoverTooltip: { hoveredTooltip = $0 }
-            )
 
             SpatialCapsuleIconButton(
                 symbol: urgencyStore.dndEnabled ? "bell.slash.fill" : "bell.fill",
@@ -2807,6 +2848,17 @@ private struct TickerHUDMarqueeBarView: View {
             .help("Abrir Assistente de HUD (voz ou texto)")
 
             SpatialCapsuleIconButton(
+                symbol: "shield.lefthalf.filled",
+                tint: palette.secondaryText,
+                isActive: false,
+                palette: palette,
+                help: "Abrir Mission Control",
+                onHoverTooltip: { hoveredTooltip = $0 }
+            ) {
+                onOpenMissionControl()
+            }
+
+            SpatialCapsuleIconButton(
                 symbol: "mic.fill",
                 tint: isAssistantOpen ? palette.accent : palette.secondaryText,
                 isActive: isAssistantOpen,
@@ -2897,7 +2949,7 @@ private struct TickerHUDMarqueeBarView: View {
             Button {
                 if !items.isEmpty {
                     withAnimation(.easeOut(duration: 0.16)) {
-                        modeStore.viewMode = .inboxStack
+                        onSelectViewMode(.inboxStack)
                     }
                 } else {
                     onOpenMissionControl()
@@ -2931,6 +2983,16 @@ private struct TickerHUDMarqueeBarView: View {
             hudModeSwitcher(compact: true)
             assistantTriggerButton(size: 20)
             urgencyTriggerButton(size: 20)
+            hudIconButton(
+                symbol: "xmark",
+                size: 20,
+                help: "Ocultar Ticker HUD (⌘⇧T)"
+            ) {
+                onHide()
+            }
+            .opacity(isHovering ? 1.0 : 0.45)
+            .animation(.easeOut(duration: 0.14), value: isHovering)
+            .fixedSize()
         }
         .padding(.horizontal, 11)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2948,7 +3010,7 @@ private struct TickerHUDMarqueeBarView: View {
 
                 Button {
                     withAnimation(.easeOut(duration: 0.16)) {
-                        modeStore.viewMode = mode
+                        onSelectViewMode(mode)
                     }
                 } label: {
                     HStack(spacing: 3) {
@@ -2983,6 +3045,9 @@ private struct TickerHUDMarqueeBarView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Alternar para \(mode.displayName)")
+                .onHover { hovering in
+                    hoveredTooltip = hovering ? "Modo \(mode.displayName)" : nil
+                }
             }
         }
         .padding(2)
@@ -3078,7 +3143,7 @@ private struct TickerHUDMarqueeBarView: View {
             if pendingActionsCount > 0 {
                 Button {
                     withAnimation(.easeOut(duration: 0.16)) {
-                        modeStore.viewMode = .inboxStack
+                        onSelectViewMode(.inboxStack)
                     }
                 } label: {
                     HStack(spacing: 3) {
@@ -3218,7 +3283,7 @@ private struct TickerHUDMarqueeBarView: View {
                     onSelect: { onSelectItem(item) },
                     onOpenInbox: {
                         withAnimation(.easeOut(duration: 0.16)) {
-                            modeStore.viewMode = .inboxStack
+                            onSelectViewMode(.inboxStack)
                         }
                     },
                     onDismiss: { onDismissItem(item.id) },
@@ -3268,7 +3333,7 @@ private struct TickerHUDMarqueeBarView: View {
                     onSelect: { onSelectItem(item) },
                     onOpenInbox: {
                         withAnimation(.easeOut(duration: 0.16)) {
-                            modeStore.viewMode = .inboxStack
+                            onSelectViewMode(.inboxStack)
                         }
                     },
                     onDismiss: { onDismissItem(item.id) },
@@ -3352,30 +3417,29 @@ private struct TickerHUDMarqueeBarView: View {
             urgencyTriggerButton(size: btnSize)
                 .fixedSize()
 
-            // Minimal hover-only pause & hide so the strip stays serene with zero clutter
-            if isHovering || isManuallyPaused {
-                HStack(spacing: 3.5) {
-                    hudIconButton(
-                        symbol: isManuallyPaused ? "play.fill" : "pause.fill",
-                        size: btnSize,
-                        help: isManuallyPaused ? "Retomar ticker" : "Pausar ticker"
-                    ) {
-                        isManuallyPaused.toggle()
-                    }
-                    .fixedSize()
-
-                    hudIconButton(
-                        symbol: "xmark",
-                        size: btnSize,
-                        help: "Ocultar Ticker HUD (⌘⇧T)"
-                    ) {
-                        onHide()
-                    }
-                    .fixedSize()
+            // Stable-geometry pause & hide (fade opacity on hover — NEVER shift Strip|Inbox|Pill under the cursor!)
+            HStack(spacing: 3.5) {
+                hudIconButton(
+                    symbol: isManuallyPaused ? "play.fill" : "pause.fill",
+                    size: btnSize,
+                    help: isManuallyPaused ? "Retomar ticker" : "Pausar ticker"
+                ) {
+                    isManuallyPaused.toggle()
                 }
                 .fixedSize()
-                .transition(.opacity)
+
+                hudIconButton(
+                    symbol: "xmark",
+                    size: btnSize,
+                    help: "Ocultar Ticker HUD (⌘⇧T)"
+                ) {
+                    onHide()
+                }
+                .fixedSize()
             }
+            .opacity((isHovering || isManuallyPaused) ? 1.0 : 0.42)
+            .animation(.easeOut(duration: 0.14), value: isHovering || isManuallyPaused)
+            .fixedSize()
         }
         .fixedSize()
     }
@@ -3433,82 +3497,6 @@ private struct SpatialCapsuleIconButton: View {
                 isHovered = hovering
             }
             onHoverTooltip?(hovering ? help : nil)
-        }
-    }
-}
-
-private struct SpatialInboxModeMenuButton: View {
-    @Bindable var modeStore: TickerHUDModeStore
-    @Bindable var config: TickerConfigStore
-    let palette: TickerHUDPalette
-    let onOpenMissionControl: () -> Void
-    var onHoverTooltip: ((String?) -> Void)? = nil
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Menu {
-            ForEach(TickerHUDViewMode.allCases) { mode in
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        modeStore.viewMode = mode
-                    }
-                } label: {
-                    let label = (mode == .inboxStack) ? "Spatial Inbox" : mode.displayName
-                    if modeStore.viewMode == mode {
-                        Label(label, systemImage: "checkmark")
-                    } else {
-                        Label(label, systemImage: mode.symbolName)
-                    }
-                }
-            }
-
-            Divider()
-
-            Toggle(isOn: $config.autoHideOnIdle) {
-                Label("Auto-Hide (Expandir no Hover)", systemImage: "eye.slash")
-            }
-
-            Divider()
-
-            Button("A−  Diminuir leitura (\(Int((config.readingScale * 100).rounded()))%)") {
-                config.readingScale = max(0.85, config.readingScale - 0.05)
-            }
-            Button("A+  Aumentar leitura") {
-                config.readingScale = min(1.35, config.readingScale + 0.05)
-            }
-            if abs(config.readingScale - 1.0) > 0.01 {
-                Button("Resetar leitura (100%)") {
-                    config.readingScale = 1.0
-                }
-            }
-
-            Divider()
-
-            Button {
-                onOpenMissionControl()
-            } label: {
-                Label("Abrir Mission Control", systemImage: "shield.lefthalf.filled")
-            }
-        } label: {
-            Image(systemName: "rectangle.3.group")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isHovered ? palette.primaryText : palette.secondaryText)
-                .frame(width: 26, height: 26)
-                .background(
-                    Circle().fill(isHovered ? palette.hoverSurface : Color.clear)
-                )
-                .contentShape(Circle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Alternar modo do HUD e escala de leitura")
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.12)) {
-                isHovered = hovering
-            }
-            onHoverTooltip?(hovering ? "Alternar modo do HUD e escala de leitura" : nil)
         }
     }
 }

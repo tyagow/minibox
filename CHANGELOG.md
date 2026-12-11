@@ -3,6 +3,14 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.9.2] — 2026-12-11
+
+### Fixed
+- **Ticker HUD Show Deadlock & In-HUD Visualization Switching:**
+  - Fixed a deadlock where `⌘⇧T` / Show Ticker HUD / Living Capsule Ticker button silently did nothing whenever Ticker was left in `Calm Pill` mode while Living Capsule was active. Explicitly toggling or showing Ticker now promotes out of delegated `Calm Pill` into your last visible mode (`Inbox` or `Strip`) immediately.
+  - Replaced the non-responsive SwiftUI `Menu` mode switcher inside Spatial Inbox's `.nonactivatingPanel` header with direct, 1-click tactile **`Strip | Inbox | Pill`** buttons (and added a direct 1-click Mission Control button in the bottom dock).
+  - Explicitly selecting `Pill` inside an open Ticker HUD or Studio now renders Ticker's compact Pill visibly instead of vanishing, and closing Ticker resets Living Capsule delegation cleanly.
+
 ## [2.9.1] — 2026-12-11
 
 ### Fixed & Polished

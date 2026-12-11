@@ -298,7 +298,7 @@ public final class TickerMiniApp: MiniApp {
     }
 
     public func showHUD() {
-        hudController.showHUD()
+        hudController.showHUD(userInitiated: true)
     }
 
     /// Recovers and clears any persisted per-app override baseline left over if the app quit while
@@ -772,6 +772,9 @@ public final class TickerMiniApp: MiniApp {
                 server: mcpServer,
                 feedPoller: feedPoller,
                 onToggleHUD: { [weak self] in self?.hudController.toggleHUD() },
+                onSelectViewMode: { [weak self] mode in
+                    self?.hudController.selectViewMode(mode, userInitiated: true)
+                },
                 onLayoutChanged: { [weak self] in self?.hudController.refreshLayout() },
                 onResetFloatingPosition: { [weak self] in self?.hudController.resetFloatingPosition() },
                 onRestartServer: { [weak self] in self?.restartServer() }

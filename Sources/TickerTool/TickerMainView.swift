@@ -13,6 +13,7 @@ public struct TickerMainView: View {
     let server: TickerMCPServer
     let feedPoller: TickerFeedPoller
     let onToggleHUD: () -> Void
+    let onSelectViewMode: (TickerHUDViewMode) -> Void
     let onLayoutChanged: () -> Void
     let onResetFloatingPosition: () -> Void
     let onRestartServer: () -> Void
@@ -112,6 +113,7 @@ public struct TickerMainView: View {
         server: TickerMCPServer,
         feedPoller: TickerFeedPoller,
         onToggleHUD: @escaping () -> Void,
+        onSelectViewMode: ((TickerHUDViewMode) -> Void)? = nil,
         onLayoutChanged: @escaping () -> Void,
         onResetFloatingPosition: @escaping () -> Void,
         onRestartServer: @escaping () -> Void
@@ -124,6 +126,10 @@ public struct TickerMainView: View {
         self.server = server
         self.feedPoller = feedPoller
         self.onToggleHUD = onToggleHUD
+        self.onSelectViewMode = onSelectViewMode ?? { mode in
+            hudModeStore.viewMode = mode
+            onLayoutChanged()
+        }
         self.onLayoutChanged = onLayoutChanged
         self.onResetFloatingPosition = onResetFloatingPosition
         self.onRestartServer = onRestartServer
@@ -183,11 +189,13 @@ public struct TickerMainView: View {
             scrollable: false,
             showsHeaderDivider: true
         ) {
+            let isDelegatedToCapsule = hudModeStore.viewMode == .calmPill && MiniBoxAppContextStore.shared.universalWidgetEnabled
+            let showsAsOpen = config.isHUDVisible && !isDelegatedToCapsule
             MiniAppActionButton(
-                config.isHUDVisible ? "Hide HUD" : "Show HUD",
-                symbolName: config.isHUDVisible ? "eye.slash" : "dot.radiowaves.left.and.right",
+                showsAsOpen ? "Hide HUD" : "Show HUD",
+                symbolName: showsAsOpen ? "eye.slash" : "dot.radiowaves.left.and.right",
                 keycap: "⌘⇧T",
-                variant: config.isHUDVisible ? .secondary : .primary,
+                variant: showsAsOpen ? .secondary : .primary,
                 size: .compact
             ) {
                 onToggleHUD()
@@ -1296,8 +1304,7 @@ public struct TickerMainView: View {
                         Picker("", selection: Binding(
                             get: { hudModeStore.viewMode },
                             set: { newMode in
-                                hudModeStore.viewMode = newMode
-                                onLayoutChanged()
+                                onSelectViewMode(newMode)
                             }
                         )) {
                             ForEach(TickerHUDViewMode.allCases) { mode in
