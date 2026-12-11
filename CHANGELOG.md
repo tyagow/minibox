@@ -3,6 +3,14 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.9.1] — 2026-12-11
+
+### Fixed & Polished
+- **Prism Quick Chat Unified Header & Zero-Collision Tooltips:**
+  - Eliminated the stray rounded-rect border cutting horizontally across the top header and aligned all controls cleanly to the native 38pt macOS unified-compact traffic lights (`toolbarStyle = .unifiedCompact`).
+  - Upgraded top shortcuts (`Histórico`, `< >`, `+ Novo`, `🎙️ Voz`, `🧊 Orbit`, `🔖 Memória`, `📌 Fixar`, `⌨️ Atalhos`, `⋯`) into crisp, tactile 1-click glass pills directly visible in the header.
+  - Fixed overlapping/misplaced tooltips by removing duplicate native `.help()` popups on custom-tooltip buttons, anchoring left/right header tooltips to their matching side (`topLeading` / `topTrailing`) and composer tooltips cleanly centered above the input, and auto-clearing on click/popover open.
+
 ## [2.9.0] — 2026-12-11
 
 ### Redesigned

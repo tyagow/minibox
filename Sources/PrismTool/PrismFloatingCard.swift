@@ -1745,6 +1745,10 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         cardPanel.titleVisibility = .hidden
         cardPanel.titlebarAppearsTransparent = true
         cardPanel.titlebarSeparatorStyle = .none
+        let unifiedToolbar = NSToolbar(identifier: NSToolbar.Identifier("PrismUnifiedHeaderToolbar"))
+        unifiedToolbar.showsBaselineSeparator = false
+        cardPanel.toolbar = unifiedToolbar
+        cardPanel.toolbarStyle = .unifiedCompact
         cardPanel.appearance = NSAppearance(named: .darkAqua)
         cardPanel.isOpaque = false
         cardPanel.backgroundColor = .clear
@@ -1923,7 +1927,8 @@ private struct PrismQuickChip: Identifiable {
 }
 
 private enum PrismHoverPlacement: Equatable {
-    case top
+    case topLeading
+    case topTrailing
     case bottom
 }
 
@@ -2167,12 +2172,11 @@ private struct PrismFloatingCardView: View {
 
                     contentArea
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .bottomTrailing) {
+                        .overlay(alignment: .bottom) {
                             if let hint = hoverHint, hint.placement == .bottom {
                                 hoverLabelPill(hint)
-                                    .padding(.trailing, 14)
-                                    .padding(.bottom, session.turns.isEmpty ? 10 : 48)
-                                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                                    .padding(.bottom, 10)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                             }
                         }
 
@@ -2189,21 +2193,7 @@ private struct PrismFloatingCardView: View {
             }
             .animation(.easeInOut(duration: 0.18), value: hostState.showHistorySidebar)
         }
-        .ignoresSafeArea(.container, edges: .top)
         .background(cardBackdrop.ignoresSafeArea())
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [.clear, .white.opacity(0.16), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(height: 1)
-                .padding(.horizontal, 24)
-                .allowsHitTesting(false)
-        }
         .background {
             Group {
                 Button("") {
@@ -2277,39 +2267,49 @@ private struct PrismFloatingCardView: View {
         .onChange(of: isHistorySearchFocused) { _, focused in
             hostState.isHistorySearchFocused = focused
         }
-        .overlay(alignment: .topTrailing) {
-            if let hint = hoverHint, hint.placement == .top {
+        .onChange(of: showModePopover) { _, open in if open { clearHover() } }
+        .onChange(of: showWorkspacePopover) { _, open in if open { clearHover() } }
+        .onChange(of: showModelSwitcherPopover) { _, open in if open { clearHover() } }
+        .onChange(of: showShortcutsPopover) { _, open in if open { clearHover() } }
+        .onChange(of: showMemoryPopover) { _, open in if open { clearHover() } }
+        .onChange(of: showSystemPopover) { _, open in if open { clearHover() } }
+        .overlay(alignment: .topLeading) {
+            if let hint = hoverHint, hint.placement == .topLeading {
                 hoverLabelPill(hint)
-                    .padding(.top, 54)
+                    .padding(.top, 46)
+                    .padding(.leading, 14)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let hint = hoverHint, hint.placement == .topTrailing {
+                hoverLabelPill(hint)
+                    .padding(.top, 46)
                     .padding(.trailing, 14)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
             }
         }
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(
-                    isDropTargeted ? prismAccent : Color.white.opacity(session.isTranslucent ? 0.16 : 0.12),
-                    lineWidth: isDropTargeted ? 2 : 0.75
-                )
-                .allowsHitTesting(false)
-        )
         .overlay {
             if isDropTargeted {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.86))
+                    Color(red: 0.06, green: 0.07, blue: 0.10).opacity(0.88)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(prismAccent, lineWidth: 2)
+                        .padding(6)
                     VStack(spacing: 8) {
                         Image(systemName: "doc.text.fill")
                             .font(.system(size: 26, weight: .semibold))
                             .foregroundStyle(prismAccent)
-                        Text("Drop Transcript (.srt / .vtt / .md / .txt) or YouTube URL")
+                        Text("Solte arquivo (.srt / .vtt / .md / .txt) ou URL do YouTube")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                 }
+                .ignoresSafeArea()
                 .allowsHitTesting(false)
             }
         }
+        .ignoresSafeArea(.container, edges: .top)
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
@@ -2349,6 +2349,11 @@ private struct PrismFloatingCardView: View {
         .allowsHitTesting(false)
     }
 
+    private func clearHover() {
+        hoveredControlID = nil
+        hoverHint = nil
+    }
+
     private func setHover(
         _ hovering: Bool,
         id: String,
@@ -2356,7 +2361,7 @@ private struct PrismFloatingCardView: View {
         detail: String,
         symbol: String,
         accent: Color = prismAccent,
-        placement: PrismHoverPlacement = .top
+        placement: PrismHoverPlacement = .topTrailing
     ) {
         if hovering {
             hoveredControlID = id
@@ -2477,137 +2482,124 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    // MARK: - Native Draggable Titlebar
+    // MARK: - Native Draggable Titlebar (Aligned 38pt Unified Compact)
 
     private var titleBar: some View {
-        HStack(spacing: 6) {
-            Color.clear.frame(width: 68, height: 1)
+        let isListening = voiceController.state.isListening
+        let isRequestingVoice = voiceController.state == .requestingPermission
+        let canStageNow = canOpenSpatialStage() && (session.hasOriginalSourceText || session.ingested.hasImage || !session.latestMarkdown.isEmpty)
 
-            // History Rail Toggle (clean ghost style)
-            Button(action: onToggleSidebar) {
-                HStack(spacing: 4) {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 11.5, weight: .medium))
-                    if !sessionStore.index.isEmpty && (hostState.showHistorySidebar || hoveredControlID == "header.history") {
-                        Text("\(sessionStore.index.count)")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    }
-                }
-                .foregroundStyle(hostState.showHistorySidebar ? .white : .white.opacity(hoveredControlID == "header.history" ? 0.94 : 0.62))
-                .padding(.horizontal, 7)
-                .frame(height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(
-                            hostState.showHistorySidebar
-                                ? prismAccent.opacity(0.32)
-                                : (hoveredControlID == "header.history" ? Color.white.opacity(0.08) : Color.clear)
-                        )
-                )
-            }
-            .buttonStyle(.plain)
-            .help("Toggle session history rail (⌘F to search)")
-            .onHover { hovering in
-                setHover(
-                    hovering,
-                    id: "header.history",
-                    title: "Histórico",
-                    detail: hostState.showHistorySidebar ? "Ocultar sessões salvas" : "Navegar e buscar conversas (⌘F)",
-                    symbol: "sidebar.left"
-                )
+        return HStack(spacing: 6) {
+            // Clearance for native macOS traffic lights (centered vertically by .unifiedCompact)
+            Color.clear.frame(width: 72, height: 1)
+
+            // Left Visual Controls: Histórico + Back/Forward + Novo Chat
+            headerActionPill(
+                id: "header.history",
+                symbol: "sidebar.left",
+                title: sessionStore.index.isEmpty ? nil : "\(sessionStore.index.count)",
+                tooltipTitle: "Histórico (⌘F)",
+                tooltipDetail: hostState.showHistorySidebar ? "Ocultar sessões salvas" : "Abrir e buscar conversas",
+                isActive: hostState.showHistorySidebar,
+                placement: .topLeading
+            ) {
+                onToggleSidebar()
             }
 
-            // Compact Back / Forward Navigation (shown only when navigation history exists)
             if hostState.canGoBack || hostState.canGoForward {
                 HStack(spacing: 1) {
-                    Button(action: onGoBack) {
+                    Button {
+                        clearHover()
+                        onGoBack()
+                    } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(hostState.canGoBack ? .white.opacity(0.76) : .white.opacity(0.20))
-                            .frame(width: 22, height: 24)
+                            .foregroundStyle(hostState.canGoBack ? .white.opacity(0.84) : .white.opacity(0.22))
+                            .frame(width: 24, height: 26)
                     }
                     .buttonStyle(.plain)
                     .disabled(!hostState.canGoBack)
-                    .help("Previous item")
                     .onHover { hovering in
                         setHover(
                             hovering,
                             id: "header.back",
                             title: "Anterior",
                             detail: hostState.canGoBack ? "Voltar para sessão anterior" : "Sem sessão anterior",
-                            symbol: "chevron.left"
+                            symbol: "chevron.left",
+                            placement: .topLeading
                         )
                     }
 
-                    Button(action: onGoForward) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.08))
+                        .frame(width: 1, height: 13)
+
+                    Button {
+                        clearHover()
+                        onGoForward()
+                    } label: {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(hostState.canGoForward ? .white.opacity(0.76) : .white.opacity(0.20))
-                            .frame(width: 22, height: 24)
+                            .foregroundStyle(hostState.canGoForward ? .white.opacity(0.84) : .white.opacity(0.22))
+                            .frame(width: 24, height: 26)
                     }
                     .buttonStyle(.plain)
                     .disabled(!hostState.canGoForward)
-                    .help("Next item")
                     .onHover { hovering in
                         setHover(
                             hovering,
                             id: "header.forward",
                             title: "Próxima",
                             detail: hostState.canGoForward ? "Avançar no histórico" : "Na sessão mais recente",
-                            symbol: "chevron.right"
+                            symbol: "chevron.right",
+                            placement: .topLeading
                         )
                     }
                 }
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.white.opacity(0.055))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.095), lineWidth: 0.7)
+                )
             }
 
-            // Brand / Conversation Title
             if isPureQuickChat {
-                if !session.turns.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "diamond.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(prismAccent.opacity(0.88))
-                        Text(session.title == "Quick Chat" ? "Prism" : session.title)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.84))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: 280, alignment: .leading)
-                    }
-                    .padding(.leading, 2)
-
-                    headerIconButton(
-                        id: "header.newchat",
-                        symbol: "square.and.pencil",
-                        tint: .white.opacity(0.60),
-                        label: "Nova conversa (⌘N)",
-                        detail: "Abrir um Quick Chat limpo"
-                    ) {
-                        onNewScratchSession()
-                    }
-                } else {
-                    HStack(spacing: 5) {
-                        Image(systemName: "diamond.fill")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(prismAccent.opacity(0.85))
-                        Text("Prism")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.72))
-                    }
-                    .padding(.leading, 2)
+                headerActionPill(
+                    id: "header.newchat",
+                    symbol: "plus",
+                    title: "Novo",
+                    tooltipTitle: "Nova Conversa (⌘N)",
+                    tooltipDetail: "Abrir um Quick Chat limpo preservando o atual no histórico",
+                    placement: .topLeading
+                ) {
+                    onNewScratchSession()
                 }
-            } else {
-                HStack(spacing: 5) {
-                    Image(systemName: "diamond.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(prismAccent)
-                    Text("Prism")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-                .padding(.leading, 2)
+            }
 
+            // Quiet Brand / Conversation Title
+            HStack(spacing: 5) {
+                Image(systemName: "diamond.fill")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(prismAccent.opacity(0.90))
+                Text(
+                    isPureQuickChat
+                        ? (session.turns.isEmpty || session.title == "Quick Chat" ? "Prism" : session.title)
+                        : "Prism"
+                )
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.84))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            }
+            .padding(.leading, 4)
+            .layoutPriority(-1)
+
+            if !isPureQuickChat {
                 Button {
+                    clearHover()
                     withAnimation(.easeInOut(duration: 0.15)) {
                         session.showSourcePreview.toggle()
                     }
@@ -2618,7 +2610,7 @@ private struct PrismFloatingCardView: View {
                             Image(nsImage: thumb)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
-                                .frame(width: 15, height: 15)
+                                .frame(width: 14, height: 14)
                                 .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 3.5, style: .continuous)
@@ -2631,22 +2623,27 @@ private struct PrismFloatingCardView: View {
                         Image(systemName: session.showSourcePreview ? "chevron.up" : "chevron.down")
                             .font(.system(size: 8, weight: .bold))
                     }
-                    .foregroundStyle(.white.opacity(0.78))
-                    .padding(.horizontal, 7.5)
-                    .padding(.vertical, 3.5)
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
                     .background(
-                        Capsule().fill(Color.white.opacity(hoveredControlID == "header.source" ? 0.14 : 0.08))
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(hoveredControlID == "header.source" ? 0.13 : 0.065))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
                     )
                 }
                 .buttonStyle(.plain)
-                .help(session.ingested.hasImage ? "Toggle captured screenshot preview" : "Toggle original selected text preview")
                 .onHover { hovering in
                     setHover(
                         hovering,
                         id: "header.source",
-                        title: session.ingested.hasImage ? "Captured Screenshot" : "Original Source Text",
-                        detail: session.showSourcePreview ? "Hide full input preview" : "Inspect full original input (\(session.ingested.wordCount)w)",
-                        symbol: session.ingested.hasImage ? "photo" : "doc.plaintext"
+                        title: session.ingested.hasImage ? "Screenshot Capturado" : "Texto Original",
+                        detail: session.showSourcePreview ? "Ocultar prévia" : "Ver entrada completa (\(session.ingested.wordCount)w)",
+                        symbol: session.ingested.hasImage ? "photo" : "doc.plaintext",
+                        placement: .topLeading
                     )
                 }
             }
@@ -2667,219 +2664,118 @@ private struct PrismFloatingCardView: View {
             }
 
             if session.loadedFromCache {
-                Button(action: onReRunFresh) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 9, weight: .bold))
-                        Text("Cached")
-                            .font(.system(size: 10, weight: .semibold))
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .foregroundStyle(MiniBoxTheme.signalGreen)
-                    .padding(.horizontal, 7.5)
-                    .frame(height: 24)
-                    .background(
-                        Capsule().fill(MiniBoxTheme.signalGreen.opacity(hoveredControlID == "header.cached" ? 0.24 : 0.14))
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(MiniBoxTheme.signalGreen.opacity(hoveredControlID == "header.cached" ? 0.60 : 0.36), lineWidth: 0.7)
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("Loaded instantly from cache — click to re-run fresh")
-                .onHover { hovering in
-                    setHover(
-                        hovering,
-                        id: "header.cached",
-                        title: "Cached (0ms)",
-                        detail: "Click to re-run fresh from the model",
-                        symbol: "bolt.fill",
-                        accent: MiniBoxTheme.signalGreen
-                    )
+                headerActionPill(
+                    id: "header.cached",
+                    symbol: "bolt.fill",
+                    title: "Cached",
+                    tooltipTitle: "Cached (0ms)",
+                    tooltipDetail: "Clique para re-executar do zero no modelo",
+                    accent: MiniBoxTheme.signalGreen,
+                    isActive: true
+                ) {
+                    onReRunFresh()
                 }
             }
 
-            // Calm / Chat Reading Mode Toggle (only surfaced directly in Document mode; in Quick Chat lives cleanly inside ⋯)
-            if !isPureQuickChat {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        readingModeRaw = (readingMode == .classic ? PrismReadingMode.relief : PrismReadingMode.classic).rawValue
-                    }
-                } label: {
-                    HStack(spacing: 4.5) {
-                        Image(systemName: readingMode == .classic ? "doc.text" : "leaf")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(readingMode == .classic ? "Chat" : "Calm")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .foregroundStyle(readingMode == .classic ? .white.opacity(0.80) : .white)
-                    .padding(.horizontal, 8.5)
-                    .frame(height: 25)
-                    .background(
-                        Capsule().fill(
-                            readingMode == .classic
-                                ? Color.white.opacity(hoveredControlID == "header.mode" ? 0.13 : 0.07)
-                                : prismAccent.opacity(hoveredControlID == "header.mode" ? 0.42 : 0.28)
-                        )
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            readingMode == .classic ? Color.white.opacity(0.11) : prismAccent.opacity(0.55),
-                            lineWidth: 0.7
-                        )
-                    )
-                }
-                .buttonStyle(.plain)
-                .help(readingMode == .classic ? "Switch to Calm reading mode (Alívio)" : "Switch to full Chat / Markdown mode")
-                .onHover { hovering in
-                    setHover(
-                        hovering,
+            // Right Visual Shortcut Pills — clear, tactile, 1-click accessible
+            HStack(spacing: 5) {
+                if !isPureQuickChat {
+                    headerActionPill(
                         id: "header.mode",
-                        title: readingMode == .classic ? "Chat Mode" : "Calm Mode",
-                        detail: readingMode == .classic ? "Switch to Alívio brief view" : "Switch to full Markdown chat view",
-                        symbol: readingMode == .classic ? "doc.text" : "leaf"
-                    )
-                }
-            }
-
-            // Active context indicators only appear when populated (always accessible via Actions menu)
-            if let ctx = session.systemContext {
-                Button {
-                    showSystemPopover.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "cpu")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(ctx.shortLabel)
-                            .font(.system(size: 10, weight: .semibold))
-                            .lineLimit(1)
-                            .frame(maxWidth: 84)
+                        symbol: readingMode == .classic ? "doc.text" : "leaf",
+                        title: readingMode == .classic ? "Chat" : "Alívio",
+                        tooltipTitle: readingMode == .classic ? "Modo Chat" : "Modo Alívio",
+                        tooltipDetail: readingMode == .classic ? "Trocar para resumo calmo (Alívio)" : "Trocar para Markdown completo",
+                        isActive: readingMode != .classic
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            readingModeRaw = (readingMode == .classic ? PrismReadingMode.relief : PrismReadingMode.classic).rawValue
+                        }
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7.5)
-                    .frame(height: 24)
-                    .background(Capsule().fill(prismAccent.opacity(0.30)))
-                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.55), lineWidth: 0.65))
                 }
-                .buttonStyle(.plain)
-                .help("System Context: \(ctx.name)")
-                .onHover { hovering in
-                    setHover(
-                        hovering,
+
+                if let ctx = session.systemContext {
+                    headerActionPill(
                         id: "header.system",
-                        title: "System Context",
-                        detail: "Active: \(ctx.name)",
-                        symbol: "cpu"
-                    )
-                }
-            }
-
-            if !session.memory.isEmpty || session.isDistillingMemory || (!isPureQuickChat && !session.turns.isEmpty) {
-                let hasMemory = !session.memory.isEmpty
-                Button {
-                    showMemoryPopover.toggle()
-                } label: {
-                    HStack(spacing: 3.5) {
-                        if session.isDistillingMemory {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .scaleEffect(0.72)
-                        } else {
-                            Image(systemName: hasMemory ? "bookmark.fill" : "bookmark")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        if hasMemory {
-                            Text("\(session.memory.noteCount)")
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        }
+                        symbol: "cpu",
+                        title: ctx.shortLabel,
+                        tooltipTitle: "System Context",
+                        tooltipDetail: "Ativo: \(ctx.name)",
+                        isActive: true
+                    ) {
+                        showSystemPopover.toggle()
                     }
-                    .foregroundStyle(hasMemory || session.isDistillingMemory ? prismAccent : .white.opacity(0.60))
-                    .padding(.horizontal, hasMemory ? 7.5 : 6.5)
-                    .frame(height: 24)
-                    .background(
-                        Capsule().fill(
-                            hasMemory || session.isDistillingMemory
-                                ? prismAccent.opacity(0.16)
-                                : Color.white.opacity(hoveredControlID == "header.memory" ? 0.12 : 0.05)
-                        )
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            hasMemory || session.isDistillingMemory
-                                ? prismAccent.opacity(0.42)
-                                : Color.white.opacity(0.08),
-                            lineWidth: 0.65
-                        )
-                    )
                 }
-                .buttonStyle(.plain)
-                .help(
-                    hasMemory
-                        ? "Long-term memory for this chat (\(session.memory.noteCount) saved)"
-                        : "Inspect or add long-term memory for this chat"
-                )
-                .onHover { hovering in
-                    setHover(
-                        hovering,
-                        id: "header.memory",
-                        title: "Memória do Chat",
-                        detail: session.isDistillingMemory
-                            ? "Destilando fatos-chave para memória…"
-                            : (hasMemory
-                                ? "\(session.memory.noteCount) nota(s) injetadas em cada turno"
-                                : "Inspecionar ou adicionar memória"),
-                        symbol: hasMemory ? "bookmark.fill" : "bookmark"
-                    )
-                }
-            }
 
-            // Zen Right Controls: ghost buttons (no heavy capsule box in Quick Chat!)
-            HStack(spacing: 2) {
-                if !isPureQuickChat && canOpenSpatialStage() {
-                    headerIconButton(
+                // 1-click Direct Voice shortcut right in the header
+                headerActionPill(
+                    id: "header.voice",
+                    symbol: isListening ? "waveform" : "mic.fill",
+                    title: isListening ? "Ouvindo" : (isRequestingVoice ? "…" : "Voz"),
+                    tooltipTitle: isListening ? "Parar Ditado" : "Falar por Voz (⌥⇧V)",
+                    tooltipDetail: isListening ? "Clique para finalizar captura" : "Ditar direto no Quick Chat (\(voiceController.language.shortLabel))",
+                    accent: MiniBoxTheme.vermilion,
+                    isActive: isListening || isRequestingVoice
+                ) {
+                    toggleVoiceDictation()
+                }
+
+                // 1-click Orbit Stage shortcut when content exists
+                if canStageNow {
+                    headerActionPill(
                         id: "header.stage",
                         symbol: "cube.transparent",
-                        label: "Spatial Stage",
-                        detail: "Explode this session into 3D floating cards (⌥⇧E)",
-                        accent: prismAccent,
-                        disabled: !session.hasOriginalSourceText && !session.ingested.hasImage && session.latestMarkdown.isEmpty
+                        title: "Orbit",
+                        tooltipTitle: "Prism Orbit Stage (⌥⇧E)",
+                        tooltipDetail: "Abrir esta conversa em cards espaciais 3D",
+                        accent: prismAccent
                     ) {
                         onOpenSpatialStage()
                     }
                 }
 
-                if !isPureQuickChat {
-                    headerIconButton(
-                        id: "header.hide",
-                        symbol: "eye.slash",
-                        label: "Hide Prism (⌥⌘E)",
-                        detail: "keeps running in background"
+                // Memory pill when populated or distilling (or in Document mode)
+                if !session.memory.isEmpty || session.isDistillingMemory || !session.turns.isEmpty {
+                    let hasMemory = !session.memory.isEmpty
+                    headerActionPill(
+                        id: "header.memory",
+                        symbol: hasMemory ? "bookmark.fill" : "bookmark",
+                        title: hasMemory ? "\(session.memory.noteCount)" : nil,
+                        tooltipTitle: "Memória Longa",
+                        tooltipDetail: session.isDistillingMemory
+                            ? "Destilando fatos-chave…"
+                            : (hasMemory ? "\(session.memory.noteCount) nota(s) injetadas em cada turno" : "Ver ou salvar memória deste chat"),
+                        accent: prismAccent,
+                        isActive: hasMemory || session.isDistillingMemory
                     ) {
-                        onHideWindow()
-                    }
-
-                    headerIconButton(
-                        id: "header.shortcuts",
-                        symbol: "questionmark.circle",
-                        label: "Shortcuts",
-                        detail: "Prism & Stage keyboard shortcuts (?)",
-                        isActive: showShortcutsPopover
-                    ) {
-                        showShortcutsPopover.toggle()
+                        showMemoryPopover.toggle()
                     }
                 }
 
-                headerIconButton(
+                // 1-click Pin pill
+                headerActionPill(
                     id: "header.pin",
                     symbol: session.isPinned ? "pin.fill" : "pin",
-                    tint: session.isPinned ? .white : .white.opacity(0.62),
-                    label: session.isPinned ? "Fixado no topo" : "Fixar no topo",
-                    detail: session.isPinned ? "Flutuando sobre apps e protegido do Esc" : "Manter acima de todas as janelas",
+                    title: session.isPinned ? "Fixado" : nil,
+                    tooltipTitle: session.isPinned ? "Fixado no Topo" : "Fixar no Topo",
+                    tooltipDetail: session.isPinned ? "Sempre visível acima dos apps · protegido do Esc" : "Manter Quick Chat flutuando sobre outros apps",
+                    accent: prismAccent,
                     isActive: session.isPinned
                 ) {
                     session.isPinned.toggle()
                     onTogglePin(session.isPinned)
+                }
+
+                // 1-click Keyboard Shortcuts helper pill
+                headerActionPill(
+                    id: "header.shortcuts",
+                    symbol: "keyboard",
+                    title: nil,
+                    tooltipTitle: "Atalhos",
+                    tooltipDetail: "Ver todos os atalhos do Quick Chat, Voz e Orbit",
+                    isActive: showShortcutsPopover
+                ) {
+                    showShortcutsPopover.toggle()
                 }
 
                 headerOverflowMenu
@@ -2910,8 +2806,80 @@ private struct PrismFloatingCardView: View {
             }
         }
         .padding(.trailing, 12)
-        .frame(height: 42)
+        .frame(height: 38)
         .background(WindowDragHandleView())
+    }
+
+    private func headerActionPill(
+        id: String,
+        symbol: String,
+        title: String? = nil,
+        tooltipTitle: String,
+        tooltipDetail: String,
+        accent: Color = prismAccent,
+        isActive: Bool = false,
+        disabled: Bool = false,
+        placement: PrismHoverPlacement = .topTrailing,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovered = hoveredControlID == id && !disabled
+        let fill: Color = {
+            if isActive { return accent.opacity(isHovered ? 0.34 : 0.22) }
+            if isHovered { return Color.white.opacity(0.13) }
+            return Color.white.opacity(0.055)
+        }()
+        let border: Color = {
+            if isActive { return accent.opacity(isHovered ? 0.72 : 0.50) }
+            if isHovered { return Color.white.opacity(0.22) }
+            return Color.white.opacity(0.095)
+        }()
+        let iconColor: Color = {
+            if disabled { return .white.opacity(0.24) }
+            if isActive { return accent == prismAccent ? .white : accent }
+            return isHovered ? .white : .white.opacity(0.76)
+        }()
+        let textColor: Color = disabled ? .white.opacity(0.24) : (isActive || isHovered ? .white : .white.opacity(0.80))
+
+        return Button {
+            clearHover()
+            action()
+        } label: {
+            HStack(spacing: 4.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(iconColor)
+                if let title, !title.isEmpty {
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(textColor)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, title == nil ? 0 : 8.5)
+            .frame(minWidth: 26)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(fill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(border, lineWidth: 0.7)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { hovering in
+            setHover(
+                hovering,
+                id: id,
+                title: tooltipTitle,
+                detail: tooltipDetail,
+                symbol: symbol,
+                accent: accent,
+                placement: placement
+            )
+        }
     }
 
     private var headerOverflowMenu: some View {
@@ -3094,27 +3062,31 @@ private struct PrismFloatingCardView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(hoveredControlID == "header.more" ? .white : .white.opacity(0.62))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(hoveredControlID == "header.more" ? .white : .white.opacity(0.76))
                 .frame(width: 26, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hoveredControlID == "header.more" ? Color.white.opacity(0.10) : Color.clear)
-                )
+                .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Actions, Handoffs & Window (Audio Brief, Digest, Ticker, Copy, Expand)")
+        .frame(width: 26, height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.white.opacity(hoveredControlID == "header.more" ? 0.13 : 0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(Color.white.opacity(hoveredControlID == "header.more" ? 0.22 : 0.095), lineWidth: 0.7)
+        )
         .onHover { hovering in
             setHover(
                 hovering,
                 id: "header.more",
-                title: "More Actions",
-                detail: "Audio Brief, Digest, Ticker, Copy, Context & Window",
+                title: "Mais Ações",
+                detail: "Audio Brief, Digest, Ticker, Copiar, Contexto e Janela",
                 symbol: "ellipsis.circle",
                 accent: prismAccent,
-                placement: .top
+                placement: .topTrailing
             )
         }
     }
@@ -3149,7 +3121,6 @@ private struct PrismFloatingCardView: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .help("\(label) — \(detail)")
         .onHover { hovering in
             setHover(
                 hovering,
@@ -3158,7 +3129,7 @@ private struct PrismFloatingCardView: View {
                 detail: detail,
                 symbol: symbol,
                 accent: accent,
-                placement: .top
+                placement: .topTrailing
             )
         }
     }
@@ -3564,7 +3535,6 @@ private struct PrismFloatingCardView: View {
                                         .frame(width: 24, height: 24)
                                 }
                                 .buttonStyle(.plain)
-                                .help(autoScrollOnFinish ? "Auto-scroll on finish: On" : "Auto-scroll on finish: Off")
                                 .onHover { hovering in
                                     setHover(
                                         hovering,
@@ -3592,7 +3562,6 @@ private struct PrismFloatingCardView: View {
                                         .frame(width: 24, height: 24)
                                 }
                                 .buttonStyle(.plain)
-                                .help("Ir para a última resposta")
                                 .onHover { hovering in
                                     setHover(
                                         hovering,
@@ -4257,7 +4226,6 @@ private struct PrismFloatingCardView: View {
                 .overlay(Capsule().strokeBorder(isHovered ? accent.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.6))
         }
         .buttonStyle(.plain)
-        .help("\(label) — \(detail)")
         .onHover { hovering in
             setHover(
                 hovering,
@@ -4319,7 +4287,6 @@ private struct PrismFloatingCardView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(session.isRunning)
-                    .help("\(chip.title) — Uses \(chipContextScopeSummary)")
                     .onHover { hovering in
                         setHover(
                             hovering,
@@ -4434,7 +4401,6 @@ private struct PrismFloatingCardView: View {
                 }
             )
         }
-        .help("Anexar pasta / projeto com navegação e Pi Full Power (⌘O)")
         .onHover { hovering in
             let detail: String
             if let path = session.workspacePath {
@@ -4498,7 +4464,6 @@ private struct PrismFloatingCardView: View {
         .popover(isPresented: $showModelSwitcherPopover, arrowEdge: .top) {
             PrismModelSwitcherPopover(session: session)
         }
-        .help("Trocar modelo, harness e effort sem perder histórico (⌘M)")
         .onHover { hovering in
             setHover(
                 hovering,
@@ -4593,7 +4558,6 @@ private struct PrismFloatingCardView: View {
             .frame(width: 248)
             .preferredColorScheme(.dark)
         }
-        .help("Modo de resposta: \(activeMode.title) (⌘1–4)")
         .onHover { hovering in
             setHover(
                 hovering,
@@ -4727,7 +4691,6 @@ private struct PrismFloatingCardView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .help(isListening ? "Parar ditado por voz" : "Ditar por voz (\(voiceController.language.shortLabel) · ⌥⇧V)")
                         .onHover { hovering in
                             setHover(
                                 hovering,
