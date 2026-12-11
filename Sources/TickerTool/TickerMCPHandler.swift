@@ -40,6 +40,10 @@ public struct TickerHTTPResponse: Sendable {
     public let body: Data
     public let extraHeaders: [String: String]
     public let sseStream: SSEStreamStarter?
+    /// Invoked on MainActor strictly AFTER the HTTP response bytes have been processed by the transport (`sendError == nil`).
+    public let onTransportDelivered: (@MainActor @Sendable () -> Void)?
+    /// Invoked on MainActor strictly AFTER an individual SSE frame has been processed by the transport (`sendError == nil`).
+    public let onSSEFrameDelivered: (@MainActor @Sendable (String) -> Void)?
 
     public init(
         statusCode: Int,
@@ -47,7 +51,9 @@ public struct TickerHTTPResponse: Sendable {
         contentType: String = "application/json; charset=utf-8",
         body: Data = Data(),
         extraHeaders: [String: String] = [:],
-        sseStream: SSEStreamStarter? = nil
+        sseStream: SSEStreamStarter? = nil,
+        onTransportDelivered: (@MainActor @Sendable () -> Void)? = nil,
+        onSSEFrameDelivered: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.statusCode = statusCode
         self.statusText = statusText
@@ -55,20 +61,24 @@ public struct TickerHTTPResponse: Sendable {
         self.body = body
         self.extraHeaders = extraHeaders
         self.sseStream = sseStream
+        self.onTransportDelivered = onTransportDelivered
+        self.onSSEFrameDelivered = onSSEFrameDelivered
     }
 
     public static func json(
         _ object: Any,
         statusCode: Int = 200,
         statusText: String = "OK",
-        extraHeaders: [String: String] = [:]
+        extraHeaders: [String: String] = [:],
+        onTransportDelivered: (@MainActor @Sendable () -> Void)? = nil
     ) -> TickerHTTPResponse {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
         return TickerHTTPResponse(
             statusCode: statusCode,
             statusText: statusText,
             body: data,
-            extraHeaders: extraHeaders
+            extraHeaders: extraHeaders,
+            onTransportDelivered: onTransportDelivered
         )
     }
 
@@ -89,6 +99,7 @@ public struct TickerHTTPResponse: Sendable {
 
     public static func sse(
         extraHeaders: [String: String] = [:],
+        onFrameDelivered: (@MainActor @Sendable (String) -> Void)? = nil,
         stream: @escaping SSEStreamStarter
     ) -> TickerHTTPResponse {
         TickerHTTPResponse(
@@ -97,7 +108,8 @@ public struct TickerHTTPResponse: Sendable {
             contentType: "text/event-stream",
             body: Data(),
             extraHeaders: extraHeaders,
-            sseStream: stream
+            sseStream: stream,
+            onSSEFrameDelivered: onFrameDelivered
         )
     }
 
@@ -113,7 +125,23 @@ public struct TickerHTTPResponse: Sendable {
             contentType: contentType,
             body: body,
             extraHeaders: merged,
-            sseStream: sseStream
+            sseStream: sseStream,
+            onTransportDelivered: onTransportDelivered,
+            onSSEFrameDelivered: onSSEFrameDelivered
+        )
+    }
+
+    public func withTransportDelivered(_ callback: (@MainActor @Sendable () -> Void)?) -> TickerHTTPResponse {
+        guard let callback else { return self }
+        return TickerHTTPResponse(
+            statusCode: statusCode,
+            statusText: statusText,
+            contentType: contentType,
+            body: body,
+            extraHeaders: extraHeaders,
+            sseStream: sseStream,
+            onTransportDelivered: callback,
+            onSSEFrameDelivered: onSSEFrameDelivered
         )
     }
 
@@ -243,7 +271,7 @@ public final class TickerMCPHandler {
             let response: TickerHTTPResponse
             if cleanPath == "/mcp" {
                 if request.method == "POST" {
-                    response = await handleMCPJSONRPCAsync(body: request.body, principal: principal)
+                    response = await handleMCPJSONRPCAsync(request: request, principal: principal)
                 } else if request.method == "GET" {
                     response = handleMCPGet(request, principal: principal)
                 } else {
@@ -539,6 +567,54 @@ public final class TickerMCPHandler {
         return token.isEmpty ? nil : token
     }
 
+    /// Re-verifies that the principal who opened a long-poll wait is STILL authorized after the await resumes.
+    /// Prevents a revoked scoped/legacy token (or newly auth-locked server) from receiving a human response.
+    private func isPrincipalStillActive(
+        _ principal: TickerAuthenticatedPrincipal,
+        request: TickerHTTPRequest
+    ) -> Bool {
+        if !principal.isLegacyToken && principal.id != "local" {
+            return principalStore.isPrincipalActive(id: principal.id)
+        }
+        if principal.id == "legacy" {
+            let providedBearer = extractBearerToken(
+                from: request.headers["authorization"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            let currentLegacy = config.authToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let providedBearer, !currentLegacy.isEmpty else { return false }
+            return TickerPrincipalStore.constantTimeEquals(currentLegacy, providedBearer)
+        }
+        let isRemote = Self.hasRemoteIngress(request)
+        return !(config.requireAuthToken || isRemote || config.allowExternalBind)
+    }
+
+    /// Builds a transport-confirmed ACK callback for a responded wait outcome.
+    /// Invoked strictly by `TickerMCPServer` after `NWConnection.send` finishes with `sendError == nil`.
+    private func makeResponseDeliveryHook(
+        for outcome: TickerWaitOutcome,
+        via: String,
+        receiptDetail: String
+    ) -> (@MainActor @Sendable () -> Void)? {
+        guard outcome.status == .responded,
+              !outcome.notFound,
+              !outcome.forbidden,
+              let responseID = outcome.response?.id else {
+            return nil
+        }
+        let activeBroker = self.broker
+        let activeStore = self.store
+        let interactionID = outcome.interactionID
+        return { @MainActor @Sendable in
+            activeBroker.markDeliveredToAgent(
+                interactionID: interactionID,
+                expectedResponseID: responseID,
+                via: via,
+                receiptDetail: receiptDetail,
+                store: activeStore
+            )
+        }
+    }
+
     private func mcpDiscoveryResponse(for principal: TickerAuthenticatedPrincipal) -> TickerHTTPResponse {
         .json([
             "service": Self.serverName,
@@ -601,6 +677,14 @@ public final class TickerMCPHandler {
                 return .json(["error": "Method not allowed"], statusCode: 405, statusText: "Method Not Allowed")
             }
 
+            if remainder.hasSuffix("/reply") {
+                let interactionID = String(remainder.dropLast("/reply".count))
+                if request.method == "POST" {
+                    return handleRESTReplyInteraction(interactionID: interactionID, body: request.body, principal: principal)
+                }
+                return .json(["error": "Method not allowed"], statusCode: 405, statusText: "Method Not Allowed")
+            }
+
             if !remainder.isEmpty && !remainder.contains("/") {
                 if request.method == "GET" {
                     let queryParams = Self.parseQueryParameters(from: request.path)
@@ -643,6 +727,14 @@ public final class TickerMCPHandler {
                 return .json(["error": "Method not allowed"], statusCode: 405, statusText: "Method Not Allowed")
             }
 
+            if remainder.hasSuffix("/reply") {
+                let interactionID = String(remainder.dropLast("/reply".count))
+                if request.method == "POST" {
+                    return handleRESTReplyInteraction(interactionID: interactionID, body: request.body, principal: principal)
+                }
+                return .json(["error": "Method not allowed"], statusCode: 405, statusText: "Method Not Allowed")
+            }
+
             if !remainder.isEmpty && !remainder.contains("/") {
                 if request.method == "GET" {
                     broker.noteHeartbeat(principalID: principal.id)
@@ -654,7 +746,19 @@ public final class TickerMCPHandler {
                         waitMs: waitMs,
                         store: store
                     )
-                    return restResponse(forWaitOutcome: outcome)
+                    guard isPrincipalStillActive(principal, request: request) else {
+                        return .json(
+                            ["error": "Unauthorized — principal revoked during wait"],
+                            statusCode: 401,
+                            statusText: "Unauthorized"
+                        )
+                    }
+                    let onDelivered = makeResponseDeliveryHook(
+                        for: outcome,
+                        via: "rest_poll",
+                        receiptDetail: "Agente buscou sua resposta via REST"
+                    )
+                    return restResponse(forWaitOutcome: outcome).withTransportDelivered(onDelivered)
                 }
                 return .json(["error": "Method not allowed"], statusCode: 405, statusText: "Method Not Allowed")
             }
@@ -859,15 +963,30 @@ public final class TickerMCPHandler {
     }
 
     private func handleMCPJSONRPCAsync(
-        body: Data,
+        request: TickerHTTPRequest,
         principal: TickerAuthenticatedPrincipal
     ) async -> TickerHTTPResponse {
-        switch parseMCPRequest(body: body, principal: principal) {
+        switch parseMCPRequest(body: request.body, principal: principal) {
         case .immediate(let response):
             return response
         case .toolCall(let rpcID, let toolName, let args):
-            if let nativeResult = await executeNativeToolAsync(name: toolName, arguments: args, principal: principal) {
-                return .json(jsonRPCResult(id: rpcID, result: nativeResult))
+            if let nativeOutcome = await executeNativeToolAsync(
+                name: toolName,
+                arguments: args,
+                principal: principal,
+                request: request
+            ) {
+                if nativeOutcome.unauthorized {
+                    return .json(
+                        ["error": "Unauthorized — principal revoked during wait"],
+                        statusCode: 401,
+                        statusText: "Unauthorized"
+                    )
+                }
+                return .json(
+                    jsonRPCResult(id: rpcID, result: nativeOutcome.result),
+                    onTransportDelivered: nativeOutcome.onTransportDelivered
+                )
             }
             if MiniBoxMCPRegistry.shared.tool(named: toolName) != nil {
                 if !principal.scope.allowsBridgedTools {
@@ -992,18 +1111,35 @@ public final class TickerMCPHandler {
         "ticker_get_response"
     ]
 
+    private struct AsyncNativeToolOutcome {
+        let result: [String: Any]
+        let unauthorized: Bool
+        let onTransportDelivered: (@MainActor @Sendable () -> Void)?
+
+        init(
+            result: [String: Any],
+            unauthorized: Bool = false,
+            onTransportDelivered: (@MainActor @Sendable () -> Void)? = nil
+        ) {
+            self.result = result
+            self.unauthorized = unauthorized
+            self.onTransportDelivered = onTransportDelivered
+        }
+    }
+
     private func executeNativeToolAsync(
         name: String,
         arguments: [String: Any],
-        principal: TickerAuthenticatedPrincipal
-    ) async -> [String: Any]? {
+        principal: TickerAuthenticatedPrincipal,
+        request: TickerHTTPRequest
+    ) async -> AsyncNativeToolOutcome? {
         switch name {
         case "ticker_get_response":
             broker.noteHeartbeat(principalID: principal.id)
             guard let interactionID = Self.nonEmptyString(arguments["interaction_id"]) else {
                 let err = mcpToolResponse(text: "Error: 'interaction_id' is required.", isError: true)
                 config.recordMCPActivity(toolName: name, summary: "Missing interaction_id", isError: true)
-                return err
+                return AsyncNativeToolOutcome(result: err)
             }
             let waitMs = Self.clampedWaitMs(intValue(arguments["wait_ms"]) ?? 0)
             let outcome = await broker.waitForResponse(
@@ -1012,6 +1148,10 @@ public final class TickerMCPHandler {
                 waitMs: waitMs,
                 store: store
             )
+            guard isPrincipalStillActive(principal, request: request) else {
+                config.recordMCPActivity(toolName: name, summary: "Revoked during wait: \(interactionID)", isError: true)
+                return AsyncNativeToolOutcome(result: [:], unauthorized: true)
+            }
             let result = mcpResponse(forWaitOutcome: outcome)
             let isError = (result["isError"] as? Bool) ?? false
             let summary: String
@@ -1025,7 +1165,12 @@ public final class TickerMCPHandler {
                 summary = "Status '\(outcome.status.rawValue)'\(outcome.timedOut ? " (timed_out)" : "") for \(interactionID)"
             }
             config.recordMCPActivity(toolName: name, summary: summary, isError: isError)
-            return result
+            let onDelivered = makeResponseDeliveryHook(
+                for: outcome,
+                via: "mcp_poll",
+                receiptDetail: "Agente leu sua resposta via MCP"
+            )
+            return AsyncNativeToolOutcome(result: result, onTransportDelivered: onDelivered)
 
         case "ticker_ask":
             broker.noteHeartbeat(principalID: principal.id)
@@ -1040,7 +1185,7 @@ public final class TickerMCPHandler {
             case .failure(let err):
                 let resp = mcpToolResponse(text: err.message, isError: true)
                 config.recordMCPActivity(toolName: name, summary: err.summary, isError: true)
-                return resp
+                return AsyncNativeToolOutcome(result: resp)
 
             case .success(let created):
                 let waitMs = Self.clampedWaitMs(intValue(arguments["wait_ms"]) ?? 15_000)
@@ -1050,6 +1195,10 @@ public final class TickerMCPHandler {
                     waitMs: waitMs,
                     store: store
                 )
+                guard isPrincipalStillActive(principal, request: request) else {
+                    config.recordMCPActivity(toolName: name, summary: "Revoked during wait: \(created.interactionID)", isError: true)
+                    return AsyncNativeToolOutcome(result: [:], unauthorized: true)
+                }
                 var payload = outcome.toDictionary()
                 payload["interaction_id"] = created.interactionID
                 payload["item_id"] = created.itemID.uuidString
@@ -1066,11 +1215,22 @@ public final class TickerMCPHandler {
                     summary = "Asked (\(outcome.status.rawValue)\(outcome.timedOut ? ", wait timed out" : "")): \(truncatedSummary(created.headline))"
                 }
                 config.recordMCPActivity(toolName: name, summary: summary, isError: isErr)
-                return mcpToolJSONResponse(payload, isError: isErr)
+                let onDelivered = makeResponseDeliveryHook(
+                    for: outcome,
+                    via: "mcp_ask",
+                    receiptDetail: "Agente recebeu sua resposta no ticker_ask"
+                )
+                return AsyncNativeToolOutcome(
+                    result: mcpToolJSONResponse(payload, isError: isErr),
+                    onTransportDelivered: onDelivered
+                )
             }
 
         default:
-            return executeNativeTool(name: name, arguments: arguments, principal: principal)
+            guard let syncResult = executeNativeTool(name: name, arguments: arguments, principal: principal) else {
+                return nil
+            }
+            return AsyncNativeToolOutcome(result: syncResult)
         }
     }
 
@@ -1187,6 +1347,78 @@ public final class TickerMCPHandler {
             payload["cancelled"] = (outcome.status == .cancelled)
             response = mcpToolJSONResponse(payload)
             activitySummary = "Cancelled \(interactionID) (status: \(outcome.status.rawValue))"
+
+        case "ticker_reply":
+            broker.noteHeartbeat(principalID: principal.id)
+            guard let interactionID = Self.nonEmptyString(arguments["interaction_id"]) else {
+                config.recordMCPActivity(toolName: name, summary: "Missing interaction_id", isError: true)
+                return mcpToolResponse(text: "Error: 'interaction_id' is required.", isError: true)
+            }
+            guard let message = Self.nonEmptyString(arguments["message"]) else {
+                config.recordMCPActivity(toolName: name, summary: "Missing message", isError: true)
+                return mcpToolResponse(text: "Error: 'message' is required.", isError: true)
+            }
+            let replyBlocks: [TickerWidgetBlock]? = arguments["blocks"] != nil
+                ? TickerWidgetBlock.parseArray(from: arguments["blocks"])
+                : nil
+            let replyActions: [TickerCardAction]? = arguments["actions"] != nil
+                ? TickerCardAction.parseArray(from: arguments["actions"])
+                : nil
+            let replyInput = (arguments["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
+            let expiresIn = intValue(arguments["expires_in_seconds"])
+            let resolve = (arguments["resolve"] as? Bool) ?? false
+            let author = Self.nonEmptyString(arguments["author"]) ?? Self.nonEmptyString(arguments["source"])
+            let updatedFullContent = Self.nonEmptyString(arguments["full_content"]) ?? Self.nonEmptyString(arguments["raw_dump"])
+            let idempotencyKey = Self.nonEmptyString(arguments["idempotency_key"])
+
+            let outcome = broker.appendAgentReply(
+                interactionID: interactionID,
+                principalID: principal.id,
+                author: author,
+                message: message,
+                fullContent: updatedFullContent,
+                blocks: replyBlocks,
+                actions: replyActions,
+                input: replyInput,
+                expiresInSeconds: expiresIn,
+                idempotencyKey: idempotencyKey,
+                resolve: resolve,
+                store: store
+            )
+            if outcome.notFound || outcome.forbidden || outcome.conflict || outcome.errorMessage != nil {
+                var payload: [String: Any] = [
+                    "replied": false,
+                    "interaction_id": interactionID,
+                    "not_found": outcome.notFound,
+                    "forbidden": outcome.forbidden,
+                    "conflict": outcome.conflict,
+                    "error": outcome.errorMessage ?? "Unable to reply."
+                ]
+                if let itemID = outcome.itemID { payload["item_id"] = itemID.uuidString }
+                config.recordMCPActivity(toolName: name, summary: outcome.errorMessage ?? "Reply failed", isError: true)
+                return mcpToolJSONResponse(payload, isError: true)
+            }
+            if !resolve,
+               !outcome.idempotentReplay,
+               let itemID = outcome.itemID,
+               let refreshedItem = store.items.first(where: { $0.id == itemID }) {
+                if config.autoShowOnIncoming
+                    && !config.isHUDSuppressedByAppProfile
+                    && urgencyStore.evaluate(refreshedItem, mutedChannels: config.mutedChannels).wakeHUD {
+                    onSetHUDVisible?(true)
+                }
+                onIncomingItem?(refreshedItem)
+            }
+            response = mcpToolJSONResponse([
+                "replied": true,
+                "interaction_id": interactionID,
+                "item_id": outcome.itemID?.uuidString ?? "",
+                "status": outcome.status.rawValue,
+                "turn_count": outcome.turnCount,
+                "idempotent_replay": outcome.idempotentReplay,
+                "resolved": outcome.resolved
+            ])
+            activitySummary = "\(outcome.resolved ? "Resolved" : "Replied to") \(interactionID) (turn #\(outcome.turnCount))"
 
         case "ticker_templates":
             let action = ((arguments["action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? "list"
@@ -1323,18 +1555,39 @@ public final class TickerMCPHandler {
                 parsedReceiptPhase = nil
             }
             let receiptDetail = Self.nonEmptyString(arguments["agent_receipt_detail"])
+            let expectedResponseID = Self.nonEmptyString(arguments["response_id"])
 
-            if parsedReceiptPhase != nil, let targetItem, targetItem.interaction == nil {
-                response = mcpToolResponse(
-                    text: "Error: item does not have an interactive state to attach 'agent_receipt_phase'.",
-                    isError: true
-                )
-                config.recordMCPActivity(toolName: name, summary: "No interaction for agent_receipt", isError: true)
-                return response
+            if parsedReceiptPhase != nil, let targetItem {
+                guard let interaction = targetItem.interaction else {
+                    response = mcpToolResponse(
+                        text: "Error: item does not have an interactive state to attach 'agent_receipt_phase'.",
+                        isError: true
+                    )
+                    config.recordMCPActivity(toolName: name, summary: "No interaction for agent_receipt", isError: true)
+                    return response
+                }
+                guard interaction.status == .responded, let currentResponse = interaction.response else {
+                    response = mcpToolResponse(
+                        text: "Conflict: cannot attach 'agent_receipt_phase' because interaction '\(interaction.interactionID)' has no active human response (status: \(interaction.effectiveStatus.rawValue)).",
+                        isError: true
+                    )
+                    config.recordMCPActivity(toolName: name, summary: "Receipt conflict (not responded)", isError: true)
+                    return response
+                }
+                if let expectedResponseID,
+                   currentResponse.id.uuidString.lowercased() != expectedResponseID.lowercased() {
+                    response = mcpToolResponse(
+                        text: "Conflict: 'response_id' does not match the current response on interaction '\(interaction.interactionID)'.",
+                        isError: true
+                    )
+                    config.recordMCPActivity(toolName: name, summary: "Receipt conflict (response_id mismatch)", isError: true)
+                    return response
+                }
             }
 
             let text = arguments["text"] as? String
             let details = arguments["details"] as? String
+            let fullContent = (arguments["full_content"] as? String) ?? (arguments["raw_dump"] as? String)
             let priority: TickerPriority? = (arguments["priority"] as? String).map {
                 TickerPriority.normalized(from: $0)
             }
@@ -1348,6 +1601,7 @@ public final class TickerMCPHandler {
                 dedupeKey: dedupeKey,
                 text: text,
                 details: details,
+                fullContent: fullContent,
                 priority: priority,
                 channel: channel,
                 urlString: url,
@@ -1366,11 +1620,17 @@ public final class TickerMCPHandler {
                     detail: receiptDetail,
                     updatedAt: Date()
                 )
-                if let withReceipt = store.updateInteraction(interactionID: interactionID, { state in
+                guard let withReceipt = store.updateInteraction(interactionID: interactionID, { state in
                     state.agentReceipt = receipt
-                }) {
-                    updated = withReceipt
+                }) else {
+                    response = mcpToolResponse(
+                        text: "Persistence error: failed to save 'agent_receipt_phase' (\(store.lastPersistenceError ?? "storage write failed")).",
+                        isError: true
+                    )
+                    config.recordMCPActivity(toolName: name, summary: "Receipt persistence failed", isError: true)
+                    return response
                 }
+                updated = withReceipt
                 broker.noteHeartbeat(principalID: principal.id)
             }
 
@@ -1792,6 +2052,8 @@ public final class TickerMCPHandler {
         }
 
         let details = Self.nonEmptyString(arguments["details"])
+        let fullContent = Self.nonEmptyString(arguments["full_content"]) ?? Self.nonEmptyString(arguments["raw_dump"])
+        let multiTurn = (arguments["multi_turn"] as? Bool) ?? false
         let source = Self.nonEmptyString(arguments["source"]) ?? defaultSource
         let channel = Self.nonEmptyString(arguments["channel"]) ?? "general"
         let category = Self.nonEmptyString(arguments["category"])
@@ -1873,6 +2135,7 @@ public final class TickerMCPHandler {
             let payloadHash = TickerInteractionState.computePayloadHash(
                 text: rawText,
                 details: details,
+                fullContent: fullContent,
                 source: source,
                 channel: TickerItem.normalizeChannel(channel),
                 category: category,
@@ -1890,7 +2153,8 @@ public final class TickerMCPHandler {
                 blocks: compiled.blocks,
                 actions: finalActions,
                 input: compiled.input,
-                callbackURL: validatedCallbackURL
+                callbackURL: validatedCallbackURL,
+                multiTurn: multiTurn
             )
             let idempotencyKey = Self.nonEmptyString(arguments["idempotency_key"])
             if let idempotencyKey,
@@ -1946,7 +2210,8 @@ public final class TickerMCPHandler {
                 actions: finalActions,
                 blocks: compiled.blocks,
                 input: compiled.input,
-                callbackURL: validatedCallbackURL
+                callbackURL: validatedCallbackURL,
+                multiTurn: multiTurn
             )
         } else {
             if let rawPriority = Self.nonEmptyString(arguments["priority"]) {
@@ -1971,6 +2236,7 @@ public final class TickerMCPHandler {
         guard let outcome = store.postWithOutcome(
             text: rawText,
             details: details,
+            fullContent: fullContent,
             source: source,
             channel: channel,
             category: category,
@@ -2023,6 +2289,8 @@ public final class TickerMCPHandler {
         }
 
         let details = Self.nonEmptyString(arguments["details"])
+        let fullContent = Self.nonEmptyString(arguments["full_content"]) ?? Self.nonEmptyString(arguments["raw_dump"])
+        let multiTurn = (arguments["multi_turn"] as? Bool) ?? false
         let source = Self.nonEmptyString(arguments["source"]) ?? defaultSource
         let channel = Self.nonEmptyString(arguments["channel"]) ?? "general"
         let category = Self.nonEmptyString(arguments["category"])
@@ -2142,6 +2410,7 @@ public final class TickerMCPHandler {
         let payloadHash = TickerInteractionState.computePayloadHash(
             text: rawText,
             details: details,
+            fullContent: fullContent,
             source: source,
             channel: TickerItem.normalizeChannel(channel),
             category: category,
@@ -2159,7 +2428,8 @@ public final class TickerMCPHandler {
             blocks: compiled.blocks,
             actions: finalActions,
             input: finalInput,
-            callbackURL: validatedCallbackURL
+            callbackURL: validatedCallbackURL,
+            multiTurn: multiTurn
         )
 
         let idempotencyKey = Self.nonEmptyString(arguments["idempotency_key"])
@@ -2220,12 +2490,14 @@ public final class TickerMCPHandler {
             actions: finalActions,
             blocks: compiled.blocks,
             input: finalInput,
-            callbackURL: validatedCallbackURL
+            callbackURL: validatedCallbackURL,
+            multiTurn: multiTurn
         )
 
         guard let outcome = store.postWithOutcome(
             text: rawText,
             details: details,
+            fullContent: fullContent,
             source: source,
             channel: channel,
             category: category,
@@ -2427,7 +2699,12 @@ public final class TickerMCPHandler {
             notFound: false,
             forbidden: false
         )
-        return restResponse(forWaitOutcome: outcome)
+        let onDelivered = makeResponseDeliveryHook(
+            for: outcome,
+            via: "rest_poll",
+            receiptDetail: "Agente buscou sua resposta via REST"
+        )
+        return restResponse(forWaitOutcome: outcome).withTransportDelivered(onDelivered)
     }
 
     private func handleRESTCancelInteraction(
@@ -2447,6 +2724,82 @@ public final class TickerMCPHandler {
             isError: outcome.notFound || outcome.forbidden
         )
         return restResponse(forWaitOutcome: outcome)
+    }
+
+    private func handleRESTReplyInteraction(
+        interactionID: String,
+        body: Data,
+        principal: TickerAuthenticatedPrincipal
+    ) -> TickerHTTPResponse {
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let message = Self.nonEmptyString(json["message"]) else {
+            return .json(
+                ["error": "JSON body with non-empty 'message' is required."],
+                statusCode: 400,
+                statusText: "Bad Request"
+            )
+        }
+        broker.noteHeartbeat(principalID: principal.id)
+        let blocks: [TickerWidgetBlock]? = json["blocks"] != nil ? TickerWidgetBlock.parseArray(from: json["blocks"]) : nil
+        let actions: [TickerCardAction]? = json["actions"] != nil ? TickerCardAction.parseArray(from: json["actions"]) : nil
+        let input = (json["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
+        let expiresIn = intValue(json["expires_in_seconds"])
+        let resolve = (json["resolve"] as? Bool) ?? false
+        let author = Self.nonEmptyString(json["author"]) ?? Self.nonEmptyString(json["source"])
+        let updatedFullContent = Self.nonEmptyString(json["full_content"]) ?? Self.nonEmptyString(json["raw_dump"])
+        let idempotencyKey = Self.nonEmptyString(json["idempotency_key"])
+
+        let outcome = broker.appendAgentReply(
+            interactionID: interactionID,
+            principalID: principal.id,
+            author: author,
+            message: message,
+            fullContent: updatedFullContent,
+            blocks: blocks,
+            actions: actions,
+            input: input,
+            expiresInSeconds: expiresIn,
+            idempotencyKey: idempotencyKey,
+            resolve: resolve,
+            store: store
+        )
+        if outcome.notFound {
+            return .json(["error": outcome.errorMessage ?? "Not found", "not_found": true], statusCode: 404, statusText: "Not Found")
+        }
+        if outcome.forbidden {
+            return .json(["error": outcome.errorMessage ?? "Forbidden", "forbidden": true], statusCode: 403, statusText: "Forbidden")
+        }
+        if outcome.conflict {
+            return .json(["error": outcome.errorMessage ?? "Conflict", "conflict": true, "status": outcome.status.rawValue], statusCode: 409, statusText: "Conflict")
+        }
+        if let err = outcome.errorMessage {
+            return .json(["error": err], statusCode: 400, statusText: "Bad Request")
+        }
+        if !resolve,
+           !outcome.idempotentReplay,
+           let itemID = outcome.itemID,
+           let refreshedItem = store.items.first(where: { $0.id == itemID }) {
+            if config.autoShowOnIncoming
+                && !config.isHUDSuppressedByAppProfile
+                && urgencyStore.evaluate(refreshedItem, mutedChannels: config.mutedChannels).wakeHUD {
+                onSetHUDVisible?(true)
+            }
+            onIncomingItem?(refreshedItem)
+        }
+        config.recordMCPActivity(
+            toolName: "POST /api/interactions/reply",
+            summary: "\(resolve ? "Resolved" : "Replied") \(interactionID) (turn #\(outcome.turnCount))",
+            isError: false
+        )
+        return .json([
+            "replied": true,
+            "interaction_id": interactionID,
+            "item_id": outcome.itemID?.uuidString ?? "",
+            "status": outcome.status.rawValue,
+            "turn_count": outcome.turnCount,
+            "idempotent_replay": outcome.idempotentReplay,
+            "resolved": outcome.resolved
+        ])
     }
 
     private func handleRESTSaveTemplate(body: Data) -> TickerHTTPResponse {
@@ -2475,11 +2828,12 @@ public final class TickerMCPHandler {
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
         let activeBroker = self.broker
+        let activeStore = self.store
         let activePrincipalStore = self.principalStore
         let activeConfig = self.config
         let principalID = principal.id
         let isScopedPrincipal = !principal.isLegacyToken && principal.id != "local"
-        let expectedLegacyToken: String? = principal.isLegacyToken
+        let expectedLegacyToken: String? = (principal.isLegacyToken && principal.id == "legacy")
             ? activeConfig.authToken.trimmingCharacters(in: .whitespacesAndNewlines)
             : nil
 
@@ -2489,7 +2843,41 @@ public final class TickerMCPHandler {
             isError: false
         )
 
-        return .sse { sendFrame, closeStream in
+        let onFrameDelivered: @MainActor @Sendable (String) -> Void = { frame in
+            let prefix = "event: interaction_response\ndata: "
+            guard frame.hasPrefix(prefix) else { return }
+            if isScopedPrincipal && !activePrincipalStore.isPrincipalActive(id: principalID) {
+                return
+            }
+            if let expectedLegacyToken {
+                let currentLegacy = activeConfig.authToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                if currentLegacy.isEmpty
+                    || !TickerPrincipalStore.constantTimeEquals(currentLegacy, expectedLegacyToken) {
+                    return
+                }
+            }
+            let payloadStr = frame
+                .dropFirst(prefix.count)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let data = payloadStr.data(using: .utf8),
+                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (dict["status"] as? String) == TickerInteractionStatus.responded.rawValue,
+                  let interactionID = dict["interaction_id"] as? String,
+                  let respDict = dict["response"] as? [String: Any],
+                  let respIDStr = respDict["id"] as? String,
+                  let expectedResponseID = UUID(uuidString: respIDStr) else {
+                return
+            }
+            activeBroker.markDeliveredToAgent(
+                interactionID: interactionID,
+                expectedResponseID: expectedResponseID,
+                via: "sse",
+                receiptDetail: "Agente recebeu ao vivo (SSE)",
+                store: activeStore
+            )
+        }
+
+        return .sse(onFrameDelivered: onFrameDelivered) { sendFrame, closeStream in
             // Re-verify principal validity synchronously on MainActor right before subscribing
             // so a revocation racing with the SSE header send cannot register an orphaned stream.
             if isScopedPrincipal && !activePrincipalStore.isPrincipalActive(id: principalID) {
@@ -2571,17 +2959,43 @@ public final class TickerMCPHandler {
             parsedReceiptPhase = nil
         }
         let receiptDetail = Self.nonEmptyString(json["agent_receipt_detail"])
+        let expectedResponseID = Self.nonEmptyString(json["response_id"])
 
-        if parsedReceiptPhase != nil, let existing, existing.interaction == nil {
-            return .json(
-                ["error": "Item does not have an interactive state to attach 'agent_receipt_phase'."],
-                statusCode: 400,
-                statusText: "Bad Request"
-            )
+        if parsedReceiptPhase != nil, let existing {
+            guard let interaction = existing.interaction else {
+                return .json(
+                    ["error": "Item does not have an interactive state to attach 'agent_receipt_phase'."],
+                    statusCode: 400,
+                    statusText: "Bad Request"
+                )
+            }
+            guard interaction.status == .responded, let currentResponse = interaction.response else {
+                return .json(
+                    [
+                        "error": "Conflict: cannot attach 'agent_receipt_phase' because interaction '\(interaction.interactionID)' has no active human response.",
+                        "conflict": true,
+                        "status": interaction.effectiveStatus.rawValue
+                    ],
+                    statusCode: 409,
+                    statusText: "Conflict"
+                )
+            }
+            if let expectedResponseID,
+               currentResponse.id.uuidString.lowercased() != expectedResponseID.lowercased() {
+                return .json(
+                    [
+                        "error": "Conflict: 'response_id' does not match the current response on interaction '\(interaction.interactionID)'.",
+                        "conflict": true
+                    ],
+                    statusCode: 409,
+                    statusText: "Conflict"
+                )
+            }
         }
 
         let text = json["text"] as? String
         let details = json["details"] as? String
+        let fullContent = (json["full_content"] as? String) ?? (json["raw_dump"] as? String)
         let priority: TickerPriority? = (json["priority"] as? String).map {
             TickerPriority.normalized(from: $0)
         }
@@ -2594,6 +3008,7 @@ public final class TickerMCPHandler {
             id: uuid,
             text: text,
             details: details,
+            fullContent: fullContent,
             priority: priority,
             channel: channel,
             urlString: url,
@@ -2610,11 +3025,16 @@ public final class TickerMCPHandler {
                 detail: receiptDetail,
                 updatedAt: Date()
             )
-            if let withReceipt = store.updateInteraction(interactionID: interactionID, { state in
+            guard let withReceipt = store.updateInteraction(interactionID: interactionID, { state in
                 state.agentReceipt = receipt
-            }) {
-                updated = withReceipt
+            }) else {
+                return .json(
+                    ["error": "Persistence error: failed to save 'agent_receipt_phase' (\(store.lastPersistenceError ?? "storage write failed"))."],
+                    statusCode: 500,
+                    statusText: "Internal Server Error"
+                )
             }
+            updated = withReceipt
             broker.noteHeartbeat(principalID: principal.id)
         }
 
@@ -3062,11 +3482,15 @@ public final class TickerMCPHandler {
                 "properties": [
                     "text": [
                         "type": "string",
-                        "description": "Concise news headline or update to display across the HUD."
+                        "description": "Concise Layer 1 human headline to display across the HUD (avoid raw cryptographic IDs here; put full raw evidence/plans in full_content)."
                     ],
                     "details": [
                         "type": "string",
-                        "description": "Optional secondary summary shown in the hover/click detail popover."
+                        "description": "Optional 1–2 sentence Layer 1 executive summary."
+                    ],
+                    "full_content": [
+                        "type": "string",
+                        "description": "Layer 2 rich full dump (full Markdown plan, raw logs, diffs, JSON payload — up to 64 KB) compiled dynamically with disk cache when the user opens Detail."
                     ],
                     "source": [
                         "type": "string",
@@ -3156,8 +3580,10 @@ public final class TickerMCPHandler {
             "inputSchema": [
                 "type": "object",
                 "properties": [
-                    "text": ["type": "string", "description": "Action-first 1-line headline shown on the Ticker HUD."],
-                    "details": ["type": "string", "description": "Optional rich context paragraph."],
+                    "text": ["type": "string", "description": "Action-first 1-line human headline shown on Layer 1 (avoid cryptic IDs/slugs here; put raw IDs & full payload in full_content)."],
+                    "details": ["type": "string", "description": "Optional 1–2 sentence Layer 1 executive context."],
+                    "full_content": ["type": "string", "description": "Layer 2 rich full dump (complete Markdown plan, raw logs, diffs, JSON evidence — up to 64 KB). Whenever an action asks the human to approve a plan/diff/change, include the complete content here so Layer 2 compiles a dynamic cached view for it."],
+                    "multi_turn": ["type": "boolean", "description": "When true, marks this card as a live multi-turn conversation thread that can be continued via ticker_reply."],
                     "source": ["type": "string", "description": "Display badge name (display-only; provenance is derived from auth principal)."],
                     "channel": ["type": "string", "description": "Logical channel (default 'general')."],
                     "message_type": ["type": "string", "description": "Optional semantic message type."],
@@ -3235,13 +3661,35 @@ public final class TickerMCPHandler {
             ]
         ],
         [
+            "name": "ticker_reply",
+            "description": "Continue a multi-turn 2-way conversation on an existing interactive card owned by your principal. Appends your message to the card's live thread, optionally updates blocks/actions/full_content, and either reopens the card for the human's next turn (resolve: false) or closes it with a completed receipt (resolve: true).",
+            "inputSchema": [
+                "type": "object",
+                "properties": [
+                    "interaction_id": ["type": "string", "description": "The interaction_id of the card to continue."],
+                    "message": ["type": "string", "description": "Your concise reply shown in the live thread."],
+                    "author": ["type": "string", "description": "Optional speaker label."],
+                    "full_content": ["type": "string", "description": "Optional updated Layer 2 full Markdown/evidence content."],
+                    "blocks": ["type": "array", "items": widgetBlockSchema],
+                    "actions": ["type": "array", "items": cardActionSchema],
+                    "input": cardInputSchema,
+                    "expires_in_seconds": ["type": "integer", "description": "Optional new expiry in seconds (30–86400, default 1800)."],
+                    "idempotency_key": ["type": "string", "description": "Optional retry-safe idempotency key so retrying the same reply does not append a duplicate turn."],
+                    "resolve": ["type": "boolean", "description": "Set true to close the thread with a completed receipt instead of reopening for another human turn."]
+                ],
+                "required": ["interaction_id", "message"]
+            ]
+        ],
+        [
             "name": "ticker_ask",
             "description": "One-call convenience wrapper that posts a 2-way interactive card to the user's desktop Ticker HUD and waits up to wait_ms (default 15000, max 25000) for a response. Always returns interaction_id so you can keep polling with ticker_get_response if timed_out is true.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
-                    "text": ["type": "string", "description": "Concise question or decision headline."],
-                    "details": ["type": "string", "description": "Optional supporting context."],
+                    "text": ["type": "string", "description": "Concise human question or decision headline (Layer 1 — avoid raw cryptic IDs)."],
+                    "details": ["type": "string", "description": "Optional 1–2 sentence summary."],
+                    "full_content": ["type": "string", "description": "Layer 2 complete Markdown context/plan/diff/evidence (up to 64 KB) rendered dynamically with disk cache when opened."],
+                    "multi_turn": ["type": "boolean", "description": "Enable multi-turn thread continuity via ticker_reply."],
                     "source": ["type": "string", "description": "Display badge name."],
                     "channel": ["type": "string", "description": "Logical channel (default 'general')."],
                     "message_type": ["type": "string", "description": "Optional semantic message type."],
@@ -3322,6 +3770,7 @@ public final class TickerMCPHandler {
                     "dedupe_key": ["type": "string", "description": "Dedupe key of the ticker item to update."],
                     "text": ["type": "string", "description": "Updated headline text."],
                     "details": ["type": "string", "description": "Updated detail summary."],
+                    "full_content": ["type": "string", "description": "Updated Layer 2 full Markdown/evidence content (up to 64 KB UTF-8)."],
                     "priority": [
                         "type": "string",
                         "enum": ["normal", "urgent", "breaking"],
@@ -3339,6 +3788,10 @@ public final class TickerMCPHandler {
                     "agent_receipt_detail": [
                         "type": "string",
                         "description": "Optional human-readable outcome detail (e.g. '18 tests passed') paired with agent_receipt_phase."
+                    ],
+                    "response_id": [
+                        "type": "string",
+                        "description": "Optional UUID of the specific human response this receipt applies to (prevents cross-turn receipt races)."
                     ]
                 ]
             ]
@@ -3611,6 +4064,11 @@ public extension TickerInstructionPackBuilder {
             description: "Cancel an open interactive card owned by the calling principal."
         ),
         TickerMCPToolSummary(
+            name: "ticker_reply",
+            ownerAppID: "ticker",
+            description: "Continue a multi-turn 2-way thread on an owned interactive card (append reply, update blocks/actions/full_content, reopen or resolve)."
+        ),
+        TickerMCPToolSummary(
             name: "ticker_templates",
             ownerAppID: "ticker",
             description: "List built-in and custom interactive card templates (or save/delete reusable custom templates)."
@@ -3689,13 +4147,19 @@ public extension TickerInstructionPackBuilder {
 
         return """
 
-        ### 2-Way Interactive Cards & Human-in-the-Loop Tools
-        - `ticker_post_interactive`: Post an interactive card with `template`, `blocks`, `actions`, `input`, `expires_in_seconds` (30–86400, default 900), and optional `idempotency_key`; returns `interaction_id` immediately.
-        - `ticker_get_response`: Poll or long-poll (`wait_ms`: 0–25000) for the user's response by `interaction_id` (enforces principal ownership).
+        ### 2-Layer Dump Contract (ALWAYS follow for maximum signal & zero noise!)
+        - **Layer 1 (`text` + `details`):** Keep `text` ultra-short, human-readable, and free of raw IDs/slugs (e.g., `"App OAuth SSO alterado no banco — precisa revisão"` instead of `"[INVESTIGATING] db_sso_oauth_application_modified on entity:586f8f9155 (inc_53f1ad95f1b9)"`). Put 1–2 calm sentences in `details`.
+        - **Layer 2 (`full_content`):** Dump the **complete, rich context** (full plan in Markdown, exact IDs, logs, code diffs, metrics, evidence — up to 64 KB) into `full_content`. MiniBox keeps it hidden on Layer 1 so the HUD stays calm, and compiles a cached dynamic UI view when the user opens Layer 2 Detail.
+        - **Self-Contained Approvals Rule:** Whenever an action button says *"Approve plan / deploy / PR"*, ALWAYS include the actual plan/diff/evidence inside `full_content` (and key facts in `blocks`/`visual`) so the user can review what they are approving in 1 click inside the card!
+
+        ### 2-Way Interactive Cards, Auto-ACK & Multi-Turn Threads
+        - `ticker_post_interactive`: Post an interactive card with `template`, `blocks`, `actions`, `input`, `full_content`, `multi_turn`, `callback_url`, `expires_in_seconds` (30–86400, default 900), and optional `idempotency_key`; returns `interaction_id` immediately.
+        - `ticker_get_response`: Poll or long-poll (`wait_ms`: 0–25000) for the user's response by `interaction_id` (enforces principal ownership AND automatically marks the card as **Delivered to Agent** on pickup!).
         - `ticker_ask`: 1-call convenience wrapper — posts an interactive card and waits up to `wait_ms` (default 15000, max 25000); always returns `interaction_id` so you can keep polling with `ticker_get_response` on timeout.
+        - `ticker_reply`: Continue a multi-turn conversation on an owned card (`message`, optional updated `blocks`/`actions`/`full_content`, `resolve: false|true`).
         - `ticker_cancel_interaction`: Cancel an open interactive card owned by your principal.
         - `ticker_templates`: List built-in & custom templates (`action: "list"`), save (`"save"`), or delete (`"delete"`).
-        - **REST & Live SSE Mirrors:** `POST \(baseURL)/api/interactions`, `GET \(baseURL)/api/interactions/<id>?wait_ms=15000`, `POST \(baseURL)/api/interactions/<id>/cancel`, `GET/POST \(baseURL)/api/templates`, and live SSE stream `GET \(baseURL)/api/responses/stream` (`event: interaction_response`).
+        - **REST & Live SSE Mirrors:** `POST \(baseURL)/api/interactions`, `GET \(baseURL)/api/interactions/<id>?wait_ms=15000`, `POST \(baseURL)/api/interactions/<id>/reply`, `POST \(baseURL)/api/interactions/<id>/cancel`, `GET/POST \(baseURL)/api/templates`, and live SSE stream `GET \(baseURL)/api/responses/stream` (`event: interaction_response`).
 
         ### 7 Declarative Native Widget Blocks (`blocks`)
         - `callout`: `{type:"callout", tone:"info|success|warning|critical", title?, body}`

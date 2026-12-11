@@ -3,6 +3,22 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [3.0.0] — 2026-12-11
+
+### AI-Native Layered Dump OS & Trustworthy 2-Way Relay
+- **Phase 1 — Trustworthy 2-Way Delivery, Multi-Turn Threads & Compact Toggle:**
+  - **Honest Presence & Auto-ACK Delivery:** Cards distinguish `🟢 Ouvindo ao vivo / Push ativo` from `🟡 Assíncrono (salva na fila)` before clicking. After clicking, responses stay honestly marked `🟡 Salvo no MiniBox · aguardando agente buscar` (with 1-click **Copiar**) until the owning agent picks them up via `ticker_get_response`, SSE, REST, or HTTP 2xx webhook — which automatically stamps `delivered_to_agent_at` + `🔵 Entregue ao agente`.
+  - **Multi-Turn 2-Way Conversations (`ticker_reply` + `POST /api/interactions/:id/reply`):** Agents can continue conversations directly inside the same card (appending replies, updating `blocks`/`actions`/`full_content`, and reopening for the human's next turn or resolving with `.completed`) with strict principal ownership enforcement.
+  - **Universal `⚡ Enxuto / 📄 Completo` Toggle:** Every interactive card lets you collapse non-essential info blocks to just the core decision + buttons in 1 click, and expands inline `full_content` plans/docs right inside the card.
+- **Phase 2 — 2-Layer MCP Contract (`full_content`) & Layer 1 AI Cleaner (`TickerAILayerEngine`):**
+  - Added `full_content` (up to 64 KB) across `TickerItem`, MCP tools (`ticker_post`, `ticker_post_interactive`, `ticker_ask`, `ticker_reply`, `ticker_update`), REST endpoints, `minibox_agent_instructions`, and `TickerRemoteEventPayload` (2-way + SSRF-safe ready for Active Defense streams).
+  - **0ms Layer 1 Humanizer + Local Qwen Refinement:** Strips raw cryptographic IDs (`(inc_...)`, `on entity:...`) and snake_case rule slugs from Layer 0/1 headlines into clean PT-BR while preserving exact raw IDs and entities in Layer 2.
+- **Phase 3 — Layer 2 Dynamic Generative UI Detail with Disk Cache + Inline Co-Pilot (`TickerGenerativeDetailView`):**
+  - Opening any item compiles a context-adaptive UI Blueprint (`archetype`, `executiveSummary`, `keyFacts` grid, collapsible Markdown `sections`, `Bruto` view, `⚡ Enxuto / 📄 Completo`) cached on disk by SHA-256 `contentHash` (`ticker-ai-layer-cache.json`, LRU 500, strictly local Qwen `allowFallback: false`).
+  - Added an **Inline Local Qwen Co-Pilot** inside Layer 2 Detail for ANY item (including 1-way Active Defense alerts!) with context-aware 1-click suggested questions.
+- **Phase 4 — 5 AI-Driven Lenses (Replaced Static Kanban Board with `Mapa IA`):**
+  - **`Mapa IA` (Layer 1.5)** replaces the static 3-column Board by default, dynamically clustering the dump into floating spatial glass islands by **Pending Decisions**, **Correlated Entities/IPs** (e.g. grouping multiple alerts for the same IP into 1 island), and **Operational Domains** — zero empty dead columns, with 1-click switch to custom `Colunas` when desired.
+
 ## [2.10.1] — 2026-12-11
 
 ### Architecture & Flexibility Upgrade

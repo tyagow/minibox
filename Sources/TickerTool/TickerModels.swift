@@ -1235,9 +1235,14 @@ public struct TickerVisualPayload: Codable, Equatable, Sendable {
 // MARK: - Rich News Item Model (Backwards-Compatible Codable)
 
 public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
+    public static let maxFullContentLength = 65_536
+
     public let id: UUID
     public var text: String
     public var details: String?
+    /// Layer 2 rich dump (full Markdown plan, raw logs, JSON payload, code diff, investigation dossier).
+    /// Hidden from Layer 0/1 to keep the surface calm; compiled on-the-fly with disk cache in Layer 2 Detail.
+    public var fullContent: String?
     public var source: String
     public var channel: String
     public var category: String?
@@ -1260,6 +1265,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         id: UUID = UUID(),
         text: String,
         details: String? = nil,
+        fullContent: String? = nil,
         source: String = "Tiago",
         channel: String = "general",
         category: String? = nil,
@@ -1282,6 +1288,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedDetails = details?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.details = (cleanedDetails?.isEmpty == false) ? cleanedDetails : nil
+        self.fullContent = Self.sanitizeFullContent(fullContent)
         let cleanedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
         self.source = cleanedSource.isEmpty ? "Board" : cleanedSource
         let cleanedChannel = Self.normalizeChannel(channel)
@@ -1309,7 +1316,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, details, source, channel, category, messageType, priority
+        case id, text, details, fullContent, source, channel, category, messageType, priority
         case incidentStatus, visual, interaction, streamID
         case urlString, dedupeKey, symbolName, createdAt, updatedAt, expiresAt, isPinned, isRead
     }
@@ -1319,6 +1326,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.id = try c.decode(UUID.self, forKey: .id)
         self.text = try c.decode(String.self, forKey: .text)
         self.details = try c.decodeIfPresent(String.self, forKey: .details)
+        self.fullContent = Self.sanitizeFullContent(try c.decodeIfPresent(String.self, forKey: .fullContent))
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "Board"
         self.channel = Self.normalizeChannel(try c.decodeIfPresent(String.self, forKey: .channel))
         self.category = try c.decodeIfPresent(String.self, forKey: .category)
@@ -1344,6 +1352,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         try c.encode(id, forKey: .id)
         try c.encode(text, forKey: .text)
         try c.encodeIfPresent(details, forKey: .details)
+        try c.encodeIfPresent(fullContent, forKey: .fullContent)
         try c.encode(source, forKey: .source)
         try c.encode(channel, forKey: .channel)
         try c.encodeIfPresent(category, forKey: .category)
@@ -1361,6 +1370,27 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(expiresAt, forKey: .expiresAt)
         try c.encode(isPinned, forKey: .isPinned)
         try c.encode(isRead, forKey: .isRead)
+    }
+
+    public static func sanitizeFullContent(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let utf8 = trimmed.utf8
+        if utf8.count <= maxFullContentLength {
+            return trimmed
+        }
+        // Bound strictly by UTF-8 byte length on a valid scalar boundary so multi-byte payloads stay bounded.
+        var endIdx = utf8.index(utf8.startIndex, offsetBy: maxFullContentLength)
+        while endIdx > trimmed.startIndex && endIdx.samePosition(in: trimmed) == nil {
+            endIdx = utf8.index(before: endIdx)
+        }
+        return String(trimmed[..<endIdx])
+    }
+
+    public var hasRichFullContent: Bool {
+        guard let fullContent else { return false }
+        return !fullContent.isEmpty
     }
 
     public var hasPendingInteraction: Bool {
@@ -1415,6 +1445,10 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
             "updated_at": ISO8601DateFormatter().string(from: updatedAt)
         ]
         if let details { dict["details"] = details }
+        if let fullContent {
+            dict["full_content"] = fullContent
+            dict["has_full_content"] = true
+        }
         if let category { dict["category"] = category }
         if let incidentStatus { dict["status"] = incidentStatus.rawValue }
         if let visual, !visual.isEmpty { dict["has_visual"] = true }
@@ -2505,6 +2539,7 @@ public final class TickerStore {
 
     public private(set) var items: [TickerItem] = []
     public private(set) var feeds: [TickerFeedSubscription] = []
+    public private(set) var lastPersistenceError: String? = nil
     public let storageURL: URL
     public let feedsStorageURL: URL
     @ObservationIgnored
@@ -2645,12 +2680,39 @@ public final class TickerStore {
               var state = items[idx].interaction else {
             return nil
         }
+        let previous = items[idx]
         mutate(&state)
         items[idx].interaction = state
         items[idx].updatedAt = Date()
-        let updated = items[idx]
-        save()
-        return updated
+        if !save() {
+            items[idx] = previous
+            return nil
+        }
+        return items[idx]
+    }
+
+    /// Atomically mutates both the `TickerItem` and its `TickerInteractionState` in a single save pass.
+    /// Rolls back the in-memory mutation and returns `nil` if disk persistence fails.
+    @discardableResult
+    public func updateItemAndInteraction(
+        interactionID: String,
+        mutate: (inout TickerItem, inout TickerInteractionState) -> Void
+    ) -> TickerItem? {
+        guard let idx = items.firstIndex(where: { $0.interaction?.interactionID == interactionID }),
+              var state = items[idx].interaction else {
+            return nil
+        }
+        let previous = items[idx]
+        var item = previous
+        mutate(&item, &state)
+        item.interaction = state
+        item.updatedAt = Date()
+        items[idx] = item
+        if !save() {
+            items[idx] = previous
+            return nil
+        }
+        return item
     }
 
     /// Posts a new headline, or updates an existing item in place when `dedupeKey` matches!
@@ -2658,6 +2720,7 @@ public final class TickerStore {
     public func postWithOutcome(
         text: String,
         details: String? = nil,
+        fullContent: String? = nil,
         source: String = "Tiago",
         channel: String = "general",
         category: String? = nil,
@@ -2689,11 +2752,25 @@ public final class TickerStore {
 
         let cleanedKey = dedupeKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let key = cleanedKey, !key.isEmpty,
-           let existingIdx = items.firstIndex(where: { $0.dedupeKey == key }) {
+           let existingIdx = items.firstIndex(where: { existing in
+               // Strict bidirectional stream isolation:
+               // stream posts only match items from the exact same streamID,
+               // and non-stream (agent/local) posts NEVER reuse a stream-owned row.
+               existing.dedupeKey == key && existing.streamID == streamID
+           }) {
             var existing = items[existingIdx]
+            if let streamID, existing.streamID != streamID {
+                return nil
+            }
+            if streamID != nil,
+               let existingIx = existing.interaction,
+               existingIx.ownerPrincipalID != "stream:\(streamID!.uuidString)" {
+                return nil
+            }
             var candidate = existing
             candidate.text = cleaned
             if let details { candidate.details = details.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let fullContent { candidate.fullContent = TickerItem.sanitizeFullContent(fullContent) }
             let cleanedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleanedSource.isEmpty { candidate.source = cleanedSource }
             candidate.channel = TickerItem.normalizeChannel(channel)
@@ -2727,6 +2804,7 @@ public final class TickerStore {
             // so repeated identical RSS polls never resurrect read items or rewrite the board file.
             let substantiveChanged = candidate.text != existing.text
                 || candidate.details != existing.details
+                || candidate.fullContent != existing.fullContent
                 || candidate.source != existing.source
                 || candidate.channel != existing.channel
                 || candidate.category != existing.category
@@ -2766,6 +2844,7 @@ public final class TickerStore {
         let item = TickerItem(
             text: cleaned,
             details: details,
+            fullContent: fullContent,
             source: source,
             channel: channel,
             category: category,
@@ -2799,6 +2878,7 @@ public final class TickerStore {
     public func post(
         text: String,
         details: String? = nil,
+        fullContent: String? = nil,
         source: String = "Tiago",
         channel: String = "general",
         category: String? = nil,
@@ -2817,6 +2897,7 @@ public final class TickerStore {
         postWithOutcome(
             text: text,
             details: details,
+            fullContent: fullContent,
             source: source,
             channel: channel,
             category: category,
@@ -2840,6 +2921,7 @@ public final class TickerStore {
         dedupeKey: String? = nil,
         text: String? = nil,
         details: String? = nil,
+        fullContent: String? = nil,
         priority: TickerPriority? = nil,
         channel: String? = nil,
         urlString: String? = nil,
@@ -2864,6 +2946,9 @@ public final class TickerStore {
         if let details {
             let trimmed = details.trimmingCharacters(in: .whitespacesAndNewlines)
             item.details = trimmed.isEmpty ? nil : trimmed
+        }
+        if let fullContent {
+            item.fullContent = TickerItem.sanitizeFullContent(fullContent)
         }
         if let priority { item.priority = priority }
         if let channel { item.channel = TickerItem.normalizeChannel(channel) }
@@ -3060,18 +3145,25 @@ public final class TickerStore {
         }
     }
 
-    private func save() {
+    @discardableResult
+    private func save() -> Bool {
         let fm = FileManager.default
         let dir = storageURL.deletingLastPathComponent()
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(items) {
-            try? data.write(to: storageURL, options: .atomic)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(items)
+            try data.write(to: storageURL, options: .atomic)
+            lastPersistenceError = nil
+            MiniBoxCalmRadar.shared.notifyChanged()
+            return true
+        } catch {
+            lastPersistenceError = error.localizedDescription
+            MiniBoxCalmRadar.shared.notifyChanged()
+            return false
         }
-        MiniBoxCalmRadar.shared.notifyChanged()
     }
 
     private func loadFeeds() {

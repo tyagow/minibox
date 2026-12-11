@@ -14,6 +14,16 @@
 
 ## Shipped & Verified
 
+### `v2.10.0` – `v2.10.1` — `TickerSurfaceEngine`, Movable Obsidian Director, Living Capsule Drag & `⌥⇧⌘T` (`6ecb1c9`, `bfa25ae`)
+- [x] **Unified `TickerSurfaceEngine` (`TickerSurfaceEngine.swift`)**: declarative `TickerHUDViewSpec`, pure `TickerSurfaceGeometry` clamping/resize math, non-blocking 5-edge `TickerSurfaceResizeHandle`, zero modal `nextEvent` loops, smart 120Hz panel drag on `Strip` and `Calm Pill`.
+- [x] **Movable & Resizable Obsidian HUD Director (`740×580` → `1120×860`)**: unified-compact window with 3 calm tabs (`Visualizações`, `Widgets & Filtros`, `Urgência & Sons`).
+- [x] **Living Capsule 120Hz Drag & Per-App Ergonomics**: 30pt draggable header bar, 6-dot grip + app icon pill, 170ms hover-intent delay, drag-locked hover across all monitors.
+- [x] **Browser-Safe Ticker Hotkey**: moved from `⌘⇧T` to `⌥⇧⌘T` so Chrome/browser Reopen Closed Tab works cleanly.
+
+### `v2.9.0` – `v2.9.2` — Prism Quick Chat Obsidian Zen Redesign & Ticker Deadlock Fixes (`9380997`, `a8869a8`, `e2844f2`)
+- [x] Prism Quick Chat 42pt unified-compact `.darkAqua` header, tactile shortcut pills, zero-collision side-aligned tooltips, centered empty canvas, multiline 1..6-line obsidian composer, 20Hz RMS waveform.
+- [x] Fixed Ticker HUD `Calm Pill` + Living Capsule show deadlock and direct 1-click mode switcher.
+
 ### `v2.8.0` — MiniBox Living Capsule (Unified Voice + 2-Way Decision + Command Ribbon)
 - [x] **4-State Dynamic-Island Obsidian Glass Capsule** (`MiniBoxUniversalWidgetWindow.swift`): Calm Whisper (30pt), Live Decision Pill (36pt with 1-click inline 2-way commit), Unified Command & Decision Ribbon (452pt with Prism Orbit glass & whisper monochrome chrome), and real-time 20Hz RMS Canvas Voice Waveform (`MiniBoxVoiceDictation.swift`).
 - [x] **Single-Brain Intent Router** (`MiniBoxCapsuleIntentRouter.swift`): routes one voice/text utterance across (A) 2-way card reply with mandatory inline confirmation, (B) explicit Ticker HUD/DND controls with 1-click inline Undo, and (C) Prism Quick Chat / Live Web Search / `⚡ Pi`.
@@ -66,11 +76,47 @@
 
 ---
 
-## Upcoming Milestones (Captured from Tiago's Vision)
+## Shipped — `v3.0.0`: AI-Native Layered Dump OS & Trustworthy 2-Way Relay
 
-- [ ] **Cross-Machine Agent Wakeup Bridge (Optional Adapter):**
-  - First-class adapter presets for `callback_url` (waking local scripts, OpenClaw, tmux panes, or remote Tailscale agents when a 2-way button is clicked while the agent is idle).
+> **Core Product Principle (from Tiago's live HUD feedback, 2026-12-11):**
+> *"O objetivo do app é sempre reduzir leitura desnecessária e dar somente o que precisa ser feito para o usuário — com arquitetura em LAYERS: IA limpa e traduz ruído/IDs na camada superficial, e no detalhe monta uma UI dinâmica on-the-fly com cache para o contexto completo. E 2-way precisa ser honesto e confiável (saber se o agente realmente pegou a resposta)."*
 
-### `v2.8.0` — Dynamic AI-Composed Views & Multi-Surface Orchestration
-- [ ] Full `HUD_ASSISTANT_ARCHITECTURE.md` Phase 2: Quick Assistant (`⌘5`) spawning/arranging multi-surface Orbit canvases (side-by-side comparison cards, live incident boards, voice-driven layout choreography) persisted as named **Workspaces / Scenes** (`Deep Work`, `Incident War Room`, `Morning Brief`, `Review Flow`).
-- [ ] Real-time voice conversational loop on the Spatial Dock (speak → AI updates HUD or replies to an agent → confirms with gentle chime/AudioBrief).
+### Phase 1 — Trustworthy 2-Way Delivery, Multi-Turn Thread & Compact Toggle (`[x]`)
+- [x] **Honest 4-Stage Transport-Confirmed Delivery State**:
+  - `awaiting_human` → `saved_pending_pickup` (🟡 Salvo localmente · aguardando agente buscar) → `delivered_to_agent` (🔵 Entregue ao agente — **stamped strictly AFTER `NWConnection.send` `.contentProcessed` `sendError == nil` on REST GET, MCP `ticker_get_response`/`ticker_ask`, live SSE frame send, or webhook HTTP 2xx, matching exact `expectedResponseID`**) → `agent_working` / `completed` / `failed` (with turn-bound `response_id` validation on `ticker_update` & REST PATCH).
+- [x] **Honest Presence & Persistence Rollback**:
+  - Card clearly distinguishes live listener (`🟢 Ouvindo ao vivo` / `Conectado (SSE)` / `Push ativo`) vs `🟡 Assíncrono (salva na fila até o agente buscar)` + 1-click **`Copiar`** fallback; failed disk writes roll back cleanly and surface inline + toast errors.
+  - Long-poll revocation closes open waiters immediately and returns `401 Unauthorized` without leaking responses or stamping ACK.
+- [x] **Multi-Turn 2-Way Conversation (`ticker_reply` + `thread_messages`)**:
+  - `multi_turn: true` on `ticker_post_interactive` / `ticker_ask`, plus MCP tool **`ticker_reply`** and REST `POST /api/interactions/:id/reply` with strict ownership, strict state machine (409 on expired/cancelled/completed/single-turn reopen, `.cancelled` when resolving open card without human response), atomic `fullContent` + state write, SHA-256 `idempotency_key` replay/conflict detection, and message-UUID form reseeding past 40-turn trimming.
+- [x] **Universal Compact / Full Toggle (`⚡ Enxuto` ↔ `📄 Completo`)**:
+  - Available on every dynamic/interactive card and Layer 2 Generative Detail view.
+- [x] **Tests**: `TickerLayered2WayTests.swift` (210/210 suite tests green).
+
+### Phase 2 — Layered MCP Contract (`full_content`) + AI Layer 1 Humanizer & Root-Cause Grouper (`[x]`)
+- [x] **2-Layer Payload Contract (`full_content`, 64 KB UTF-8 byte cap)**:
+  - Added `full_content` to `TickerItem`, `ticker_post`, `ticker_post_interactive`, `ticker_ask`, `ticker_update`, `ticker_reply`, REST `/api/items`, `PATCH /api/items/:id`, `/api/interactions`, and `TickerRemoteEventPayload` (read-only remote streams keep `full_content` + read-only informational `blocks` while strictly stripping outbound webhooks/actions/inputs and enforcing bidirectional `streamID` isolation).
+  - Upgraded `minibox_agent_instructions` to teach agents the Layer 1 headline / Layer 2 `full_content` contract.
+- [x] **Layer 1 AI Cleaner & Humanizer with Persistent Disk Cache (`TickerAILayerEngine.swift`)**:
+  - Strictly local Qwen (`allowFallback: false`, loopback no-redirect `URLSession` — zero cloud leakage) + 0ms deterministic humanizer stripping `inc_...`, `entity:...`, and snake_case slugs while preserving exact raw entities in Layer 2.
+  - `buildSemanticClusters(for:)` correlates dump items by pending decisions → shared IP/PR/entity → operational domain.
+  - Serialized disk cache (`~/Library/Application Support/MiniBox/ticker-ai-layer-cache.json`) keyed by SHA-256 `contentHash` (including `category`, status, action/block counts), 16-section Markdown cap, LRU 500 entries, strict 2 MB disk cap.
+
+### Phase 3 — Layer 2: Dynamic Generative UI Detail View with Cache + Inline Co-Pilot (`[x]`)
+- [x] **On-the-Fly Generative UI Blueprint (`TickerGenerativeDetailView.swift`)**:
+  - Typed archetypes (`.planReview`, `.securityIncident`, `.codeDiff`, `.statusDigest`, `.agentConversation`, `.generalDump`), executive summary, `Key Facts` grid, collapsible Markdown sections, `IA · em cache` badge, `⚡ Enxuto / 📄 Completo`, `Bruto`, and `Regenerar`.
+  - **Inline Local Co-Pilot** inside Layer 2 Detail for ANY item (including 1-way Active Defense alerts) backed strictly by local Qwen (`allowFallback: false`).
+
+### Phase 4 — 5 AI-Driven Dump Lenses (`[x]`)
+- [x] Evolved HUD modes on `TickerSurfaceEngine`: `Radar` (Strip), `Inbox` (Layer 1 humanized triage + Pulso IA), **`Mapa IA`** (Layer 1.5 dynamic semantic root-cause cluster islands replacing dead empty Kanban columns, with 1-click `Colunas` toggle), `Focus` (Layer 2 decisions/threads), and `Pill` (Calm Whisper).
+
+### Mandatory Quality & Sign-Off Gates (`v3.0.0`)
+- [x] **L0–L3 `./scripts/ai-verify.sh --release-check`** passes with 210/210 tests green.
+- [x] **GPT-6.2 Sol Adversarial Code & Security Review**: **Pass 5 GO** (all P1/P2 findings closed).
+- [x] **Live Visual + Functional Verification**: real screenshots inspected via `read_file` for `Mapa IA`, `Inbox IA`, and Layer 2 Generative Detail.
+
+---
+
+## Upcoming — `v3.1`: Unified Prism ↔ Ticker OS, Always-On Local AI Co-Pilot & Injectable Skills/Context
+- [ ] Unified consolidator inside Prism for Ticker (seamless dock/detach) + always-on local AI watching active conversation content + injectable Skills & Context sector (awaiting Tiago's model choice for the deep architecture spec).
+- [ ] Chronological `Story` timeline briefing lens + 1-click Audio Brief digest.

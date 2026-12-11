@@ -235,7 +235,13 @@ public final class TickerMCPServer {
                         )
                     } else {
                         let raw = response.serializedHTTP()
-                        connection.send(content: raw, completion: .contentProcessed { [weak self] _ in
+                        let onDelivered = response.onTransportDelivered
+                        connection.send(content: raw, completion: .contentProcessed { [weak self] sendError in
+                            if sendError == nil, let onDelivered {
+                                Task { @MainActor in
+                                    onDelivered()
+                                }
+                            }
                             self?.taskRegistry.cleanup(id: connectionID, cancelConnection: true)
                         })
                     }
@@ -320,6 +326,7 @@ public final class TickerMCPServer {
                     registry.cleanup(id: connectionID, cancelConnection: true)
                 }
 
+                let onFrameDelivered = response.onSSEFrameDelivered
                 let sendFrame: @Sendable (String) -> Void = { frame in
                     guard !registry.isClosed(id: connectionID) else { return }
                     let frameData = Data(frame.utf8)
@@ -333,6 +340,10 @@ public final class TickerMCPServer {
                         registry.endSSESend(id: connectionID)
                         if sendError != nil {
                             registry.cleanup(id: connectionID, cancelConnection: true)
+                        } else if let onFrameDelivered {
+                            Task { @MainActor in
+                                onFrameDelivered(frame)
+                            }
                         }
                     })
                 }

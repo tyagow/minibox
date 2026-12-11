@@ -57,6 +57,9 @@ public struct TickerDynamicCardView: View {
     @State private var windowBox = TickerCardWeakWindowBox()
     @State private var livePulseOn = false
     @State private var voiceController = TickerVoiceInputController()
+    @State private var isCompactBlocks = false
+    @State private var showFullContentInline = false
+    @State private var copiedReplyConfirmation = false
     @FocusState private var isQuickNoteFocused: Bool
 
     public init(
@@ -131,10 +134,61 @@ public struct TickerDynamicCardView: View {
             VStack(alignment: .leading, spacing: compact ? 10 : 12) {
                 provenanceHeader(interaction: interaction, status: status)
 
+                if interaction.multiTurn && !interaction.threadMessages.isEmpty {
+                    threadHistoryView(messages: interaction.threadMessages)
+                }
+
+                if let fullContent = liveItem.fullContent, !fullContent.isEmpty {
+                    inlineFullContentBanner(fullContent)
+                }
+
                 if !interaction.blocks.isEmpty {
-                    VStack(alignment: .leading, spacing: compact ? 8 : 10) {
-                        ForEach(interaction.blocks) { block in
-                            widgetBlockView(block, isInteractive: status.isOpen)
+                    let infoBlocks = interaction.blocks.filter { !Self.isInteractiveInputBlock($0) }
+                    let formBlocks = interaction.blocks.filter { Self.isInteractiveInputBlock($0) }
+                    if isCompactBlocks && !infoBlocks.isEmpty {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                isCompactBlocks = false
+                                onHeightChanged?()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(TickerTheme.accent)
+                                Text("Modo enxuto · \(infoBlocks.count) \(infoBlocks.count == 1 ? "bloco oculto" : "blocos ocultos")")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(style.secondaryText)
+                                Spacer()
+                                Text("Ver completo ▾")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(TickerTheme.accent)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(style.surface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(style.hairline, lineWidth: 0.65)
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        if !formBlocks.isEmpty {
+                            VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+                                ForEach(formBlocks) { block in
+                                    widgetBlockView(block, isInteractive: status.isOpen)
+                                }
+                            }
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+                            ForEach(interaction.blocks) { block in
+                                widgetBlockView(block, isInteractive: status.isOpen)
+                            }
                         }
                     }
                 }
@@ -199,6 +253,17 @@ public struct TickerDynamicCardView: View {
                 seedLocalState(from: interaction)
                 applyInitialPendingActionIfNeeded(interaction: interaction)
             }
+            .onChange(of: "\(interaction.interactionID):\(interaction.status.rawValue):\(interaction.threadMessages.last?.id.uuidString ?? "none")") { _, _ in
+                if interaction.status.isOpen {
+                    // Reseed form state on every new multi-turn round (works even past 40-message history trimming!).
+                    initializedInteractionID = nil
+                    inputText = ""
+                    commitFeedback = nil
+                    pendingInputActionID = nil
+                    highlightInputRequired = false
+                    seedLocalState(from: interaction)
+                }
+            }
             .onChange(of: initialPendingActionID) { _, _ in
                 applyInitialPendingActionIfNeeded(interaction: interaction)
             }
@@ -239,9 +304,8 @@ public struct TickerDynamicCardView: View {
                     liveAgentPresencePill(interaction: interaction, now: now)
                 } else if status == .responded, let response = interaction.response {
                     respondedStatusPill(
-                        provenance: interaction.provenance,
-                        actionLabel: response.actionLabel,
-                        agentReceipt: interaction.agentReceipt
+                        interaction: interaction,
+                        actionLabel: response.actionLabel
                     )
                 } else {
                     HStack(spacing: 4.5) {
@@ -275,6 +339,29 @@ public struct TickerDynamicCardView: View {
                         .foregroundStyle(expiresAt.timeIntervalSince(now) < 120 ? TickerTheme.urgent : style.tertiaryText)
                         .lineLimit(1)
                         .fixedSize()
+                }
+
+                if !interaction.blocks.isEmpty {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            isCompactBlocks.toggle()
+                            onHeightChanged?()
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: isCompactBlocks ? "doc.text" : "bolt.fill")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text(isCompactBlocks ? "Completo" : "Enxuto")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(isCompactBlocks ? TickerTheme.accent : style.secondaryText)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(isCompactBlocks ? TickerTheme.accent.opacity(0.14) : style.surface))
+                        .overlay(Capsule().strokeBorder(isCompactBlocks ? TickerTheme.accent.opacity(0.35) : style.hairline, lineWidth: 0.65))
+                    }
+                    .buttonStyle(.plain)
+                    .help(isCompactBlocks ? "Expandir todos os blocos do card" : "Recolher blocos extras e mostrar só o essencial")
                 }
 
                 if !compact {
@@ -328,33 +415,32 @@ public struct TickerDynamicCardView: View {
         if hasWaiter {
             dotColor = MiniBoxTheme.signalGreen
             isGlowing = true
-            labelText = "Aguardando você · \(interaction.provenance)"
-            tooltip = "\(interaction.provenance) está aguardando sua resposta em tempo real."
-        } else if hasWebhook {
-            dotColor = MiniBoxTheme.signalGreen
-            isGlowing = true
-            labelText = "Callback ativo · \(interaction.provenance)"
-            tooltip = "Canal 2-Way ativo via webhook callback seguro para \(interaction.provenance)."
-        } else if let age = heartbeatAge {
-            let isFresh = age <= 180
-            dotColor = isFresh ? MiniBoxTheme.signalGreen : TickerTheme.urgent
-            isGlowing = isFresh
-            let ageText = heartbeatAgeLabel(seconds: age)
-            labelText = "Sinal há \(ageText) · \(interaction.provenance)"
-            tooltip = "Último sinal de vida de \(interaction.provenance) recebido há \(ageText)."
+            labelText = "Ouvindo ao vivo · \(interaction.provenance)"
+            tooltip = "\(interaction.provenance) está aguardando sua resposta em tempo real (entrega instantânea)."
         } else if hasSSE {
             dotColor = MiniBoxTheme.signalGreen
             isGlowing = true
-            labelText = "Conectado · \(interaction.provenance)"
+            labelText = "Conectado (SSE) · \(interaction.provenance)"
             tooltip = "\(interaction.provenance) está inscrito no stream ao vivo de respostas."
+        } else if hasWebhook {
+            dotColor = MiniBoxTheme.signalGreen
+            isGlowing = true
+            labelText = "Push ativo · \(interaction.provenance)"
+            tooltip = "Canal 2-Way com push automático via webhook seguro para \(interaction.provenance)."
         } else {
-            dotColor = style.tertiaryText
+            // Honest presence: heartbeat alone does NOT mean the agent is actively awaiting this card!
+            dotColor = Color(red: 0.96, green: 0.72, blue: 0.26)
             isGlowing = false
-            labelText = interaction.provenance
-            tooltip = "Resposta persistida para coleta assíncrona por \(interaction.provenance)."
+            if let age = heartbeatAge {
+                let ageText = heartbeatAgeLabel(seconds: age)
+                labelText = "Assíncrono (\(ageText)) · \(interaction.provenance)"
+            } else {
+                labelText = "Assíncrono · \(interaction.provenance)"
+            }
+            tooltip = "Sem escuta ao vivo agora: sua resposta fica salva no MiniBox até \(interaction.provenance) buscar (ou você pode copiar)."
         }
 
-        let isHighlighted = hasWaiter || hasWebhook || heartbeatAge != nil || hasSSE
+        let isHighlighted = hasWaiter || hasWebhook || hasSSE
 
         return HStack(spacing: 5.5) {
             ZStack {
@@ -395,32 +481,142 @@ public struct TickerDynamicCardView: View {
         return "\(mins)m"
     }
 
+    private static func isInteractiveInputBlock(_ block: TickerWidgetBlock) -> Bool {
+        switch block {
+        case .checklist, .choiceGroup, .textInput:
+            return true
+        case .callout, .keyValue, .codeDiff, .progress:
+            return false
+        }
+    }
+
+    private func inlineFullContentBanner(_ fullContent: String) -> some View {
+        let previewLines = fullContent.split(separator: "\n").count
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showFullContentInline.toggle()
+                    onHeightChanged?()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: showFullContentInline ? "doc.text.fill" : "doc.plaintext")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(TickerTheme.accent)
+                    Text(showFullContentInline ? "Ocultar documento / contexto completo" : "Ver documento / plano completo (\(previewLines) linhas)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(style.primaryText)
+                    Spacer()
+                    Image(systemName: showFullContentInline ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(style.tertiaryText)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(TickerTheme.accent.opacity(0.10)))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(TickerTheme.accent.opacity(0.28), lineWidth: 0.7))
+            }
+            .buttonStyle(.plain)
+
+            if showFullContentInline {
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(fullContent)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(style.primaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(10)
+                }
+                .frame(maxHeight: 240)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(style.surface))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(style.hairline, lineWidth: 0.7))
+            }
+        }
+    }
+
+    private func threadHistoryView(messages: [TickerThreadMessage]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(TickerTheme.accent)
+                Text("Conversa 2-Way (\(messages.count) \(messages.count == 1 ? "turno" : "turnos"))")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(style.secondaryText)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(messages.suffix(6)) { msg in
+                    HStack(alignment: .top, spacing: 6) {
+                        if msg.role == .human {
+                            Spacer(minLength: 24)
+                        }
+                        VStack(alignment: msg.role == .human ? .trailing : .leading, spacing: 2) {
+                            Text("\(msg.author)\(msg.actionLabel.map { " · \($0)" } ?? "")")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(msg.role == .human ? TickerTheme.accent : style.tertiaryText)
+                            Text(msg.text)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(style.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(msg.role == .human ? TickerTheme.accent.opacity(0.14) : style.surface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(msg.role == .human ? TickerTheme.accent.opacity(0.28) : style.hairline, lineWidth: 0.65)
+                        )
+                        if msg.role == .agent {
+                            Spacer(minLength: 24)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func respondedStatusPill(
-        provenance: String,
-        actionLabel: String,
-        agentReceipt: TickerAgentReceipt?
+        interaction: TickerInteractionState,
+        actionLabel: String
     ) -> some View {
         let accent: Color
         let icon: String
         let title: String
 
-        switch agentReceipt?.phase {
-        case .received:
-            accent = TickerTheme.accent
-            icon = "checkmark.circle.fill"
-            title = "✓ \(actionLabel) → Agente recebeu"
-        case .completed:
-            accent = MiniBoxTheme.signalGreen
-            icon = "checkmark.seal.fill"
-            title = "✓ \(actionLabel) → Concluído"
-        case .failed:
+        if let err = interaction.deliveryError, !err.isEmpty {
             accent = TickerTheme.breaking
             icon = "exclamationmark.triangle.fill"
-            title = "✓ \(actionLabel) → Falhou"
-        case nil:
-            accent = MiniBoxTheme.signalGreen
-            icon = "checkmark.circle.fill"
-            title = "✓ Resposta registrada · \(provenance)"
+            title = "Salvo · erro no push"
+        } else {
+            switch interaction.agentReceipt?.phase {
+            case .received:
+                accent = TickerTheme.accent
+                icon = "checkmark.circle.fill"
+                title = "✓ \(actionLabel) → Entregue"
+            case .completed:
+                accent = MiniBoxTheme.signalGreen
+                icon = "checkmark.seal.fill"
+                title = "✓ \(actionLabel) → Concluído"
+            case .failed:
+                accent = TickerTheme.breaking
+                icon = "exclamationmark.triangle.fill"
+                title = "✓ \(actionLabel) → Falhou"
+            case nil:
+                if interaction.deliveredToAgentAt != nil {
+                    accent = TickerTheme.accent
+                    icon = "checkmark.circle.fill"
+                    title = "✓ \(actionLabel) → Entregue"
+                } else {
+                    accent = Color(red: 0.96, green: 0.72, blue: 0.26)
+                    icon = "clock.arrow.circlepath"
+                    title = "Salvo · aguardando \(interaction.provenance)"
+                }
+            }
         }
 
         return HStack(spacing: 5) {
@@ -1256,27 +1452,48 @@ public struct TickerDynamicCardView: View {
         let accent: Color
         let iconName: String
         let headlineText: String
+        let isAwaitingPickup: Bool
 
-        switch receipt?.phase {
-        case .received:
-            accent = TickerTheme.accent
-            iconName = "checkmark.circle.fill"
-            headlineText = "✓ \(response.actionLabel) → Agente recebeu"
-        case .completed:
-            accent = MiniBoxTheme.signalGreen
-            iconName = "checkmark.seal.fill"
-            headlineText = "✓ \(response.actionLabel) → Concluído"
-        case .failed:
+        if let err = interaction.deliveryError, !err.isEmpty {
             accent = TickerTheme.breaking
             iconName = "exclamationmark.triangle.fill"
-            headlineText = "✓ \(response.actionLabel) → Falhou"
-        case nil:
-            accent = MiniBoxTheme.signalGreen
-            iconName = "checkmark.circle.fill"
-            headlineText = "✓ Resposta registrada · \(response.actionLabel)"
+            headlineText = "Salvo no MiniBox · erro ao notificar agente (\(err))"
+            isAwaitingPickup = true
+        } else {
+            switch receipt?.phase {
+            case .received:
+                accent = TickerTheme.accent
+                iconName = "checkmark.circle.fill"
+                let viaLabel = interaction.deliveredVia.map { " (\($0))" } ?? ""
+                headlineText = "✓ \(response.actionLabel) → Entregue ao agente\(viaLabel)"
+                isAwaitingPickup = false
+            case .completed:
+                accent = MiniBoxTheme.signalGreen
+                iconName = "checkmark.seal.fill"
+                headlineText = "✓ \(response.actionLabel) → Concluído"
+                isAwaitingPickup = false
+            case .failed:
+                accent = TickerTheme.breaking
+                iconName = "exclamationmark.triangle.fill"
+                headlineText = "✓ \(response.actionLabel) → Falhou"
+                isAwaitingPickup = false
+            case nil:
+                if interaction.deliveredToAgentAt != nil {
+                    accent = TickerTheme.accent
+                    iconName = "checkmark.circle.fill"
+                    let viaLabel = interaction.deliveredVia.map { " (\($0))" } ?? ""
+                    headlineText = "✓ \(response.actionLabel) → Entregue ao agente\(viaLabel)"
+                    isAwaitingPickup = false
+                } else {
+                    accent = Color(red: 0.96, green: 0.72, blue: 0.26)
+                    iconName = "clock.arrow.circlepath"
+                    headlineText = "Salvo no MiniBox · aguardando \(interaction.provenance) buscar"
+                    isAwaitingPickup = true
+                }
+            }
         }
 
-        let timeReference = receipt?.updatedAt ?? response.respondedAt
+        let timeReference = receipt?.updatedAt ?? interaction.deliveredToAgentAt ?? response.respondedAt
 
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
@@ -1285,7 +1502,7 @@ public struct TickerDynamicCardView: View {
                     .foregroundStyle(accent)
 
                 Text(headlineText)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12.2, weight: .semibold))
                     .foregroundStyle(receipt?.phase == .failed ? TickerTheme.breaking : style.primaryText)
                     .lineLimit(2)
 
@@ -1295,9 +1512,34 @@ public struct TickerDynamicCardView: View {
 
                 Spacer()
 
-                Text(response.responder)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(style.tertiaryText)
+                if isAwaitingPickup {
+                    Button {
+                        let summary = "[\(response.actionLabel)] \(response.inputText ?? "")".trimmingCharacters(in: .whitespacesAndNewlines)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(summary, forType: .string)
+                        copiedReplyConfirmation = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                            copiedReplyConfirmation = false
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: copiedReplyConfirmation ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(copiedReplyConfirmation ? "Copiado!" : "Copiar")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(style.primaryText)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copiar sua resposta para colar diretamente no agente se ele estiver offline")
+                } else {
+                    Text(response.responder)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(style.tertiaryText)
+                }
             }
 
             if let detail = receipt?.detail, !detail.isEmpty {
@@ -1470,6 +1712,8 @@ public struct TickerDynamicCardView: View {
         }()
 
         let normalizedChecks = checkedIDs.mapValues { Array($0).sorted() }
+        // Check live listener BEFORE commitResponse drains active long-poll waiters!
+        let isLive = TickerResponseBroker.shared.hasLiveListener(for: interaction)
         let result = TickerResponseBroker.shared.commitResponse(
             interactionID: interaction.interactionID,
             actionID: action.id,
@@ -1482,11 +1726,14 @@ public struct TickerDynamicCardView: View {
 
         switch result {
         case .committed(let response), .alreadyResponded(let response):
+            let toastTitle = isLive
+                ? "✓ Resposta salva · enviando ao agente · \(response.actionLabel)"
+                : "✓ Resposta salva · aguardando agente buscar · \(response.actionLabel)"
             ToastHUD.shared.show(
-                title: "✓ Resposta enviada ao agente · \(response.actionLabel)",
+                title: toastTitle,
                 subtitle: response.inputText ?? liveItem.text,
-                symbolName: "checkmark.circle.fill",
-                accent: MiniBoxTheme.signalGreen
+                symbolName: isLive ? "paperplane.circle.fill" : "checkmark.circle.fill",
+                accent: isLive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
             )
             onHeightChanged?()
             onActionCommitted?(action, response)
@@ -1499,6 +1746,8 @@ public struct TickerDynamicCardView: View {
             commitFeedback = "Ação inválida para este card."
         case .notFound:
             commitFeedback = "Card não encontrado na fila ativa."
+        case .persistenceFailed(let reason):
+            commitFeedback = "Falha ao salvar resposta: \(reason)"
         }
     }
 

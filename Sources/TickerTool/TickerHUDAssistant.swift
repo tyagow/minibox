@@ -380,13 +380,13 @@ public struct TickerHUDLayoutPlan: Codable, Equatable, Sendable {
             return exact
         }
         switch raw {
-        case "strip", "billboard", "billboard_strip", "bar", "faixa", "barra":
+        case "strip", "billboard", "billboard_strip", "bar", "faixa", "barra", "radar":
             return .strip
-        case "inbox_stack", "inboxstack", "inbox", "stack", "ai_inbox", "ai_inbox_stack", "pilha":
+        case "inbox_stack", "inboxstack", "inbox", "stack", "ai_inbox", "ai_inbox_stack", "pilha", "triagem":
             return .inboxStack
-        case "board", "kanban", "columns", "colunas", "command_board", "split":
+        case "board", "kanban", "columns", "colunas", "command_board", "split", "mapa", "mapa_ia", "clusters", "causa_raiz":
             return .board
-        case "focus", "zen", "zen_focus", "single", "um_por_vez", "1_por_vez":
+        case "focus", "zen", "zen_focus", "single", "um_por_vez", "1_por_vez", "decisoes":
             return .focus
         case "calm_pill", "calmpill", "pill", "calm", "minimal", "foco":
             return .calmPill

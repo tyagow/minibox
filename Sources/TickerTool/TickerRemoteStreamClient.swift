@@ -385,10 +385,15 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
     public let ttlMinutes: Int?
     public let pinned: Bool
     public let visual: TickerVisualPayload?
+    public let fullContent: String?
+    /// Read-only informational blocks only (`callout`, `key_value`, `code_diff`, `progress`).
+    /// Security: read-only remote streams are never permitted to inject outbound webhooks or interactive exfiltration forms.
+    public let blocks: [TickerWidgetBlock]
 
     private enum CodingKeys: String, CodingKey {
         case text, title, headline
         case details, summary, body
+        case fullContent, full_content, raw_dump, markdown
         case source, channel, category
         case priority, severity
         case status
@@ -398,6 +403,7 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
         case ttlMinutes, ttl_minutes
         case pinned
         case visual
+        case blocks
     }
 
     public init(from decoder: Decoder) throws {
@@ -410,6 +416,11 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
         self.details = try c.decodeIfPresent(String.self, forKey: .details)
             ?? c.decodeIfPresent(String.self, forKey: .summary)
             ?? c.decodeIfPresent(String.self, forKey: .body)
+        let rawFull = try c.decodeIfPresent(String.self, forKey: .fullContent)
+            ?? c.decodeIfPresent(String.self, forKey: .full_content)
+            ?? c.decodeIfPresent(String.self, forKey: .raw_dump)
+            ?? c.decodeIfPresent(String.self, forKey: .markdown)
+        self.fullContent = TickerItem.sanitizeFullContent(rawFull)
         self.source = try c.decodeIfPresent(String.self, forKey: .source)
         self.channel = try c.decodeIfPresent(String.self, forKey: .channel)
         self.category = try c.decodeIfPresent(String.self, forKey: .category)
@@ -431,6 +442,15 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
             ?? c.decodeIfPresent(Int.self, forKey: .ttl_minutes)
         self.pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         self.visual = try c.decodeIfPresent(TickerVisualPayload.self, forKey: .visual)
+        let decodedBlocks = (try? c.decodeIfPresent([TickerWidgetBlock].self, forKey: .blocks)) ?? []
+        self.blocks = decodedBlocks.filter { block in
+            switch block {
+            case .callout, .keyValue, .codeDiff, .progress:
+                return true
+            case .checklist, .choiceGroup, .textInput:
+                return false
+            }
+        }
     }
 
     private static func mapPriority(_ raw: String?) -> TickerPriority {
@@ -1109,13 +1129,25 @@ public final class TickerRemoteStreamManager {
         case "heartbeat", "ping":
             return
         case "dismiss", "delete", "resolve":
+            // Strict stream isolation: a remote stream may ONLY dismiss items belonging to its own streamID
+            // (and never an agent-owned interaction).
+            let streamOwner = "stream:\(streamID.uuidString)"
             if let payload = try? JSONDecoder().decode(TickerRemoteDismissPayload.self, from: data) {
                 if let key = payload.dedupeKey, !key.isEmpty {
-                    let scoped = "stream:\(streamID.uuidString):\(key)"
-                    if !store.dismiss(dedupeKey: scoped) {
-                        _ = store.dismiss(dedupeKey: key)
+                    let scoped = "\(streamOwner):\(key)"
+                    if let target = store.items.first(where: {
+                        $0.streamID == streamID
+                            && $0.dedupeKey == scoped
+                            && ($0.interaction == nil || $0.interaction?.ownerPrincipalID == streamOwner)
+                    }) {
+                        _ = store.dismiss(id: target.id)
                     }
-                } else if let idStr = payload.id, let uuid = UUID(uuidString: idStr) {
+                } else if let idStr = payload.id, let uuid = UUID(uuidString: idStr),
+                          store.items.contains(where: {
+                              $0.id == uuid
+                                  && $0.streamID == streamID
+                                  && ($0.interaction == nil || $0.interaction?.ownerPrincipalID == streamOwner)
+                          }) {
                     _ = store.dismiss(id: uuid)
                 }
             }
@@ -1139,9 +1171,23 @@ public final class TickerRemoteStreamManager {
         guard stream.accepts(channel: channel, priority: event.priority) else { return nil }
 
         let scopedDedupeKey = event.dedupeKey.map { "stream:\(streamID.uuidString):\($0)" }
+        // Read-only streams may supply rich `fullContent` and read-only informational `blocks`,
+        // NEVER outbound webhooks or interactive actions/forms.
+        let streamDisplayBlocksInteraction: TickerInteractionState? = !event.blocks.isEmpty
+            ? TickerInteractionState(
+                status: .pending,
+                provenance: stream.name,
+                ownerPrincipalID: "stream:\(streamID.uuidString)",
+                expiresAt: nil,
+                actions: [],
+                blocks: event.blocks,
+                callbackURL: nil
+            )
+            : nil
         let item = store.post(
             text: event.text,
             details: event.details,
+            fullContent: event.fullContent,
             source: event.source ?? stream.name,
             channel: channel,
             category: event.category,
@@ -1153,7 +1199,8 @@ public final class TickerRemoteStreamManager {
             dedupeKey: scopedDedupeKey,
             symbolName: event.symbolName ?? event.status?.symbolName ?? "shield.lefthalf.filled",
             ttlMinutes: event.ttlMinutes,
-            pinned: event.pinned
+            pinned: event.pinned,
+            interaction: streamDisplayBlocksInteraction
         )
 
         if item != nil {

@@ -615,6 +615,10 @@ final class MiniBoxUniversalWidgetController {
         textValue: String?,
         sourceName: String
     ) {
+        let isLive: Bool = {
+            guard let ix = tickerStore.item(interactionID: interactionID)?.interaction else { return false }
+            return TickerResponseBroker.shared.hasLiveListener(for: ix)
+        }()
         let outcome = TickerResponseBroker.shared.commitResponse(
             interactionID: interactionID,
             actionID: actionID,
@@ -623,13 +627,15 @@ final class MiniBoxUniversalWidgetController {
         )
         switch outcome {
         case .committed:
-            showReceipt("Enviado para \(sourceName)")
+            showReceipt(isLive ? "Salvo · enviando para \(sourceName)…" : "Salvo · aguardando \(sourceName)")
         case .alreadyResponded, .conflict:
             showReceipt("Já respondido")
         case .closed(let status):
             showReceipt(status == .expired ? "Card expirado" : "Card encerrado")
         case .notFound, .invalidAction:
             showReceipt("Não foi possível enviar")
+        case .persistenceFailed:
+            showReceipt("Erro ao salvar resposta")
         }
     }
 

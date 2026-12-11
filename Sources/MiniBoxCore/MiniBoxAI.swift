@@ -663,6 +663,31 @@ public actor MiniBoxAIRunner {
 
     // MARK: - OpenAI-Compatible SSE Stream
 
+    private final class LocalNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            // Security: local loopback inference must never follow HTTP redirects off-device.
+            completionHandler(nil)
+        }
+    }
+
+    private static let localNoRedirectSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: LocalNoRedirectDelegate(), delegateQueue: nil)
+    }()
+
+    private static func isLoopbackHost(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+    }
+
     private func runOpenAICompatibleStream(
         profile: MiniBoxAIProfile,
         messages: [[String: Any]],
@@ -726,8 +751,11 @@ public actor MiniBoxAIRunner {
 
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
+        let session = (profile.backend.isLocal || Self.isLoopbackHost(url))
+            ? Self.localNoRedirectSession
+            : URLSession.shared
         do {
-            (bytes, response) = try await URLSession.shared.bytes(for: request)
+            (bytes, response) = try await session.bytes(for: request)
         } catch {
             invalidateModelCache(for: base)
             throw MiniBoxAIRunnerError.serverUnreachable(base)
@@ -831,8 +859,11 @@ public actor MiniBoxAIRunner {
 
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
+        let session = (profile.backend.isLocal || Self.isLoopbackHost(url))
+            ? Self.localNoRedirectSession
+            : URLSession.shared
         do {
-            (bytes, response) = try await URLSession.shared.bytes(for: request)
+            (bytes, response) = try await session.bytes(for: request)
         } catch {
             throw MiniBoxAIRunnerError.serverUnreachable(base)
         }

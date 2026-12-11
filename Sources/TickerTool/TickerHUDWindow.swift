@@ -16,19 +16,19 @@ public enum TickerHUDViewMode: String, CaseIterable, Identifiable, Codable, Send
 
     public var displayName: String {
         switch self {
-        case .strip: return "Billboard Strip"
-        case .inboxStack: return "Spatial Inbox"
-        case .board: return "Command Board"
-        case .focus: return "Zen Focus"
+        case .strip: return "Radar Strip"
+        case .inboxStack: return "Inbox IA"
+        case .board: return "Mapa IA"
+        case .focus: return "Deck Focus"
         case .calmPill: return "Calm Pill"
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .strip: return "Strip"
+        case .strip: return "Radar"
         case .inboxStack: return "Inbox"
-        case .board: return "Board"
+        case .board: return "Mapa"
         case .focus: return "Focus"
         case .calmPill: return "Pill"
         }
@@ -38,7 +38,7 @@ public enum TickerHUDViewMode: String, CaseIterable, Identifiable, Codable, Send
         switch self {
         case .strip: return "rectangle.split.3x1"
         case .inboxStack: return "rectangle.stack.fill"
-        case .board: return "rectangle.3.group.fill"
+        case .board: return "point.3.connected.trianglepath.dotted"
         case .focus: return "scope"
         case .calmPill: return "bell.badge"
         }
@@ -47,11 +47,11 @@ public enum TickerHUDViewMode: String, CaseIterable, Identifiable, Codable, Send
     /// Clear 1-line cognitive purpose explaining WHY this view exists.
     public var cognitiveRole: String {
         switch self {
-        case .strip: return "Radar periférico horizontal"
-        case .inboxStack: return "Fila priorizada com IA e filtros"
-        case .board: return "Colunas paralelas: Ações · Alertas · Feed"
-        case .focus: return "1 decisão por vez · zero sobrecarga"
-        case .calmPill: return "Presença mínima silenciosa"
+        case .strip: return "Layer 0 · Radar periférico limpo"
+        case .inboxStack: return "Layer 1 · Triagem IA sem ruído técnico"
+        case .board: return "Layer 1.5 · Clusters por causa-raiz & entidade"
+        case .focus: return "Layer 2 · 1 decisão por vez + contexto"
+        case .calmPill: return "Layer 0 · Presença mínima silenciosa"
         }
     }
 
@@ -59,13 +59,13 @@ public enum TickerHUDViewMode: String, CaseIterable, Identifiable, Codable, Send
     public var rationale: String {
         switch self {
         case .strip:
-            return "Ideal codando ou escrevendo: acompanha eventos no topo/rodapé sem ocupar altura útil."
+            return "Acompanha o fluxo com manchetes traduzidas em linguagem humana sem ocupar altura enquanto coda."
         case .inboxStack:
-            return "Para triar o fluxo com Pulso IA, filtrar por canal/tipo e responder agentes inline."
+            return "IA limpa IDs técnicos e jargões, resume com Pulso IA e deixa você filtrar ou destacar canais em 1 clique."
         case .board:
-            return "Quando há muito volume paralelo: separa Decisões, Alertas e Feed lado a lado sem rolar ruído."
+            return "Agrupa automaticamente o dump em ilhas por causa-raiz (mesmo IP, PR, agente ou domínio) — sem colunas mortas."
         case .focus:
-            return "Quando a fila acumula e você quer resolver um card por vez com calma e avanço automático."
+            return "Isola um card por vez com filtros e setas ←/→ para decidir com calma e abrir o Layer 2 dinâmico."
         case .calmPill:
             return "Para reuniões ou foco total: mostra só o contador discreto e expande em 1 clique."
         }
@@ -2212,6 +2212,7 @@ private struct TickerHUDMarqueeBarView: View {
     @State private var hoveredTooltip: String? = nil
     @State private var inboxLens: TickerInboxLens = .all
     @State private var focusCardIndex: Int = 0
+    @State private var boardShowsCustomColumns: Bool = false
 
     private static let warmAmber = Color(red: 0.98, green: 0.72, blue: 0.26)
 
@@ -2966,10 +2967,15 @@ private struct TickerHUDMarqueeBarView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text(item.text)
+                        Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
                             .font(.system(size: 12, weight: isPending ? .semibold : .medium))
                             .foregroundStyle(palette.primaryText)
                             .lineLimit(1)
+                        if item.hasRichFullContent {
+                            Image(systemName: "doc.plaintext")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(palette.accent.opacity(0.85))
+                        }
                         Spacer(minLength: 4)
                     }
                     HStack(spacing: 5) {
@@ -2992,14 +2998,35 @@ private struct TickerHUDMarqueeBarView: View {
             }
             .buttonStyle(.plain)
 
-            if isPending, let firstAction = item.interaction?.actions.first(where: { !$0.requiresInput }),
-               let interactionID = item.interaction?.interactionID {
+            if isPending, let interaction = item.interaction,
+               let firstAction = interaction.actions.first(where: { !$0.requiresInput }) {
                 Button {
-                    _ = TickerResponseBroker.shared.commitResponse(
-                        interactionID: interactionID,
+                    let isLive = TickerResponseBroker.shared.hasLiveListener(for: interaction)
+                    let result = TickerResponseBroker.shared.commitResponse(
+                        interactionID: interaction.interactionID,
                         actionID: firstAction.id,
                         store: store
                     )
+                    switch result {
+                    case .committed(let resp):
+                        ToastHUD.shared.show(
+                            title: isLive
+                                ? "✓ Salvo · enviando para \(interaction.provenance) · \(resp.actionLabel)"
+                                : "✓ Salvo · aguardando \(interaction.provenance) buscar · \(resp.actionLabel)",
+                            subtitle: item.text,
+                            symbolName: isLive ? "paperplane.circle.fill" : "checkmark.circle.fill",
+                            accent: isLive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
+                        )
+                    case .persistenceFailed(let reason):
+                        ToastHUD.shared.show(
+                            title: "Erro ao salvar resposta",
+                            subtitle: reason,
+                            symbolName: "exclamationmark.triangle.fill",
+                            accent: MiniBoxTheme.signalRed
+                        )
+                    default:
+                        break
+                    }
                 } label: {
                     Text(firstAction.label)
                         .font(.system(size: 10, weight: .semibold))
@@ -3037,6 +3064,7 @@ private struct TickerHUDMarqueeBarView: View {
     // MARK: - View #3: Command Board (Parallel Columns: Decisões · Alertas · Feed)
 
     private var boardModeBody: some View {
+        let semanticClusters = TickerAILayerEngine.shared.buildSemanticClusters(for: inboxPrioritizedItems)
         let allConfigured = config.boardColumns
         let visibleColumns: [TickerBoardColumnSpec] = allConfigured.filter { col in
             guard col.isVisible else { return false }
@@ -3049,30 +3077,55 @@ private struct TickerHUDMarqueeBarView: View {
 
         return VStack(alignment: .leading, spacing: 9) {
             spatialModeHeaderCapsule(
-                title: "Board",
-                subtitle: "\(items.count) ativos · \(displayedColumns.count) col",
+                title: boardShowsCustomColumns ? "Colunas" : "Mapa IA",
+                subtitle: boardShowsCustomColumns
+                    ? "\(items.count) ativos · \(displayedColumns.count) col"
+                    : "\(semanticClusters.count) \(semanticClusters.count == 1 ? "cluster" : "clusters") · \(items.count) itens",
                 accent: pendingActionsCount > 0 ? Self.warmAmber : palette.accent
             )
 
             boardToolbarCapsule
 
-            GeometryReader { geo in
-                let colCount = max(1, displayedColumns.count)
-                let needsHorizontalScroll = geo.size.width < CGFloat(colCount) * 235
-                if needsHorizontalScroll {
-                    ScrollView(.horizontal, showsIndicators: false) {
+            if !boardShowsCustomColumns {
+                // DEFAULT: Dynamic AI Root-Cause Cluster Map (Zero empty dead columns!)
+                if semanticClusters.isEmpty {
+                    spatialEmptyStateIsland
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 270, maximum: 460), spacing: 10, alignment: .top)],
+                            alignment: .leading,
+                            spacing: 10
+                        ) {
+                            ForEach(semanticClusters) { cluster in
+                                semanticClusterIsland(cluster)
+                            }
+                        }
+                        .padding(.bottom, 4)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                GeometryReader { geo in
+                    let colCount = max(1, displayedColumns.count)
+                    let needsHorizontalScroll = geo.size.width < CGFloat(colCount) * 235
+                    if needsHorizontalScroll {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 10) {
+                                ForEach(displayedColumns) { col in
+                                    boardColumnIsland(col)
+                                        .frame(width: max(250, min(340, geo.size.width * 0.72)))
+                                }
+                            }
+                            .frame(minHeight: geo.size.height, alignment: .top)
+                        }
+                    } else {
                         HStack(alignment: .top, spacing: 10) {
                             ForEach(displayedColumns) { col in
                                 boardColumnIsland(col)
-                                    .frame(width: max(250, min(340, geo.size.width * 0.72)))
                             }
-                        }
-                        .frame(minHeight: geo.size.height, alignment: .top)
-                    }
-                } else {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(displayedColumns) { col in
-                            boardColumnIsland(col)
                         }
                     }
                 }
@@ -3088,6 +3141,91 @@ private struct TickerHUDMarqueeBarView: View {
         .animation(.easeOut(duration: 0.12), value: hoveredTooltip)
     }
 
+    private func semanticClusterIsland(_ cluster: TickerSemanticCluster) -> some View {
+        let clusterItems: [TickerItem] = cluster.itemIDs.compactMap { id in
+            inboxPrioritizedItems.first(where: { $0.id == id })
+        }
+        let accent: Color = cluster.hasPendingAction
+            ? Self.warmAmber
+            : (cluster.hasCriticalAlert ? TickerTheme.breaking : palette.accent)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: cluster.symbolName)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(accent)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(cluster.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.primaryText)
+                        .lineLimit(1)
+                    Text(cluster.subtitle)
+                        .font(.system(size: 9.8))
+                        .foregroundStyle(palette.tertiaryText)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Text("\(clusterItems.count)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(accent.opacity(0.16)))
+
+                if let firstChannel = clusterItems.first?.channel {
+                    boardColIcon("arrow.up.forward.square", help: "Destacar este cluster como widget flutuante") {
+                        let widget = TickerFloatingWidgetSpec(
+                            title: cluster.title,
+                            channels: cluster.sharedEntity == nil ? [firstChannel] : [],
+                            onlyPendingActions: cluster.hasPendingAction,
+                            searchQuery: cluster.sharedEntity ?? "",
+                            frame: TickerWidgetFrame(
+                                x: 64 + Double(deckStore.widgets.count % 4) * 32,
+                                y: 160 + Double(deckStore.widgets.count % 4) * 28,
+                                width: 370,
+                                height: 300
+                            )
+                        )
+                        deckStore.addWidget(widget)
+                        onRequestLayoutRefresh()
+                    }
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.top, 10)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.07))
+                .frame(height: 1)
+                .padding(.horizontal, 10)
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(clusterItems) { item in
+                    if config.boardCompactCards {
+                        compactInboxRow(item)
+                    } else {
+                        boardRichCard(item)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 10)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .modifier(
+            TickerGlassIsland(
+                cornerRadius: 15,
+                isLight: palette.isLight,
+                accent: accent,
+                nsAppearance: palette.nsAppearance,
+                borderGlow: cluster.hasPendingAction ? Self.warmAmber.opacity(0.45) : nil
+            )
+        )
+    }
+
     private var boardToolbarCapsule: some View {
         let existingChannels: Set<String> = Set(config.boardColumns.compactMap { col in
             if case .channel(let ch) = col.filter { return ch.lowercased() }
@@ -3096,118 +3234,159 @@ private struct TickerHUDMarqueeBarView: View {
         let addableChannels = activeInboxChannels.filter { !existingChannels.contains($0.lowercased()) }
 
         return HStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(config.boardColumns) { col in
-                        let colCount = inboxPrioritizedItems.filter { col.filter.matches($0) }.count
-                        let accent = boardColumnAccent(for: col.filter)
-                        Button {
-                            withAnimation(.easeOut(duration: 0.15)) {
-                                config.toggleBoardColumnVisibility(id: col.id)
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(col.isVisible ? accent : palette.tertiaryText.opacity(0.45))
-                                    .frame(width: 5, height: 5)
-                                Text(col.title)
-                                    .font(.system(size: 10.5, weight: col.isVisible ? .semibold : .medium))
-                                    .foregroundStyle(col.isVisible ? palette.primaryText : palette.tertiaryText)
-                                    .lineLimit(1)
-                                Text("\(colCount)")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(col.isVisible ? accent : palette.tertiaryText)
-                            }
-                            .padding(.horizontal, 8.5)
-                            .frame(height: 23)
-                            .background(
-                                Capsule().fill(col.isVisible ? accent.opacity(0.14) : Color.white.opacity(0.035))
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    col.isVisible ? accent.opacity(0.32) : Color.white.opacity(0.08),
-                                    lineWidth: 0.75
-                                )
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .onHover { hovering in
-                            hoveredTooltip = hovering ? (col.isVisible ? "Ocultar coluna \(col.title)" : "Mostrar coluna \(col.title)") : nil
-                        }
+            // Mode switch: ✨ Mapa IA (dynamic clusters) vs Colunas (manual)
+            HStack(spacing: 2) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { boardShowsCustomColumns = false }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("Mapa IA")
+                            .font(.system(size: 10, weight: .semibold))
                     }
-
-                    ForEach(addableChannels, id: \.self) { ch in
-                        Button {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                config.addBoardChannelColumn(ch)
-                            }
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                Text("#\(ch)")
-                                    .font(.system(size: 10, weight: .medium))
-                            }
-                            .foregroundStyle(palette.secondaryText)
-                            .padding(.horizontal, 8)
-                            .frame(height: 23)
-                            .background(Capsule().fill(Color.white.opacity(0.045)))
-                            .overlay(
-                                Capsule().strokeBorder(Color.white.opacity(0.10), style: StrokeStyle(lineWidth: 0.75, dash: [2.5, 2.5]))
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .onHover { hovering in
-                            hoveredTooltip = hovering ? "Adicionar coluna #\(ch) ao Board" : nil
-                        }
-                    }
+                    .foregroundStyle(!boardShowsCustomColumns ? palette.primaryText : palette.tertiaryText)
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(Capsule().fill(!boardShowsCustomColumns ? palette.accent.opacity(0.24) : Color.clear))
                 }
-                .padding(.vertical, 1)
-                .padding(.trailing, 14)
-            }
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0.0),
-                        .init(color: .black, location: 0.92),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
+                .buttonStyle(.plain)
 
-            // 1-click Hide Empty Columns toggle
-            Button {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    config.boardHideEmptyColumns.toggle()
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: config.boardHideEmptyColumns ? "eye.slash.fill" : "eye")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text("Vazias")
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { boardShowsCustomColumns = true }
+                } label: {
+                    Text("Colunas")
                         .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(boardShowsCustomColumns ? palette.primaryText : palette.tertiaryText)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(Capsule().fill(boardShowsCustomColumns ? palette.accent.opacity(0.24) : Color.clear))
                 }
-                .foregroundStyle(config.boardHideEmptyColumns ? palette.primaryText : palette.secondaryText)
-                .padding(.horizontal, 8.5)
-                .frame(height: 23)
-                .background(
-                    Capsule().fill(config.boardHideEmptyColumns ? palette.accent.opacity(0.24) : Color.white.opacity(0.05))
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        config.boardHideEmptyColumns ? palette.accent.opacity(0.45) : Color.white.opacity(0.10),
-                        lineWidth: 0.75
+                .buttonStyle(.plain)
+            }
+            .padding(2)
+            .background(Capsule().fill(Color.white.opacity(0.05)))
+
+            if !boardShowsCustomColumns {
+                Text("Agrupado automaticamente por decisão, IP/entidade correlata e domínio · clique no card para Layer 2")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(palette.tertiaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(config.boardColumns) { col in
+                            let colCount = inboxPrioritizedItems.filter { col.filter.matches($0) }.count
+                            let accent = boardColumnAccent(for: col.filter)
+                            Button {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    config.toggleBoardColumnVisibility(id: col.id)
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(col.isVisible ? accent : palette.tertiaryText.opacity(0.45))
+                                        .frame(width: 5, height: 5)
+                                    Text(col.title)
+                                        .font(.system(size: 10.5, weight: col.isVisible ? .semibold : .medium))
+                                        .foregroundStyle(col.isVisible ? palette.primaryText : palette.tertiaryText)
+                                        .lineLimit(1)
+                                    Text("\(colCount)")
+                                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(col.isVisible ? accent : palette.tertiaryText)
+                                }
+                                .padding(.horizontal, 8.5)
+                                .frame(height: 23)
+                                .background(
+                                    Capsule().fill(col.isVisible ? accent.opacity(0.14) : Color.white.opacity(0.035))
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        col.isVisible ? accent.opacity(0.32) : Color.white.opacity(0.08),
+                                        lineWidth: 0.75
+                                    )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovering in
+                                hoveredTooltip = hovering ? (col.isVisible ? "Ocultar coluna \(col.title)" : "Mostrar coluna \(col.title)") : nil
+                            }
+                        }
+
+                        ForEach(addableChannels, id: \.self) { ch in
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    config.addBoardChannelColumn(ch)
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text("#\(ch)")
+                                        .font(.system(size: 10, weight: .medium))
+                                }
+                                .foregroundStyle(palette.secondaryText)
+                                .padding(.horizontal, 8)
+                                .frame(height: 23)
+                                .background(Capsule().fill(Color.white.opacity(0.045)))
+                                .overlay(
+                                    Capsule().strokeBorder(Color.white.opacity(0.10), style: StrokeStyle(lineWidth: 0.75, dash: [2.5, 2.5]))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovering in
+                                hoveredTooltip = hovering ? "Adicionar coluna #\(ch) ao Board" : nil
+                            }
+                        }
+                    }
+                    .padding(.vertical, 1)
+                    .padding(.trailing, 14)
+                }
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black, location: 0.92),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
                     )
                 )
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                hoveredTooltip = hovering ? (config.boardHideEmptyColumns ? "Mostrar colunas vazias" : "Ocultar colunas vazias automaticamente") : nil
+
+                // 1-click Hide Empty Columns toggle
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        config.boardHideEmptyColumns.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: config.boardHideEmptyColumns ? "eye.slash.fill" : "eye")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Vazias")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(config.boardHideEmptyColumns ? palette.primaryText : palette.secondaryText)
+                    .padding(.horizontal, 8.5)
+                    .frame(height: 23)
+                    .background(
+                        Capsule().fill(config.boardHideEmptyColumns ? palette.accent.opacity(0.24) : Color.white.opacity(0.05))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            config.boardHideEmptyColumns ? palette.accent.opacity(0.45) : Color.white.opacity(0.10),
+                            lineWidth: 0.75
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredTooltip = hovering ? (config.boardHideEmptyColumns ? "Mostrar colunas vazias" : "Ocultar colunas vazias automaticamente") : nil
+                }
             }
 
-            // Compact vs Expanded cards in Board
+            // Compact vs Expanded cards
             Button {
                 withAnimation(.easeOut(duration: 0.16)) {
                     config.boardCompactCards.toggle()
@@ -3449,18 +3628,16 @@ private struct TickerHUDMarqueeBarView: View {
                 .buttonStyle(.plain)
             }
 
-            Text(item.text)
+            Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
                 .font(.system(size: 12.2, weight: isPending ? .semibold : .medium))
                 .foregroundStyle(palette.primaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let details = item.details, !details.isEmpty {
-                Text(details)
-                    .font(.system(size: 10.8))
-                    .foregroundStyle(palette.secondaryText)
-                    .lineLimit(1)
-            }
+            Text(TickerAILayerEngine.shared.cleanLayer1Takeaway(for: item))
+                .font(.system(size: 10.6))
+                .foregroundStyle(palette.secondaryText)
+                .lineLimit(1)
 
             if isPending, let interaction = item.interaction, !actions.isEmpty {
                 HStack(spacing: 5) {
@@ -3470,12 +3647,33 @@ private struct TickerHUDMarqueeBarView: View {
                             if action.requiresInput {
                                 onSelectItem(item)
                             } else {
-                                _ = TickerResponseBroker.shared.commitResponse(
+                                let isLive = TickerResponseBroker.shared.hasLiveListener(for: interaction)
+                                let result = TickerResponseBroker.shared.commitResponse(
                                     interactionID: interaction.interactionID,
                                     actionID: action.id,
                                     inputText: nil,
                                     store: store
                                 )
+                                switch result {
+                                case .committed(let resp):
+                                    ToastHUD.shared.show(
+                                        title: isLive
+                                            ? "✓ Salvo · enviando para \(interaction.provenance) · \(resp.actionLabel)"
+                                            : "✓ Salvo · aguardando \(interaction.provenance) buscar · \(resp.actionLabel)",
+                                        subtitle: item.text,
+                                        symbolName: isLive ? "paperplane.circle.fill" : "checkmark.circle.fill",
+                                        accent: isLive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
+                                    )
+                                case .persistenceFailed(let reason):
+                                    ToastHUD.shared.show(
+                                        title: "Erro ao salvar resposta",
+                                        subtitle: reason,
+                                        symbolName: "exclamationmark.triangle.fill",
+                                        accent: MiniBoxTheme.signalRed
+                                    )
+                                default:
+                                    break
+                                }
                             }
                         } label: {
                             Text(action.label)
@@ -4898,7 +5096,7 @@ private struct TickerInboxCardView: View {
                         }
                     }
 
-                    Text(item.text)
+                    Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
                         .font(
                             .system(
                                 size: (isActionable ? 13.5 : 13) * clampedTitleScale,
@@ -5017,14 +5215,16 @@ private struct TickerInboxCardView: View {
                     .padding(.top, 2)
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-            } else if let inlineFeedback {
+            }
+            if let inlineFeedback {
+                let isError = inlineFeedback.hasPrefix("⚠")
                 HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .foregroundStyle(isError ? MiniBoxTheme.signalRed : MiniBoxTheme.signalGreen)
                     Text(inlineFeedback)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .foregroundStyle(isError ? MiniBoxTheme.signalRed : MiniBoxTheme.signalGreen)
                 }
                 .transition(.opacity)
             }
@@ -5135,24 +5335,40 @@ private struct TickerInboxCardView: View {
             return
         }
 
+        let isLive = TickerResponseBroker.shared.hasLiveListener(for: interaction)
         let result = TickerResponseBroker.shared.commitResponse(
             interactionID: interaction.interactionID,
             actionID: action.id,
             store: store
         )
-        if case .committed(let resp) = result {
+        switch result {
+        case .committed(let resp):
             withAnimation(.easeOut(duration: 0.16)) {
-                inlineFeedback = "✓ Enviado · \(resp.actionLabel)"
+                inlineFeedback = isLive ? "✓ Salvo · enviando · \(resp.actionLabel)" : "✓ Salvo · aguardando agente · \(resp.actionLabel)"
                 inlinePendingAction = nil
                 inlineNoteText = ""
             }
             onInlineReplyActiveChanged(false)
             ToastHUD.shared.show(
-                title: "✓ Enviado para \(interaction.provenance) · \(resp.actionLabel)",
+                title: isLive
+                    ? "✓ Salvo · enviando para \(interaction.provenance) · \(resp.actionLabel)"
+                    : "✓ Salvo · aguardando \(interaction.provenance) buscar · \(resp.actionLabel)",
                 subtitle: item.text,
-                symbolName: "checkmark.circle.fill",
-                accent: MiniBoxTheme.signalGreen
+                symbolName: isLive ? "paperplane.circle.fill" : "checkmark.circle.fill",
+                accent: isLive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
             )
+        case .persistenceFailed(let reason):
+            withAnimation(.easeOut(duration: 0.16)) {
+                inlineFeedback = "⚠ Erro ao salvar"
+            }
+            ToastHUD.shared.show(
+                title: "Erro ao salvar resposta",
+                subtitle: reason,
+                symbolName: "exclamationmark.triangle.fill",
+                accent: MiniBoxTheme.signalRed
+            )
+        default:
+            break
         }
     }
 
@@ -5160,26 +5376,42 @@ private struct TickerInboxCardView: View {
         guard let pendingAction = inlinePendingAction else { return }
         let note = inlineNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty else { return }
+        let isLive = TickerResponseBroker.shared.hasLiveListener(for: interaction)
         let result = TickerResponseBroker.shared.commitResponse(
             interactionID: interaction.interactionID,
             actionID: pendingAction.id,
             inputText: note,
             store: store
         )
-        if case .committed(let resp) = result {
+        switch result {
+        case .committed(let resp):
             withAnimation(.easeOut(duration: 0.16)) {
-                inlineFeedback = "✓ Enviado · \(resp.actionLabel)"
+                inlineFeedback = isLive ? "✓ Salvo · enviando · \(resp.actionLabel)" : "✓ Salvo · aguardando agente · \(resp.actionLabel)"
                 inlinePendingAction = nil
                 inlineNoteText = ""
             }
             isInlineNoteFocused = false
             onInlineReplyActiveChanged(false)
             ToastHUD.shared.show(
-                title: "✓ Enviado para \(interaction.provenance) · \(resp.actionLabel)",
+                title: isLive
+                    ? "✓ Salvo · enviando para \(interaction.provenance) · \(resp.actionLabel)"
+                    : "✓ Salvo · aguardando \(interaction.provenance) buscar · \(resp.actionLabel)",
                 subtitle: note,
-                symbolName: "checkmark.circle.fill",
-                accent: MiniBoxTheme.signalGreen
+                symbolName: isLive ? "paperplane.circle.fill" : "checkmark.circle.fill",
+                accent: isLive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
             )
+        case .persistenceFailed(let reason):
+            withAnimation(.easeOut(duration: 0.16)) {
+                inlineFeedback = "⚠ Erro ao salvar"
+            }
+            ToastHUD.shared.show(
+                title: "Erro ao salvar resposta",
+                subtitle: reason,
+                symbolName: "exclamationmark.triangle.fill",
+                accent: MiniBoxTheme.signalRed
+            )
+        default:
+            break
         }
     }
 
@@ -5368,8 +5600,8 @@ private struct TickerHeadlineChip: View {
                             )
                     }
 
-                    // Headline Typography
-                    Text(item.text)
+                    // Headline Typography (Layer 0 humanized — zero cryptic IDs!)
+                    Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
                         .font(
                             .system(
                                 size: config.fontSize,
@@ -5738,18 +5970,33 @@ private struct TickerItemInspectView: View {
     private func content(for item: TickerItem) -> some View {
         let scale = CGFloat(config.readingScale)
         let titleScale = min(scale, 1.15)
+        let layer1Title = TickerAILayerEngine.shared.cleanLayer1Title(for: item)
         return VStack(alignment: .leading, spacing: 14) {
-            Text(item.text)
-                .font(.system(size: 15 * titleScale, weight: .semibold, design: config.fontStyle.fontDesign))
-                .foregroundStyle(palette.primaryText)
-                .lineSpacing(3.5)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(layer1Title)
+                    .font(.system(size: 15 * titleScale, weight: .semibold, design: config.fontStyle.fontDesign))
+                    .foregroundStyle(palette.primaryText)
+                    .lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
 
-            if let details = item.details, !details.isEmpty {
-                detailsSurface(details)
+                if layer1Title != item.text {
+                    Text(item.text)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(palette.tertiaryText)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                }
             }
+
+            // Layer 2: Dynamic Generative UI Blueprint (cached on disk + Enxuto/Completo + Inline Co-Pilot)
+            TickerGenerativeDetailView(
+                item: item,
+                style: palette.visualStyle,
+                accent: palette.accent,
+                onHeightChanged: onRemeasure
+            )
 
             if item.interaction != nil {
                 TickerDynamicCardView(

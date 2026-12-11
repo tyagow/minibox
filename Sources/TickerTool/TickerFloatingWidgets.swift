@@ -1414,14 +1414,16 @@ private struct TickerFloatingWidgetRowView: View {
                     .padding(.top, 2)
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-            } else if let inlineFeedback {
+            }
+            if let inlineFeedback {
+                let isError = inlineFeedback.hasPrefix("⚠")
                 HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .foregroundStyle(isError ? MiniBoxTheme.signalRed : MiniBoxTheme.signalGreen)
                     Text(inlineFeedback)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .foregroundStyle(isError ? MiniBoxTheme.signalRed : MiniBoxTheme.signalGreen)
                 }
                 .transition(.opacity)
             }
@@ -1511,24 +1513,40 @@ private struct TickerFloatingWidgetRowView: View {
             return
         }
 
+        let isLive = TickerResponseBroker.shared.hasLiveListener(for: interaction)
         let res = TickerResponseBroker.shared.commitResponse(
             interactionID: interaction.interactionID,
             actionID: action.id,
             store: store
         )
-        if case .committed(let resp) = res {
+        switch res {
+        case .committed(let resp):
             withAnimation(.easeOut(duration: 0.16)) {
-                inlineFeedback = "✓ Enviado · \(resp.actionLabel)"
+                inlineFeedback = isLive ? "✓ Salvo · enviando · \(resp.actionLabel)" : "✓ Salvo · aguardando agente · \(resp.actionLabel)"
                 inlinePendingAction = nil
                 inlineNoteText = ""
             }
             onInlineReplyActiveChanged(false)
             ToastHUD.shared.show(
-                title: "✓ Enviado para \(interaction.provenance) · \(resp.actionLabel)",
+                title: isLive
+                    ? "✓ Salvo · enviando para \(interaction.provenance) · \(resp.actionLabel)"
+                    : "✓ Salvo · aguardando \(interaction.provenance) buscar · \(resp.actionLabel)",
                 subtitle: item.text,
-                symbolName: "checkmark.circle.fill",
-                accent: MiniBoxTheme.signalGreen
+                symbolName: isLive ? "paperplane.circle.fill" : "checkmark.circle.fill",
+                accent: isLive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
             )
+        case .persistenceFailed(let reason):
+            withAnimation(.easeOut(duration: 0.16)) {
+                inlineFeedback = "⚠ Erro ao salvar"
+            }
+            ToastHUD.shared.show(
+                title: "Erro ao salvar resposta",
+                subtitle: reason,
+                symbolName: "exclamationmark.triangle.fill",
+                accent: MiniBoxTheme.signalRed
+            )
+        default:
+            break
         }
     }
 
@@ -1536,26 +1554,42 @@ private struct TickerFloatingWidgetRowView: View {
         guard let pendingAction = inlinePendingAction else { return }
         let note = inlineNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty else { return }
+        let isLive = TickerResponseBroker.shared.hasLiveListener(for: interaction)
         let res = TickerResponseBroker.shared.commitResponse(
             interactionID: interaction.interactionID,
             actionID: pendingAction.id,
             inputText: note,
             store: store
         )
-        if case .committed(let resp) = res {
+        switch res {
+        case .committed(let resp):
             withAnimation(.easeOut(duration: 0.16)) {
-                inlineFeedback = "✓ Enviado · \(resp.actionLabel)"
+                inlineFeedback = isLive ? "✓ Salvo · enviando · \(resp.actionLabel)" : "✓ Salvo · aguardando agente · \(resp.actionLabel)"
                 inlinePendingAction = nil
                 inlineNoteText = ""
             }
             isInlineNoteFocused = false
             onInlineReplyActiveChanged(false)
             ToastHUD.shared.show(
-                title: "✓ Enviado para \(interaction.provenance) · \(resp.actionLabel)",
+                title: isLive
+                    ? "✓ Salvo · enviando para \(interaction.provenance) · \(resp.actionLabel)"
+                    : "✓ Salvo · aguardando \(interaction.provenance) buscar · \(resp.actionLabel)",
                 subtitle: note,
-                symbolName: "checkmark.circle.fill",
-                accent: MiniBoxTheme.signalGreen
+                symbolName: isLive ? "paperplane.circle.fill" : "checkmark.circle.fill",
+                accent: isLive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber
             )
+        case .persistenceFailed(let reason):
+            withAnimation(.easeOut(duration: 0.16)) {
+                inlineFeedback = "⚠ Erro ao salvar"
+            }
+            ToastHUD.shared.show(
+                title: "Erro ao salvar resposta",
+                subtitle: reason,
+                symbolName: "exclamationmark.triangle.fill",
+                accent: MiniBoxTheme.signalRed
+            )
+        default:
+            break
         }
     }
 
