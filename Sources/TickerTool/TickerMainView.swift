@@ -7,6 +7,9 @@ import SwiftUI
 public struct TickerMainView: View {
     @Bindable private var store: TickerStore
     @Bindable private var config: TickerConfigStore
+    @Bindable private var urgencyStore: TickerUrgencyStore
+    @Bindable private var principalStore: TickerPrincipalStore
+    @Bindable private var hudModeStore: TickerHUDModeStore
     let server: TickerMCPServer
     let feedPoller: TickerFeedPoller
     let onToggleHUD: () -> Void
@@ -53,6 +56,27 @@ public struct TickerMainView: View {
     // Agents tab state
     @State private var selectedPackKind: AgentPackKind = .claudeMD
 
+    // Urgency Rules inline composer state
+    @State private var showNewRuleForm = false
+    @State private var draftRuleName = ""
+    @State private var draftRuleMatchKind: TickerUrgencyMatchKind = .channel
+    @State private var draftRuleMatchValue = ""
+    @State private var draftRuleSound: TickerSoundChoice = .glass
+    @State private var draftRuleWakeHUD = true
+    @State private var draftRulePromoteToFocus = true
+
+    // Tailscale & Scoped Principals state
+    @State private var tailscaleHostDraft: String = {
+        let host = ProcessInfo.processInfo.hostName
+            .replacingOccurrences(of: ".local", with: "")
+            .lowercased()
+        let cleaned = host.isEmpty ? "meu-mac" : host
+        return "\(cleaned).tailnet.ts.net"
+    }()
+    @State private var draftPrincipalName = ""
+    @State private var draftPrincipalScope: TickerPrincipalScope = .tickerOnly
+    @State private var newlyCreatedPrincipalToken: (name: String, rawToken: String)? = nil
+
     // Board tab composer state
     @State private var draftText = ""
     @State private var draftDetails = ""
@@ -82,6 +106,9 @@ public struct TickerMainView: View {
     public init(
         store: TickerStore = .shared,
         config: TickerConfigStore = .shared,
+        urgencyStore: TickerUrgencyStore = .shared,
+        principalStore: TickerPrincipalStore = .shared,
+        hudModeStore: TickerHUDModeStore = .shared,
         server: TickerMCPServer,
         feedPoller: TickerFeedPoller,
         onToggleHUD: @escaping () -> Void,
@@ -91,6 +118,9 @@ public struct TickerMainView: View {
     ) {
         self.store = store
         self.config = config
+        self.urgencyStore = urgencyStore
+        self.principalStore = principalStore
+        self.hudModeStore = hudModeStore
         self.server = server
         self.feedPoller = feedPoller
         self.onToggleHUD = onToggleHUD
@@ -177,9 +207,11 @@ public struct TickerMainView: View {
                             .warRoom,
                             title: "War Room",
                             symbolName: "shield.lefthalf.filled",
-                            badge: TickerRemoteStreamManager.shared.connectedStreamCount > 0
-                                ? "\(TickerRemoteStreamManager.shared.connectedStreamCount)"
-                                : nil
+                            badge: !store.pendingActionItems.isEmpty
+                                ? "\(store.pendingActionItems.count)"
+                                : (TickerRemoteStreamManager.shared.connectedStreamCount > 0
+                                    ? "\(TickerRemoteStreamManager.shared.connectedStreamCount)"
+                                    : nil)
                         ),
                         MiniAppTabItem(.design, title: "Design Studio", symbolName: "paintpalette"),
                         MiniAppTabItem(
@@ -230,6 +262,8 @@ public struct TickerMainView: View {
                                 agentsTabContent
                             case .mcp:
                                 mcpOverviewSection
+                                mcpTailscaleSetupSection
+                                mcpScopedPrincipalsSection
                                 mcpConfigCopySection
                                 mcpToolsReferenceSection
                             }
@@ -1252,6 +1286,33 @@ public struct TickerMainView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
+                            Text("HUD View Mode")
+                                .font(MiniBoxTheme.fontRowTitle)
+                            Text("Alterne entre Billboard Strip, AI Inbox Stack interativo ou Calm Pill discreto.")
+                                .font(MiniBoxTheme.fontRowSubtitle)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { hudModeStore.viewMode },
+                            set: { newMode in
+                                hudModeStore.viewMode = newMode
+                                onLayoutChanged()
+                            }
+                        )) {
+                            ForEach(TickerHUDViewMode.allCases) { mode in
+                                Text(mode.shortLabel).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 230)
+                    }
+
+                    hairline
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text("Display Mode")
                                 .font(MiniBoxTheme.fontRowTitle)
                             Text("Continuous marquee scroll or distraction-free crossfade rotation.")
@@ -1334,6 +1395,11 @@ public struct TickerMainView: View {
                         .font(MiniBoxTheme.fontRowTitle)
 
                     Toggle("Auto-show HUD on incoming MCP post", isOn: $config.autoShowOnIncoming)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(MiniBoxTheme.fontRowTitle)
+
+                    Toggle("Auto-dismiss Inspect Popover after responding to an AI card", isOn: $config.autoDismissInspectOnRespond)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(MiniBoxTheme.fontRowTitle)
@@ -1702,6 +1768,7 @@ public struct TickerMainView: View {
     private var agentsTabContent: some View {
         agentPresetsSection
         agentStandingInstructionsSection
+        agentUrgencyRulesSection
         agentQuickTestSection
         agentInstructionPacksSection
         agentConnectedToolsSection
@@ -1875,6 +1942,258 @@ public struct TickerMainView: View {
         )
     }
 
+    // MARK: - Editable Urgency & Message-Type Rules Card
+
+    private var agentUrgencyRulesSection: some View {
+        VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
+            MiniAppSectionHeader("Regras de Urgência & Sons por Tipo", count: urgencyStore.rules.count) {
+                HStack(spacing: 8) {
+                    Toggle("Não Perturbe", isOn: $urgencyStore.dndEnabled)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(.system(size: 11, weight: .medium))
+
+                    MiniAppActionButton(
+                        showNewRuleForm ? "Fechar" : "+ Nova Regra",
+                        symbolName: showNewRuleForm ? "xmark" : "plus",
+                        variant: .secondary,
+                        size: .compact
+                    ) {
+                        withAnimation(MiniBoxTheme.hoverAnimation) {
+                            showNewRuleForm.toggle()
+                        }
+                    }
+
+                    MiniAppActionButton(
+                        "Reset Defaults",
+                        symbolName: "arrow.counterclockwise",
+                        variant: .ghost,
+                        size: .compact
+                    ) {
+                        urgencyStore.resetDefaults()
+                        ToastHUD.shared.show(
+                            title: "Regras Restauradas",
+                            subtitle: "Padrões de urgência e sons restaurados",
+                            symbolName: "arrow.counterclockwise",
+                            accent: TickerTheme.accent
+                        )
+                    }
+                }
+            }
+
+            if showNewRuleForm {
+                newUrgencyRuleForm
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 12, elevated: true) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Regras mais específicas (Template / Tipo / Canal) têm precedência sobre Prioridade. Ative Não Perturbe acima ou no sino do HUD para silenciar tudo.")
+                        .font(MiniBoxTheme.fontRowSubtitle)
+                        .foregroundStyle(.secondary)
+
+                    ForEach(Array(urgencyStore.rules.enumerated()), id: \.element.id) { idx, rule in
+                        if idx > 0 {
+                            hairline
+                        }
+                        urgencyRuleRow(rule)
+                    }
+                }
+            }
+        }
+    }
+
+    private var newUrgencyRuleForm: some View {
+        let canAdd = !draftRuleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !draftRuleMatchValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 12, elevated: true, highlighted: true) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    TextField("Nome da regra (ex: Deploys Críticos)", text: $draftRuleName)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+
+                    Picker("", selection: $draftRuleMatchKind) {
+                        ForEach(TickerUrgencyMatchKind.allCases) { kind in
+                            Text(kind.displayName).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 112)
+
+                    TextField(draftRuleMatchKind.placeholder, text: $draftRuleMatchValue)
+                        .textFieldStyle(.roundedBorder)
+                        .font(MiniBoxTheme.fontMonoCaption)
+                }
+
+                HStack(spacing: 12) {
+                    HStack(spacing: 6) {
+                        Text("SOM")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        Picker("", selection: $draftRuleSound) {
+                            ForEach(TickerSoundChoice.allCases) { choice in
+                                Text(choice.displayName).tag(choice)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 118)
+
+                        MiniAppIconButton(
+                            symbolName: "play.fill",
+                            help: "Testar som",
+                            size: 22,
+                            tint: TickerTheme.accent,
+                            isDisabled: draftRuleSound == .none
+                        ) {
+                            urgencyStore.playSound(draftRuleSound)
+                        }
+                    }
+
+                    Toggle("Wake HUD", isOn: $draftRuleWakeHUD)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11.5))
+
+                    Toggle("Focus", isOn: $draftRulePromoteToFocus)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11.5))
+
+                    Spacer(minLength: 4)
+
+                    MiniAppActionButton(
+                        "Adicionar Regra",
+                        symbolName: "checkmark",
+                        variant: .primary,
+                        size: .compact,
+                        isDisabled: !canAdd
+                    ) {
+                        let created = TickerUrgencyRule(
+                            name: draftRuleName,
+                            matchKind: draftRuleMatchKind,
+                            matchValue: draftRuleMatchValue,
+                            sound: draftRuleSound,
+                            wakeHUD: draftRuleWakeHUD,
+                            promoteToFocus: draftRulePromoteToFocus,
+                            isEnabled: true
+                        )
+                        urgencyStore.addRule(created)
+                        draftRuleName = ""
+                        draftRuleMatchValue = ""
+                        showNewRuleForm = false
+                        ToastHUD.shared.show(
+                            title: "Regra Adicionada · \(created.name)",
+                            subtitle: "\(created.matchKind.displayName): \(created.matchValue)",
+                            symbolName: "bell.badge.fill",
+                            accent: MiniBoxTheme.signalGreen
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func urgencyRuleRow(_ rule: TickerUrgencyRule) -> some View {
+        HStack(spacing: 10) {
+            Toggle("", isOn: Binding(
+                get: { rule.isEnabled },
+                set: { newVal in
+                    var updated = rule
+                    updated.isEnabled = newVal
+                    urgencyStore.updateRule(updated)
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .labelsHidden()
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(rule.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(rule.isEnabled ? .primary : .secondary)
+                        .lineLimit(1)
+
+                    Text("\(rule.matchKind.displayName): \(rule.matchValue)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(TickerTheme.accent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(TickerTheme.accent.opacity(0.12)))
+                        .lineLimit(1)
+                }
+            }
+            .frame(minWidth: 160, alignment: .leading)
+
+            Spacer(minLength: 6)
+
+            Picker("", selection: Binding(
+                get: { rule.sound },
+                set: { newSound in
+                    var updated = rule
+                    updated.sound = newSound
+                    urgencyStore.updateRule(updated)
+                }
+            )) {
+                ForEach(TickerSoundChoice.allCases) { choice in
+                    Text(choice.displayName).tag(choice)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 108)
+
+            Button {
+                urgencyStore.playSound(rule.sound)
+            } label: {
+                HStack(spacing: 3) {
+                    Text("Testar")
+                        .font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                }
+                .foregroundStyle(rule.sound == .none ? Color.secondary.opacity(0.5) : TickerTheme.accent)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(MiniBoxTheme.subtleFill))
+            }
+            .buttonStyle(.plain)
+            .disabled(rule.sound == .none)
+            .help("Tocar som '\(rule.sound.displayName)'")
+
+            Toggle("Wake", isOn: Binding(
+                get: { rule.wakeHUD },
+                set: { newVal in
+                    var updated = rule
+                    updated.wakeHUD = newVal
+                    urgencyStore.updateRule(updated)
+                }
+            ))
+            .toggleStyle(.checkbox)
+            .font(.system(size: 10.5, weight: .medium))
+
+            Toggle("Focus", isOn: Binding(
+                get: { rule.promoteToFocus },
+                set: { newVal in
+                    var updated = rule
+                    updated.promoteToFocus = newVal
+                    urgencyStore.updateRule(updated)
+                }
+            ))
+            .toggleStyle(.checkbox)
+            .font(.system(size: 10.5, weight: .medium))
+
+            MiniAppIconButton(
+                symbolName: "trash",
+                help: "Remover regra",
+                size: 22,
+                tint: MiniBoxTheme.signalRed
+            ) {
+                urgencyStore.deleteRule(id: rule.id)
+            }
+        }
+        .opacity(rule.isEnabled ? 1.0 : 0.62)
+    }
+
     private var agentQuickTestSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
             MiniAppSectionHeader("Interactive Quick Test") {
@@ -1885,6 +2204,61 @@ public struct TickerMainView: View {
 
             MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 12) {
                 HStack(spacing: 8) {
+                    MiniAppActionButton(
+                        "Test Approval Card",
+                        symbolName: "checkmark.shield.fill",
+                        variant: .primary,
+                        size: .compact,
+                        accent: MiniBoxTheme.vermilion
+                    ) {
+                        let compiled = TickerTemplateCompiler.resolve(
+                            templateID: "approval",
+                            explicitBlocks: [
+                                .callout(
+                                    id: "deploy-callout",
+                                    tone: .warning,
+                                    title: "Deploy Production v2.14.0",
+                                    body: "Canary em 100% sem erros 5xx. Aguardando sua aprovação para liberar tráfego global."
+                                ),
+                                .keyValue(
+                                    id: "deploy-kv",
+                                    title: "Detalhes da Release",
+                                    rows: [
+                                        TickerKeyValueRow(label: "Branch", value: "main@9f2a4c1", badge: "CI OK"),
+                                        TickerKeyValueRow(label: "Latência p99", value: "42ms (-18%)")
+                                    ]
+                                )
+                            ]
+                        )
+                        let interaction = TickerInteractionState(
+                            templateID: compiled.templateID,
+                            provenance: "Local Studio · Deploy Agent",
+                            ownerPrincipalID: "local",
+                            expiresAt: Date().addingTimeInterval(1800),
+                            actions: compiled.actions,
+                            blocks: compiled.blocks,
+                            input: compiled.input
+                        )
+                        store.post(
+                            text: "Aprovação: liberar Deploy Production v2.14.0?",
+                            details: "Clique para aprovar, segurar ou rejeitar diretamente pelo Ticker HUD ou Mission Control.",
+                            source: "Deploy Agent",
+                            channel: "deploys",
+                            messageType: "approval",
+                            priority: .breaking,
+                            dedupeKey: "test-approval-card",
+                            interaction: interaction
+                        )
+                        config.recordMCPActivity(
+                            toolName: "studio_test_approval",
+                            summary: "[approval] #deploys: Aprovação Deploy v2.14.0",
+                            isError: false
+                        )
+                        if !config.isHUDVisible {
+                            onToggleHUD()
+                        }
+                    }
+
                     MiniAppActionButton(
                         "Test Breaking Urgent",
                         symbolName: "exclamationmark.octagon.fill",
@@ -2267,6 +2641,291 @@ public struct TickerMainView: View {
                             }
                             MiniAppActionButton("Rotate", symbolName: "arrow.triangle.2.circlepath", variant: .ghost, size: .compact) {
                                 config.regenerateToken()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Tailscale & Outro Laptop (T3 Code) Setup Card
+
+    private var tailscaleServeCommand: String {
+        "tailscale serve --bg https / http://127.0.0.1:\(config.mcpPort)"
+    }
+
+    private var tailscaleRemoteMCPJSON: String {
+        let cleanedHost = tailscaleHostDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let host = cleanedHost.isEmpty ? "meu-mac.tailnet.ts.net" : cleanedHost
+        // Never embed the legacy full-suite authToken in remote laptop configs;
+        // use only a newly minted scoped principal token or an explicit placeholder.
+        let token = newlyCreatedPrincipalToken?.rawToken ?? "<COLE_SEU_SCOPED_TOKEN_AQUI>"
+        return """
+        {
+          "mcpServers": {
+            "minibox-ticker-remote": {
+              "type": "http",
+              "url": "https://\(host)/mcp",
+              "headers": {
+                "Authorization": "Bearer \(token)"
+              }
+            }
+          }
+        }
+        """
+    }
+
+    private var mcpTailscaleSetupSection: some View {
+        VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
+            MiniAppSectionHeader("Tailscale & Outro Laptop (T3 Code)") {
+                HStack(spacing: 6) {
+                    MiniAppActionButton(
+                        "Copiar Comando",
+                        symbolName: "terminal.fill",
+                        variant: .secondary,
+                        size: .compact
+                    ) {
+                        copyText(tailscaleServeCommand, toastTitle: "Comando Tailscale Copiado")
+                    }
+
+                    MiniAppActionButton(
+                        "Copiar MCP Remoto JSON",
+                        symbolName: "doc.on.doc",
+                        variant: .primary,
+                        size: .compact
+                    ) {
+                        copyText(tailscaleRemoteMCPJSON, toastTitle: "MCP Remoto JSON Copiado")
+                    }
+                }
+            }
+
+            MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
+                VStack(alignment: .leading, spacing: 11) {
+                    Text("Exponha o MiniBox MCP Hub com HTTPS automático via Tailscale Serve para que agentes rodando em outro laptop (T3 Code, Claude Code, Codex) enviem cards interativos direto para este Mac.")
+                        .font(MiniBoxTheme.fontRowSubtitle)
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 8) {
+                        Text("1. RODE NESTE MAC")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            copyText(tailscaleServeCommand, toastTitle: "Comando Tailscale Copiado")
+                        } label: {
+                            Label("Copiar", systemImage: "doc.on.doc")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(TickerTheme.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text(tailscaleServeCommand)
+                        .font(MiniBoxTheme.fontMonoCaption)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM).fill(MiniBoxTheme.subtleFill))
+
+                    HStack(spacing: 8) {
+                        Text("2. HOST TAILSCALE")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        TextField("meu-mac.tailnet.ts.net", text: $tailscaleHostDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(MiniBoxTheme.fontMonoCaption)
+                    }
+
+                    Text(tailscaleRemoteMCPJSON)
+                        .font(MiniBoxTheme.fontMonoCaption)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM).fill(MiniBoxTheme.subtleFill))
+                }
+            }
+        }
+    }
+
+    // MARK: - Scoped Agent Tokens (Principals) Card
+
+    private var mcpScopedPrincipalsSection: some View {
+        let canCreate = !draftPrincipalName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
+            MiniAppSectionHeader("Scoped Agent Tokens (Principals)", count: principalStore.principals.count) {
+                Text("Keychain-backed · mbtp_*")
+                    .font(MiniBoxTheme.fontMonoCaption)
+                    .foregroundStyle(.secondary)
+            }
+
+            MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Crie tokens nomeados com escopo mínimo por agente ou laptop. O segredo completo aparece uma única vez e fica guardado no macOS Keychain.")
+                        .font(MiniBoxTheme.fontRowSubtitle)
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 8) {
+                        TextField("Nome do agente/laptop (ex: MacBook Trabalho T3)", text: $draftPrincipalName)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+
+                        Picker("", selection: $draftPrincipalScope) {
+                            ForEach(TickerPrincipalScope.allCases) { scope in
+                                Text(scope.displayName).tag(scope)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 248)
+
+                        MiniAppActionButton(
+                            "Criar Token",
+                            symbolName: "key.fill",
+                            variant: .primary,
+                            size: .compact,
+                            isDisabled: !canCreate
+                        ) {
+                            let created = principalStore.createPrincipal(
+                                name: draftPrincipalName,
+                                scope: draftPrincipalScope
+                            )
+                            newlyCreatedPrincipalToken = (name: created.record.name, rawToken: created.rawToken)
+                            draftPrincipalName = ""
+                            if !config.requireAuthToken {
+                                config.requireAuthToken = true
+                            }
+                            ToastHUD.shared.show(
+                                title: "Token Criado · \(created.record.name)",
+                                subtitle: "Copie agora — exibido apenas uma vez",
+                                symbolName: "key.fill",
+                                accent: MiniBoxTheme.signalGreen
+                            )
+                        }
+                    }
+
+                    if let fresh = newlyCreatedPrincipalToken {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(MiniBoxTheme.signalGreen)
+                                Text("Novo token para \(fresh.name) — copie agora (mostrado apenas 1 vez):")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Spacer()
+                                Button {
+                                    newlyCreatedPrincipalToken = nil
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            HStack(spacing: 8) {
+                                Text(fresh.rawToken)
+                                    .font(MiniBoxTheme.fontMonoCaption)
+                                    .textSelection(.enabled)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(MiniBoxTheme.subtleFill))
+
+                                MiniAppActionButton(
+                                    "Copiar Token",
+                                    symbolName: "doc.on.doc",
+                                    variant: .primary,
+                                    size: .compact
+                                ) {
+                                    copyText(fresh.rawToken, toastTitle: "Scoped Token Copiado")
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                                .fill(MiniBoxTheme.signalGreen.opacity(0.09))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                                .strokeBorder(MiniBoxTheme.signalGreen.opacity(0.32), lineWidth: 0.8)
+                        )
+                    }
+
+                    if principalStore.principals.isEmpty {
+                        Text("Nenhum principal nomeado criado ainda. O token legado local continua disponível quando 'Require Bearer Token' estiver ativo.")
+                            .font(MiniBoxTheme.fontRowSubtitle)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(Array(principalStore.principals.enumerated()), id: \.element.id) { idx, record in
+                                if idx > 0 {
+                                    hairline
+                                }
+                                HStack(spacing: 10) {
+                                    Image(systemName: "person.badge.key.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(record.scope == .fullSuite ? MiniBoxTheme.signalAmber : TickerTheme.accent)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(record.name)
+                                                .font(.system(size: 12, weight: .semibold))
+                                            Text(record.scope.displayName)
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .foregroundStyle(record.scope == .fullSuite ? MiniBoxTheme.signalAmber : TickerTheme.accent)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1.5)
+                                                .background(
+                                                    Capsule().fill(
+                                                        (record.scope == .fullSuite ? MiniBoxTheme.signalAmber : TickerTheme.accent)
+                                                            .opacity(0.13)
+                                                    )
+                                                )
+                                        }
+                                        HStack(spacing: 8) {
+                                            Text("\(record.tokenPrefix)…")
+                                                .font(MiniBoxTheme.fontMonoCaption)
+                                                .foregroundStyle(.secondary)
+                                            Text("·")
+                                                .foregroundStyle(.tertiary)
+                                            if let lastUsed = record.lastUsedAt {
+                                                Text("Último uso: \(shortRelativeAge(from: lastUsed))")
+                                                    .font(MiniBoxTheme.fontMonoCaption)
+                                                    .foregroundStyle(.secondary)
+                                            } else {
+                                                Text("Nunca usado")
+                                                    .font(MiniBoxTheme.fontMonoCaption)
+                                                    .foregroundStyle(.tertiary)
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(minLength: 6)
+
+                                    MiniAppActionButton(
+                                        "Revogar",
+                                        symbolName: "xmark.shield",
+                                        variant: .ghost,
+                                        size: .compact
+                                    ) {
+                                        principalStore.revokePrincipal(id: record.id)
+                                        ToastHUD.shared.show(
+                                            title: "Token Revogado",
+                                            subtitle: record.name,
+                                            symbolName: "xmark.shield.fill",
+                                            accent: TickerTheme.breaking
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

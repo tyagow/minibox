@@ -179,8 +179,8 @@ public enum PrismMultimodalPayloadBuilder {
         )
         messages.append(["role": "assistant", "content": firstTurn.answer])
 
-        // Keep up to the most recent 5 intermediate follow-up turns in chronological order
-        let remainingPrior = priorTurns.dropFirst().suffix(5)
+        // Keep up to the most recent 8 intermediate follow-up turns in chronological order
+        let remainingPrior = priorTurns.dropFirst().suffix(8)
         for turn in remainingPrior {
             messages.append(["role": "user", "content": turn.question])
             messages.append(["role": "assistant", "content": turn.answer])
@@ -601,7 +601,7 @@ public enum PrismPromptBuilder {
         }
 
         if !priorTurns.isEmpty {
-            let formatted = priorTurns.suffix(4).map { turn in
+            let formatted = priorTurns.suffix(8).map { turn in
                 "User: \(turn.question)\nAssistant: \(turn.answer)"
             }.joined(separator: "\n\n")
             preamble += """

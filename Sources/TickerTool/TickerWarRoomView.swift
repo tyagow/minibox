@@ -652,7 +652,27 @@ private struct WarRoomListRow: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        if let status = item.incidentStatus {
+                        if item.hasPendingInteraction {
+                            HStack(spacing: 3) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                Text("ACTION")
+                                    .font(.system(size: 8.5, weight: .black, design: .monospaced))
+                                    .tracking(0.4)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(MiniBoxTheme.vermilion))
+                        } else if item.interaction?.effectiveStatus == .responded {
+                            HStack(spacing: 3) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 8, weight: .semibold))
+                                Text("OK")
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            }
+                            .foregroundStyle(MiniBoxTheme.signalGreen)
+                        } else if let status = item.incidentStatus {
                             Text(status.label)
                                 .font(.system(size: 9, weight: .bold))
                                 .tracking(0.5)
@@ -730,6 +750,8 @@ private struct WarRoomListRow: View {
 public struct TickerWarRoomView: View {
     @Bindable private var store: TickerStore
     @Bindable private var streamManager: TickerRemoteStreamManager
+    @Bindable private var templateStore: TickerTemplateStore
+    @Bindable private var urgencyStore: TickerUrgencyStore
 
     @State private var selectedItemID: UUID?
     @State private var statusFilter: WarRoomFilter = .all
@@ -737,8 +759,10 @@ public struct TickerWarRoomView: View {
     @State private var searchQuery = ""
     @State private var showAddStreamSheet = false
     @State private var showProtocolSpec = false
+    @State private var showTemplatesPopover = false
 
     private enum WarRoomFilter: String, CaseIterable, Identifiable {
+        case needsAction = "Ações"
         case all = "All"
         case active = "Active"
         case blocked = "Blocked"
@@ -749,14 +773,20 @@ public struct TickerWarRoomView: View {
 
     public init(
         store: TickerStore = .shared,
-        streamManager: TickerRemoteStreamManager = .shared
+        streamManager: TickerRemoteStreamManager = .shared,
+        templateStore: TickerTemplateStore = .shared,
+        urgencyStore: TickerUrgencyStore = .shared
     ) {
         self.store = store
         self.streamManager = streamManager
+        self.templateStore = templateStore
+        self.urgencyStore = urgencyStore
     }
 
     private func matches(_ item: TickerItem, filter: WarRoomFilter) -> Bool {
         switch filter {
+        case .needsAction:
+            return item.hasPendingInteraction
         case .all:
             return true
         case .active:
@@ -823,11 +853,25 @@ public struct TickerWarRoomView: View {
             }
         }
         .onAppear {
-            if selectedItemID == nil {
+            if urgencyStore.consumeWarRoomNeedsActionFilter() {
+                statusFilter = .needsAction
+                selectedItemID = store.pendingActionItems.first?.id
+            } else if selectedItemID == nil {
                 selectedItemID = warRoomItems.first?.id
+            }
+            if let interactionID = selectedItem?.interaction?.interactionID {
+                TickerResponseBroker.shared.markViewed(interactionID: interactionID, store: store)
             }
             if streamManager.pendingInvite != nil {
                 showAddStreamSheet = true
+            }
+        }
+        .onChange(of: urgencyStore.pendingWarRoomNeedsActionFilter) { _, requested in
+            if requested, urgencyStore.consumeWarRoomNeedsActionFilter() {
+                withAnimation(MiniBoxTheme.hoverAnimation) {
+                    statusFilter = .needsAction
+                    selectedItemID = store.pendingActionItems.first?.id
+                }
             }
         }
         .onChange(of: streamManager.pendingInvite) { _, invite in
@@ -857,11 +901,11 @@ public struct TickerWarRoomView: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
-                            Text("Defense War Room")
+                            Text("AI Mission Control & War Room")
                                 .font(.system(size: 15, weight: .semibold))
                             liveBadge(connected: connected)
                         }
-                        Text("Subscribe to closed, authenticated servers over HTTPS SSE, opt into only the channels you need, and inspect live charts & timelines safely.")
+                        Text("Decida cards interativos de agentes AI com Prism Rápido inline, gerencie templates reutilizáveis e monitore streams criptografados.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .lineSpacing(1.5)
@@ -871,6 +915,18 @@ public struct TickerWarRoomView: View {
                     Spacer(minLength: 16)
 
                     HStack(spacing: 8) {
+                        MiniAppActionButton(
+                            "Templates",
+                            symbolName: "square.grid.2x2",
+                            variant: .secondary,
+                            size: .compact
+                        ) {
+                            showTemplatesPopover.toggle()
+                        }
+                        .popover(isPresented: $showTemplatesPopover, arrowEdge: .bottom) {
+                            templatesManagerPopover
+                        }
+
                         MiniAppActionButton(
                             "Run Drill",
                             symbolName: "waveform.path.ecg",
@@ -900,6 +956,13 @@ public struct TickerWarRoomView: View {
                 }
 
                 HStack(spacing: 10) {
+                    let pendingCount = store.pendingActionItems.count
+                    statTile(
+                        "Ações pendentes",
+                        value: "\(pendingCount)",
+                        symbol: "bolt.horizontal.circle.fill",
+                        tint: pendingCount > 0 ? MiniBoxTheme.vermilion : nil
+                    )
                     statTile(
                         "Active incidents",
                         value: "\(activeIncidentCount)",
@@ -917,12 +980,6 @@ public struct TickerWarRoomView: View {
                         value: "\(connected)/\(streamManager.streams.count)",
                         symbol: "antenna.radiowaves.left.and.right",
                         tint: connected > 0 ? MiniBoxTheme.signalGreen : nil
-                    )
-                    statTile(
-                        "With visuals",
-                        value: "\(count(for: .visuals))",
-                        symbol: "chart.xyaxis.line",
-                        tint: nil
                     )
                 }
             }
@@ -1261,6 +1318,12 @@ public struct TickerWarRoomView: View {
                                     WarRoomListRow(item: item, isSelected: selectedItem?.id == item.id) {
                                         selectedItemID = item.id
                                         store.markRead(id: item.id, isRead: true)
+                                        if let interactionID = item.interaction?.interactionID {
+                                            TickerResponseBroker.shared.markViewed(
+                                                interactionID: interactionID,
+                                                store: store
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1305,20 +1368,25 @@ public struct TickerWarRoomView: View {
             ForEach(WarRoomFilter.allCases) { filter in
                 let active = statusFilter == filter
                 let n = count(for: filter)
+                let isNeedsActionBadge = (filter == .needsAction && n > 0)
                 Button {
                     withAnimation(MiniBoxTheme.hoverAnimation) { statusFilter = filter }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(filter.rawValue)
+                        Text(filter == .needsAction ? "\(filter.rawValue) (\(n))" : filter.rawValue)
                             .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                        if n > 0 {
+                        if filter != .needsAction && n > 0 {
                             Text("\(n)")
                                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(active ? TickerTheme.accent : Color.secondary.opacity(0.8))
                         }
                     }
-                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                    .foregroundStyle(
+                        isNeedsActionBadge && !active
+                            ? MiniBoxTheme.vermilion
+                            : (active ? Color.primary : Color.secondary)
+                    )
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(
@@ -1341,6 +1409,176 @@ public struct TickerWarRoomView: View {
                 .strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.75)
         )
         .fixedSize()
+    }
+
+    // MARK: - Templates Manager Popover
+
+    private var templatesManagerPopover: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "square.grid.2x2.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(TickerTheme.accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Card Templates")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("\(templateStore.allTemplates.count) templates disponíveis (built-in + custom)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    showTemplatesPopover = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(templateStore.allTemplates) { template in
+                        templatePreviewCard(template)
+                    }
+                }
+            }
+            .frame(maxHeight: 380)
+        }
+        .padding(14)
+        .frame(width: 420)
+    }
+
+    private func templatePreviewCard(_ template: TickerCardTemplate) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 7) {
+                Text(template.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+
+                Text(template.id)
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(TickerTheme.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(TickerTheme.accent.opacity(0.12)))
+
+                Text(template.isBuiltIn ? "Built-in" : "Custom")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(template.isBuiltIn ? .secondary : MiniBoxTheme.signalGreen)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule().fill(
+                            template.isBuiltIn
+                                ? MiniBoxTheme.subtleFill
+                                : MiniBoxTheme.signalGreen.opacity(0.13)
+                        )
+                    )
+
+                Spacer(minLength: 4)
+
+                Button {
+                    spawnTemplatePreviewItem(template)
+                    showTemplatesPopover = false
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text("Testar")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(TickerTheme.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(TickerTheme.accent.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .help("Criar um card de teste usando o template '\(template.id)'")
+
+                if !template.isBuiltIn {
+                    Button {
+                        templateStore.deleteCustomTemplate(id: template.id)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(TickerTheme.breaking)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(TickerTheme.breaking.opacity(0.11)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Excluir template customizado")
+                }
+            }
+
+            if !template.description.isEmpty {
+                Text(template.description)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 6) {
+                if !template.blocks.isEmpty {
+                    let blockNames = template.blocks.map(\.blockType).joined(separator: ", ")
+                    Text("Blocos: \(blockNames)")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if !template.actions.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(template.actions) { action in
+                            Text(action.label)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(action.style == .primary ? .white : .primary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule().fill(
+                                        action.style == .primary
+                                            ? MiniBoxTheme.vermilion
+                                            : (action.style == .destructive
+                                                ? TickerTheme.breaking.opacity(0.15)
+                                                : MiniBoxTheme.subtleFill)
+                                    )
+                                )
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(shape.fill(MiniBoxTheme.subtleFill))
+        .overlay(shape.strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.75))
+    }
+
+    private func spawnTemplatePreviewItem(_ template: TickerCardTemplate) {
+        let interaction = TickerInteractionState(
+            templateID: template.id,
+            provenance: "Template Preview · \(template.name)",
+            ownerPrincipalID: "local",
+            expiresAt: Date().addingTimeInterval(3600),
+            actions: template.actions,
+            blocks: template.blocks,
+            input: template.input
+        )
+        if let created = store.post(
+            text: "Preview: \(template.name)",
+            details: template.description.isEmpty ? nil : template.description,
+            source: "Template Studio",
+            channel: "agents",
+            priority: template.defaultPriority,
+            interaction: interaction
+        ) {
+            statusFilter = .needsAction
+            selectedItemID = created.id
+        }
     }
 
     private var searchField: some View {
@@ -1395,6 +1633,19 @@ public struct TickerWarRoomView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     detailHeader(item)
+
+                    // Interactive Dynamic Widget Card (Approval, Decision, Diff Review, Checklists, Inputs & Receipt)
+                    if item.interaction != nil {
+                        TickerDynamicCardView(
+                            item: item,
+                            style: .system,
+                            compact: false,
+                            store: store
+                        )
+                    }
+
+                    // Inline Quick Prism AI Assistant (uses MiniBoxCore's shared runner — zero PrismTool import)
+                    TickerInlinePrismPanel(item: item, style: .system)
 
                     // KPI Metric Cards
                     if let metrics = item.visual?.metrics, !metrics.isEmpty {

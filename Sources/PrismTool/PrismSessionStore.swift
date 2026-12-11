@@ -231,6 +231,7 @@ public struct PrismStoredTurn: Identifiable, Codable, Equatable, Sendable {
 /// 1-click quick filter categories for Prism session history (Rail & Hub).
 public enum PrismSessionFilter: String, CaseIterable, Identifiable, Sendable {
     case all
+    case chat
     case youtube
     case transcript
     case screenshot
@@ -240,6 +241,7 @@ public enum PrismSessionFilter: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .all: return "All"
+        case .chat: return "Chat"
         case .youtube: return "YouTube"
         case .transcript: return "Transcript"
         case .screenshot: return "Screenshot"
@@ -249,6 +251,7 @@ public enum PrismSessionFilter: String, CaseIterable, Identifiable, Sendable {
     public var compactLabel: String {
         switch self {
         case .all: return "All"
+        case .chat: return "Chat"
         case .youtube: return "YT"
         case .transcript: return "Transc."
         case .screenshot: return "Snap"
@@ -258,6 +261,7 @@ public enum PrismSessionFilter: String, CaseIterable, Identifiable, Sendable {
     public var symbolName: String {
         switch self {
         case .all: return "square.grid.2x2"
+        case .chat: return "bubble.left.and.text.bubble.right.fill"
         case .youtube: return "play.rectangle.fill"
         case .transcript: return "doc.text.fill"
         case .screenshot: return "photo.fill"
@@ -267,6 +271,7 @@ public enum PrismSessionFilter: String, CaseIterable, Identifiable, Sendable {
     public var tintColor: Color {
         switch self {
         case .all: return Color(red: 0.36, green: 0.44, blue: 0.96)
+        case .chat: return Color(red: 0.22, green: 0.78, blue: 0.56)
         case .youtube: return Color(red: 0.92, green: 0.24, blue: 0.22)
         case .transcript: return Color(red: 0.96, green: 0.62, blue: 0.12)
         case .screenshot: return Color(red: 0.22, green: 0.68, blue: 0.96)
@@ -293,6 +298,7 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
     public var systemContextName: String?
     public var isPinned: Bool
     public var contentFingerprint: String?
+    public var modelBadge: String?
 
     public init(
         id: UUID,
@@ -311,7 +317,8 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         memoryNoteCount: Int = 0,
         systemContextName: String? = nil,
         isPinned: Bool = false,
-        contentFingerprint: String? = nil
+        contentFingerprint: String? = nil,
+        modelBadge: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -330,13 +337,14 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         self.systemContextName = systemContextName
         self.isPinned = isPinned
         self.contentFingerprint = contentFingerprint
+        self.modelBadge = modelBadge
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, sourceAppName, captureMethod, wordCount, preview
         case createdAt, updatedAt, turnCount, hasImage, hasVisual
         case audioFilePath, memorySummary, memoryNoteCount, systemContextName, isPinned
-        case contentFingerprint
+        case contentFingerprint, modelBadge
     }
 
     public init(from decoder: Decoder) throws {
@@ -358,6 +366,16 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         systemContextName = try c.decodeIfPresent(String.self, forKey: .systemContextName)
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         contentFingerprint = try c.decodeIfPresent(String.self, forKey: .contentFingerprint)
+        modelBadge = try c.decodeIfPresent(String.self, forKey: .modelBadge)
+    }
+
+    public var isChat: Bool {
+        if isYouTube || isScreenshot { return false }
+        let method = captureMethod.lowercased()
+        let src = sourceAppName.lowercased()
+        return method == "quick chat"
+            || src == "quick chat"
+            || src == "scratchpad"
     }
 
     public var isYouTube: Bool {
@@ -394,6 +412,7 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
     public func matches(_ filter: PrismSessionFilter) -> Bool {
         switch filter {
         case .all: return true
+        case .chat: return isChat
         case .youtube: return isYouTube
         case .transcript: return isTranscript
         case .screenshot: return isScreenshot
@@ -417,6 +436,15 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+public extension PrismProfile {
+    /// Returns a copy safe to persist in `sessions/<id>.json` with any inline secret `apiKey` stripped.
+    func sanitizedForSessionStorage() -> PrismProfile {
+        var copy = self
+        copy.apiKey = ""
+        return copy
+    }
+}
+
 /// Full session document stored lazily in `sessions/<id>.json`.
 public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
@@ -432,6 +460,8 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
     public var systemContext: PrismSystemContext?
     public var audioFilePath: String?
     public var selectedTier: PrismTier
+    public var chatMode: PrismChatMode?
+    public var profileOverride: PrismProfile?
     public let createdAt: Date
     public var updatedAt: Date
     public var isPinned: Bool
@@ -450,6 +480,8 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         systemContext: PrismSystemContext? = nil,
         audioFilePath: String? = nil,
         selectedTier: PrismTier = .quickSummary,
+        chatMode: PrismChatMode? = nil,
+        profileOverride: PrismProfile? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         isPinned: Bool = false
@@ -467,9 +499,62 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         self.systemContext = systemContext
         self.audioFilePath = audioFilePath
         self.selectedTier = selectedTier
+        self.chatMode = chatMode
+        self.profileOverride = profileOverride?.sanitizedForSessionStorage()
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.isPinned = isPinned
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, sourceAppName, captureMethod, sourceText
+        case imageFileName, imagePixelWidth, imagePixelHeight
+        case turns, memory, systemContext, audioFilePath
+        case selectedTier, chatMode, profileOverride, createdAt, updatedAt, isPinned
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        sourceAppName = try c.decode(String.self, forKey: .sourceAppName)
+        captureMethod = try c.decodeIfPresent(String.self, forKey: .captureMethod) ?? ""
+        sourceText = try c.decodeIfPresent(String.self, forKey: .sourceText) ?? ""
+        imageFileName = try c.decodeIfPresent(String.self, forKey: .imageFileName)
+        imagePixelWidth = try c.decodeIfPresent(Double.self, forKey: .imagePixelWidth)
+        imagePixelHeight = try c.decodeIfPresent(Double.self, forKey: .imagePixelHeight)
+        turns = try c.decodeIfPresent([PrismStoredTurn].self, forKey: .turns) ?? []
+        memory = try c.decodeIfPresent(PrismItemMemory.self, forKey: .memory) ?? PrismItemMemory()
+        systemContext = try c.decodeIfPresent(PrismSystemContext.self, forKey: .systemContext)
+        audioFilePath = try c.decodeIfPresent(String.self, forKey: .audioFilePath)
+        selectedTier = try c.decodeIfPresent(PrismTier.self, forKey: .selectedTier) ?? .quickSummary
+        chatMode = try c.decodeIfPresent(PrismChatMode.self, forKey: .chatMode)
+        profileOverride = try c.decodeIfPresent(PrismProfile.self, forKey: .profileOverride)?.sanitizedForSessionStorage()
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(sourceAppName, forKey: .sourceAppName)
+        try c.encode(captureMethod, forKey: .captureMethod)
+        try c.encode(sourceText, forKey: .sourceText)
+        try c.encodeIfPresent(imageFileName, forKey: .imageFileName)
+        try c.encodeIfPresent(imagePixelWidth, forKey: .imagePixelWidth)
+        try c.encodeIfPresent(imagePixelHeight, forKey: .imagePixelHeight)
+        try c.encode(turns, forKey: .turns)
+        try c.encode(memory, forKey: .memory)
+        try c.encodeIfPresent(systemContext, forKey: .systemContext)
+        try c.encodeIfPresent(audioFilePath, forKey: .audioFilePath)
+        try c.encode(selectedTier, forKey: .selectedTier)
+        try c.encodeIfPresent(chatMode, forKey: .chatMode)
+        try c.encodeIfPresent(profileOverride?.sanitizedForSessionStorage(), forKey: .profileOverride)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(isPinned, forKey: .isPinned)
     }
 
     public func makeSummary(contentFingerprint: String? = nil) -> PrismSessionSummary {
@@ -501,7 +586,8 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
             memoryNoteCount: memory.noteCount,
             systemContextName: systemContext?.shortLabel,
             isPinned: isPinned,
-            contentFingerprint: contentFingerprint
+            contentFingerprint: contentFingerprint,
+            modelBadge: profileOverride?.badgeLabel
         )
     }
 
@@ -566,7 +652,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
 public final class PrismSessionStore {
     public static let shared = PrismSessionStore()
 
-    public nonisolated static let maxIndexedSessions = 250
+    public nonisolated static let maxIndexedSessions = 500
     public nonisolated static let maxRecentSystemContexts = 8
     private static let recentSystemsKey = "minibox.prism.recentSystemContexts"
 
@@ -635,6 +721,7 @@ public final class PrismSessionStore {
                 || item.captureMethod.lowercased().contains(q)
                 || item.memorySummary.lowercased().contains(q)
                 || (item.systemContextName?.lowercased().contains(q) ?? false)
+                || (item.modelBadge?.lowercased().contains(q) ?? false)
         }
     }
 
@@ -661,8 +748,9 @@ public final class PrismSessionStore {
     }
 
     /// Saves a session document lazily to `sessions/<id>.json` (and PNG image to `images/<id>.png`)
-    /// and updates the lightweight `index.json`.
-    public func saveSession(_ record: PrismSessionRecord, imagePNGData: Data? = nil) {
+    /// and updates the lightweight `index.json`. Returns `true` only when the session file was written to disk.
+    @discardableResult
+    public func saveSession(_ record: PrismSessionRecord, imagePNGData: Data? = nil) -> Bool {
         ensureDirectories()
 
         var recordToSave = record
@@ -679,9 +767,15 @@ public final class PrismSessionStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(recordToSave) {
-            try? data.write(to: sessionURL, options: .atomic)
+        let wroteSessionFile: Bool
+        do {
+            let data = try encoder.encode(recordToSave)
+            try data.write(to: sessionURL, options: .atomic)
+            wroteSessionFile = true
+        } catch {
+            wroteSessionFile = false
         }
+        guard wroteSessionFile else { return false }
 
         let summary = recordToSave.makeSummary(
             contentFingerprint: resolvedFingerprint(for: recordToSave, imagePNGData: imagePNGData)
@@ -703,6 +797,7 @@ public final class PrismSessionStore {
 
         persistIndex()
         MiniBoxCalmRadar.shared.notifyChanged()
+        return true
     }
 
     /// Restores a previously deleted session record (and optional screenshot PNG) back to disk and index.

@@ -45,6 +45,9 @@ public enum TickerDefaultsKey {
     public static let requireAuthToken = "minibox.ticker.requireAuthToken"
     public static let authToken = "minibox.ticker.authToken"
     public static let agentInstructions = "minibox.ticker.agentInstructions"
+    public static let principals = "minibox.ticker.principals"
+    public static let strictRemoteAuth = "minibox.ticker.strictRemoteAuth"
+    public static let autoDismissInspectOnRespond = "minibox.ticker.autoDismissInspectOnRespond"
 }
 
 // MARK: - Studio Visual Themes & Typography
@@ -580,6 +583,8 @@ public struct TickerMCPToolSummary: Identifiable, Equatable, Sendable {
 }
 
 public struct TickerInstructionPackSnapshot: Equatable, Sendable {
+    public static let redactedAuthTokenPlaceholder = "<MINIBOX_BEARER_TOKEN>"
+
     public let instructions: TickerAgentInstructions
     public let mcpEndpointURL: String
     public let restEndpointURL: String
@@ -604,6 +609,20 @@ public struct TickerInstructionPackSnapshot: Equatable, Sendable {
         self.requireAuthToken = requireAuthToken
         self.authToken = authToken
         self.extraTools = extraTools
+    }
+
+    /// Returns a server-safe snapshot that NEVER embeds a live bearer secret.
+    /// Live tokens are strictly restricted to local Studio UI copy actions.
+    public func redactedForServerResponse() -> TickerInstructionPackSnapshot {
+        TickerInstructionPackSnapshot(
+            instructions: instructions,
+            mcpEndpointURL: mcpEndpointURL,
+            restEndpointURL: restEndpointURL,
+            instructionsEndpointURL: instructionsEndpointURL,
+            requireAuthToken: requireAuthToken,
+            authToken: requireAuthToken ? Self.redactedAuthTokenPlaceholder : "",
+            extraTools: extraTools
+        )
     }
 
     @MainActor
@@ -736,7 +755,10 @@ public enum TickerInstructionPackBuilder {
         curlUrgentExample(snapshot: TickerInstructionPackSnapshot(config: config))
     }
 
-    public static func claudeMarkdownSnippet(snapshot: TickerInstructionPackSnapshot) -> String {
+    public static func claudeMarkdownSnippet(
+        snapshot: TickerInstructionPackSnapshot,
+        includeLiveToken: Bool = false
+    ) -> String {
         let ins = snapshot.instructions
         let extraToolsBlock: String
         if snapshot.extraTools.isEmpty {
@@ -754,8 +776,11 @@ public enum TickerInstructionPackBuilder {
             ? ""
             : "\n- **Extra Standing Rules:** \(ins.customNotes.trimmingCharacters(in: .whitespacesAndNewlines))"
 
+        let tokenDisplay = (includeLiveToken && !snapshot.authToken.isEmpty)
+            ? snapshot.authToken
+            : TickerInstructionPackSnapshot.redactedAuthTokenPlaceholder
         let authNote = snapshot.requireAuthToken
-            ? "\n- **Auth:** Include header `Authorization: Bearer \(snapshot.authToken)`."
+            ? "\n- **Auth:** Include header `Authorization: Bearer \(tokenDisplay)`."
             : ""
 
         return """
@@ -785,13 +810,19 @@ public enum TickerInstructionPackBuilder {
         claudeMarkdownSnippet(snapshot: TickerInstructionPackSnapshot(config: config, extraMCPTools: extraMCPTools))
     }
 
-    public static func universalSystemPrompt(snapshot: TickerInstructionPackSnapshot) -> String {
+    public static func universalSystemPrompt(
+        snapshot: TickerInstructionPackSnapshot,
+        includeLiveToken: Bool = false
+    ) -> String {
         let ins = snapshot.instructions
         let customLine = ins.customNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? ""
             : "\nAdditional rules: \(ins.customNotes.trimmingCharacters(in: .whitespacesAndNewlines))"
-        let authLine = (snapshot.requireAuthToken && !snapshot.authToken.isEmpty)
-            ? "\nAuthentication: Send HTTP header `Authorization: Bearer \(snapshot.authToken)` on every request."
+        let tokenDisplay = (includeLiveToken && !snapshot.authToken.isEmpty)
+            ? snapshot.authToken
+            : TickerInstructionPackSnapshot.redactedAuthTokenPlaceholder
+        let authLine = snapshot.requireAuthToken
+            ? "\nAuthentication: Send HTTP header `Authorization: Bearer \(tokenDisplay)` on every request."
             : ""
         let extraNames = snapshot.extraTools.map(\.name)
         let extraLine = extraNames.isEmpty
@@ -828,7 +859,8 @@ public enum TickerInstructionPackBuilder {
     }
 
     public static func mcpInstructionsPayload(snapshot: TickerInstructionPackSnapshot) -> [String: Any] {
-        let allTools = allToolSummaries(extraTools: snapshot.extraTools).map { tool -> [String: Any] in
+        let safeSnapshot = snapshot.redactedForServerResponse()
+        let allTools = allToolSummaries(extraTools: safeSnapshot.extraTools).map { tool -> [String: Any] in
             [
                 "name": tool.name,
                 "owner_app": tool.ownerAppID,
@@ -838,17 +870,17 @@ public enum TickerInstructionPackBuilder {
         return [
             "service": "minibox-mcp-hub",
             "endpoints": [
-                "mcp": snapshot.mcpEndpointURL,
-                "rest_items": snapshot.restEndpointURL,
-                "instructions": snapshot.instructionsEndpointURL
+                "mcp": safeSnapshot.mcpEndpointURL,
+                "rest_items": safeSnapshot.restEndpointURL,
+                "instructions": safeSnapshot.instructionsEndpointURL
             ],
-            "auth_required": snapshot.requireAuthToken,
-            "standing_instructions": snapshot.instructions.toDictionary(),
+            "auth_required": safeSnapshot.requireAuthToken,
+            "standing_instructions": safeSnapshot.instructions.toDictionary(),
             "available_tools": allTools,
             "tool_count": allTools.count,
-            "markdown_guide": claudeMarkdownSnippet(snapshot: snapshot),
-            "universal_prompt": universalSystemPrompt(snapshot: snapshot),
-            "curl_urgent_example": curlUrgentExample(snapshot: snapshot)
+            "markdown_guide": claudeMarkdownSnippet(snapshot: safeSnapshot),
+            "universal_prompt": universalSystemPrompt(snapshot: safeSnapshot),
+            "curl_urgent_example": curlUrgentExample(snapshot: safeSnapshot)
         ]
     }
 
@@ -1171,9 +1203,11 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     public var source: String
     public var channel: String
     public var category: String?
+    public var messageType: String?
     public var priority: TickerPriority
     public var incidentStatus: TickerIncidentStatus?
     public var visual: TickerVisualPayload?
+    public var interaction: TickerInteractionState?
     public var streamID: UUID?
     public var urlString: String?
     public var dedupeKey: String?
@@ -1191,6 +1225,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         source: String = "Tiago",
         channel: String = "general",
         category: String? = nil,
+        messageType: String? = nil,
         priority: TickerPriority = .normal,
         incidentStatus: TickerIncidentStatus? = nil,
         visual: TickerVisualPayload? = nil,
@@ -1202,7 +1237,8 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         updatedAt: Date? = nil,
         expiresAt: Date? = nil,
         isPinned: Bool = false,
-        isRead: Bool = false
+        isRead: Bool = false,
+        interaction: TickerInteractionState? = nil
     ) {
         self.id = id
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1214,9 +1250,12 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.channel = cleanedChannel
         let cleanedCat = category?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.category = (cleanedCat?.isEmpty == false) ? cleanedCat : nil
+        let cleanedMsgType = messageType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.messageType = (cleanedMsgType?.isEmpty == false) ? cleanedMsgType : nil
         self.priority = priority
         self.incidentStatus = incidentStatus
         self.visual = (visual?.isEmpty == true) ? nil : visual
+        self.interaction = interaction
         self.streamID = streamID
         let cleanedURL = urlString?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.urlString = (cleanedURL?.isEmpty == false) ? cleanedURL : nil
@@ -1232,8 +1271,8 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, details, source, channel, category, priority
-        case incidentStatus, visual, streamID
+        case id, text, details, source, channel, category, messageType, priority
+        case incidentStatus, visual, interaction, streamID
         case urlString, dedupeKey, symbolName, createdAt, updatedAt, expiresAt, isPinned, isRead
     }
 
@@ -1245,9 +1284,11 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "Board"
         self.channel = Self.normalizeChannel(try c.decodeIfPresent(String.self, forKey: .channel))
         self.category = try c.decodeIfPresent(String.self, forKey: .category)
+        self.messageType = try c.decodeIfPresent(String.self, forKey: .messageType)
         self.priority = try c.decodeIfPresent(TickerPriority.self, forKey: .priority) ?? .normal
         self.incidentStatus = try c.decodeIfPresent(TickerIncidentStatus.self, forKey: .incidentStatus)
         self.visual = try c.decodeIfPresent(TickerVisualPayload.self, forKey: .visual)
+        self.interaction = try c.decodeIfPresent(TickerInteractionState.self, forKey: .interaction)
         self.streamID = try c.decodeIfPresent(UUID.self, forKey: .streamID)
         self.urlString = try c.decodeIfPresent(String.self, forKey: .urlString)
         self.dedupeKey = try c.decodeIfPresent(String.self, forKey: .dedupeKey)
@@ -1258,6 +1299,34 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.isRead = try c.decodeIfPresent(Bool.self, forKey: .isRead) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(text, forKey: .text)
+        try c.encodeIfPresent(details, forKey: .details)
+        try c.encode(source, forKey: .source)
+        try c.encode(channel, forKey: .channel)
+        try c.encodeIfPresent(category, forKey: .category)
+        try c.encodeIfPresent(messageType, forKey: .messageType)
+        try c.encode(priority, forKey: .priority)
+        try c.encodeIfPresent(incidentStatus, forKey: .incidentStatus)
+        try c.encodeIfPresent(visual, forKey: .visual)
+        try c.encodeIfPresent(interaction, forKey: .interaction)
+        try c.encodeIfPresent(streamID, forKey: .streamID)
+        try c.encodeIfPresent(urlString, forKey: .urlString)
+        try c.encodeIfPresent(dedupeKey, forKey: .dedupeKey)
+        try c.encodeIfPresent(symbolName, forKey: .symbolName)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encodeIfPresent(expiresAt, forKey: .expiresAt)
+        try c.encode(isPinned, forKey: .isPinned)
+        try c.encode(isRead, forKey: .isRead)
+    }
+
+    public var hasPendingInteraction: Bool {
+        interaction?.isPendingAction == true
     }
 
     public static func normalizeChannel(_ raw: String?) -> String {
@@ -1311,6 +1380,10 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         if let category { dict["category"] = category }
         if let incidentStatus { dict["status"] = incidentStatus.rawValue }
         if let visual, !visual.isEmpty { dict["has_visual"] = true }
+        if let interaction {
+            dict["interaction"] = interaction.toDictionary()
+            dict["has_pending_interaction"] = interaction.isPendingAction
+        }
         if let urlString { dict["url"] = urlString }
         if let dedupeKey { dict["dedupe_key"] = dedupeKey }
         if let symbolName { dict["symbol"] = symbolName }
@@ -1595,7 +1668,39 @@ public final class TickerConfigStore {
     }
 
     public var authToken: String {
-        didSet { defaults.set(authToken, forKey: TickerDefaultsKey.authToken) }
+        didSet {
+            defaults.set(authToken, forKey: TickerDefaultsKey.authToken)
+            guard oldValue != authToken else { return }
+            TickerResponseBroker.shared.closeSSEStreams(forPrincipalID: "legacy")
+            notifyAuthTokenRotated()
+        }
+    }
+
+    private var authTokenRotationObservers: [UUID: @MainActor () -> Void] = [:]
+
+    @discardableResult
+    public func addAuthTokenRotationObserver(_ observer: @escaping @MainActor () -> Void) -> UUID {
+        let id = UUID()
+        authTokenRotationObservers[id] = observer
+        return id
+    }
+
+    public func removeAuthTokenRotationObserver(_ id: UUID) {
+        authTokenRotationObservers.removeValue(forKey: id)
+    }
+
+    private func notifyAuthTokenRotated() {
+        for observer in authTokenRotationObservers.values {
+            observer()
+        }
+    }
+
+    public var strictRemoteAuth: Bool {
+        didSet { defaults.set(strictRemoteAuth, forKey: TickerDefaultsKey.strictRemoteAuth) }
+    }
+
+    public var autoDismissInspectOnRespond: Bool {
+        didSet { defaults.set(autoDismissInspectOnRespond, forKey: TickerDefaultsKey.autoDismissInspectOnRespond) }
     }
 
     public var agentInstructions: TickerAgentInstructions {
@@ -1733,6 +1838,14 @@ public final class TickerConfigStore {
         } else {
             self.agentInstructions = TickerAgentInstructions.preset(.engineering)
         }
+
+        self.strictRemoteAuth = defaults.object(forKey: TickerDefaultsKey.strictRemoteAuth) != nil
+            ? defaults.bool(forKey: TickerDefaultsKey.strictRemoteAuth)
+            : true
+
+        self.autoDismissInspectOnRespond = defaults.object(forKey: TickerDefaultsKey.autoDismissInspectOnRespond) != nil
+            ? defaults.bool(forKey: TickerDefaultsKey.autoDismissInspectOnRespond)
+            : true
     }
 
     public func recordMCPActivity(toolName: String, summary: String, isError: Bool = false) {
@@ -1835,6 +1948,8 @@ public final class TickerConfigStore {
         mcpPort = Self.defaultPort
         allowExternalBind = false
         requireAuthToken = false
+        strictRemoteAuth = true
+        autoDismissInspectOnRespond = true
     }
 
     public nonisolated static func generateRandomToken() -> String {
@@ -1861,11 +1976,16 @@ public final class TickerStore {
     public static let shared = TickerStore()
 
     public nonisolated static let maxStoredItems = 150
+    public nonisolated static let maxTTLMinutes = 43_200 // 30 days cap to prevent TimeInterval/Int overflow
 
     public private(set) var items: [TickerItem] = []
     public private(set) var feeds: [TickerFeedSubscription] = []
     public let storageURL: URL
     public let feedsStorageURL: URL
+    @ObservationIgnored
+    public var onItemPosted: (@MainActor (_ item: TickerItem, _ wasUpdated: Bool) -> Void)?
+    @ObservationIgnored
+    public var focusPromotionEvaluator: (@MainActor (TickerItem) -> Bool)?
 
     public static var defaultStorageURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -1912,7 +2032,11 @@ public final class TickerStore {
             case .all:
                 return true
             case .breakingAndPinned:
-                return item.isPinned || item.priority == .breaking || item.priority == .urgent
+                return item.isPinned
+                    || item.priority == .breaking
+                    || item.priority == .urgent
+                    || item.hasPendingInteraction
+                    || (focusPromotionEvaluator?(item) == true)
             case .unreadOnly:
                 return !item.isRead
             }
@@ -1951,6 +2075,49 @@ public final class TickerStore {
         return activeItems.filter { $0.channel == norm }.count
     }
 
+    public var pendingActionItems: [TickerItem] {
+        activeItems.filter(\.hasPendingInteraction)
+    }
+
+    public func item(interactionID: String) -> TickerItem? {
+        let cleaned = interactionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        return items.first(where: { $0.interaction?.interactionID == cleaned })
+    }
+
+    public func findIdempotentInteraction(principalID: String, idempotencyKey: String) -> TickerItem? {
+        let cleanPrincipal = principalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanKey = idempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanKey.isEmpty else { return nil }
+        return items.first { item in
+            guard let interaction = item.interaction,
+                  let existingKey = interaction.idempotencyKey,
+                  existingKey == cleanKey else {
+                return false
+            }
+            return interaction.ownerPrincipalID == cleanPrincipal
+        }
+    }
+
+    @discardableResult
+    public func updateInteraction(
+        interactionID: String,
+        _ mutate: (inout TickerInteractionState) -> Void
+    ) -> TickerItem? {
+        let cleaned = interactionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              let idx = items.firstIndex(where: { $0.interaction?.interactionID == cleaned }),
+              var state = items[idx].interaction else {
+            return nil
+        }
+        mutate(&state)
+        items[idx].interaction = state
+        items[idx].updatedAt = Date()
+        let updated = items[idx]
+        save()
+        return updated
+    }
+
     /// Posts a new headline, or updates an existing item in place when `dedupeKey` matches!
     @discardableResult
     public func postWithOutcome(
@@ -1959,6 +2126,7 @@ public final class TickerStore {
         source: String = "Tiago",
         channel: String = "general",
         category: String? = nil,
+        messageType: String? = nil,
         priority: TickerPriority = .normal,
         incidentStatus: TickerIncidentStatus? = nil,
         visual: TickerVisualPayload? = nil,
@@ -1967,7 +2135,8 @@ public final class TickerStore {
         dedupeKey: String? = nil,
         symbolName: String? = nil,
         ttlMinutes: Int? = nil,
-        pinned: Bool = false
+        pinned: Bool = false,
+        interaction: TickerInteractionState? = nil
     ) -> TickerPostOutcome? {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
@@ -1977,7 +2146,8 @@ public final class TickerStore {
         if pinned {
             expiresAt = nil
         } else if let ttl = ttlMinutes, ttl > 0 {
-            expiresAt = now.addingTimeInterval(TimeInterval(ttl * 60))
+            let safeTTL = min(ttl, Self.maxTTLMinutes)
+            expiresAt = now.addingTimeInterval(TimeInterval(safeTTL) * 60.0)
         } else {
             expiresAt = nil
         }
@@ -1993,9 +2163,22 @@ public final class TickerStore {
             if !cleanedSource.isEmpty { candidate.source = cleanedSource }
             candidate.channel = TickerItem.normalizeChannel(channel)
             if let category { candidate.category = category }
+            if let messageType {
+                let cleanedType = messageType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !cleanedType.isEmpty { candidate.messageType = cleanedType }
+            }
             candidate.priority = priority
             if let incidentStatus { candidate.incidentStatus = incidentStatus }
             if let visual, !visual.isEmpty { candidate.visual = visual }
+            if let incomingInteraction = interaction {
+                if let existingInteraction = existing.interaction,
+                   existingInteraction.status == .responded {
+                    // Never overwrite an already-responded interaction on dedupeKey upsert.
+                    candidate.interaction = existingInteraction
+                } else {
+                    candidate.interaction = incomingInteraction
+                }
+            }
             if let streamID { candidate.streamID = streamID }
             if let urlString { candidate.urlString = urlString }
             if let symbolName { candidate.symbolName = symbolName }
@@ -2012,9 +2195,11 @@ public final class TickerStore {
                 || candidate.source != existing.source
                 || candidate.channel != existing.channel
                 || candidate.category != existing.category
+                || candidate.messageType != existing.messageType
                 || candidate.priority != existing.priority
                 || candidate.incidentStatus != existing.incidentStatus
                 || candidate.visual != existing.visual
+                || candidate.interaction != existing.interaction
                 || candidate.urlString != existing.urlString
                 || candidate.symbolName != existing.symbolName
                 || candidate.isPinned != existing.isPinned
@@ -2026,12 +2211,14 @@ public final class TickerStore {
                 existing.expiresAt = expiresAt ?? existing.expiresAt
                 items[existingIdx] = existing
                 save()
+                onItemPosted?(existing, true)
                 return TickerPostOutcome(item: existing, wasUpdated: true)
             }
 
             // Content identical: preserve `isRead` and `updatedAt`; refresh the TTL expiry only when it moved.
             if let ttl = ttlMinutes, ttl > 0, !existing.isPinned {
-                let refreshedExpiry = now.addingTimeInterval(TimeInterval(ttl * 60))
+                let safeTTL = min(ttl, Self.maxTTLMinutes)
+                let refreshedExpiry = now.addingTimeInterval(TimeInterval(safeTTL) * 60.0)
                 if existing.expiresAt != refreshedExpiry {
                     existing.expiresAt = refreshedExpiry
                     items[existingIdx] = existing
@@ -2047,6 +2234,7 @@ public final class TickerStore {
             source: source,
             channel: channel,
             category: category,
+            messageType: messageType,
             priority: priority,
             incidentStatus: incidentStatus,
             visual: visual,
@@ -2058,7 +2246,8 @@ public final class TickerStore {
             updatedAt: now,
             expiresAt: expiresAt,
             isPinned: pinned,
-            isRead: false
+            isRead: false,
+            interaction: interaction
         )
 
         items.insert(item, at: 0)
@@ -2066,6 +2255,7 @@ public final class TickerStore {
             items = Array(items.prefix(Self.maxStoredItems))
         }
         save()
+        onItemPosted?(item, false)
         return TickerPostOutcome(item: item, wasUpdated: false)
     }
 
@@ -2077,6 +2267,7 @@ public final class TickerStore {
         source: String = "Tiago",
         channel: String = "general",
         category: String? = nil,
+        messageType: String? = nil,
         priority: TickerPriority = .normal,
         incidentStatus: TickerIncidentStatus? = nil,
         visual: TickerVisualPayload? = nil,
@@ -2085,7 +2276,8 @@ public final class TickerStore {
         dedupeKey: String? = nil,
         symbolName: String? = nil,
         ttlMinutes: Int? = nil,
-        pinned: Bool = false
+        pinned: Bool = false,
+        interaction: TickerInteractionState? = nil
     ) -> TickerItem? {
         postWithOutcome(
             text: text,
@@ -2093,6 +2285,7 @@ public final class TickerStore {
             source: source,
             channel: channel,
             category: category,
+            messageType: messageType,
             priority: priority,
             incidentStatus: incidentStatus,
             visual: visual,
@@ -2101,7 +2294,8 @@ public final class TickerStore {
             dedupeKey: dedupeKey,
             symbolName: symbolName,
             ttlMinutes: ttlMinutes,
-            pinned: pinned
+            pinned: pinned,
+            interaction: interaction
         )?.item
     }
 
@@ -2155,20 +2349,26 @@ public final class TickerStore {
 
     @discardableResult
     public func dismiss(id: UUID) -> Bool {
-        let before = items.count
+        let removedItems = items.filter { $0.id == id }
+        guard !removedItems.isEmpty else { return false }
         items.removeAll(where: { $0.id == id })
-        let removed = items.count != before
-        if removed { save() }
-        return removed
+        save()
+        for item in removedItems where item.interaction?.status.isOpen == true {
+            TickerResponseBroker.shared.notifyDismissed(item: item)
+        }
+        return true
     }
 
     @discardableResult
     public func dismiss(dedupeKey: String) -> Bool {
-        let before = items.count
+        let removedItems = items.filter { $0.dedupeKey == dedupeKey }
+        guard !removedItems.isEmpty else { return false }
         items.removeAll(where: { $0.dedupeKey == dedupeKey })
-        let removed = items.count != before
-        if removed { save() }
-        return removed
+        save()
+        for item in removedItems where item.interaction?.status.isOpen == true {
+            TickerResponseBroker.shared.notifyDismissed(item: item)
+        }
+        return true
     }
 
     public func markRead(id: UUID, isRead: Bool = true) {
@@ -2187,40 +2387,62 @@ public final class TickerStore {
     }
 
     @discardableResult
-    public func clear(keepPinned: Bool = false, channel: String? = nil) -> Int {
-        let before = items.count
+    public func clear(
+        keepPinned: Bool = false,
+        channel: String? = nil,
+        excludingItemsWhere shouldPreserve: ((TickerItem) -> Bool)? = nil
+    ) -> Int {
         let normalizedChannel = channel.map { TickerItem.normalizeChannel($0) }
+        var removedItems: [TickerItem] = []
         items.removeAll { item in
             if keepPinned && item.isPinned { return false }
             if let targetChannel = normalizedChannel, item.channel != targetChannel { return false }
+            if shouldPreserve?(item) == true { return false }
+            removedItems.append(item)
             return true
         }
-        let removed = before - items.count
-        if removed > 0 { save() }
-        return removed
+        if !removedItems.isEmpty {
+            save()
+            for item in removedItems where item.interaction?.status.isOpen == true {
+                TickerResponseBroker.shared.notifyDismissed(item: item)
+            }
+        }
+        return removedItems.count
     }
 
     /// Removes read items in a single pass (optionally scoped to one channel), saving once.
     /// Returns the exact number of items removed.
     @discardableResult
     public func clearRead(channel: String? = nil) -> Int {
-        let before = items.count
         let normalizedChannel = channel.map { TickerItem.normalizeChannel($0) }
+        var removedItems: [TickerItem] = []
         items.removeAll { item in
             guard item.isRead else { return false }
             if let targetChannel = normalizedChannel, item.channel != targetChannel { return false }
+            removedItems.append(item)
             return true
         }
-        let removed = before - items.count
-        if removed > 0 { save() }
-        return removed
+        if !removedItems.isEmpty {
+            save()
+            for item in removedItems where item.interaction?.status.isOpen == true {
+                TickerResponseBroker.shared.notifyDismissed(item: item)
+            }
+        }
+        return removedItems.count
     }
 
     public func pruneExpired(now: Date = Date()) {
-        let before = items.count
-        items.removeAll(where: { $0.isExpired(at: now) })
-        if items.count != before {
+        var removedItems: [TickerItem] = []
+        items.removeAll { item in
+            guard item.isExpired(at: now) else { return false }
+            removedItems.append(item)
+            return true
+        }
+        if !removedItems.isEmpty {
             save()
+            for item in removedItems where item.interaction?.status.isOpen == true {
+                TickerResponseBroker.shared.notifyDismissed(item: item)
+            }
         }
     }
 

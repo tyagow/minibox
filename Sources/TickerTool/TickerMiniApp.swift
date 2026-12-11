@@ -50,18 +50,43 @@ public final class TickerMiniApp: MiniApp {
                 }
             },
             onIncomingItem: { item in
-                if item.priority == .breaking {
-                    ToastHUD.shared.show(
-                        title: "Breaking · \(item.source)",
-                        subtitle: item.text,
-                        symbolName: "dot.radiowaves.left.and.right",
-                        accent: TickerTheme.breaking
-                    )
+                guard !TickerUrgencyStore.shared.dndEnabled,
+                      !config.isChannelMuted(item.channel),
+                      item.priority == .breaking else {
+                    return
                 }
+                ToastHUD.shared.show(
+                    title: "Breaking · \(item.source)",
+                    subtitle: item.text,
+                    symbolName: "dot.radiowaves.left.and.right",
+                    accent: TickerTheme.breaking
+                )
             }
         )
         self.mcpHandler = handler
         self.mcpServer = TickerMCPServer(handler: handler)
+
+        store.focusPromotionEvaluator = { [weak self] item in
+            guard let self else { return false }
+            return TickerUrgencyStore.shared.evaluate(
+                item,
+                mutedChannels: self.config.mutedChannels
+            ).promoteToFocus
+        }
+
+        store.onItemPosted = { [weak self] item, _ in
+            guard let self else { return }
+            let decision = TickerUrgencyStore.shared.evaluate(
+                item,
+                mutedChannels: self.config.mutedChannels
+            )
+            if decision.sound != .none {
+                TickerUrgencyStore.shared.playSound(decision.sound)
+            }
+            if decision.wakeHUD && self.config.autoShowOnIncoming && NSApp != nil {
+                self.showHUD()
+            }
+        }
 
         MiniBoxHandoff.shared.onBroadcastToTicker = { [weak self] entity in
             self?.receiveBroadcastEntity(entity)
@@ -85,34 +110,70 @@ public final class TickerMiniApp: MiniApp {
 
         MiniBoxCalmRadar.shared.registerProvider(id: "ticker") { [weak self] in
             guard let self else { return [] }
-            let unreadAlerts = self.store.activeItems.filter {
-                !$0.isRead && ($0.priority == .breaking || $0.priority == .urgent)
-            }
-            guard !unreadAlerts.isEmpty else { return [] }
-            let hasBreaking = unreadAlerts.contains(where: { $0.priority == .breaking })
-            let count = unreadAlerts.count
-            let label = count == 1 ? "1 alerta · Ticker" : "\(count) alertas · Ticker"
-            return [
-                MiniBoxRadarSignal(
-                    id: "ticker.alerts",
-                    appID: self.id,
-                    label: label,
-                    detail: unreadAlerts.first?.source,
-                    symbolName: "dot.radiowaves.left.and.right",
-                    accent: hasBreaking ? TickerTheme.breaking : TickerTheme.urgent,
-                    urgency: hasBreaking ? .urgent : .attention
-                ) { [weak self] in
-                    guard let self else { return }
-                    self.config.activeTab = .board
-                    NotificationCenter.default.post(
-                        name: MiniAppRegistry.selectToolNotification,
-                        object: self.id
-                    )
-                    if NSApp != nil {
-                        self.hudController.showHUD()
+            var signals: [MiniBoxRadarSignal] = []
+
+            let pendingActions = self.store.pendingActionItems
+            if !pendingActions.isEmpty {
+                let count = pendingActions.count
+                let label = count == 1 ? "1 ação pendente · Ticker" : "\(count) ações pendentes · Ticker"
+                signals.append(
+                    MiniBoxRadarSignal(
+                        id: "ticker.pending-actions",
+                        appID: self.id,
+                        label: label,
+                        detail: pendingActions.first?.interaction?.provenance ?? pendingActions.first?.source,
+                        symbolName: "bolt.horizontal.circle.fill",
+                        accent: MiniBoxTheme.vermilion,
+                        urgency: .urgent
+                    ) { [weak self] in
+                        guard let self else { return }
+                        self.config.activeTab = .warRoom
+                        TickerUrgencyStore.shared.requestWarRoomNeedsActionFilter()
+                        NotificationCenter.default.post(
+                            name: MiniAppRegistry.selectToolNotification,
+                            object: self.id
+                        )
+                        if NSApp != nil {
+                            NSApp.activate(ignoringOtherApps: true)
+                            if let hubWindow = NSApp.windows.first(where: { !($0 is NSPanel) }) {
+                                hubWindow.makeKeyAndOrderFront(nil)
+                            }
+                        }
                     }
-                }
-            ]
+                )
+            }
+
+            let unreadAlerts = self.store.activeItems.filter {
+                !$0.isRead && !$0.hasPendingInteraction && ($0.priority == .breaking || $0.priority == .urgent)
+            }
+            if !unreadAlerts.isEmpty {
+                let hasBreaking = unreadAlerts.contains(where: { $0.priority == .breaking })
+                let count = unreadAlerts.count
+                let label = count == 1 ? "1 alerta · Ticker" : "\(count) alertas · Ticker"
+                signals.append(
+                    MiniBoxRadarSignal(
+                        id: "ticker.alerts",
+                        appID: self.id,
+                        label: label,
+                        detail: unreadAlerts.first?.source,
+                        symbolName: "dot.radiowaves.left.and.right",
+                        accent: hasBreaking ? TickerTheme.breaking : TickerTheme.urgent,
+                        urgency: hasBreaking ? .urgent : .attention
+                    ) { [weak self] in
+                        guard let self else { return }
+                        self.config.activeTab = .board
+                        NotificationCenter.default.post(
+                            name: MiniAppRegistry.selectToolNotification,
+                            object: self.id
+                        )
+                        if NSApp != nil {
+                            self.hudController.showHUD()
+                        }
+                    }
+                )
+            }
+
+            return signals
         }
 
         // Start embedded MCP server, feed poller & secure remote streams only when running inside the live macOS app (not headless tests)
@@ -194,6 +255,10 @@ public final class TickerMiniApp: MiniApp {
 
     public func triggerPrimaryAction() {
         hudController.toggleHUD()
+    }
+
+    public func showHUD() {
+        hudController.showHUD()
     }
 
     public func openQuickPost() {
@@ -363,9 +428,6 @@ public final class TickerMiniApp: MiniApp {
             urlString: entity.urlString,
             ttlMinutes: entity.ttlMinutes
         )
-        if config.autoShowOnIncoming && NSApp != nil {
-            hudController.showHUD()
-        }
     }
 
     public func restartServer() {

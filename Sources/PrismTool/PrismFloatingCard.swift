@@ -154,6 +154,7 @@ public final class PrismCardSession {
     public var ingested: IngestedText
     public var selectedTier: PrismTier = .quickSummary
     public var chatMode: PrismChatMode = .fast
+    public var profileOverride: PrismProfile? = nil
     public var commandText: String = ""
     public var turns: [PrismConversationTurn] = []
     public var activeVisualArtifact: PrismVisualArtifact?
@@ -176,6 +177,31 @@ public final class PrismCardSession {
         didSet {
             UserDefaults.standard.set(isTranslucent, forKey: Self.glassModeDefaultsKey)
         }
+    }
+
+    public var effectiveProfile: PrismProfile {
+        profileOverride ?? PrismConfigStore.shared.routing[chatMode.routingTier]
+    }
+
+    /// Resolves the runtime execution profile for a tier, hydrating any inline API key configured for the same
+    /// backend AND byte-identical `resolvedEndpointURL` in `PrismConfigStore` without ever persisting raw secrets in session JSON.
+    public func resolvedExecutionProfile(for tier: PrismTier) -> PrismProfile {
+        guard var profile = profileOverride else {
+            return PrismConfigStore.shared.routing[tier]
+        }
+        if profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let targetEndpoint = profile.resolvedEndpointURL
+            let routing = PrismConfigStore.shared.routing
+            let candidates = [routing[tier], routing.summary, routing.visual, routing.agent, routing.audioBrief, routing.digest]
+            if let matched = candidates.first(where: {
+                $0.backend == profile.backend
+                    && $0.resolvedEndpointURL.utf8.elementsEqual(targetEndpoint.utf8)
+                    && !$0.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }) {
+                profile.apiKey = matched.apiKey
+            }
+        }
+        return profile
     }
 
     public var isRunning: Bool {
@@ -208,6 +234,7 @@ public final class PrismCardSession {
     private var mermaidHealTask: Task<Void, Never>?
     private var healedMermaidSources: Set<String> = []
     private var hasDerivedAnswerTitle: Bool = false
+    private var lastAutoDistilledTurnCount: Int = 0
 
     public init(ingested: IngestedText) {
         self.sessionID = UUID()
@@ -270,9 +297,11 @@ public final class PrismCardSession {
         self.systemContext = record.systemContext
         self.audioFilePath = record.audioFilePath
         self.selectedTier = record.selectedTier
-        self.chatMode = PrismChatMode(tier: record.selectedTier)
+        self.chatMode = record.chatMode ?? PrismChatMode(tier: record.selectedTier)
+        self.profileOverride = record.profileOverride?.sanitizedForSessionStorage()
         self.isSessionPinned = record.isPinned
         self.hasDerivedAnswerTitle = record.turns.contains(where: { !$0.markdown.isEmpty })
+        self.lastAutoDistilledTurnCount = restoredTurns.filter { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }.count
         let lastVisualTurn = restoredTurns.last(where: { $0.visualArtifact != nil })
         self.activeVisualArtifact = lastVisualTurn?.visualArtifact
         self.activeVisualTurnID = lastVisualTurn?.id
@@ -289,11 +318,12 @@ public final class PrismCardSession {
         }
     }
 
-    public func persistToStore() {
+    @discardableResult
+    public func persistToStore() -> Bool {
         let completedTurns = turns.filter { !$0.isRunning }
         let hasText = !ingested.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasText || ingested.hasImage || !completedTurns.isEmpty || !memory.isEmpty || systemContext != nil || audioFilePath != nil else {
-            return
+            return false
         }
 
         // Avoid clobbering audioFilePath if AudioBrief attached one asynchronously to this session
@@ -361,11 +391,13 @@ public final class PrismCardSession {
             systemContext: systemContext,
             audioFilePath: audioFilePath,
             selectedTier: selectedTier,
+            chatMode: chatMode,
+            profileOverride: profileOverride?.sanitizedForSessionStorage(),
             createdAt: createdAt,
             updatedAt: Date(),
             isPinned: isSessionPinned
         )
-        PrismSessionStore.shared.saveSession(record, imagePNGData: ingested.imagePNGData)
+        return PrismSessionStore.shared.saveSession(record, imagePNGData: ingested.imagePNGData)
     }
 
     public func updateIngestedSource(_ newIngested: IngestedText) {
@@ -382,8 +414,20 @@ public final class PrismCardSession {
     }
 
     public func setChatMode(_ mode: PrismChatMode) {
+        let didChange = (chatMode != mode || selectedTier != mode.routingTier)
         chatMode = mode
         selectedTier = mode.routingTier
+        if didChange {
+            persistToStore()
+        }
+    }
+
+    /// Switches model, harness, and/or effort on the fly without resetting turns, memory, or visual state.
+    public func setProfileOverride(_ profile: PrismProfile?) {
+        let sanitized = profile?.sanitizedForSessionStorage()
+        guard profileOverride != sanitized else { return }
+        profileOverride = sanitized
+        persistToStore()
     }
 
     public func run(
@@ -400,7 +444,7 @@ public final class PrismCardSession {
         } else if tier != nil {
             chatMode = PrismChatMode(tier: effectiveTier)
         }
-        let profile = PrismConfigStore.shared.routing[effectiveTier]
+        let profile = resolvedExecutionProfile(for: effectiveTier)
 
         let trimmedInstruction = instruction?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedPrompt = (trimmedInstruction?.isEmpty == false) ? trimmedInstruction : nil
@@ -522,6 +566,12 @@ public final class PrismCardSession {
                     strongSelf.showVisualTab = true
                 }
                 strongSelf.persistToStore()
+                let completedValidCount = strongSelf.turns.filter { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }.count
+                if completedValidCount >= 3,
+                   completedValidCount % 3 == 0,
+                   completedValidCount > strongSelf.lastAutoDistilledTurnCount {
+                    strongSelf.distillMemory(silent: true, autoDistillTurnCount: completedValidCount)
+                }
                 if !strongSelf.isRunning {
                     strongSelf.onTurnCompleted?(strongSelf)
                 }
@@ -551,7 +601,7 @@ public final class PrismCardSession {
 
         healedMermaidSources.insert(normalized)
         isHealingMermaid = true
-        let profile = PrismConfigStore.shared.routing[.visualCanvas]
+        let profile = resolvedExecutionProfile(for: .visualCanvas)
 
         let repairInstruction = """
         The Mermaid diagram below failed to parse in Mermaid v11 with this exact error:
@@ -640,7 +690,93 @@ public final class PrismCardSession {
         persistToStore()
     }
 
-    public func distillMemory() {
+    public enum DistillApplyStatus: Equatable, Sendable {
+        case persisted
+        case noChange
+        case writeFailed
+    }
+
+    /// Merges distilled memory safely without clobbering concurrent manual edits or re-adding notes
+    /// deleted while the async request ran. Rolls back in-memory mutations if disk persistence fails.
+    @discardableResult
+    public func applyDistilledMemoryWithStatus(
+        summary newSummary: String?,
+        notes newNotes: [String]?,
+        expectedMemoryUpdatedAt: Date,
+        expectedSummary: String,
+        expectedNotes: [String]? = nil
+    ) -> DistillApplyStatus {
+        var candidate = memory
+        var didMutate = false
+        let summaryUnchanged = (candidate.updatedAt == expectedMemoryUpdatedAt && candidate.summary == expectedSummary)
+        if summaryUnchanged,
+           let cleanedSummary = newSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !cleanedSummary.isEmpty,
+           candidate.summary != cleanedSummary {
+            candidate.summary = cleanedSummary
+            didMutate = true
+        }
+        if let notes = newNotes {
+            let currentLower = Set(candidate.notes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+            let deletedDuringRun: Set<String>
+            if let expectedNotes {
+                let expectedLower = Set(expectedNotes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+                deletedDuringRun = expectedLower.subtracting(currentLower)
+            } else {
+                deletedDuringRun = []
+            }
+
+            for rawNote in notes.prefix(4) {
+                let cleaned = rawNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleaned.isEmpty else { continue }
+                let lower = cleaned.lowercased()
+                guard !deletedDuringRun.contains(lower) else { continue }
+                if !candidate.notes.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == lower }) {
+                    candidate.notes.append(cleaned)
+                    didMutate = true
+                }
+            }
+            if candidate.notes.count > 12 {
+                candidate.notes = Array(candidate.notes.suffix(12))
+                didMutate = true
+            }
+        }
+        guard didMutate else { return .noChange }
+
+        let previousMemory = memory
+        candidate.updatedAt = Date()
+        memory = candidate
+        guard persistToStore() else {
+            memory = previousMemory
+            return .writeFailed
+        }
+        return .persisted
+    }
+
+    /// Merges distilled memory safely without clobbering concurrent manual edits or re-adding notes
+    /// deleted while the async request ran. Returns `true` only when memory actually mutated AND persisted to disk.
+    @discardableResult
+    public func applyDistilledMemory(
+        summary newSummary: String?,
+        notes newNotes: [String]?,
+        expectedMemoryUpdatedAt: Date,
+        expectedSummary: String,
+        expectedNotes: [String]? = nil
+    ) -> Bool {
+        applyDistilledMemoryWithStatus(
+            summary: newSummary,
+            notes: newNotes,
+            expectedMemoryUpdatedAt: expectedMemoryUpdatedAt,
+            expectedSummary: expectedSummary,
+            expectedNotes: expectedNotes
+        ) == .persisted
+    }
+
+    public func distillMemory(silent: Bool = false) {
+        distillMemory(silent: silent, autoDistillTurnCount: nil)
+    }
+
+    private func distillMemory(silent: Bool, autoDistillTurnCount: Int?) {
         guard !isDistillingMemory else { return }
         let completedTurns: [(question: String, answer: String)] = turns.compactMap { turn in
             guard !turn.isRunning, turn.error == nil, !turn.markdown.isEmpty else { return nil }
@@ -650,18 +786,27 @@ public final class PrismCardSession {
         }
         let sourceSnippet = String(ingested.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
         guard !sourceSnippet.isEmpty || !completedTurns.isEmpty else {
-            ToastHUD.shared.show(
-                title: "Nothing to Distill Yet",
-                subtitle: "Add source text or run a turn first",
-                symbolName: "bookmark",
-                accent: MiniBoxTheme.signalAmber
-            )
+            if !silent {
+                ToastHUD.shared.show(
+                    title: "Nothing to Distill Yet",
+                    subtitle: "Add source text or run a turn first",
+                    symbolName: "bookmark",
+                    accent: MiniBoxTheme.signalAmber
+                )
+            }
             return
         }
 
         isDistillingMemory = true
-        let profile = PrismConfigStore.shared.routing[.quickSummary]
+        var profile = resolvedExecutionProfile(for: .quickSummary)
+        if profileOverride != nil && profile.effort != .off && profile.effort != .low {
+            profile.effort = .low
+        }
         let existingMemoryBlock = memory.promptBlock()
+        let memorySnapshotTimestamp = memory.updatedAt
+        let summarySnapshot = memory.summary
+        let notesSnapshot = memory.notes
+        let allowFallback = !silent && !profile.backend.isLocal
         let instruction = """
         Distill durable per-item memory from the source text and conversation in the SAME language as the content.
         Return ONLY a single compact JSON object with this exact schema (no commentary outside JSON):
@@ -681,35 +826,47 @@ public final class PrismCardSession {
                     priorTurns: Array(completedTurns.suffix(6)),
                     imagePNGData: nil,
                     itemMemoryBlock: existingMemoryBlock,
-                    customSystemContext: nil
+                    customSystemContext: nil,
+                    allowFallback: allowFallback
                 )
                 guard !Task.isCancelled else { return }
                 if let distilled = Self.parseDistilledMemory(from: result.cleanedMarkdown) {
-                    if let newSummary = distilled.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !newSummary.isEmpty {
-                        strongSelf.memory.summary = newSummary
-                    }
-                    if let notes = distilled.notes {
-                        for rawNote in notes.prefix(4) {
-                            let cleaned = rawNote.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !cleaned.isEmpty else { continue }
-                            let lower = cleaned.lowercased()
-                            if !strongSelf.memory.notes.contains(where: { $0.lowercased() == lower }) {
-                                strongSelf.memory.notes.append(cleaned)
-                            }
-                        }
-                        if strongSelf.memory.notes.count > 12 {
-                            strongSelf.memory.notes = Array(strongSelf.memory.notes.suffix(12))
-                        }
-                    }
-                    strongSelf.memory.updatedAt = Date()
-                    strongSelf.persistToStore()
-                    ToastHUD.shared.show(
-                        title: "Memory Distilled",
-                        subtitle: "\(strongSelf.memory.notes.count) notes saved",
-                        symbolName: "sparkles",
-                        accent: prismAccent
+                    let applyStatus = strongSelf.applyDistilledMemoryWithStatus(
+                        summary: distilled.summary,
+                        notes: distilled.notes,
+                        expectedMemoryUpdatedAt: memorySnapshotTimestamp,
+                        expectedSummary: summarySnapshot,
+                        expectedNotes: notesSnapshot
                     )
-                } else {
+                    if applyStatus == .persisted, let autoDistillTurnCount {
+                        strongSelf.lastAutoDistilledTurnCount = max(strongSelf.lastAutoDistilledTurnCount, autoDistillTurnCount)
+                    }
+                    if !silent {
+                        switch applyStatus {
+                        case .persisted:
+                            ToastHUD.shared.show(
+                                title: "Memory Distilled",
+                                subtitle: "\(strongSelf.memory.notes.count) notes saved",
+                                symbolName: "sparkles",
+                                accent: prismAccent
+                            )
+                        case .noChange:
+                            ToastHUD.shared.show(
+                                title: "Memory Up to Date",
+                                subtitle: "No new facts to add",
+                                symbolName: "checkmark.circle",
+                                accent: prismAccent
+                            )
+                        case .writeFailed:
+                            ToastHUD.shared.show(
+                                title: "Distill Save Failed",
+                                subtitle: "Could not persist session to disk",
+                                symbolName: "exclamationmark.triangle.fill",
+                                accent: MiniBoxTheme.signalAmber
+                            )
+                        }
+                    }
+                } else if !silent {
                     ToastHUD.shared.show(
                         title: "Distill Parsed Empty",
                         subtitle: "Try again after another turn",
@@ -719,12 +876,14 @@ public final class PrismCardSession {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                ToastHUD.shared.show(
-                    title: "Distill Failed",
-                    subtitle: error.localizedDescription,
-                    symbolName: "exclamationmark.triangle.fill",
-                    accent: MiniBoxTheme.signalAmber
-                )
+                if !silent {
+                    ToastHUD.shared.show(
+                        title: "Distill Failed",
+                        subtitle: error.localizedDescription,
+                        symbolName: "exclamationmark.triangle.fill",
+                        accent: MiniBoxTheme.signalAmber
+                    )
+                }
             }
         }
     }
@@ -1593,6 +1752,7 @@ private struct PrismFloatingCardView: View {
     }
     @State private var showSystemPopover: Bool = false
     @State private var showMemoryPopover: Bool = false
+    @State private var showModelSwitcherPopover: Bool = false
     @State private var showShortcutsPopover: Bool = false
     @State private var scratchInputText: String = ""
     @State private var hoverHint: PrismHoverHint?
@@ -1834,6 +1994,11 @@ private struct PrismFloatingCardView: View {
                     switchChatMode(.deep)
                 }
                 .keyboardShortcut("4", modifiers: .command)
+
+                Button("") {
+                    showModelSwitcherPopover.toggle()
+                }
+                .keyboardShortcut("m", modifiers: .command)
             }
             .frame(width: 0, height: 0)
             .opacity(0.001)
@@ -1998,6 +2163,13 @@ private struct PrismFloatingCardView: View {
     }
 
     private func modelSubtitle(for mode: PrismChatMode) -> String {
+        if let override = session.profileOverride {
+            switch mode {
+            case .fast, .deep: return override.badgeLabel
+            case .web: return "Live Web + \(override.backend.shortName)"
+            case .visual: return "Mermaid / HTML · \(override.backend.shortName)"
+            }
+        }
         let routing = PrismConfigStore.shared.routing
         switch mode {
         case .fast: return routing[.quickSummary].badgeLabel
@@ -2301,31 +2473,61 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
-            if !session.memory.isEmpty {
+            if !session.memory.isEmpty || session.isDistillingMemory || !session.turns.isEmpty {
+                let hasMemory = !session.memory.isEmpty
                 Button {
                     showMemoryPopover.toggle()
                 } label: {
                     HStack(spacing: 3.5) {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("\(session.memory.noteCount)")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        if session.isDistillingMemory {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.72)
+                        } else {
+                            Image(systemName: hasMemory ? "bookmark.fill" : "bookmark")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        if hasMemory {
+                            Text("\(session.memory.noteCount)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        }
                     }
-                    .foregroundStyle(prismAccent)
-                    .padding(.horizontal, 7.5)
+                    .foregroundStyle(hasMemory || session.isDistillingMemory ? prismAccent : .white.opacity(0.62))
+                    .padding(.horizontal, hasMemory ? 7.5 : 6.5)
                     .frame(height: 25)
-                    .background(Capsule().fill(prismAccent.opacity(0.18)))
-                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.48), lineWidth: 0.7))
+                    .background(
+                        Capsule().fill(
+                            hasMemory || session.isDistillingMemory
+                                ? prismAccent.opacity(0.18)
+                                : Color.white.opacity(hoveredControlID == "header.memory" ? 0.13 : 0.06)
+                        )
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            hasMemory || session.isDistillingMemory
+                                ? prismAccent.opacity(0.48)
+                                : Color.white.opacity(0.10),
+                            lineWidth: 0.7
+                        )
+                    )
                 }
                 .buttonStyle(.plain)
-                .help("Persistent memory for this item (\(session.memory.noteCount) notes)")
+                .help(
+                    hasMemory
+                        ? "Long-term memory for this chat (\(session.memory.noteCount) saved)"
+                        : "Inspect or add long-term memory for this chat"
+                )
                 .onHover { hovering in
                     setHover(
                         hovering,
                         id: "header.memory",
-                        title: "Item Memory",
-                        detail: "\(session.memory.noteCount) saved note(s) injected into every turn",
-                        symbol: "bookmark.fill"
+                        title: "Chat Memory",
+                        detail: session.isDistillingMemory
+                            ? "Distilling key facts into long-term memory…"
+                            : (hasMemory
+                                ? "\(session.memory.noteCount) saved note(s) injected into every turn"
+                                : "Click to inspect, add, or distill memory for this chat"),
+                        symbol: hasMemory ? "bookmark.fill" : "bookmark"
                     )
                 }
             }
@@ -3735,17 +3937,73 @@ private struct PrismFloatingCardView: View {
     }
 
     private var commandPlaceholder: String {
+        let activeBackend = session.effectiveProfile.backend.shortName
         switch session.chatMode {
         case .web:
-            return "Pesquisar na web com \(PrismConfigStore.shared.routing[.quickSummary].backend.shortName) (Enter para enviar)…"
+            return "Pesquisar na web com \(activeBackend) (Enter para enviar)…"
         case .visual:
             return "Peça um diagrama Mermaid ou card visual (Enter para enviar)…"
         case .deep:
-            return "Análise profunda / MCP com \(PrismConfigStore.shared.routing[.agentAction].backend.shortName) (Enter para enviar)…"
+            return "Análise profunda / MCP com \(activeBackend) (Enter para enviar)…"
         case .fast:
             return session.hasOriginalSourceText || session.ingested.hasImage
                 ? "Pergunte sobre o texto, peça diagrama ou /web…"
-                : "Pergunte qualquer coisa… (⌘2 Web · ⌘3 Diagrama · ⌘4 Profundo)"
+                : "Pergunte qualquer coisa… (⌘2 Web · ⌘3 Diagrama · ⌘M Modelo)"
+        }
+    }
+
+    private var modelSwitcherPillButton: some View {
+        let activeProfile = session.effectiveProfile
+        let isCustom = session.profileOverride != nil
+        let isHovered = hoveredControlID == "command.model"
+        return Button {
+            showModelSwitcherPopover.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(isCustom ? prismAccent : MiniBoxTheme.signalGreen.opacity(0.85))
+                    .frame(width: 5.5, height: 5.5)
+                Text(activeProfile.badgeLabel)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isCustom || isHovered || showModelSwitcherPopover ? .white : .white.opacity(0.76))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white.opacity(isCustom || isHovered ? 0.85 : 0.48))
+            }
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 4)
+            .background(
+                Capsule().fill(
+                    isCustom || showModelSwitcherPopover
+                        ? prismAccent.opacity(isHovered ? 0.30 : 0.20)
+                        : Color.white.opacity(isHovered ? 0.12 : 0.06)
+                )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    isCustom || showModelSwitcherPopover
+                        ? prismAccent.opacity(0.62)
+                        : Color.white.opacity(isHovered ? 0.22 : 0.10),
+                    lineWidth: 0.7
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showModelSwitcherPopover, arrowEdge: .top) {
+            PrismModelSwitcherPopover(session: session)
+        }
+        .help("Trocar modelo, harness e effort sem perder histórico (⌘M)")
+        .onHover { hovering in
+            setHover(
+                hovering,
+                id: "command.model",
+                title: isCustom ? "Modelo Customizado (⌘M)" : "Modelo / Harness (⌘M)",
+                detail: "\(activeProfile.badgeLabel) · troca instantânea sem resetar o chat",
+                symbol: "cpu",
+                accent: isCustom ? prismAccent : MiniBoxTheme.signalGreen,
+                placement: .bottom
+            )
         }
     }
 
@@ -3782,10 +4040,7 @@ private struct PrismFloatingCardView: View {
 
                 Spacer(minLength: 6)
 
-                Text(modelSubtitle(for: session.chatMode))
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.42))
-                    .lineLimit(1)
+                modelSwitcherPillButton
             }
 
             HStack(spacing: 9) {
@@ -4016,42 +4271,44 @@ private struct PrismHistoryRailView: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 7)
 
-            // 1-Click Compact Type Filter Pills (All · YT · Transc. · Snap)
-            HStack(spacing: 4) {
-                ForEach(PrismSessionFilter.allCases) { option in
-                    let isSelected = filter == option
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.12)) {
-                            filter = (isSelected && option != .all) ? .all : option
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            if option != .all {
-                                Image(systemName: option.symbolName)
-                                    .font(.system(size: 8.5, weight: .semibold))
+            // 1-Click Compact Type Filter Pills (All · Chat · YT · Transc. · Snap)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(PrismSessionFilter.allCases) { option in
+                        let isSelected = filter == option
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.12)) {
+                                filter = (isSelected && option != .all) ? .all : option
                             }
-                            Text(option.compactLabel)
-                                .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
-                        .padding(.horizontal, option == .all ? 6.5 : 6)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            Capsule().fill(isSelected ? option.tintColor.opacity(0.34) : Color.white.opacity(0.05))
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                isSelected ? option.tintColor.opacity(0.68) : Color.white.opacity(0.08),
-                                lineWidth: 0.65
+                        } label: {
+                            HStack(spacing: 3) {
+                                if option != .all {
+                                    Image(systemName: option.symbolName)
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                }
+                                Text(option.compactLabel)
+                                    .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                            .padding(.horizontal, option == .all ? 6.5 : 5.5)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule().fill(isSelected ? option.tintColor.opacity(0.34) : Color.white.opacity(0.05))
                             )
-                        )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    isSelected ? option.tintColor.opacity(0.68) : Color.white.opacity(0.08),
+                                    lineWidth: 0.65
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(option == .all ? "Show all sessions" : "Filter \(option.title) (click again to clear)")
                     }
-                    .buttonStyle(.plain)
-                    .help(option == .all ? "Show all sessions" : "Filter \(option.title) (click again to clear)")
                 }
+                .padding(.horizontal, 10)
             }
-            .padding(.horizontal, 10)
             .padding(.bottom, 8)
 
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
@@ -4168,6 +4425,10 @@ private struct PrismHistoryRowView: View {
                             Image(systemName: "doc.text.fill")
                                 .font(.system(size: 8.5))
                                 .foregroundStyle(PrismSessionFilter.transcript.tintColor)
+                        } else if item.isChat {
+                            Image(systemName: "bubble.left.and.text.bubble.right.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(PrismSessionFilter.chat.tintColor)
                         }
                         if item.audioFilePath != nil {
                             Image(systemName: "waveform")
@@ -4594,6 +4855,461 @@ private struct PrismItemMemoryPopover: View {
     }
 }
 
+// MARK: - On-the-Fly Model, Harness & Effort Switcher Popover
+
+private struct PrismModelSwitcherPopover: View {
+    @Bindable var session: PrismCardSession
+    @Bindable private var catalog = MiniBoxModelCatalog.shared
+    @Bindable private var keyVault = MiniBoxAIKeyVault.shared
+
+    @State private var customModelDraft: String = ""
+    @State private var customEndpointDraft: String = ""
+    @State private var customCommandDraft: String = ""
+
+    private static let localBackends: [MiniBoxAIBackend] = [.splashLocal, .ollama, .lmStudio]
+    private static let cliBackends: [MiniBoxAIBackend] = [.codexCLI, .claudeCLI, .piCLI, .customCLI]
+    private static let cloudBackends: [MiniBoxAIBackend] = [.openAI, .anthropic, .gemini, .openRouter, .openAICompatible]
+
+    private var activeProfile: PrismProfile {
+        session.effectiveProfile
+    }
+
+    private var activeBackend: MiniBoxAIBackend {
+        activeProfile.backend
+    }
+
+    private var catalogState: MiniBoxProviderModelsState {
+        catalog.state(
+            for: activeBackend,
+            endpointURL: activeProfile.endpointURL,
+            apiKey: activeProfile.apiKey,
+            apiKeyEnvVar: activeProfile.apiKeyEnvVar
+        )
+    }
+
+    private var modelOptions: [MiniBoxModelOption] {
+        var list = catalogState.models
+        let trimmed = activeProfile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && !list.contains(where: { $0.id == trimmed }) {
+            list.insert(
+                MiniBoxModelOption(id: trimmed, displayName: trimmed, badge: "Custom"),
+                at: 0
+            )
+        }
+        return list
+    }
+
+    private var refreshTaskIdentity: String {
+        let hasKey = activeBackend.vaultProvider.map { keyVault.keySource(for: $0).isConfigured } ?? false
+        return "\(activeBackend.rawValue)|\(activeProfile.endpointURL)|\(hasKey ? "k1" : "k0")"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            // Header
+            HStack(alignment: .center, spacing: 7) {
+                Image(systemName: "cpu")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(prismAccent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Modelo, Harness & Effort")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("Troca instantânea — mantém histórico e memória")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+                Spacer(minLength: 6)
+                Text(session.profileOverride != nil ? "Custom" : "Auto · \(session.chatMode.routingTier.shortLabel)")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(session.profileOverride != nil ? prismAccent : MiniBoxTheme.signalGreen)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule().fill((session.profileOverride != nil ? prismAccent : MiniBoxTheme.signalGreen).opacity(0.16))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder((session.profileOverride != nil ? prismAccent : MiniBoxTheme.signalGreen).opacity(0.45), lineWidth: 0.6)
+                    )
+            }
+
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+
+            // 1. Harness / Backend grouped chips
+            VStack(alignment: .leading, spacing: 7) {
+                sectionHeader("HARNESS / PROVIDER")
+
+                backendGroupRow(label: "Local", backends: Self.localBackends)
+                backendGroupRow(label: "CLI / MCP", backends: Self.cliBackends)
+                backendGroupRow(label: "Cloud API", backends: Self.cloudBackends)
+            }
+
+            // Optional endpoint / custom command field for OpenAI-Compatible or Custom CLI
+            if activeBackend == .openAICompatible {
+                VStack(alignment: .leading, spacing: 4) {
+                    sectionHeader("ENDPOINT URL")
+                    TextField(activeBackend.defaultEndpointURL, text: $customEndpointDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                        .onSubmit { applyEndpointDraft() }
+                        .onChange(of: customEndpointDraft) { _, _ in applyEndpointDraft() }
+                }
+            } else if activeBackend == .customCLI {
+                VStack(alignment: .leading, spacing: 4) {
+                    sectionHeader("CUSTOM CLI COMMAND")
+                    TextField("Shell command (reads stdin)", text: $customCommandDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                        .onSubmit { applyCustomCommandDraft() }
+                        .onChange(of: customCommandDraft) { _, _ in applyCustomCommandDraft() }
+                }
+            }
+
+            // 2. Model selector (catalog dropdown + editable custom ID)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    sectionHeader("MODELO")
+                    Spacer()
+                    if activeBackend.usesHTTP {
+                        HStack(spacing: 4) {
+                            if catalogState.isLoading {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.75)
+                            } else if catalogState.source == .live {
+                                Circle()
+                                    .fill(MiniBoxTheme.signalGreen)
+                                    .frame(width: 5, height: 5)
+                                Text("Live (\(catalogState.models.count))")
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            Button {
+                                Task {
+                                    await catalog.refreshModels(
+                                        for: activeBackend,
+                                        endpointURL: activeProfile.endpointURL,
+                                        apiKey: activeProfile.apiKey,
+                                        apiKeyEnvVar: activeProfile.apiKeyEnvVar,
+                                        force: true
+                                    )
+                                }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.65))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(catalogState.isLoading)
+                            .help("Atualizar lista de modelos de \(activeBackend.shortName)")
+                        }
+                    }
+                }
+
+                Picker("Modelo", selection: modelPickerBinding) {
+                    ForEach(modelOptions) { option in
+                        Text(option.menuTitle).tag(option.id)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: .infinity)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.42))
+                    TextField("Custom model ID (ex: \(activeBackend.defaultModel))", text: $customModelDraft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .onSubmit {
+                            applyCustomModelDraft()
+                        }
+                        .onChange(of: customModelDraft) { _, newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty, trimmed != activeProfile.model else { return }
+                            applyCustomModelDraft()
+                        }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5.5)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+            }
+
+            // 3. Effort / Thinking segmented pills
+            VStack(alignment: .leading, spacing: 6) {
+                sectionHeader("EFFORT / THINKING")
+                HStack(spacing: 4) {
+                    ForEach(PrismEffort.allCases) { effort in
+                        let isSelected = activeProfile.effort == effort
+                        Button {
+                            var updated = activeProfile
+                            updated.effort = effort
+                            session.setProfileOverride(updated)
+                        } label: {
+                            Text(shortEffortLabel(effort))
+                                .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
+                                .foregroundStyle(isSelected ? .white : .white.opacity(0.66))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(isSelected ? prismAccent.opacity(0.42) : Color.white.opacity(0.05))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(isSelected ? prismAccent.opacity(0.75) : Color.white.opacity(0.09), lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+
+            // 4. Footer actions
+            HStack(spacing: 6) {
+                Button {
+                    let tier = session.chatMode.routingTier
+                    let current = session.resolvedExecutionProfile(for: tier)
+                    PrismConfigStore.shared.routing[tier] = current
+                    ToastHUD.shared.show(
+                        title: "Padrão \(tier.shortLabel) atualizado",
+                        subtitle: current.badgeLabel,
+                        symbolName: "checkmark.circle.fill",
+                        accent: prismAccent
+                    )
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("Usar como padrão (\(session.chatMode.routingTier.shortLabel))")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65))
+                }
+                .buttonStyle(.plain)
+                .help("Salvar este modelo/harness como padrão global para \(session.chatMode.routingTier.label)")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    session.setProfileOverride(nil)
+                    syncDraftsFromSession()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("Padrão automático")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(session.profileOverride != nil ? prismAccent : .white.opacity(0.32))
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(session.profileOverride != nil ? prismAccent.opacity(0.16) : Color.white.opacity(0.03)))
+                    .overlay(Capsule().strokeBorder(session.profileOverride != nil ? prismAccent.opacity(0.45) : Color.white.opacity(0.06), lineWidth: 0.65))
+                }
+                .buttonStyle(.plain)
+                .disabled(session.profileOverride == nil)
+                .help("Voltar ao roteamento automático global por modo")
+            }
+        }
+        .padding(14)
+        .frame(width: 344)
+        .onAppear {
+            syncDraftsFromSession()
+        }
+        .onChange(of: session.profileOverride) { _, _ in
+            syncDraftsFromSession()
+        }
+        .task(id: refreshTaskIdentity) {
+            guard activeBackend.usesHTTP else { return }
+            await catalog.refreshModels(
+                for: activeBackend,
+                endpointURL: activeProfile.endpointURL,
+                apiKey: activeProfile.apiKey,
+                apiKeyEnvVar: activeProfile.apiKeyEnvVar,
+                force: false
+            )
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var modelPickerBinding: Binding<String> {
+        Binding(
+            get: {
+                let trimmed = activeProfile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? activeBackend.defaultModel : trimmed
+            },
+            set: { newModel in
+                var updated = activeProfile
+                updated.model = newModel
+                customModelDraft = newModel
+                session.setProfileOverride(updated)
+            }
+        )
+    }
+
+    private func backendGroupRow(label: String, backends: [MiniBoxAIBackend]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.42))
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 4)], spacing: 4) {
+                ForEach(backends) { backend in
+                    let isSelected = activeBackend == backend
+                    let indicator = backendStatusColor(backend)
+                    Button {
+                        selectBackend(backend)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(indicator)
+                                .frame(width: 5, height: 5)
+                            Text(backend.shortName)
+                                .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
+                                .foregroundStyle(isSelected ? .white : .white.opacity(0.76))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelected ? prismAccent.opacity(0.32) : Color.white.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(isSelected ? prismAccent.opacity(0.72) : Color.white.opacity(0.08), lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(backendTooltip(backend))
+                }
+            }
+        }
+    }
+
+    private func selectBackend(_ backend: MiniBoxAIBackend) {
+        let currentEffort = activeProfile.effort
+        let nextModel: String
+        if backend == activeBackend {
+            nextModel = activeProfile.model
+        } else {
+            nextModel = catalog.preferredDefaultModel(for: backend)
+        }
+        let updated = PrismProfile(
+            backend: backend,
+            model: nextModel,
+            effort: currentEffort,
+            endpointURL: backend == activeBackend ? activeProfile.endpointURL : backend.defaultEndpointURL,
+            apiKeyEnvVar: backend.defaultAPIKeyEnvVar,
+            apiKey: backend == activeBackend ? activeProfile.apiKey : "",
+            customCommand: backend == activeBackend ? activeProfile.customCommand : ""
+        )
+        customModelDraft = updated.model
+        customEndpointDraft = updated.endpointURL
+        customCommandDraft = updated.customCommand
+        session.setProfileOverride(updated)
+    }
+
+    private func applyCustomModelDraft() {
+        let trimmed = customModelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != activeProfile.model else { return }
+        var updated = activeProfile
+        updated.model = trimmed
+        session.setProfileOverride(updated)
+    }
+
+    private func applyEndpointDraft() {
+        let trimmed = customEndpointDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != activeProfile.endpointURL else { return }
+        var updated = activeProfile
+        updated.endpointURL = trimmed
+        session.setProfileOverride(updated)
+    }
+
+    private func applyCustomCommandDraft() {
+        let trimmed = customCommandDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != activeProfile.customCommand else { return }
+        var updated = activeProfile
+        updated.customCommand = trimmed
+        session.setProfileOverride(updated)
+    }
+
+    private func syncDraftsFromSession() {
+        let profile = session.effectiveProfile
+        if customModelDraft.trimmingCharacters(in: .whitespacesAndNewlines) != profile.model {
+            customModelDraft = profile.model
+        }
+        if customEndpointDraft != profile.endpointURL {
+            customEndpointDraft = profile.endpointURL
+        }
+        if customCommandDraft != profile.customCommand {
+            customCommandDraft = profile.customCommand
+        }
+    }
+
+    private func backendStatusColor(_ backend: MiniBoxAIBackend) -> Color {
+        if backend.isLocal {
+            return MiniBoxTheme.signalGreen
+        }
+        if let vault = backend.vaultProvider {
+            let configured = keyVault.keySource(for: vault).isConfigured
+            return configured ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber.opacity(0.65)
+        }
+        if !backend.usesHTTP {
+            return MiniBoxTheme.vermilion
+        }
+        return prismAccent
+    }
+
+    private func backendTooltip(_ backend: MiniBoxAIBackend) -> String {
+        if let vault = backend.vaultProvider {
+            let status = keyVault.keySource(for: vault)
+            return "\(backend.displayName) — \(status.isConfigured ? status.badgeText : "API key necessária em Settings")"
+        }
+        return backend.displayName
+    }
+
+    private func shortEffortLabel(_ effort: PrismEffort) -> String {
+        switch effort {
+        case .off: return "Off"
+        case .low: return "Low"
+        case .medium: return "Med"
+        case .high: return "High"
+        case .xhigh: return "xHigh"
+        }
+    }
+
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            .tracking(0.8)
+            .foregroundStyle(.white.opacity(0.45))
+    }
+}
+
 // MARK: - Compact Prism & Stage Shortcuts Helper Popover
 
 struct PrismShortcutsHelperPopover: View {
@@ -4624,6 +5340,7 @@ struct PrismShortcutsHelperPopover: View {
 
     private static let localShortcuts: [ShortcutRow] = [
         ShortcutRow(id: "l.modes", keys: ["⌘1–4"], label: "Rápido / Web / Diagrama / Profundo"),
+        ShortcutRow(id: "l.model", keys: ["⌘M"], label: "Trocar modelo / harness / effort"),
         ShortcutRow(id: "l.new", keys: ["⌘N"], label: "Novo Quick Chat"),
         ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar histórico"),
         ShortcutRow(id: "l.esc", keys: ["Esc"], label: "Limpar / Fechar"),

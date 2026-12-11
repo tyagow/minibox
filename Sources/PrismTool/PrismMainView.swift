@@ -379,6 +379,10 @@ public struct PrismMainView: View {
                         Image(systemName: "doc.text.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(PrismSessionFilter.transcript.tintColor)
+                    } else if item.isChat {
+                        Image(systemName: "bubble.left.and.text.bubble.right.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(PrismSessionFilter.chat.tintColor)
                     }
 
                     Text(item.title)

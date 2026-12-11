@@ -1,0 +1,2773 @@
+import CryptoKit
+import Foundation
+import MiniBoxCore
+import Observation
+import Security
+import SwiftUI
+
+// MARK: - Test Environment Helper
+
+private enum TickerInteractionRuntime {
+    static var isRunningTests: Bool {
+        let env = ProcessInfo.processInfo.environment
+        let procName = ProcessInfo.processInfo.processName.lowercased()
+        return env["XCTestConfigurationFilePath"] != nil
+            || env["XCTestBundlePath"] != nil
+            || procName.contains("xctest")
+            || procName.contains("testing-helper")
+            || procName.hasSuffix("packagetests")
+    }
+
+    static func stableID(prefix: String, seed: String) -> String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in seed.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1_099_511_628_211
+        }
+        return "\(prefix)-\(String(hash, radix: 16, uppercase: false))"
+    }
+
+    static func slugify(_ raw: String, fallback: String) -> String {
+        let folded = raw
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .lowercased()
+        var out = ""
+        var prevDash = false
+        for scalar in folded.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+                prevDash = false
+            } else if !prevDash && !out.isEmpty {
+                out.append("_")
+                prevDash = true
+            }
+        }
+        let trimmed = out.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        return trimmed.isEmpty ? fallback : String(trimmed.prefix(40))
+    }
+
+    static func iso8601String(from date: Date) -> String {
+        ISO8601DateFormatter().string(from: date)
+    }
+
+    static func parseBool(_ value: Any?) -> Bool? {
+        if let b = value as? Bool { return b }
+        if let n = value as? NSNumber { return n.boolValue }
+        if let s = value as? String {
+            switch s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "1", "yes", "on": return true
+            case "false", "0", "no", "off": return false
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    static func parseDouble(_ value: Any?) -> Double? {
+        if let d = value as? Double { return d }
+        if let i = value as? Int { return Double(i) }
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return nil
+    }
+
+    static func nonEmptyString(_ value: Any?) -> String? {
+        guard let raw = value as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func sanitizeProgress(_ rawValue: Double) -> Double {
+        rawValue.isFinite ? min(1.0, max(0.0, rawValue)) : 0.0
+    }
+}
+
+// MARK: - Declarative Native Widget Blocks
+
+public enum TickerCalloutTone: String, CaseIterable, Codable, Equatable, Sendable {
+    case info
+    case success
+    case warning
+    case critical
+
+    public var color: Color {
+        switch self {
+        case .info: return Color(red: 0.24, green: 0.62, blue: 0.88)
+        case .success: return Color(red: 0.16, green: 0.78, blue: 0.48)
+        case .warning: return Color(red: 0.94, green: 0.62, blue: 0.16)
+        case .critical: return Color(red: 0.94, green: 0.30, blue: 0.25)
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .critical: return "exclamationmark.octagon.fill"
+        }
+    }
+
+    public static func normalized(from raw: String?) -> TickerCalloutTone {
+        guard let raw else { return .info }
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "success", "ok", "good", "positive", "green":
+            return .success
+        case "warning", "warn", "caution", "amber", "yellow":
+            return .warning
+        case "critical", "error", "danger", "alert", "destructive", "red":
+            return .critical
+        default:
+            return .info
+        }
+    }
+}
+
+public struct TickerKeyValueRow: Identifiable, Codable, Equatable, Sendable {
+    public var label: String
+    public var value: String
+    public var badge: String?
+
+    public var id: String { "\(label):\(value):\(badge ?? "")" }
+
+    public init(label: String, value: String, badge: String? = nil) {
+        self.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedBadge = badge?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.badge = (cleanedBadge?.isEmpty == false) ? cleanedBadge : nil
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case label, key, name, value, badge
+    }
+
+    public init(from decoder: Decoder) throws {
+        // Support compact tuple arrays: ["Branch", "main"] or ["Branch", "main", "ok"]
+        if var arrayContainer = try? decoder.unkeyedContainer() {
+            let first = (try? arrayContainer.decode(String.self)) ?? ""
+            let second = (try? arrayContainer.decode(String.self)) ?? ""
+            let third = try? arrayContainer.decodeIfPresent(String.self)
+            self.init(label: first, value: second, badge: third)
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawLabel = try c.decodeIfPresent(String.self, forKey: .label)
+            ?? c.decodeIfPresent(String.self, forKey: .key)
+            ?? c.decodeIfPresent(String.self, forKey: .name)
+            ?? ""
+        let rawValue = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        let rawBadge = try c.decodeIfPresent(String.self, forKey: .badge)
+        self.init(label: rawLabel, value: rawValue, badge: rawBadge)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(label, forKey: .label)
+        try c.encode(value, forKey: .value)
+        try c.encodeIfPresent(badge, forKey: .badge)
+    }
+
+    public static func parse(from any: Any) -> TickerKeyValueRow? {
+        if let pair = any as? [Any], pair.count >= 2 {
+            let k = String(describing: pair[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let v = String(describing: pair[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !k.isEmpty || !v.isEmpty else { return nil }
+            let badge = pair.count >= 3 ? TickerInteractionRuntime.nonEmptyString(pair[2]) : nil
+            return TickerKeyValueRow(label: k, value: v, badge: badge)
+        }
+        if let dict = any as? [String: Any] {
+            let label = TickerInteractionRuntime.nonEmptyString(dict["label"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["key"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["name"])
+            let valueStr: String?
+            if let s = dict["value"] as? String {
+                valueStr = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if let n = dict["value"] as? NSNumber {
+                valueStr = n.stringValue
+            } else {
+                valueStr = nil
+            }
+            guard let label, let valueStr else { return nil }
+            let badge = TickerInteractionRuntime.nonEmptyString(dict["badge"])
+            return TickerKeyValueRow(label: label, value: valueStr, badge: badge)
+        }
+        return nil
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "label": label,
+            "value": value
+        ]
+        if let badge { dict["badge"] = badge }
+        return dict
+    }
+}
+
+public struct TickerChecklistItem: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var label: String
+    public var checked: Bool
+
+    public init(id: String? = nil, label: String, checked: Bool = false) {
+        let cleanedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.label = cleanedLabel
+        let cleanedID = id?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleanedID, !cleanedID.isEmpty {
+            self.id = cleanedID
+        } else {
+            self.id = TickerInteractionRuntime.stableID(prefix: "chk", seed: cleanedLabel)
+        }
+        self.checked = checked
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, text, title, checked, done
+    }
+
+    public init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(),
+           let text = try? single.decode(String.self) {
+            self.init(id: nil, label: text, checked: false)
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawLabel = try c.decodeIfPresent(String.self, forKey: .label)
+            ?? c.decodeIfPresent(String.self, forKey: .text)
+            ?? c.decodeIfPresent(String.self, forKey: .title)
+            ?? ""
+        let rawID = try c.decodeIfPresent(String.self, forKey: .id)
+        let rawChecked = try c.decodeIfPresent(Bool.self, forKey: .checked)
+            ?? c.decodeIfPresent(Bool.self, forKey: .done)
+            ?? false
+        self.init(id: rawID, label: rawLabel, checked: rawChecked)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(label, forKey: .label)
+        try c.encode(checked, forKey: .checked)
+    }
+
+    public static func parse(from any: Any, index: Int = 0) -> TickerChecklistItem? {
+        if let str = TickerInteractionRuntime.nonEmptyString(any) {
+            return TickerChecklistItem(
+                id: TickerInteractionRuntime.stableID(prefix: "chk", seed: "\(index):\(str)"),
+                label: str,
+                checked: false
+            )
+        }
+        if let dict = any as? [String: Any] {
+            let label = TickerInteractionRuntime.nonEmptyString(dict["label"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["text"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["title"])
+            guard let label else { return nil }
+            let id = TickerInteractionRuntime.nonEmptyString(dict["id"])
+                ?? TickerInteractionRuntime.stableID(prefix: "chk", seed: "\(index):\(label)")
+            let checked = TickerInteractionRuntime.parseBool(dict["checked"])
+                ?? TickerInteractionRuntime.parseBool(dict["done"])
+                ?? false
+            return TickerChecklistItem(id: id, label: label, checked: checked)
+        }
+        return nil
+    }
+
+    public func toDictionary() -> [String: Any] {
+        [
+            "id": id,
+            "label": label,
+            "checked": checked
+        ]
+    }
+}
+
+public struct TickerChoiceOption: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var label: String
+    public var detail: String?
+
+    public init(id: String? = nil, label: String, detail: String? = nil) {
+        let cleanedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.label = cleanedLabel
+        let cleanedDetail = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.detail = (cleanedDetail?.isEmpty == false) ? cleanedDetail : nil
+        let cleanedID = id?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleanedID, !cleanedID.isEmpty {
+            self.id = cleanedID
+        } else {
+            self.id = TickerInteractionRuntime.slugify(
+                cleanedLabel,
+                fallback: TickerInteractionRuntime.stableID(prefix: "opt", seed: cleanedLabel)
+            )
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, title, value, detail, description, subtitle
+    }
+
+    public init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(),
+           let text = try? single.decode(String.self) {
+            self.init(id: nil, label: text, detail: nil)
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawLabel = try c.decodeIfPresent(String.self, forKey: .label)
+            ?? c.decodeIfPresent(String.self, forKey: .title)
+            ?? c.decodeIfPresent(String.self, forKey: .value)
+            ?? ""
+        let rawID = try c.decodeIfPresent(String.self, forKey: .id)
+        let rawDetail = try c.decodeIfPresent(String.self, forKey: .detail)
+            ?? c.decodeIfPresent(String.self, forKey: .description)
+            ?? c.decodeIfPresent(String.self, forKey: .subtitle)
+        self.init(id: rawID, label: rawLabel, detail: rawDetail)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(label, forKey: .label)
+        try c.encodeIfPresent(detail, forKey: .detail)
+    }
+
+    public static func parse(from any: Any, index: Int = 0) -> TickerChoiceOption? {
+        if let str = TickerInteractionRuntime.nonEmptyString(any) {
+            let id = TickerInteractionRuntime.slugify(str, fallback: "opt_\(index)")
+            return TickerChoiceOption(id: id, label: str, detail: nil)
+        }
+        if let dict = any as? [String: Any] {
+            let label = TickerInteractionRuntime.nonEmptyString(dict["label"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["title"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["value"])
+            guard let label else { return nil }
+            let id = TickerInteractionRuntime.nonEmptyString(dict["id"])
+                ?? TickerInteractionRuntime.slugify(label, fallback: "opt_\(index)")
+            let detail = TickerInteractionRuntime.nonEmptyString(dict["detail"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["description"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["subtitle"])
+            return TickerChoiceOption(id: id, label: label, detail: detail)
+        }
+        return nil
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "id": id,
+            "label": label
+        ]
+        if let detail { dict["detail"] = detail }
+        return dict
+    }
+}
+
+public enum TickerWidgetBlock: Codable, Equatable, Sendable, Identifiable {
+    case callout(id: String, tone: TickerCalloutTone, title: String?, body: String)
+    case keyValue(id: String, title: String?, rows: [TickerKeyValueRow])
+    case codeDiff(id: String, title: String?, language: String?, snippet: String)
+    case progress(id: String, label: String, value: Double, detail: String?)
+    case checklist(id: String, title: String?, items: [TickerChecklistItem])
+    case choiceGroup(id: String, title: String?, options: [TickerChoiceOption], multiSelect: Bool)
+    case textInput(id: String, label: String?, placeholder: String, multiline: Bool, defaultValue: String?)
+
+    public var id: String {
+        switch self {
+        case .callout(let id, _, _, _): return id
+        case .keyValue(let id, _, _): return id
+        case .codeDiff(let id, _, _, _): return id
+        case .progress(let id, _, _, _): return id
+        case .checklist(let id, _, _): return id
+        case .choiceGroup(let id, _, _, _): return id
+        case .textInput(let id, _, _, _, _): return id
+        }
+    }
+
+    public var blockType: String {
+        switch self {
+        case .callout: return "callout"
+        case .keyValue: return "key_value"
+        case .codeDiff: return "code_diff"
+        case .progress: return "progress"
+        case .checklist: return "checklist"
+        case .choiceGroup: return "choice_group"
+        case .textInput: return "text_input"
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, id
+        case tone, title, body, text, message
+        case rows, entries
+        case language, lang, snippet, code, diff
+        case label, value, percent, detail, subtitle
+        case items
+        case options, choices, multiSelect, multi_select
+        case placeholder, multiline, defaultValue, default_value
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawType = (try c.decode(String.self, forKey: .type))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let explicitID = try c.decodeIfPresent(String.self, forKey: .id)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyID = (explicitID?.isEmpty == false) ? explicitID : nil
+
+        switch rawType {
+        case "callout", "banner", "note":
+            let rawTone = try c.decodeIfPresent(String.self, forKey: .tone)
+            let tone = TickerCalloutTone.normalized(from: rawTone)
+            let title = try c.decodeIfPresent(String.self, forKey: .title)
+            let body = try c.decodeIfPresent(String.self, forKey: .body)
+                ?? c.decodeIfPresent(String.self, forKey: .text)
+                ?? c.decodeIfPresent(String.self, forKey: .message)
+                ?? ""
+            let id = nonEmptyID ?? TickerInteractionRuntime.stableID(
+                prefix: "callout",
+                seed: "\(tone.rawValue)|\(title ?? "")|\(body)"
+            )
+            self = .callout(id: id, tone: tone, title: title, body: body)
+
+        case "key_value", "keyvalue", "kv", "fields":
+            let title = try c.decodeIfPresent(String.self, forKey: .title)
+            let rows = try c.decodeIfPresent([TickerKeyValueRow].self, forKey: .rows)
+                ?? c.decodeIfPresent([TickerKeyValueRow].self, forKey: .entries)
+                ?? []
+            let seed = rows.map { "\($0.label)=\($0.value)" }.joined(separator: ";")
+            let id = nonEmptyID ?? TickerInteractionRuntime.stableID(
+                prefix: "kv",
+                seed: "\(title ?? "")|\(seed)"
+            )
+            self = .keyValue(id: id, title: title, rows: rows)
+
+        case "code_diff", "codediff", "code", "diff":
+            let title = try c.decodeIfPresent(String.self, forKey: .title)
+            let language = try c.decodeIfPresent(String.self, forKey: .language)
+                ?? c.decodeIfPresent(String.self, forKey: .lang)
+            let snippet = try c.decodeIfPresent(String.self, forKey: .snippet)
+                ?? c.decodeIfPresent(String.self, forKey: .code)
+                ?? c.decodeIfPresent(String.self, forKey: .diff)
+                ?? c.decodeIfPresent(String.self, forKey: .body)
+                ?? ""
+            let id = nonEmptyID ?? TickerInteractionRuntime.stableID(
+                prefix: "diff",
+                seed: "\(title ?? "")|\(language ?? "")|\(snippet.prefix(120))"
+            )
+            self = .codeDiff(id: id, title: title, language: language, snippet: snippet)
+
+        case "progress", "meter", "bar":
+            let label = try c.decodeIfPresent(String.self, forKey: .label)
+                ?? c.decodeIfPresent(String.self, forKey: .title)
+                ?? "Progress"
+            let rawValue: Double
+            if let v = try c.decodeIfPresent(Double.self, forKey: .value) {
+                rawValue = v
+            } else if let pct = try c.decodeIfPresent(Double.self, forKey: .percent) {
+                rawValue = pct / 100.0
+            } else {
+                rawValue = 0.0
+            }
+            let clamped = TickerInteractionRuntime.sanitizeProgress(rawValue)
+            let detail = try c.decodeIfPresent(String.self, forKey: .detail)
+                ?? c.decodeIfPresent(String.self, forKey: .subtitle)
+            let id = nonEmptyID ?? TickerInteractionRuntime.stableID(
+                prefix: "progress",
+                seed: "\(label)|\(detail ?? "")"
+            )
+            self = .progress(id: id, label: label, value: clamped, detail: detail)
+
+        case "checklist", "tasks", "todos":
+            let title = try c.decodeIfPresent(String.self, forKey: .title)
+                ?? c.decodeIfPresent(String.self, forKey: .label)
+            let items = try c.decodeIfPresent([TickerChecklistItem].self, forKey: .items) ?? []
+            let seed = items.map(\.id).joined(separator: ",")
+            let id = nonEmptyID ?? TickerInteractionRuntime.stableID(
+                prefix: "checklist",
+                seed: "\(title ?? "")|\(seed)"
+            )
+            self = .checklist(id: id, title: title, items: items)
+
+        case "choice_group", "choicegroup", "choices", "select", "radio":
+            let title = try c.decodeIfPresent(String.self, forKey: .title)
+                ?? c.decodeIfPresent(String.self, forKey: .label)
+            let options = try c.decodeIfPresent([TickerChoiceOption].self, forKey: .options)
+                ?? c.decodeIfPresent([TickerChoiceOption].self, forKey: .choices)
+                ?? []
+            let multi = try c.decodeIfPresent(Bool.self, forKey: .multi_select)
+                ?? c.decodeIfPresent(Bool.self, forKey: .multiSelect)
+                ?? false
+            let seed = options.map(\.id).joined(separator: ",")
+            let id = nonEmptyID ?? TickerInteractionRuntime.stableID(
+                prefix: "choice",
+                seed: "\(title ?? "")|\(seed)"
+            )
+            self = .choiceGroup(id: id, title: title, options: options, multiSelect: multi)
+
+        case "text_input", "textinput", "input", "textarea":
+            let label = try c.decodeIfPresent(String.self, forKey: .label)
+                ?? c.decodeIfPresent(String.self, forKey: .title)
+            let placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder) ?? "Enter response…"
+            let multiline = try c.decodeIfPresent(Bool.self, forKey: .multiline) ?? false
+            let defaultValue = try c.decodeIfPresent(String.self, forKey: .default_value)
+                ?? c.decodeIfPresent(String.self, forKey: .defaultValue)
+            let id = nonEmptyID ?? TickerInteractionRuntime.stableID(
+                prefix: "input",
+                seed: "\(label ?? "")|\(placeholder)"
+            )
+            self = .textInput(
+                id: id,
+                label: label,
+                placeholder: placeholder,
+                multiline: multiline,
+                defaultValue: defaultValue
+            )
+
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type,
+                in: c,
+                debugDescription: "Unsupported TickerWidgetBlock type '\(rawType)'"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(blockType, forKey: .type)
+        try c.encode(id, forKey: .id)
+        switch self {
+        case .callout(_, let tone, let title, let body):
+            try c.encode(tone, forKey: .tone)
+            try c.encodeIfPresent(title, forKey: .title)
+            try c.encode(body, forKey: .body)
+        case .keyValue(_, let title, let rows):
+            try c.encodeIfPresent(title, forKey: .title)
+            try c.encode(rows, forKey: .rows)
+        case .codeDiff(_, let title, let language, let snippet):
+            try c.encodeIfPresent(title, forKey: .title)
+            try c.encodeIfPresent(language, forKey: .language)
+            try c.encode(snippet, forKey: .snippet)
+        case .progress(_, let label, let value, let detail):
+            try c.encode(label, forKey: .label)
+            try c.encode(TickerInteractionRuntime.sanitizeProgress(value), forKey: .value)
+            try c.encodeIfPresent(detail, forKey: .detail)
+        case .checklist(_, let title, let items):
+            try c.encodeIfPresent(title, forKey: .title)
+            try c.encode(items, forKey: .items)
+        case .choiceGroup(_, let title, let options, let multiSelect):
+            try c.encodeIfPresent(title, forKey: .title)
+            try c.encode(options, forKey: .options)
+            try c.encode(multiSelect, forKey: .multi_select)
+        case .textInput(_, let label, let placeholder, let multiline, let defaultValue):
+            try c.encodeIfPresent(label, forKey: .label)
+            try c.encode(placeholder, forKey: .placeholder)
+            try c.encode(multiline, forKey: .multiline)
+            try c.encodeIfPresent(defaultValue, forKey: .default_value)
+        }
+    }
+
+    public static func parse(from dict: [String: Any]) -> TickerWidgetBlock? {
+        guard let rawType = TickerInteractionRuntime.nonEmptyString(dict["type"])?.lowercased() else {
+            return nil
+        }
+        let explicitID = TickerInteractionRuntime.nonEmptyString(dict["id"])
+
+        switch rawType {
+        case "callout", "banner", "note":
+            let tone = TickerCalloutTone.normalized(from: dict["tone"] as? String)
+            let title = TickerInteractionRuntime.nonEmptyString(dict["title"])
+            let body = TickerInteractionRuntime.nonEmptyString(dict["body"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["text"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["message"])
+            guard let body else { return nil }
+            let id = explicitID ?? TickerInteractionRuntime.stableID(
+                prefix: "callout",
+                seed: "\(tone.rawValue)|\(title ?? "")|\(body)"
+            )
+            return .callout(id: id, tone: tone, title: title, body: body)
+
+        case "key_value", "keyvalue", "kv", "fields":
+            let title = TickerInteractionRuntime.nonEmptyString(dict["title"])
+            let rawRows = (dict["rows"] as? [Any]) ?? (dict["entries"] as? [Any]) ?? []
+            var rows = rawRows.compactMap(TickerKeyValueRow.parse(from:))
+            if rows.isEmpty, let rowMap = dict["rows"] as? [String: Any] {
+                rows = rowMap.keys.sorted().map { key in
+                    TickerKeyValueRow(label: key, value: String(describing: rowMap[key] ?? ""))
+                }
+            }
+            guard !rows.isEmpty else { return nil }
+            let seed = rows.map { "\($0.label)=\($0.value)" }.joined(separator: ";")
+            let id = explicitID ?? TickerInteractionRuntime.stableID(prefix: "kv", seed: "\(title ?? "")|\(seed)")
+            return .keyValue(id: id, title: title, rows: rows)
+
+        case "code_diff", "codediff", "code", "diff":
+            let title = TickerInteractionRuntime.nonEmptyString(dict["title"])
+            let language = TickerInteractionRuntime.nonEmptyString(dict["language"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["lang"])
+            let snippet = (dict["snippet"] as? String)
+                ?? (dict["code"] as? String)
+                ?? (dict["diff"] as? String)
+                ?? (dict["body"] as? String)
+            guard let snippet, !snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            let id = explicitID ?? TickerInteractionRuntime.stableID(
+                prefix: "diff",
+                seed: "\(title ?? "")|\(language ?? "")|\(snippet.prefix(120))"
+            )
+            return .codeDiff(id: id, title: title, language: language, snippet: snippet)
+
+        case "progress", "meter", "bar":
+            let label = TickerInteractionRuntime.nonEmptyString(dict["label"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["title"])
+                ?? "Progress"
+            let rawValue: Double
+            if let v = TickerInteractionRuntime.parseDouble(dict["value"]) {
+                rawValue = v
+            } else if let pct = TickerInteractionRuntime.parseDouble(dict["percent"]) {
+                rawValue = pct / 100.0
+            } else {
+                rawValue = 0.0
+            }
+            let clamped = TickerInteractionRuntime.sanitizeProgress(rawValue)
+            let detail = TickerInteractionRuntime.nonEmptyString(dict["detail"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["subtitle"])
+            let id = explicitID ?? TickerInteractionRuntime.stableID(
+                prefix: "progress",
+                seed: "\(label)|\(detail ?? "")"
+            )
+            return .progress(id: id, label: label, value: clamped, detail: detail)
+
+        case "checklist", "tasks", "todos":
+            let title = TickerInteractionRuntime.nonEmptyString(dict["title"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["label"])
+            let rawItems = (dict["items"] as? [Any]) ?? []
+            let items = rawItems.enumerated().compactMap { idx, element in
+                TickerChecklistItem.parse(from: element, index: idx)
+            }
+            guard !items.isEmpty else { return nil }
+            let seed = items.map(\.id).joined(separator: ",")
+            let id = explicitID ?? TickerInteractionRuntime.stableID(
+                prefix: "checklist",
+                seed: "\(title ?? "")|\(seed)"
+            )
+            return .checklist(id: id, title: title, items: items)
+
+        case "choice_group", "choicegroup", "choices", "select", "radio":
+            let title = TickerInteractionRuntime.nonEmptyString(dict["title"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["label"])
+            let rawOptions = (dict["options"] as? [Any]) ?? (dict["choices"] as? [Any]) ?? []
+            let options = rawOptions.enumerated().compactMap { idx, element in
+                TickerChoiceOption.parse(from: element, index: idx)
+            }
+            guard !options.isEmpty else { return nil }
+            let multi = TickerInteractionRuntime.parseBool(dict["multi_select"])
+                ?? TickerInteractionRuntime.parseBool(dict["multiSelect"])
+                ?? false
+            let seed = options.map(\.id).joined(separator: ",")
+            let id = explicitID ?? TickerInteractionRuntime.stableID(
+                prefix: "choice",
+                seed: "\(title ?? "")|\(seed)"
+            )
+            return .choiceGroup(id: id, title: title, options: options, multiSelect: multi)
+
+        case "text_input", "textinput", "input", "textarea":
+            let label = TickerInteractionRuntime.nonEmptyString(dict["label"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["title"])
+            let placeholder = TickerInteractionRuntime.nonEmptyString(dict["placeholder"]) ?? "Enter response…"
+            let multiline = TickerInteractionRuntime.parseBool(dict["multiline"]) ?? false
+            let defaultValue = TickerInteractionRuntime.nonEmptyString(dict["default_value"])
+                ?? TickerInteractionRuntime.nonEmptyString(dict["defaultValue"])
+            let id = explicitID ?? TickerInteractionRuntime.stableID(
+                prefix: "input",
+                seed: "\(label ?? "")|\(placeholder)"
+            )
+            return .textInput(
+                id: id,
+                label: label,
+                placeholder: placeholder,
+                multiline: multiline,
+                defaultValue: defaultValue
+            )
+
+        default:
+            return nil
+        }
+    }
+
+    public static func parseArray(from raw: Any?) -> [TickerWidgetBlock] {
+        guard let arr = raw as? [[String: Any]] else {
+            if let anyArr = raw as? [Any] {
+                return anyArr.compactMap { ($0 as? [String: Any]).flatMap(Self.parse(from:)) }
+            }
+            return []
+        }
+        return arr.compactMap(Self.parse(from:))
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "type": blockType,
+            "id": id
+        ]
+        switch self {
+        case .callout(_, let tone, let title, let body):
+            dict["tone"] = tone.rawValue
+            if let title { dict["title"] = title }
+            dict["body"] = body
+        case .keyValue(_, let title, let rows):
+            if let title { dict["title"] = title }
+            dict["rows"] = rows.map { $0.toDictionary() }
+        case .codeDiff(_, let title, let language, let snippet):
+            if let title { dict["title"] = title }
+            if let language { dict["language"] = language }
+            dict["snippet"] = snippet
+        case .progress(_, let label, let value, let detail):
+            dict["label"] = label
+            dict["value"] = TickerInteractionRuntime.sanitizeProgress(value)
+            if let detail { dict["detail"] = detail }
+        case .checklist(_, let title, let items):
+            if let title { dict["title"] = title }
+            dict["items"] = items.map { $0.toDictionary() }
+        case .choiceGroup(_, let title, let options, let multiSelect):
+            if let title { dict["title"] = title }
+            dict["options"] = options.map { $0.toDictionary() }
+            dict["multi_select"] = multiSelect
+        case .textInput(_, let label, let placeholder, let multiline, let defaultValue):
+            if let label { dict["label"] = label }
+            dict["placeholder"] = placeholder
+            dict["multiline"] = multiline
+            if let defaultValue { dict["default_value"] = defaultValue }
+        }
+        return dict
+    }
+}
+
+// MARK: - Interactive Action & Response Models
+
+public enum TickerActionStyle: String, CaseIterable, Codable, Equatable, Sendable {
+    case primary
+    case secondary
+    case destructive
+
+    public static func normalized(from raw: String?) -> TickerActionStyle {
+        guard let raw else { return .secondary }
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "primary", "default", "confirm", "approve", "accent":
+            return .primary
+        case "destructive", "danger", "delete", "reject", "critical":
+            return .destructive
+        default:
+            return .secondary
+        }
+    }
+}
+
+public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
+    public var id: String
+    public var label: String
+    public var symbol: String?
+    public var style: TickerActionStyle
+    public var hotkey: String?
+    public var requiresInput: Bool
+    public var closesCard: Bool
+
+    public init(
+        id: String,
+        label: String,
+        symbol: String? = nil,
+        style: TickerActionStyle = .secondary,
+        hotkey: String? = nil,
+        requiresInput: Bool = false,
+        closesCard: Bool = true
+    ) {
+        let cleanedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = cleanedID.isEmpty
+            ? TickerInteractionRuntime.slugify(cleanedLabel, fallback: "action")
+            : cleanedID
+        self.label = cleanedLabel.isEmpty ? self.id : cleanedLabel
+        let cleanedSymbol = symbol?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.symbol = (cleanedSymbol?.isEmpty == false) ? cleanedSymbol : nil
+        self.style = style
+        let cleanedHotkey = hotkey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hotkey = (cleanedHotkey?.isEmpty == false) ? String(cleanedHotkey!.prefix(2)) : nil
+        self.requiresInput = requiresInput
+        self.closesCard = closesCard
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, title, symbol, icon, style, hotkey
+        case requiresInput, requires_input
+        case closesCard, closes_card
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let label = try c.decodeIfPresent(String.self, forKey: .label)
+            ?? c.decodeIfPresent(String.self, forKey: .title)
+            ?? ""
+        let rawID = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        let symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
+            ?? c.decodeIfPresent(String.self, forKey: .icon)
+        let rawStyle = try c.decodeIfPresent(String.self, forKey: .style)
+        let hotkey = try c.decodeIfPresent(String.self, forKey: .hotkey)
+        let requiresInput = try c.decodeIfPresent(Bool.self, forKey: .requires_input)
+            ?? c.decodeIfPresent(Bool.self, forKey: .requiresInput)
+            ?? false
+        let closesCard = try c.decodeIfPresent(Bool.self, forKey: .closes_card)
+            ?? c.decodeIfPresent(Bool.self, forKey: .closesCard)
+            ?? true
+        self.init(
+            id: rawID,
+            label: label,
+            symbol: symbol,
+            style: TickerActionStyle.normalized(from: rawStyle),
+            hotkey: hotkey,
+            requiresInput: requiresInput,
+            closesCard: closesCard
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(label, forKey: .label)
+        try c.encodeIfPresent(symbol, forKey: .symbol)
+        try c.encode(style, forKey: .style)
+        try c.encodeIfPresent(hotkey, forKey: .hotkey)
+        try c.encode(requiresInput, forKey: .requires_input)
+        try c.encode(closesCard, forKey: .closes_card)
+    }
+
+    public static func parse(from dict: [String: Any]) -> TickerCardAction? {
+        let label = TickerInteractionRuntime.nonEmptyString(dict["label"])
+            ?? TickerInteractionRuntime.nonEmptyString(dict["title"])
+        let rawID = TickerInteractionRuntime.nonEmptyString(dict["id"])
+        guard let effectiveLabel = label ?? rawID else { return nil }
+        let id = rawID ?? TickerInteractionRuntime.slugify(effectiveLabel, fallback: "action")
+        let symbol = TickerInteractionRuntime.nonEmptyString(dict["symbol"])
+            ?? TickerInteractionRuntime.nonEmptyString(dict["icon"])
+        let style = TickerActionStyle.normalized(from: dict["style"] as? String)
+        let hotkey = TickerInteractionRuntime.nonEmptyString(dict["hotkey"])
+        let requiresInput = TickerInteractionRuntime.parseBool(dict["requires_input"])
+            ?? TickerInteractionRuntime.parseBool(dict["requiresInput"])
+            ?? false
+        let closesCard = TickerInteractionRuntime.parseBool(dict["closes_card"])
+            ?? TickerInteractionRuntime.parseBool(dict["closesCard"])
+            ?? true
+        return TickerCardAction(
+            id: id,
+            label: effectiveLabel,
+            symbol: symbol,
+            style: style,
+            hotkey: hotkey,
+            requiresInput: requiresInput,
+            closesCard: closesCard
+        )
+    }
+
+    public static func parseArray(from raw: Any?) -> [TickerCardAction] {
+        guard let anyArr = raw as? [Any] else { return [] }
+        return anyArr.enumerated().compactMap { idx, element in
+            if let str = TickerInteractionRuntime.nonEmptyString(element) {
+                let id = TickerInteractionRuntime.slugify(str, fallback: "action_\(idx + 1)")
+                let style: TickerActionStyle = idx == 0 ? .primary : .secondary
+                return TickerCardAction(id: id, label: str, style: style, hotkey: idx < 9 ? "\(idx + 1)" : nil)
+            }
+            if let dict = element as? [String: Any] {
+                return Self.parse(from: dict)
+            }
+            return nil
+        }
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "id": id,
+            "label": label,
+            "style": style.rawValue,
+            "requires_input": requiresInput,
+            "closes_card": closesCard
+        ]
+        if let symbol { dict["symbol"] = symbol }
+        if let hotkey { dict["hotkey"] = hotkey }
+        return dict
+    }
+}
+
+public struct TickerCardInputSpec: Codable, Equatable, Sendable {
+    public var placeholder: String
+    public var multiline: Bool
+    public var submitLabel: String?
+
+    public init(
+        placeholder: String = "Add a note or response…",
+        multiline: Bool = false,
+        submitLabel: String? = nil
+    ) {
+        let cleaned = placeholder.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.placeholder = cleaned.isEmpty ? "Add a note or response…" : cleaned
+        self.multiline = multiline
+        let cleanedSubmit = submitLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.submitLabel = (cleanedSubmit?.isEmpty == false) ? cleanedSubmit : nil
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case placeholder, multiline, submitLabel, submit_label
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let placeholder = try c.decodeIfPresent(String.self, forKey: .placeholder) ?? "Add a note or response…"
+        let multiline = try c.decodeIfPresent(Bool.self, forKey: .multiline) ?? false
+        let submitLabel = try c.decodeIfPresent(String.self, forKey: .submit_label)
+            ?? c.decodeIfPresent(String.self, forKey: .submitLabel)
+        self.init(placeholder: placeholder, multiline: multiline, submitLabel: submitLabel)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(placeholder, forKey: .placeholder)
+        try c.encode(multiline, forKey: .multiline)
+        try c.encodeIfPresent(submitLabel, forKey: .submit_label)
+    }
+
+    public static func parse(from dict: [String: Any]) -> TickerCardInputSpec? {
+        let placeholder = TickerInteractionRuntime.nonEmptyString(dict["placeholder"]) ?? "Add a note or response…"
+        let multiline = TickerInteractionRuntime.parseBool(dict["multiline"]) ?? false
+        let submitLabel = TickerInteractionRuntime.nonEmptyString(dict["submit_label"])
+            ?? TickerInteractionRuntime.nonEmptyString(dict["submitLabel"])
+        return TickerCardInputSpec(placeholder: placeholder, multiline: multiline, submitLabel: submitLabel)
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "placeholder": placeholder,
+            "multiline": multiline
+        ]
+        if let submitLabel { dict["submit_label"] = submitLabel }
+        return dict
+    }
+}
+
+public enum TickerInteractionStatus: String, CaseIterable, Codable, Equatable, Sendable {
+    case pending
+    case viewed
+    case responded
+    case expired
+    case cancelled
+
+    public var isOpen: Bool {
+        self == .pending || self == .viewed
+    }
+
+    public var isTerminal: Bool {
+        !isOpen
+    }
+
+    public var displayName: String {
+        switch self {
+        case .pending: return "Pending"
+        case .viewed: return "Viewed"
+        case .responded: return "Responded"
+        case .expired: return "Expired"
+        case .cancelled: return "Cancelled"
+        }
+    }
+}
+
+public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public let actionID: String
+    public let actionLabel: String
+    public let inputText: String?
+    public let formValues: [String: String]
+    public let checkedIDs: [String: [String]]
+    public let selectedChoices: [String: [String]]
+    public let respondedAt: Date
+    public let responder: String
+
+    public init(
+        id: UUID = UUID(),
+        actionID: String,
+        actionLabel: String,
+        inputText: String? = nil,
+        formValues: [String: String] = [:],
+        checkedIDs: [String: [String]] = [:],
+        selectedChoices: [String: [String]] = [:],
+        respondedAt: Date = Date(),
+        responder: String = "Tiago"
+    ) {
+        self.id = id
+        self.actionID = actionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.actionLabel = actionLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedInput = inputText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.inputText = (cleanedInput?.isEmpty == false) ? cleanedInput : nil
+        self.formValues = formValues
+        self.checkedIDs = checkedIDs
+        self.selectedChoices = selectedChoices
+        self.respondedAt = respondedAt
+        let cleanedResponder = responder.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.responder = cleanedResponder.isEmpty ? "Tiago" : cleanedResponder
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, actionID, actionLabel, inputText, formValues, checkedIDs, selectedChoices, respondedAt, responder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.actionID = try c.decode(String.self, forKey: .actionID)
+        self.actionLabel = try c.decodeIfPresent(String.self, forKey: .actionLabel) ?? actionID
+        self.inputText = try c.decodeIfPresent(String.self, forKey: .inputText)
+        self.formValues = try c.decodeIfPresent([String: String].self, forKey: .formValues) ?? [:]
+        self.checkedIDs = try c.decodeIfPresent([String: [String]].self, forKey: .checkedIDs) ?? [:]
+        self.selectedChoices = try c.decodeIfPresent([String: [String]].self, forKey: .selectedChoices) ?? [:]
+        self.respondedAt = try c.decodeIfPresent(Date.self, forKey: .respondedAt) ?? Date()
+        self.responder = try c.decodeIfPresent(String.self, forKey: .responder) ?? "Tiago"
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "id": id.uuidString,
+            "action_id": actionID,
+            "action_label": actionLabel,
+            "form_values": formValues,
+            "checked_ids": checkedIDs,
+            "selected_choices": selectedChoices,
+            "responded_at": TickerInteractionRuntime.iso8601String(from: respondedAt),
+            "responder": responder
+        ]
+        if let inputText { dict["input_text"] = inputText }
+        return dict
+    }
+}
+
+public struct TickerInteractionState: Codable, Equatable, Sendable {
+    public let interactionID: String
+    public var status: TickerInteractionStatus
+    public var templateID: String?
+    public var provenance: String
+    public var ownerPrincipalID: String
+    public var idempotencyKey: String?
+    public var payloadHash: String?
+    public var expiresAt: Date?
+    public var viewedAt: Date?
+    public var actions: [TickerCardAction]
+    public var blocks: [TickerWidgetBlock]
+    public var input: TickerCardInputSpec?
+    public var response: TickerUserResponse?
+
+    public init(
+        interactionID: String = TickerInteractionState.generateInteractionID(),
+        status: TickerInteractionStatus = .pending,
+        templateID: String? = nil,
+        provenance: String = "Local Agent",
+        ownerPrincipalID: String = "local",
+        idempotencyKey: String? = nil,
+        payloadHash: String? = nil,
+        expiresAt: Date? = nil,
+        viewedAt: Date? = nil,
+        actions: [TickerCardAction] = [],
+        blocks: [TickerWidgetBlock] = [],
+        input: TickerCardInputSpec? = nil,
+        response: TickerUserResponse? = nil
+    ) {
+        let cleanedID = interactionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.interactionID = cleanedID.isEmpty ? Self.generateInteractionID() : cleanedID
+        self.status = status
+        let cleanedTemplate = templateID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.templateID = (cleanedTemplate?.isEmpty == false) ? cleanedTemplate : nil
+        let cleanedProv = provenance.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.provenance = cleanedProv.isEmpty ? "Local Agent" : cleanedProv
+        self.ownerPrincipalID = ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedIdem = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.idempotencyKey = (cleanedIdem?.isEmpty == false) ? cleanedIdem : nil
+        let cleanedHash = payloadHash?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.payloadHash = (cleanedHash?.isEmpty == false) ? cleanedHash : nil
+        self.expiresAt = expiresAt
+        self.viewedAt = viewedAt
+        self.actions = actions
+        self.blocks = blocks
+        self.input = input
+        self.response = response
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case interactionID, status, templateID, provenance, ownerPrincipalID
+        case idempotencyKey, payloadHash, expiresAt, viewedAt
+        case actions, blocks, input, response
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.interactionID = try c.decodeIfPresent(String.self, forKey: .interactionID)
+            ?? Self.generateInteractionID()
+        self.status = try c.decodeIfPresent(TickerInteractionStatus.self, forKey: .status) ?? .pending
+        self.templateID = try c.decodeIfPresent(String.self, forKey: .templateID)
+        self.provenance = try c.decodeIfPresent(String.self, forKey: .provenance) ?? "Local Agent"
+        self.ownerPrincipalID = try c.decodeIfPresent(String.self, forKey: .ownerPrincipalID) ?? "local"
+        self.idempotencyKey = try c.decodeIfPresent(String.self, forKey: .idempotencyKey)
+        self.payloadHash = try c.decodeIfPresent(String.self, forKey: .payloadHash)
+        self.expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
+        self.viewedAt = try c.decodeIfPresent(Date.self, forKey: .viewedAt)
+        self.actions = try c.decodeIfPresent([TickerCardAction].self, forKey: .actions) ?? []
+        self.blocks = try c.decodeIfPresent([TickerWidgetBlock].self, forKey: .blocks) ?? []
+        self.input = try c.decodeIfPresent(TickerCardInputSpec.self, forKey: .input)
+        self.response = try c.decodeIfPresent(TickerUserResponse.self, forKey: .response)
+    }
+
+    public static func generateInteractionID() -> String {
+        let raw = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        return "ix_\(raw.prefix(16))"
+    }
+
+    public static func computePayloadHash(
+        text: String,
+        details: String?,
+        source: String? = nil,
+        channel: String? = nil,
+        category: String? = nil,
+        priority: TickerPriority? = nil,
+        incidentStatus: TickerIncidentStatus? = nil,
+        messageType: String? = nil,
+        symbolName: String? = nil,
+        expiresInSeconds: Int? = nil,
+        dedupeKey: String? = nil,
+        urlString: String? = nil,
+        pinned: Bool = false,
+        ttlMinutes: Int? = nil,
+        visual: TickerVisualPayload? = nil,
+        templateID: String?,
+        blocks: [TickerWidgetBlock],
+        actions: [TickerCardAction],
+        input: TickerCardInputSpec?
+    ) -> String {
+        struct FingerprintPayload: Encodable {
+            let text: String
+            let details: String?
+            let source: String?
+            let channel: String?
+            let category: String?
+            let priority: String?
+            let incidentStatus: String?
+            let messageType: String?
+            let symbolName: String?
+            let expiresInSeconds: Int?
+            let dedupeKey: String?
+            let urlString: String?
+            let pinned: Bool
+            let ttlMinutes: Int?
+            let visual: TickerVisualPayload?
+            let templateID: String?
+            let blocks: [TickerWidgetBlock]
+            let actions: [TickerCardAction]
+            let input: TickerCardInputSpec?
+        }
+        let payload = FingerprintPayload(
+            text: text,
+            details: details,
+            source: source,
+            channel: channel,
+            category: category,
+            priority: priority?.rawValue,
+            incidentStatus: incidentStatus?.rawValue,
+            messageType: messageType,
+            symbolName: symbolName,
+            expiresInSeconds: expiresInSeconds,
+            dedupeKey: dedupeKey,
+            urlString: urlString,
+            pinned: pinned,
+            ttlMinutes: ttlMinutes,
+            visual: visual,
+            templateID: templateID,
+            blocks: blocks,
+            actions: actions,
+            input: input
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = (try? encoder.encode(payload)) ?? Data(text.utf8)
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public var isExpiredNow: Bool {
+        isExpired(at: Date())
+    }
+
+    public func isExpired(at now: Date) -> Bool {
+        guard status.isOpen, let expiresAt else { return false }
+        return expiresAt <= now
+    }
+
+    public var effectiveStatus: TickerInteractionStatus {
+        isExpiredNow ? .expired : status
+    }
+
+    public var isPendingAction: Bool {
+        effectiveStatus.isOpen && !actions.isEmpty
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "interaction_id": interactionID,
+            "status": effectiveStatus.rawValue,
+            "provenance": provenance,
+            "owner_principal_id": ownerPrincipalID,
+            "is_pending_action": isPendingAction,
+            "actions": actions.map { $0.toDictionary() },
+            "blocks": blocks.map { $0.toDictionary() }
+        ]
+        if let templateID { dict["template_id"] = templateID }
+        if let idempotencyKey { dict["idempotency_key"] = idempotencyKey }
+        if let payloadHash { dict["payload_hash"] = payloadHash }
+        if let expiresAt { dict["expires_at"] = TickerInteractionRuntime.iso8601String(from: expiresAt) }
+        if let viewedAt { dict["viewed_at"] = TickerInteractionRuntime.iso8601String(from: viewedAt) }
+        if let input { dict["input"] = input.toDictionary() }
+        if let response { dict["response"] = response.toDictionary() }
+        return dict
+    }
+}
+
+// MARK: - Declarative Card Template System
+
+public struct TickerCardTemplate: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var name: String
+    public var description: String
+    public var category: String
+    public var isBuiltIn: Bool
+    public var defaultPriority: TickerPriority
+    public var blocks: [TickerWidgetBlock]
+    public var actions: [TickerCardAction]
+    public var input: TickerCardInputSpec?
+    public let createdAt: Date
+
+    public init(
+        id: String,
+        name: String,
+        description: String = "",
+        category: String = "general",
+        isBuiltIn: Bool = false,
+        defaultPriority: TickerPriority = .normal,
+        blocks: [TickerWidgetBlock] = [],
+        actions: [TickerCardAction] = [],
+        input: TickerCardInputSpec? = nil,
+        createdAt: Date = Date()
+    ) {
+        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedID = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.id = cleanedID.isEmpty
+            ? TickerInteractionRuntime.slugify(cleanedName, fallback: "template")
+            : cleanedID
+        self.name = cleanedName.isEmpty ? self.id : cleanedName
+        self.description = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedCat = category.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.category = cleanedCat.isEmpty ? "general" : cleanedCat
+        self.isBuiltIn = isBuiltIn
+        self.defaultPriority = defaultPriority
+        self.blocks = blocks
+        self.actions = actions
+        self.input = input
+        self.createdAt = createdAt
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "id": id,
+            "name": name,
+            "description": description,
+            "category": category,
+            "is_built_in": isBuiltIn,
+            "default_priority": defaultPriority.rawValue,
+            "blocks": blocks.map { $0.toDictionary() },
+            "actions": actions.map { $0.toDictionary() },
+            "created_at": TickerInteractionRuntime.iso8601String(from: createdAt)
+        ]
+        if let input { dict["input"] = input.toDictionary() }
+        return dict
+    }
+
+    public static func parse(from dict: [String: Any]) -> TickerCardTemplate? {
+        let name = TickerInteractionRuntime.nonEmptyString(dict["name"])
+        let rawID = TickerInteractionRuntime.nonEmptyString(dict["id"])
+        guard let effectiveName = name ?? rawID else { return nil }
+        let id = rawID ?? TickerInteractionRuntime.slugify(effectiveName, fallback: "custom_template")
+        let description = TickerInteractionRuntime.nonEmptyString(dict["description"]) ?? ""
+        let category = TickerInteractionRuntime.nonEmptyString(dict["category"]) ?? "custom"
+        let priority = TickerPriority.normalized(
+            from: (dict["default_priority"] as? String) ?? (dict["priority"] as? String)
+        )
+        let blocks = TickerWidgetBlock.parseArray(from: dict["blocks"])
+        let actions = TickerCardAction.parseArray(from: dict["actions"])
+        let input = (dict["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
+        return TickerCardTemplate(
+            id: id,
+            name: effectiveName,
+            description: description,
+            category: category,
+            isBuiltIn: false,
+            defaultPriority: priority,
+            blocks: blocks,
+            actions: actions,
+            input: input
+        )
+    }
+
+    public static let builtInTemplates: [TickerCardTemplate] = {
+        let epoch = Date(timeIntervalSince1970: 1_767_225_600) // Stable 2026-01-01 timestamp for built-ins
+        return [
+            TickerCardTemplate(
+                id: "approval",
+                name: "Approval Gate",
+                description: "Human-in-the-loop approval gate with Approve, Hold, and Reject (with required rationale).",
+                category: "governance",
+                isBuiltIn: true,
+                defaultPriority: .breaking,
+                blocks: [
+                    .callout(
+                        id: "approval-summary",
+                        tone: .warning,
+                        title: "Approval Required",
+                        body: "Review the context below before approving, holding, or rejecting."
+                    )
+                ],
+                actions: [
+                    TickerCardAction(
+                        id: "approve",
+                        label: "Approve",
+                        symbol: "checkmark.circle.fill",
+                        style: .primary,
+                        hotkey: "1",
+                        requiresInput: false,
+                        closesCard: true
+                    ),
+                    TickerCardAction(
+                        id: "hold",
+                        label: "Hold",
+                        symbol: "pause.circle.fill",
+                        style: .secondary,
+                        hotkey: "2",
+                        requiresInput: false,
+                        closesCard: true
+                    ),
+                    TickerCardAction(
+                        id: "reject",
+                        label: "Reject",
+                        symbol: "xmark.circle.fill",
+                        style: .destructive,
+                        hotkey: "3",
+                        requiresInput: true,
+                        closesCard: true
+                    )
+                ],
+                input: TickerCardInputSpec(
+                    placeholder: "Optional note (required when rejecting)…",
+                    multiline: false,
+                    submitLabel: nil
+                ),
+                createdAt: epoch
+            ),
+            TickerCardTemplate(
+                id: "decision",
+                name: "Multi-Option Decision",
+                description: "Structured option picker for choosing between concrete paths or deferring.",
+                category: "planning",
+                isBuiltIn: true,
+                defaultPriority: .urgent,
+                blocks: [
+                    .choiceGroup(
+                        id: "decision-options",
+                        title: "Choose an option",
+                        options: [
+                            TickerChoiceOption(id: "option_a", label: "Option A"),
+                            TickerChoiceOption(id: "option_b", label: "Option B")
+                        ],
+                        multiSelect: false
+                    )
+                ],
+                actions: [
+                    TickerCardAction(
+                        id: "confirm",
+                        label: "Confirmar",
+                        symbol: "checkmark.circle.fill",
+                        style: .primary,
+                        hotkey: "1",
+                        requiresInput: false,
+                        closesCard: true
+                    ),
+                    TickerCardAction(
+                        id: "defer",
+                        label: "Adiar",
+                        symbol: "clock.fill",
+                        style: .secondary,
+                        hotkey: "2",
+                        requiresInput: false,
+                        closesCard: true
+                    )
+                ],
+                input: nil,
+                createdAt: epoch
+            ),
+            TickerCardTemplate(
+                id: "read_ack",
+                name: "Quick Read & Ack",
+                description: "Concise briefing card with one-tap acknowledgement or follow-up flag.",
+                category: "updates",
+                isBuiltIn: true,
+                defaultPriority: .normal,
+                blocks: [
+                    .callout(
+                        id: "read-ack-callout",
+                        tone: .info,
+                        title: "Heads-up",
+                        body: "Acknowledge this update or mark it for follow-up later."
+                    )
+                ],
+                actions: [
+                    TickerCardAction(
+                        id: "ack",
+                        label: "Li e entendi",
+                        symbol: "checkmark.circle.fill",
+                        style: .primary,
+                        hotkey: "1",
+                        requiresInput: false,
+                        closesCard: true
+                    ),
+                    TickerCardAction(
+                        id: "ask_later",
+                        label: "Perguntar depois",
+                        symbol: "questionmark.circle",
+                        style: .secondary,
+                        hotkey: "2",
+                        requiresInput: false,
+                        closesCard: true
+                    )
+                ],
+                input: nil,
+                createdAt: epoch
+            ),
+            TickerCardTemplate(
+                id: "diff_review",
+                name: "Code / Diff Review",
+                description: "Inline diff inspection with Approve Diff, Request Changes, and Reject actions.",
+                category: "engineering",
+                isBuiltIn: true,
+                defaultPriority: .urgent,
+                blocks: [
+                    .codeDiff(
+                        id: "diff-snippet",
+                        title: "Code Diff",
+                        language: "diff",
+                        snippet: "// Provide a diff snippet in blocks"
+                    )
+                ],
+                actions: [
+                    TickerCardAction(
+                        id: "approve_diff",
+                        label: "Aprovar Diff",
+                        symbol: "checkmark.seal.fill",
+                        style: .primary,
+                        hotkey: "1",
+                        requiresInput: false,
+                        closesCard: true
+                    ),
+                    TickerCardAction(
+                        id: "request_changes",
+                        label: "Pedir ajustes",
+                        symbol: "pencil.and.outline",
+                        style: .secondary,
+                        hotkey: "2",
+                        requiresInput: true,
+                        closesCard: true
+                    ),
+                    TickerCardAction(
+                        id: "reject_diff",
+                        label: "Rejeitar",
+                        symbol: "xmark.octagon.fill",
+                        style: .destructive,
+                        hotkey: "3",
+                        requiresInput: true,
+                        closesCard: true
+                    )
+                ],
+                input: TickerCardInputSpec(
+                    placeholder: "Review feedback or requested changes…",
+                    multiline: true,
+                    submitLabel: nil
+                ),
+                createdAt: epoch
+            ),
+            TickerCardTemplate(
+                id: "progress",
+                name: "Live Progress Tracker",
+                description: "Live progress meter for long-running agent tasks with Pause / Hold and OK controls.",
+                category: "execution",
+                isBuiltIn: true,
+                defaultPriority: .normal,
+                blocks: [
+                    .progress(
+                        id: "progress-bar",
+                        label: "Task in progress",
+                        value: 0.0,
+                        detail: nil
+                    )
+                ],
+                actions: [
+                    TickerCardAction(
+                        id: "pause",
+                        label: "Pause / Hold",
+                        symbol: "pause.circle.fill",
+                        style: .secondary,
+                        hotkey: "1",
+                        requiresInput: false,
+                        closesCard: false
+                    ),
+                    TickerCardAction(
+                        id: "ok",
+                        label: "OK",
+                        symbol: "checkmark.circle.fill",
+                        style: .primary,
+                        hotkey: "2",
+                        requiresInput: false,
+                        closesCard: true
+                    )
+                ],
+                input: nil,
+                createdAt: epoch
+            )
+        ]
+    }()
+}
+
+public struct TickerCompiledTemplate: Equatable, Sendable {
+    public let templateID: String?
+    public let defaultPriority: TickerPriority?
+    public let blocks: [TickerWidgetBlock]
+    public let actions: [TickerCardAction]
+    public let input: TickerCardInputSpec?
+
+    public init(
+        templateID: String?,
+        defaultPriority: TickerPriority?,
+        blocks: [TickerWidgetBlock],
+        actions: [TickerCardAction],
+        input: TickerCardInputSpec?
+    ) {
+        self.templateID = templateID
+        self.defaultPriority = defaultPriority
+        self.blocks = blocks
+        self.actions = actions
+        self.input = input
+    }
+}
+
+public enum TickerTemplateCompiler {
+    /// Merges a named template's defaults with caller-supplied explicit blocks, actions, and input overrides.
+    @MainActor
+    public static func resolve(
+        templateID: String?,
+        explicitBlocks: [TickerWidgetBlock] = [],
+        explicitActions: [TickerCardAction] = [],
+        explicitInput: TickerCardInputSpec? = nil,
+        store: TickerTemplateStore = .shared
+    ) -> TickerCompiledTemplate {
+        let cleanedID = templateID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let template = store.template(id: cleanedID) else {
+            return TickerCompiledTemplate(
+                templateID: (cleanedID?.isEmpty == false) ? cleanedID : nil,
+                defaultPriority: nil,
+                blocks: explicitBlocks,
+                actions: explicitActions,
+                input: explicitInput
+            )
+        }
+
+        let resolvedBlocks = explicitBlocks.isEmpty ? template.blocks : explicitBlocks
+        let resolvedActions = explicitActions.isEmpty ? template.actions : explicitActions
+        let resolvedInput = explicitInput ?? template.input
+
+        return TickerCompiledTemplate(
+            templateID: template.id,
+            defaultPriority: template.defaultPriority,
+            blocks: resolvedBlocks,
+            actions: resolvedActions,
+            input: resolvedInput
+        )
+    }
+}
+
+@MainActor
+@Observable
+public final class TickerTemplateStore {
+    public static let shared = TickerTemplateStore()
+
+    public private(set) var customTemplates: [TickerCardTemplate] = []
+    public let storageURL: URL
+
+    public nonisolated static var defaultStorageURL: URL {
+        if TickerInteractionRuntime.isRunningTests {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("minibox-ticker-templates-tests-\(ProcessInfo.processInfo.processIdentifier).json")
+        }
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent("MiniBox", isDirectory: true)
+            .appendingPathComponent("ticker-templates.json", isDirectory: false)
+    }
+
+    public init(storageURL: URL = TickerTemplateStore.defaultStorageURL) {
+        self.storageURL = storageURL
+        load()
+    }
+
+    public var allTemplates: [TickerCardTemplate] {
+        TickerCardTemplate.builtInTemplates + customTemplates
+    }
+
+    public func template(id: String?) -> TickerCardTemplate? {
+        guard let raw = id?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let needle = raw.lowercased()
+        return allTemplates.first(where: { $0.id.lowercased() == needle })
+    }
+
+    @discardableResult
+    public func saveCustomTemplate(_ template: TickerCardTemplate) -> TickerCardTemplate {
+        let builtInIDs = Set(TickerCardTemplate.builtInTemplates.map { $0.id.lowercased() })
+        var candidateID = template.id.lowercased()
+        if builtInIDs.contains(candidateID) {
+            candidateID = "\(candidateID)_custom"
+        }
+
+        let sanitized = TickerCardTemplate(
+            id: candidateID,
+            name: template.name,
+            description: template.description,
+            category: template.category,
+            isBuiltIn: false,
+            defaultPriority: template.defaultPriority,
+            blocks: template.blocks,
+            actions: template.actions,
+            input: template.input,
+            createdAt: template.createdAt
+        )
+
+        if let idx = customTemplates.firstIndex(where: { $0.id.lowercased() == sanitized.id.lowercased() }) {
+            customTemplates[idx] = sanitized
+        } else {
+            customTemplates.insert(sanitized, at: 0)
+        }
+        save()
+        return sanitized
+    }
+
+    @discardableResult
+    public func deleteCustomTemplate(id: String) -> Bool {
+        let needle = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return false }
+        let before = customTemplates.count
+        customTemplates.removeAll(where: { $0.id.lowercased() == needle })
+        let removed = customTemplates.count != before
+        if removed { save() }
+        return removed
+    }
+
+    @discardableResult
+    public func saveFromInteraction(
+        name: String,
+        description: String = "",
+        interaction: TickerInteractionState,
+        priority: TickerPriority = .normal
+    ) -> TickerCardTemplate {
+        let baseID = TickerInteractionRuntime.slugify(name, fallback: "custom_card")
+        let template = TickerCardTemplate(
+            id: baseID,
+            name: name,
+            description: description.isEmpty ? "Saved from interactive card" : description,
+            category: "custom",
+            isBuiltIn: false,
+            defaultPriority: priority,
+            blocks: interaction.blocks,
+            actions: interaction.actions,
+            input: interaction.input
+        )
+        return saveCustomTemplate(template)
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: storageURL) else {
+            customTemplates = []
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let decoded = try? decoder.decode([TickerCardTemplate].self, from: data) {
+            customTemplates = decoded.map { tpl in
+                var copy = tpl
+                copy.isBuiltIn = false
+                return copy
+            }
+        } else {
+            customTemplates = []
+        }
+    }
+
+    private func save() {
+        let fm = FileManager.default
+        let dir = storageURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(customTemplates) {
+            try? data.write(to: storageURL, options: .atomic)
+        }
+    }
+}
+
+// MARK: - Async Response Broker & SSE Event Fan-Out
+
+public struct TickerResponseStreamEvent: Equatable, Sendable {
+    public let event: String
+    public let interactionID: String
+    public let itemID: UUID
+    public let ownerPrincipalID: String
+    public let status: TickerInteractionStatus
+    public let response: TickerUserResponse?
+    public let timestamp: Date
+
+    public init(
+        event: String,
+        interactionID: String,
+        itemID: UUID,
+        ownerPrincipalID: String = "",
+        status: TickerInteractionStatus,
+        response: TickerUserResponse? = nil,
+        timestamp: Date = Date()
+    ) {
+        self.event = event
+        self.interactionID = interactionID
+        self.itemID = itemID
+        self.ownerPrincipalID = ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.status = status
+        self.response = response
+        self.timestamp = timestamp
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "event": event,
+            "interaction_id": interactionID,
+            "item_id": itemID.uuidString,
+            "status": status.rawValue,
+            "timestamp": TickerInteractionRuntime.iso8601String(from: timestamp)
+        ]
+        if !ownerPrincipalID.isEmpty {
+            dict["owner_principal_id"] = ownerPrincipalID
+        }
+        if let response {
+            dict["response"] = response.toDictionary()
+        }
+        return dict
+    }
+
+    public func jsonData() -> Data {
+        (try? JSONSerialization.data(withJSONObject: toDictionary(), options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+}
+
+public struct TickerWaitOutcome: Equatable, Sendable {
+    public let status: TickerInteractionStatus
+    public let interactionID: String
+    public let itemID: UUID?
+    public let response: TickerUserResponse?
+    public let timedOut: Bool
+    public let notFound: Bool
+    public let forbidden: Bool
+
+    public init(
+        status: TickerInteractionStatus,
+        interactionID: String,
+        itemID: UUID?,
+        response: TickerUserResponse? = nil,
+        timedOut: Bool = false,
+        notFound: Bool = false,
+        forbidden: Bool = false
+    ) {
+        self.status = status
+        self.interactionID = interactionID
+        self.itemID = itemID
+        self.response = response
+        self.timedOut = timedOut
+        self.notFound = notFound
+        self.forbidden = forbidden
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "interaction_id": interactionID,
+            "status": status.rawValue,
+            "timed_out": timedOut,
+            "not_found": notFound,
+            "forbidden": forbidden
+        ]
+        if let itemID { dict["item_id"] = itemID.uuidString }
+        if let response { dict["response"] = response.toDictionary() }
+        return dict
+    }
+}
+
+public enum TickerCommitResult: Equatable, Sendable {
+    case committed(TickerUserResponse)
+    case alreadyResponded(TickerUserResponse)
+    case conflict(existing: TickerUserResponse)
+    case closed(TickerInteractionStatus)
+    case invalidAction
+    case notFound
+}
+
+@MainActor
+public final class TickerResponseBroker {
+    public static let shared = TickerResponseBroker()
+
+    private struct WaiterEntry {
+        let continuation: CheckedContinuation<TickerWaitOutcome, Never>
+        let timeoutTask: Task<Void, Never>
+    }
+
+    private struct SSESubscriberEntry {
+        let principalID: String?
+        let onForceClose: (@MainActor @Sendable () -> Void)?
+        let handler: @Sendable (TickerResponseStreamEvent) -> Void
+    }
+
+    private var waiters: [String: [UUID: WaiterEntry]] = [:]
+    private var sseSubscribers: [UUID: SSESubscriberEntry] = [:]
+
+    public init() {}
+
+    public var activeWaiterCount: Int {
+        waiters.values.reduce(0) { $0 + $1.count }
+    }
+
+    public var sseSubscriberCount: Int {
+        sseSubscribers.count
+    }
+
+    public func markViewed(interactionID: String, store: TickerStore = .shared) {
+        guard let item = store.item(interactionID: interactionID),
+              let interaction = item.interaction else {
+            return
+        }
+
+        if interaction.isExpiredNow {
+            expireInteraction(
+                interactionID: interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                store: store
+            )
+            return
+        }
+
+        guard interaction.status == .pending else { return }
+
+        let now = Date()
+        store.updateInteraction(interactionID: interactionID) { state in
+            if state.status == .pending {
+                state.status = .viewed
+                state.viewedAt = state.viewedAt ?? now
+            }
+        }
+        broadcastSSE(
+            TickerResponseStreamEvent(
+                event: "interaction.viewed",
+                interactionID: interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                status: .viewed,
+                response: nil,
+                timestamp: now
+            )
+        )
+    }
+
+    @discardableResult
+    public func commitResponse(
+        interactionID: String,
+        actionID: String,
+        inputText: String? = nil,
+        formValues: [String: String] = [:],
+        checkedIDs: [String: [String]] = [:],
+        selectedChoices: [String: [String]] = [:],
+        responder: String = "Tiago",
+        store: TickerStore = .shared
+    ) -> TickerCommitResult {
+        guard let item = store.item(interactionID: interactionID),
+              let interaction = item.interaction else {
+            return .notFound
+        }
+
+        if interaction.isExpiredNow {
+            expireInteraction(
+                interactionID: interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                store: store
+            )
+            return .closed(.expired)
+        }
+
+        let trimmedActionID = actionID.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if interaction.status == .responded, let existing = interaction.response {
+            if existing.actionID == trimmedActionID {
+                return .alreadyResponded(existing)
+            }
+            return .conflict(existing: existing)
+        }
+
+        if interaction.status.isTerminal {
+            return .closed(interaction.status)
+        }
+
+        guard let matchedAction = interaction.actions.first(where: { $0.id == trimmedActionID }) else {
+            return .invalidAction
+        }
+
+        let now = Date()
+        let response = TickerUserResponse(
+            actionID: matchedAction.id,
+            actionLabel: matchedAction.label,
+            inputText: inputText,
+            formValues: formValues,
+            checkedIDs: checkedIDs,
+            selectedChoices: selectedChoices,
+            respondedAt: now,
+            responder: responder
+        )
+
+        store.updateInteraction(interactionID: interactionID) { state in
+            state.status = .responded
+            state.viewedAt = state.viewedAt ?? now
+            state.response = response
+        }
+        store.markRead(id: item.id, isRead: true)
+
+        let outcome = TickerWaitOutcome(
+            status: .responded,
+            interactionID: interactionID,
+            itemID: item.id,
+            response: response,
+            timedOut: false,
+            notFound: false,
+            forbidden: false
+        )
+        resumeAllWaiters(for: interactionID, outcome: outcome)
+
+        broadcastSSE(
+            TickerResponseStreamEvent(
+                event: "interaction.responded",
+                interactionID: interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                status: .responded,
+                response: response,
+                timestamp: now
+            )
+        )
+
+        return .committed(response)
+    }
+
+    @discardableResult
+    public func cancelInteraction(
+        interactionID: String,
+        principalID: String? = nil,
+        store: TickerStore = .shared
+    ) -> TickerWaitOutcome {
+        guard let item = store.item(interactionID: interactionID),
+              let interaction = item.interaction else {
+            return TickerWaitOutcome(
+                status: .cancelled,
+                interactionID: interactionID,
+                itemID: nil,
+                response: nil,
+                timedOut: false,
+                notFound: true,
+                forbidden: false
+            )
+        }
+
+        if !Self.isAuthorized(principalID: principalID, ownerPrincipalID: interaction.ownerPrincipalID) {
+            return TickerWaitOutcome(
+                status: interaction.effectiveStatus,
+                interactionID: interactionID,
+                itemID: item.id,
+                response: nil,
+                timedOut: false,
+                notFound: false,
+                forbidden: true
+            )
+        }
+
+        if interaction.isExpiredNow {
+            expireInteraction(
+                interactionID: interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                store: store
+            )
+            return TickerWaitOutcome(
+                status: .expired,
+                interactionID: interactionID,
+                itemID: item.id,
+                response: nil,
+                timedOut: false,
+                notFound: false,
+                forbidden: false
+            )
+        }
+
+        if interaction.status.isTerminal {
+            return TickerWaitOutcome(
+                status: interaction.status,
+                interactionID: interactionID,
+                itemID: item.id,
+                response: interaction.response,
+                timedOut: false,
+                notFound: false,
+                forbidden: false
+            )
+        }
+
+        let now = Date()
+        store.updateInteraction(interactionID: interactionID) { state in
+            state.status = .cancelled
+        }
+
+        let outcome = TickerWaitOutcome(
+            status: .cancelled,
+            interactionID: interactionID,
+            itemID: item.id,
+            response: nil,
+            timedOut: false,
+            notFound: false,
+            forbidden: false
+        )
+        resumeAllWaiters(for: interactionID, outcome: outcome)
+
+        broadcastSSE(
+            TickerResponseStreamEvent(
+                event: "interaction.cancelled",
+                interactionID: interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                status: .cancelled,
+                response: nil,
+                timestamp: now
+            )
+        )
+
+        return outcome
+    }
+
+    public func notifyDismissed(item: TickerItem) {
+        guard let interaction = item.interaction, interaction.status.isOpen else {
+            return
+        }
+        let finalStatus: TickerInteractionStatus = interaction.isExpiredNow ? .expired : .cancelled
+        let eventName = finalStatus == .expired ? "interaction.expired" : "interaction.dismissed"
+
+        let outcome = TickerWaitOutcome(
+            status: finalStatus,
+            interactionID: interaction.interactionID,
+            itemID: item.id,
+            response: nil,
+            timedOut: false,
+            notFound: false,
+            forbidden: false
+        )
+        resumeAllWaiters(for: interaction.interactionID, outcome: outcome)
+
+        broadcastSSE(
+            TickerResponseStreamEvent(
+                event: eventName,
+                interactionID: interaction.interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                status: finalStatus,
+                response: nil,
+                timestamp: Date()
+            )
+        )
+    }
+
+    public func waitForResponse(
+        interactionID: String,
+        principalID: String? = nil,
+        waitMs: Int = 0,
+        store: TickerStore = .shared
+    ) async -> TickerWaitOutcome {
+        guard let item = store.item(interactionID: interactionID),
+              let interaction = item.interaction else {
+            return TickerWaitOutcome(
+                status: .cancelled,
+                interactionID: interactionID,
+                itemID: nil,
+                response: nil,
+                timedOut: false,
+                notFound: true,
+                forbidden: false
+            )
+        }
+
+        if !Self.isAuthorized(principalID: principalID, ownerPrincipalID: interaction.ownerPrincipalID) {
+            return TickerWaitOutcome(
+                status: interaction.effectiveStatus,
+                interactionID: interactionID,
+                itemID: item.id,
+                response: nil,
+                timedOut: false,
+                notFound: false,
+                forbidden: true
+            )
+        }
+
+        if interaction.isExpiredNow {
+            expireInteraction(
+                interactionID: interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                store: store
+            )
+            return TickerWaitOutcome(
+                status: .expired,
+                interactionID: interactionID,
+                itemID: item.id,
+                response: nil,
+                timedOut: false,
+                notFound: false,
+                forbidden: false
+            )
+        }
+
+        if interaction.status.isTerminal {
+            return TickerWaitOutcome(
+                status: interaction.status,
+                interactionID: interactionID,
+                itemID: item.id,
+                response: interaction.response,
+                timedOut: false,
+                notFound: false,
+                forbidden: false
+            )
+        }
+
+        if waitMs <= 0 || Task.isCancelled {
+            return TickerWaitOutcome(
+                status: interaction.status,
+                interactionID: interactionID,
+                itemID: item.id,
+                response: nil,
+                timedOut: false,
+                notFound: false,
+                forbidden: false
+            )
+        }
+
+        let clampedMs = min(max(waitMs, 1), 300_000)
+        let sleepMs: Int
+        if let expiresAt = interaction.expiresAt {
+            let remainingMs = max(1, Int(ceil(expiresAt.timeIntervalSinceNow * 1000.0)))
+            sleepMs = min(clampedMs, remainingMs)
+        } else {
+            sleepMs = clampedMs
+        }
+
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<TickerWaitOutcome, Never>) in
+                if Task.isCancelled {
+                    let current = store.item(interactionID: interactionID)
+                    continuation.resume(returning: TickerWaitOutcome(
+                        status: current?.interaction?.effectiveStatus ?? interaction.status,
+                        interactionID: interactionID,
+                        itemID: current?.id ?? item.id,
+                        response: current?.interaction?.response,
+                        timedOut: false,
+                        notFound: current == nil,
+                        forbidden: false
+                    ))
+                    return
+                }
+
+                let timeoutTask = Task { @MainActor [weak self] in
+                    do {
+                        try await Task.sleep(for: .milliseconds(sleepMs))
+                    } catch {
+                        return
+                    }
+                    self?.resolveWaiterTimeout(
+                        interactionID: interactionID,
+                        waiterID: waiterID,
+                        store: store
+                    )
+                }
+
+                self.waiters[interactionID, default: [:]][waiterID] = WaiterEntry(
+                    continuation: continuation,
+                    timeoutTask: timeoutTask
+                )
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelWaiter(
+                    interactionID: interactionID,
+                    waiterID: waiterID,
+                    store: store
+                )
+            }
+        }
+    }
+
+    @discardableResult
+    public func subscribeSSE(
+        principalID: String? = nil,
+        onForceClose: (@MainActor @Sendable () -> Void)? = nil,
+        handler: @escaping @Sendable (TickerResponseStreamEvent) -> Void
+    ) -> UUID {
+        let id = UUID()
+        let cleanedPrincipal = principalID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        sseSubscribers[id] = SSESubscriberEntry(
+            principalID: (cleanedPrincipal?.isEmpty == false) ? cleanedPrincipal : nil,
+            onForceClose: onForceClose,
+            handler: handler
+        )
+        return id
+    }
+
+    public func unsubscribeSSE(_ id: UUID) {
+        sseSubscribers.removeValue(forKey: id)
+    }
+
+    public func closeSSEStreams(forPrincipalID id: String) {
+        let needle = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return }
+        var toClose: [SSESubscriberEntry] = []
+        for (subID, entry) in sseSubscribers {
+            if entry.principalID == needle {
+                toClose.append(entry)
+                sseSubscribers.removeValue(forKey: subID)
+            }
+        }
+        for entry in toClose {
+            entry.onForceClose?()
+        }
+    }
+
+    // MARK: - Private Broker Helpers
+
+    private static func isAuthorized(principalID: String?, ownerPrincipalID: String) -> Bool {
+        guard let principalID else { return true }
+        let cleanOwner = ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanOwner.isEmpty {
+            // Fail closed: ownerless interactions are only accessible by the local principal.
+            return principalID == "local"
+        }
+        return cleanOwner == principalID
+    }
+
+    private func expireInteraction(
+        interactionID: String,
+        itemID: UUID,
+        ownerPrincipalID: String,
+        store: TickerStore
+    ) {
+        let now = Date()
+        store.updateInteraction(interactionID: interactionID) { state in
+            if state.status.isOpen {
+                state.status = .expired
+            }
+        }
+        let outcome = TickerWaitOutcome(
+            status: .expired,
+            interactionID: interactionID,
+            itemID: itemID,
+            response: nil,
+            timedOut: false,
+            notFound: false,
+            forbidden: false
+        )
+        resumeAllWaiters(for: interactionID, outcome: outcome)
+        broadcastSSE(
+            TickerResponseStreamEvent(
+                event: "interaction.expired",
+                interactionID: interactionID,
+                itemID: itemID,
+                ownerPrincipalID: ownerPrincipalID,
+                status: .expired,
+                response: nil,
+                timestamp: now
+            )
+        )
+    }
+
+    private func resolveWaiterTimeout(interactionID: String, waiterID: UUID, store: TickerStore) {
+        guard let item = store.item(interactionID: interactionID),
+              let interaction = item.interaction else {
+            if let entry = removeWaiter(interactionID: interactionID, waiterID: waiterID) {
+                entry.timeoutTask.cancel()
+                entry.continuation.resume(returning: TickerWaitOutcome(
+                    status: .cancelled,
+                    interactionID: interactionID,
+                    itemID: nil,
+                    response: nil,
+                    timedOut: false,
+                    notFound: true,
+                    forbidden: false
+                ))
+            }
+            return
+        }
+
+        if interaction.isExpiredNow {
+            expireInteraction(
+                interactionID: interactionID,
+                itemID: item.id,
+                ownerPrincipalID: interaction.ownerPrincipalID,
+                store: store
+            )
+            return
+        }
+
+        guard let entry = removeWaiter(interactionID: interactionID, waiterID: waiterID) else {
+            return
+        }
+        entry.timeoutTask.cancel()
+        entry.continuation.resume(returning: TickerWaitOutcome(
+            status: interaction.status,
+            interactionID: interactionID,
+            itemID: item.id,
+            response: interaction.response,
+            timedOut: interaction.status.isOpen,
+            notFound: false,
+            forbidden: false
+        ))
+    }
+
+    private func cancelWaiter(interactionID: String, waiterID: UUID, store: TickerStore) {
+        guard let entry = removeWaiter(interactionID: interactionID, waiterID: waiterID) else {
+            return
+        }
+        entry.timeoutTask.cancel()
+        let item = store.item(interactionID: interactionID)
+        let status = item?.interaction?.effectiveStatus ?? .cancelled
+        entry.continuation.resume(returning: TickerWaitOutcome(
+            status: status,
+            interactionID: interactionID,
+            itemID: item?.id,
+            response: item?.interaction?.response,
+            timedOut: false,
+            notFound: item == nil,
+            forbidden: false
+        ))
+    }
+
+    private func removeWaiter(interactionID: String, waiterID: UUID) -> WaiterEntry? {
+        guard var map = waiters[interactionID],
+              let entry = map.removeValue(forKey: waiterID) else {
+            return nil
+        }
+        if map.isEmpty {
+            waiters.removeValue(forKey: interactionID)
+        } else {
+            waiters[interactionID] = map
+        }
+        return entry
+    }
+
+    private func resumeAllWaiters(for interactionID: String, outcome: TickerWaitOutcome) {
+        guard let map = waiters.removeValue(forKey: interactionID) else { return }
+        for entry in map.values {
+            entry.timeoutTask.cancel()
+            entry.continuation.resume(returning: outcome)
+        }
+    }
+
+    private func broadcastSSE(_ event: TickerResponseStreamEvent) {
+        let eventOwner = event.ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entries = Array(sseSubscribers.values)
+        for entry in entries {
+            if let subscriberPrincipal = entry.principalID {
+                if eventOwner.isEmpty {
+                    guard subscriberPrincipal == "local" else { continue }
+                } else if eventOwner != subscriberPrincipal {
+                    continue
+                }
+            }
+            entry.handler(event)
+        }
+    }
+}
+
+// MARK: - Scoped Agent Principals & Keychain-Backed Tokens
+
+public enum TickerPrincipalScope: String, Codable, CaseIterable, Identifiable, Sendable {
+    case tickerOnly = "ticker_only"
+    case fullSuite = "full_suite"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .tickerOnly: return "Ticker Only"
+        case .fullSuite: return "Full MiniBox Suite"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .tickerOnly: return "Can post/query Ticker cards & responses; blocked from bridged MiniBox tools."
+        case .fullSuite: return "Full access to Ticker and all bridged MiniBox mini-app MCP tools."
+        }
+    }
+
+    public var allowsBridgedTools: Bool {
+        self == .fullSuite
+    }
+}
+
+public struct TickerPrincipalRecord: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var name: String
+    public var scope: TickerPrincipalScope
+    public let tokenPrefix: String
+    public let createdAt: Date
+    public var lastUsedAt: Date?
+
+    public init(
+        id: String,
+        name: String,
+        scope: TickerPrincipalScope,
+        tokenPrefix: String,
+        createdAt: Date = Date(),
+        lastUsedAt: Date? = nil
+    ) {
+        self.id = id
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.scope = scope
+        self.tokenPrefix = tokenPrefix
+        self.createdAt = createdAt
+        self.lastUsedAt = lastUsedAt
+    }
+
+    public func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "id": id,
+            "name": name,
+            "scope": scope.rawValue,
+            "token_prefix": tokenPrefix,
+            "created_at": TickerInteractionRuntime.iso8601String(from: createdAt)
+        ]
+        if let lastUsedAt {
+            dict["last_used_at"] = TickerInteractionRuntime.iso8601String(from: lastUsedAt)
+        }
+        return dict
+    }
+}
+
+public struct TickerAuthenticatedPrincipal: Equatable, Sendable {
+    public let id: String
+    public let displayName: String
+    public let scope: TickerPrincipalScope
+    public let isLegacyToken: Bool
+
+    public init(
+        id: String,
+        displayName: String,
+        scope: TickerPrincipalScope,
+        isLegacyToken: Bool
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.scope = scope
+        self.isLegacyToken = isLegacyToken
+    }
+
+    public func canAccessInteraction(_ state: TickerInteractionState) -> Bool {
+        let owner = state.ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if owner.isEmpty {
+            // Fail closed: legacy/ownerless interactions are only accessible by the local full-suite principal.
+            return id == "local" && scope == .fullSuite
+        }
+        return owner == id
+    }
+}
+
+public protocol TickerPrincipalSecretStore: Sendable {
+    func secret(forPrincipalID id: String) -> String?
+    func setSecret(_ secret: String, forPrincipalID id: String)
+    func removeSecret(forPrincipalID id: String)
+}
+
+public final class TickerKeychainPrincipalSecretStore: TickerPrincipalSecretStore, @unchecked Sendable {
+    public static let shared = TickerKeychainPrincipalSecretStore()
+    private let service = "com.tiago.minibox.ticker.principals"
+
+    public init() {}
+
+    public func secret(forPrincipalID id: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let value = String(data: data, encoding: .utf8),
+              !value.isEmpty else {
+            return nil
+        }
+        return value
+    }
+
+    public func setSecret(_ secret: String, forPrincipalID id: String) {
+        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        removeSecret(forPrincipalID: id)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return }
+
+        let attrs: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecValueData as String: data
+        ]
+        SecItemAdd(attrs as CFDictionary, nil)
+    }
+
+    public func removeSecret(forPrincipalID id: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+public final class TickerInMemoryPrincipalSecretStore: TickerPrincipalSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: String] = [:]
+
+    public init() {}
+
+    public func secret(forPrincipalID id: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage[id]
+    }
+
+    public func setSecret(_ secret: String, forPrincipalID id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            storage.removeValue(forKey: id)
+        } else {
+            storage[id] = trimmed
+        }
+    }
+
+    public func removeSecret(forPrincipalID id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.removeValue(forKey: id)
+    }
+}
+
+@MainActor
+@Observable
+public final class TickerPrincipalStore {
+    public static let shared = TickerPrincipalStore()
+
+    public nonisolated static let defaultsKey = "minibox.ticker.principals"
+
+    public nonisolated static var defaultSecretStore: any TickerPrincipalSecretStore {
+        if TickerInteractionRuntime.isRunningTests {
+            return TickerInMemoryPrincipalSecretStore()
+        }
+        return TickerKeychainPrincipalSecretStore.shared
+    }
+
+    public private(set) var principals: [TickerPrincipalRecord] = []
+
+    private let defaults: UserDefaults
+    private let secretStore: any TickerPrincipalSecretStore
+    private let responseBroker: TickerResponseBroker
+
+    public init(
+        defaults: UserDefaults = .standard,
+        secretStore: any TickerPrincipalSecretStore = TickerPrincipalStore.defaultSecretStore,
+        responseBroker: TickerResponseBroker = .shared
+    ) {
+        self.defaults = defaults
+        self.secretStore = secretStore
+        self.responseBroker = responseBroker
+        load()
+    }
+
+    public func createPrincipal(
+        name: String,
+        scope: TickerPrincipalScope = .tickerOnly
+    ) -> (record: TickerPrincipalRecord, rawToken: String) {
+        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = cleanedName.isEmpty ? "Remote Agent" : cleanedName
+        let id = "pr_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased())"
+        let rawToken = Self.generatePrincipalToken()
+        let prefix = String(rawToken.prefix(12))
+
+        secretStore.setSecret(rawToken, forPrincipalID: id)
+
+        let record = TickerPrincipalRecord(
+            id: id,
+            name: finalName,
+            scope: scope,
+            tokenPrefix: prefix,
+            createdAt: Date(),
+            lastUsedAt: nil
+        )
+        principals.insert(record, at: 0)
+        save()
+        return (record: record, rawToken: rawToken)
+    }
+
+    public func isPrincipalActive(id: String) -> Bool {
+        let cleaned = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return false }
+        return principals.contains(where: { $0.id == cleaned })
+    }
+
+    @discardableResult
+    public func revokePrincipal(id: String) -> Bool {
+        let cleaned = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return false }
+        secretStore.removeSecret(forPrincipalID: cleaned)
+        let before = principals.count
+        principals.removeAll(where: { $0.id == cleaned })
+        let removed = principals.count != before
+        if removed { save() }
+        responseBroker.closeSSEStreams(forPrincipalID: cleaned)
+        if responseBroker !== TickerResponseBroker.shared {
+            TickerResponseBroker.shared.closeSSEStreams(forPrincipalID: cleaned)
+        }
+        return removed
+    }
+
+    public func authenticate(
+        bearerToken: String?,
+        legacyToken: String? = nil
+    ) -> TickerAuthenticatedPrincipal? {
+        guard let provided = bearerToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !provided.isEmpty else {
+            return nil
+        }
+
+        // Check scoped principals first using constant-time comparison across all entries
+        var matchedIndex: Int?
+        for idx in principals.indices {
+            if let stored = secretStore.secret(forPrincipalID: principals[idx].id),
+               Self.constantTimeEquals(provided, stored) {
+                matchedIndex = idx
+            }
+        }
+
+        if let idx = matchedIndex {
+            principals[idx].lastUsedAt = Date()
+            save()
+            let record = principals[idx]
+            return TickerAuthenticatedPrincipal(
+                id: record.id,
+                displayName: record.name,
+                scope: record.scope,
+                isLegacyToken: false
+            )
+        }
+
+        if let legacy = legacyToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !legacy.isEmpty,
+           Self.constantTimeEquals(provided, legacy) {
+            return TickerAuthenticatedPrincipal(
+                id: "legacy",
+                displayName: "Local Agent",
+                scope: .fullSuite,
+                isLegacyToken: true
+            )
+        }
+
+        return nil
+    }
+
+    public nonisolated static func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
+        let a = Array(lhs.utf8)
+        let b = Array(rhs.utf8)
+        let maxLen = max(a.count, b.count)
+        guard maxLen > 0 else { return false }
+        var diff: UInt8 = (a.count == b.count) ? 0 : 1
+        for i in 0..<maxLen {
+            let x: UInt8 = i < a.count ? a[i] : 0
+            let y: UInt8 = i < b.count ? b[i] : 0
+            diff |= (x ^ y)
+        }
+        return diff == 0
+    }
+
+    public nonisolated static func generatePrincipalToken() -> String {
+        var bytes = [UInt8](repeating: 0, count: 24)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        if status == errSecSuccess {
+            let hex = bytes.map { String(format: "%02x", $0) }.joined()
+            return "mbtp_\(hex)"
+        }
+        let fallback = (UUID().uuidString + UUID().uuidString)
+            .replacingOccurrences(of: "-", with: "")
+            .lowercased()
+        return "mbtp_\(fallback.prefix(48))"
+    }
+
+    private func load() {
+        guard let data = defaults.data(forKey: Self.defaultsKey) else {
+            principals = []
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let decoded = try? decoder.decode([TickerPrincipalRecord].self, from: data) {
+            principals = decoded
+        } else {
+            principals = []
+        }
+    }
+
+    private func save() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(principals) {
+            defaults.set(data, forKey: Self.defaultsKey)
+        }
+    }
+}

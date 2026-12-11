@@ -3,6 +3,21 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.5.0] — 2026-12-10
+
+### Added
+- **Ticker Two-Way AI Billboard & Command Center over MCP**:
+  - **Bidirectional MCP & REST Contract**: Durable interaction IDs (`pending → viewed → responded | expired | cancelled`) with atomic first-click commit, per-principal idempotency, bounded long-poll waiters with TCP disconnect cancellation, and live SSE response stream (`GET /api/responses/stream`). New MCP tools: `ticker_post_interactive`, `ticker_get_response`, `ticker_cancel_interaction`, `ticker_ask`, `ticker_templates`, plus extended `ticker_post` (`visual`, `blocks`, `actions`, `template`, `message_type`).
+  - **7 Native Declarative Widgets (`TickerWidgetBlock`) & Template Library**: Zero-JS SwiftUI widgets (`callout`, `key_value`, `code_diff`, `progress`, `checklist`, `choice_group`, `text_input`), 5 built-in named templates (`approval`, `decision`, `read_ack`, `diff_review`, `progress`), and 1-click `"Salvar Template"` custom template store discoverable by any AI.
+  - **3 Swappable AI Inbox HUD Modes**: Switch live between **Billboard Strip**, **AI Inbox Stack** (floating desktop action cards), and **Calm Pill** (`🟢 Tudo tranquilo` / `🔴 N ações`), plus 1-click DND mute bell.
+  - **AI Mission Control + Inline Prism AI**: War Room upgraded with `Ações (N)` triage filter, full interactive widget cards, Templates Manager, and an embedded **Quick Prism AI** assistant (`MiniBoxAIRunner`) right beside Approve/Reject buttons.
+  - **Editable Urgency & Message-Type Rules (`TickerUrgencyStore`)**: Define custom sound (`Glass`/`Hero`/`Ping`/`Pop`/etc. with `Testar ▶`), HUD wake, and `FOCUS` promotion rules by `template`, `message_type`, `channel`, or `priority`, respecting DND and muted channels.
+  - **Tailscale Serve Multi-Laptop Security Hardening**: Scoped per-agent Bearer tokens (`Ticker Only` vs `Full Suite`) with Keychain storage, verified provenance badges, strict `Origin` + `Host` (DNS rebinding) validation, fail-closed remote/forwarded auth, interaction ownership isolation across all board & SSE routes, immediate SSE termination on token revocation, and copyable Tailscale Serve setup in Ticker Studio.
+- **Prism Quick Chat On-the-Fly Model/Harness/Effort Switcher & Long-Term Memory**:
+  - Clickable **`Harness · Model · Effort`** popover (`⌘M`) directly in the Prism command bar supporting all 12 `MiniBoxAIBackend` harnesses, live `MiniBoxModelCatalog` + custom model IDs, and instant zero-reset Effort switching (`Off`–`xHigh`).
+  - Per-session persistent `profileOverride` (secrets stripped before disk storage) & `chatMode` (`.fast`/`.web`/`.visual`/`.deep`), `Chat` filter in History rail, `500`-session cap, 8-turn cross-harness context window, and safe silent auto-distillation of per-chat long-term memory every 3 turns.
+- **Quick Assistant & Multi-Surface HUD Architecture Blueprint**: Documented in `docs/HUD_ASSISTANT_ARCHITECTURE.md` ready for `v2.6.0`.
+
 ## [2.4.1] — 2026-12-10
 
 ### Fixed
