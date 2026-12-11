@@ -965,7 +965,10 @@ public final class TickerRemoteStreamManager {
                 connectionStates[streamID] = .disconnected
                 return
             }
-            let token = tokenStore.token(forStreamID: streamID) ?? ""
+            let store = tokenStore
+            let token = await Task.detached(priority: .utility) {
+                store.token(forStreamID: streamID)
+            }.value ?? ""
 
             do {
                 let validBase = try TickerRemoteStreamSecurity.validateBaseURL(
