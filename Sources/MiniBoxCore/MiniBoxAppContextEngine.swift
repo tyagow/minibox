@@ -7,6 +7,7 @@ import Observation
 public enum MiniBoxAppContextDefaultsKey {
     public static let profiles = "minibox.appContext.profiles"
     public static let isContextEngineEnabled = "minibox.appContext.enabled"
+    public static let autoSwitchTickerLayout = "minibox.appContext.autoSwitchTickerLayout"
     public static let universalWidgetEnabled = "minibox.appContext.universalWidgetEnabled"
     public static let universalWidgetAutoHide = "minibox.appContext.universalWidgetAutoHide"
     public static let universalWidgetPinned = "minibox.appContext.universalWidgetPinned"
@@ -170,7 +171,7 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
         return parts.isEmpty ? "Padrão" : parts.joined(separator: " · ")
     }
 
-    /// Curated starter presets (editable, toggleable, removable).
+    /// Curated starter presets (calm by default: zero Ticker layout shifts on ⌘Tab; only Zoom enables DND).
     public static var starterProfiles: [MiniBoxAppHoverProfile] {
         [
             MiniBoxAppHoverProfile(
@@ -179,12 +180,12 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
                 appName: "Cursor",
                 symbolName: "curlybraces.square.fill",
                 isEnabled: true,
-                tickerBehavior: .inboxStack,
+                tickerBehavior: .keep,
                 enableDND: false,
-                focusChannels: ["deploys", "agents", "ci"],
+                focusChannels: [],
                 quickPromptHint: "Revise o diff atual ou explique o erro neste repositório",
                 showUniversalWidget: true,
-                notes: "Modo foco de código: Inbox espacial para decisões de agentes e deploys."
+                notes: "Vincule a pasta do projeto para abrir o ⚡ Pi direto no repositório."
             ),
             MiniBoxAppHoverProfile(
                 id: UUID(uuidString: "11111111-2700-4000-8000-000000000002") ?? UUID(),
@@ -192,12 +193,12 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
                 appName: "Xcode",
                 symbolName: "hammer.fill",
                 isEnabled: true,
-                tickerBehavior: .autoHide,
+                tickerBehavior: .keep,
                 enableDND: false,
-                focusChannels: ["deploys", "ci", "agents"],
+                focusChannels: [],
                 quickPromptHint: "Investigue warnings ou erros de compilação Swift neste projeto",
                 showUniversalWidget: true,
-                notes: "HUD recolhe sozinho no Xcode e expande só no hover."
+                notes: "Acesso rápido ao ⚡ Pi no projeto Swift atual."
             ),
             MiniBoxAppHoverProfile(
                 id: UUID(uuidString: "11111111-2700-4000-8000-000000000003") ?? UUID(),
@@ -205,12 +206,12 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
                 appName: "Google Chrome",
                 symbolName: "globe",
                 isEnabled: true,
-                tickerBehavior: .calmPill,
+                tickerBehavior: .keep,
                 enableDND: false,
                 focusChannels: [],
                 quickPromptHint: "Resuma ou pesquise sobre o que estou lendo agora",
                 showUniversalWidget: true,
-                notes: "Leitura calma no navegador com Calm Pill discreto."
+                notes: "Leitura e pesquisa rápida com Prism."
             ),
             MiniBoxAppHoverProfile(
                 id: UUID(uuidString: "11111111-2700-4000-8000-000000000004") ?? UUID(),
@@ -218,12 +219,12 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
                 appName: "Slack",
                 symbolName: "bubble.left.and.bubble.right.fill",
                 isEnabled: true,
-                tickerBehavior: .calmPill,
+                tickerBehavior: .keep,
                 enableDND: false,
-                focusChannels: ["alerts", "agents"],
+                focusChannels: [],
                 quickPromptHint: "Me ajude a responder esta thread de forma curta e natural",
                 showUniversalWidget: true,
-                notes: "Mantém alertas críticos visíveis sem poluir a tela."
+                notes: "Rascunhos rápidos de resposta no Slack."
             ),
             MiniBoxAppHoverProfile(
                 id: UUID(uuidString: "11111111-2700-4000-8000-000000000005") ?? UUID(),
@@ -231,11 +232,11 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
                 appName: "zoom.us",
                 symbolName: "video.fill",
                 isEnabled: true,
-                tickerBehavior: .calmPill,
+                tickerBehavior: .keep,
                 enableDND: true,
                 focusChannels: [],
                 showUniversalWidget: true,
-                notes: "Ativa DND automático em reuniões e restaura ao sair."
+                notes: "Ativa DND automático em reuniões (sem mudar o layout do HUD) e restaura ao sair."
             ),
             MiniBoxAppHoverProfile(
                 id: UUID(uuidString: "11111111-2700-4000-8000-000000000006") ?? UUID(),
@@ -245,7 +246,7 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
                 isEnabled: true,
                 tickerBehavior: .keep,
                 enableDND: false,
-                focusChannels: ["agents", "deploys"],
+                focusChannels: [],
                 quickPromptHint: "Explique a saída deste comando ou sugira o próximo passo",
                 showUniversalWidget: true,
                 notes: "Acesso rápido ao Pi Full Power a partir do Terminal."
@@ -261,19 +262,22 @@ public struct MiniBoxAppContextSnapshot: Equatable, Sendable {
     public let appPath: String?
     public let profile: MiniBoxAppHoverProfile?
     public let isContextEngineEnabled: Bool
+    public let autoSwitchTickerLayout: Bool
 
     public init(
         bundleIdentifier: String,
         appName: String,
         appPath: String?,
         profile: MiniBoxAppHoverProfile?,
-        isContextEngineEnabled: Bool
+        isContextEngineEnabled: Bool,
+        autoSwitchTickerLayout: Bool = true
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.appName = appName
         self.appPath = appPath
         self.profile = profile
         self.isContextEngineEnabled = isContextEngineEnabled
+        self.autoSwitchTickerLayout = autoSwitchTickerLayout
     }
 }
 
@@ -321,6 +325,15 @@ public final class MiniBoxAppContextStore {
         didSet {
             defaults.set(isContextEngineEnabled, forKey: MiniBoxAppContextDefaultsKey.isContextEngineEnabled)
             notifyObservers()
+        }
+    }
+
+    /// Opt-in gate for automatic Ticker HUD mode/visibility switching when changing macOS apps.
+    /// Off by default so ⌘Tab never causes jarring Ticker layout shifts unless explicitly enabled.
+    public var autoSwitchTickerLayout: Bool {
+        didSet {
+            defaults.set(autoSwitchTickerLayout, forKey: MiniBoxAppContextDefaultsKey.autoSwitchTickerLayout)
+            notifyObservers(force: true)
         }
     }
 
@@ -374,6 +387,12 @@ public final class MiniBoxAppContextStore {
             self.isContextEngineEnabled = defaults.bool(forKey: MiniBoxAppContextDefaultsKey.isContextEngineEnabled)
         } else {
             self.isContextEngineEnabled = true
+        }
+
+        if defaults.object(forKey: MiniBoxAppContextDefaultsKey.autoSwitchTickerLayout) != nil {
+            self.autoSwitchTickerLayout = defaults.bool(forKey: MiniBoxAppContextDefaultsKey.autoSwitchTickerLayout)
+        } else {
+            self.autoSwitchTickerLayout = false
         }
 
         if defaults.object(forKey: MiniBoxAppContextDefaultsKey.universalWidgetEnabled) != nil {
@@ -453,7 +472,8 @@ public final class MiniBoxAppContextStore {
             appName: lastExternalAppName,
             appPath: lastExternalAppPath,
             profile: activeProfile,
-            isContextEngineEnabled: isContextEngineEnabled
+            isContextEngineEnabled: isContextEngineEnabled,
+            autoSwitchTickerLayout: autoSwitchTickerLayout
         )
     }
 

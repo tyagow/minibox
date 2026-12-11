@@ -50,6 +50,15 @@ private final class MiniBoxUniversalDragNSView: NSView {
         true
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil && isDraggingWindow {
+            isDraggingWindow = false
+            didMoveBeyondThreshold = false
+            NSCursor.pop()
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
         dragStartMouse = NSEvent.mouseLocation
@@ -71,15 +80,6 @@ private final class MiniBoxUniversalDragNSView: NSView {
         let proposed = NSPoint(x: dragStartOrigin.x + dx, y: dragStartOrigin.y + dy)
         let clamped = MiniBoxUniversalWidgetController.clampOriginToScreens(proposed, size: window.frame.size)
         window.setFrameOrigin(clamped)
-    }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil && isDraggingWindow {
-            isDraggingWindow = false
-            didMoveBeyondThreshold = false
-            NSCursor.pop()
-        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -136,9 +136,8 @@ final class MiniBoxUniversalWidgetController {
     private var hoverCollapseTask: Task<Void, Never>?
     private var isPointerInside = false
 
-    private static let collapsedSize = NSSize(width: 268, height: 64)
-    private static let expandedSize = NSSize(width: 382, height: 396)
-    private static let windowPadding: CGFloat = 14
+    private static let collapsedSize = NSSize(width: 242, height: 62)
+    private static let expandedSize = NSSize(width: 316, height: 252)
 
     init(
         registry: MiniAppRegistry,
@@ -221,6 +220,9 @@ final class MiniBoxUniversalWidgetController {
             onConfigureCurrentApp: { [weak self] in
                 self?.onConfigureCurrentApp()
             },
+            onStartVoice: { [weak self] in
+                self?.openVoiceQuickChat()
+            },
             onOpenQuickChat: { [weak self] prompt, title in
                 self?.openContextualQuickChat(prompt: prompt, title: title)
             },
@@ -276,13 +278,12 @@ final class MiniBoxUniversalWidgetController {
             return
         }
 
-        // Keep open if pinned or auto-hide is turned off
         guard contextStore.universalWidgetAutoHide && !contextStore.universalWidgetPinned else {
             return
         }
 
         hoverCollapseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(280))
             guard !Task.isCancelled, let self, !self.isPointerInside else { return }
             guard self.contextStore.universalWidgetAutoHide && !self.contextStore.universalWidgetPinned else { return }
             self.setExpanded(false, animated: true)
@@ -316,15 +317,12 @@ final class MiniBoxUniversalWidgetController {
         if expanded {
             updateExpansionDirection()
         }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
             state.isExpanded = expanded
         }
         resizeForCurrentState(animated: animated)
     }
 
-    /// Decides whether the expanded spatial canvas blooms downward/upward and rightward/leftward
-    /// once at expansion time, locking both anchors through the matching collapse so hovering near
-    /// the screen midpoint produces zero horizontal or vertical drift.
     private func updateExpansionDirection() {
         guard let panel else { return }
         updateExpansionDirection(forCollapsedOrigin: panel.frame.origin)
@@ -357,24 +355,21 @@ final class MiniBoxUniversalWidgetController {
             return
         }
 
-        // Anchor X consistently using the locked expandsLeftward direction for both expand and collapse.
         let newX = state.expandsLeftward
             ? (currentFrame.maxX - targetSize.width)
             : currentFrame.minX
-
-        // Anchor Y so the pill capsule stays physically under the user's pointer!
-        let newY: CGFloat
-        if state.expandsUpward {
-            // Pill sits at the bottom of the panel -> keep minY anchored
-            newY = currentFrame.minY
-        } else {
-            // Pill sits at the top of the panel -> keep maxY anchored
-            newY = currentFrame.maxY - targetSize.height
-        }
+        let newY = state.expandsUpward
+            ? currentFrame.minY
+            : (currentFrame.maxY - targetSize.height)
 
         let clampedOrigin = Self.clampOriginToScreens(NSPoint(x: newX, y: newY), size: targetSize)
-        let targetFrame = NSRect(origin: clampedOrigin, size: targetSize)
-        panel.setFrame(targetFrame, display: true, animate: false)
+        panel.setFrame(NSRect(origin: clampedOrigin, size: targetSize), display: true, animate: false)
+    }
+
+    private func openVoiceQuickChat() {
+        if !MiniBoxHandoff.shared.openQuickChatVoice() {
+            openContextualQuickChat(prompt: nil, title: nil)
+        }
     }
 
     private func openContextualQuickChat(prompt: String?, title: String?) {
@@ -390,7 +385,6 @@ final class MiniBoxUniversalWidgetController {
 
     private func resolvedInitialOrigin(for size: NSSize) -> NSPoint {
         if let savedTopOrigin = contextStore.savedWidgetOrigin() {
-            // savedWidgetOrigin stores the anchor point (origin of collapsed pill frame)
             let x = state.expandsLeftward ? (savedTopOrigin.x - (size.width - Self.collapsedSize.width)) : savedTopOrigin.x
             let y = state.expandsUpward ? savedTopOrigin.y : (savedTopOrigin.y - (size.height - Self.collapsedSize.height))
             return Self.clampOriginToScreens(NSPoint(x: x, y: y), size: size)
@@ -401,9 +395,7 @@ final class MiniBoxUniversalWidgetController {
     private func defaultOrigin(for size: NSSize) -> NSPoint {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let x = visible.minX + 18
-        let y = visible.maxY - size.height - 14
-        return NSPoint(x: x, y: y)
+        return NSPoint(x: visible.minX + 18, y: visible.maxY - size.height - 14)
     }
 
     private func persistAnchoredOrigin(from origin: NSPoint) {
@@ -426,9 +418,8 @@ final class MiniBoxUniversalWidgetController {
         let center = NSPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
         let targetScreen = screens.first(where: { $0.frame.contains(center) })
             ?? screens.min(by: { lhs, rhs in
-                let dl = hypot(center.x - lhs.frame.midX, center.y - lhs.frame.midY)
-                let dr = hypot(center.x - rhs.frame.midX, center.y - rhs.frame.midY)
-                return dl < dr
+                hypot(center.x - lhs.frame.midX, center.y - lhs.frame.midY)
+                    < hypot(center.x - rhs.frame.midX, center.y - rhs.frame.midY)
             })
             ?? screens[0]
 
@@ -437,15 +428,11 @@ final class MiniBoxUniversalWidgetController {
         let maxX = max(minX, visible.maxX - size.width - 4)
         let minY = visible.minY + 4
         let maxY = max(minY, visible.maxY - size.height - 4)
-
-        return NSPoint(
-            x: min(max(origin.x, minX), maxX),
-            y: min(max(origin.y, minY), maxY)
-        )
+        return NSPoint(x: min(max(origin.x, minX), maxX), y: min(max(origin.y, minY), maxY))
     }
 }
 
-// MARK: - Spatial Orbit Glass View
+// MARK: - Clean, Minimal Orbit Glass View (Zero Clutter)
 
 private struct MiniBoxUniversalWidgetView: View {
     let registry: MiniAppRegistry
@@ -458,6 +445,7 @@ private struct MiniBoxUniversalWidgetView: View {
     let onTogglePin: () -> Void
     let onToggleAutoHide: () -> Void
     let onConfigureCurrentApp: () -> Void
+    let onStartVoice: () -> Void
     let onOpenQuickChat: (String?, String?) -> Void
     let onLaunchMiniApp: (String) -> Void
     let onOpenPalette: () -> Void
@@ -472,7 +460,7 @@ private struct MiniBoxUniversalWidgetView: View {
         if !contextStore.lastExternalAppName.isEmpty {
             return contextStore.lastExternalAppName
         }
-        return "Desktop"
+        return "MiniBox"
     }
 
     private var activeAppIcon: NSImage? {
@@ -481,14 +469,10 @@ private struct MiniBoxUniversalWidgetView: View {
         return MiniBoxAppContextStore.appIcon(forPath: path, bundleIdentifier: bundle)
     }
 
-    private var liveSignals: [MiniBoxRadarSignal] {
+    private var topUrgentSignal: MiniBoxRadarSignal? {
         _ = radar.revision
         let allowed = Set(registry.enabledApps.map(\.id))
-        return radar.collectSignals(allowedAppIDs: allowed)
-    }
-
-    private var topUrgentSignal: MiniBoxRadarSignal? {
-        liveSignals.first(where: { $0.urgency >= .attention })
+        return radar.collectSignals(allowedAppIDs: allowed).first(where: { $0.urgency >= .attention })
     }
 
     private var contentAlignment: Alignment {
@@ -501,23 +485,16 @@ private struct MiniBoxUniversalWidgetView: View {
     }
 
     var body: some View {
-        VStack(alignment: state.expandsLeftward ? .trailing : .leading, spacing: 8) {
-            if state.expandsUpward {
-                if state.isExpanded {
-                    expandedSpatialIslands
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: state.expandsLeftward ? .bottomTrailing : .bottomLeading)))
-                }
-                compactHeaderPill
+        Group {
+            if state.isExpanded {
+                expandedUnifiedCard
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: state.expandsUpward ? .bottom : .top)))
             } else {
-                compactHeaderPill
-                if state.isExpanded {
-                    expandedSpatialIslands
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: state.expandsLeftward ? .topTrailing : .topLeading)))
-                }
+                compactPill
+                    .transition(.opacity)
             }
-            Spacer(minLength: 0)
         }
-        .padding(12)
+        .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: contentAlignment)
         .background(Color.clear)
         .onHover { hovering in
@@ -525,12 +502,75 @@ private struct MiniBoxUniversalWidgetView: View {
         }
     }
 
-    // MARK: - Compact Draggable Orbit Pill (Always Visible & Smoothly Movable)
+    // MARK: - Compact Draggable Pill (1-Click Voice Always Ready)
 
-    private var compactHeaderPill: some View {
+    private var compactPill: some View {
         HStack(spacing: 8) {
-            // Left: Live status / active app icon
             ZStack {
+                if let icon = activeAppIcon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 17, height: 17)
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                } else {
+                    Image(systemName: "square.grid.2x2.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                }
+
+                if topUrgentSignal != nil {
+                    Circle()
+                        .fill(MiniBoxTheme.signalAmber)
+                        .frame(width: 6, height: 6)
+                        .offset(x: 7, y: -7)
+                }
+            }
+            .frame(width: 18, height: 18)
+
+            VStack(alignment: .leading, spacing: 0.5) {
+                Text(activeAppLabel)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.94))
+                    .lineLimit(1)
+
+                Text(topUrgentSignal?.label ?? (contextStore.activeProfile?.enableDND == true ? "DND ativo" : "MiniBox"))
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(topUrgentSignal != nil ? MiniBoxTheme.signalAmber : .white.opacity(0.52))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            // Direct 1-click Voice button right on the collapsed pill!
+            Button(action: onStartVoice) {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(MiniBoxTheme.vermilion.opacity(0.85)))
+            }
+            .buttonStyle(.plain)
+            .help("Falar com Prism agora (⌥⇧V)")
+        }
+        .padding(.leading, 11)
+        .padding(.trailing, 7)
+        .frame(height: 38)
+        .background {
+            ZStack {
+                glassSurface(cornerRadius: 19, highlightAmber: topUrgentSignal != nil)
+                MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: onPillClicked)
+            }
+        }
+        .contentShape(Capsule())
+    }
+
+    // MARK: - Single Clean Unified Card on Hover (No Stacked Clutter)
+
+    private var expandedUnifiedCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Draggable Header
+            HStack(spacing: 8) {
                 if let icon = activeAppIcon {
                     Image(nsImage: icon)
                         .resizable()
@@ -538,425 +578,204 @@ private struct MiniBoxUniversalWidgetView: View {
                         .frame(width: 18, height: 18)
                         .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                 } else {
-                    Image(systemName: contextStore.activeProfile?.symbolName ?? "square.grid.2x2.fill")
+                    Image(systemName: "square.grid.2x2.fill")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.9))
+                        .foregroundStyle(.white.opacity(0.88))
                 }
 
-                if topUrgentSignal != nil {
-                    Circle()
-                        .fill(MiniBoxTheme.signalAmber)
-                        .frame(width: 6.5, height: 6.5)
-                        .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 1))
-                        .offset(x: 7, y: -7)
-                }
-            }
-            .frame(width: 20, height: 20)
-
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text(activeAppLabel)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.95))
-                        .lineLimit(1)
-
-                    if contextStore.activeProfile?.enableDND == true {
-                        Text("DND")
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(red: 0.80, green: 0.72, blue: 1.0))
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.purple.opacity(0.28)))
-                    }
-                }
-
-                Text(pillSubtitle)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(topUrgentSignal != nil ? MiniBoxTheme.signalAmber : Color.white.opacity(0.58))
+                Text(activeAppLabel)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
-            }
 
-            Spacer(minLength: 4)
-
-            if state.isExpanded {
-                HStack(spacing: 4) {
-                    miniHeaderIconButton(
-                        symbol: contextStore.universalWidgetPinned ? "pin.fill" : "pin",
-                        tint: contextStore.universalWidgetPinned ? MiniBoxTheme.signalAmber : Color.white.opacity(0.62),
-                        help: contextStore.universalWidgetPinned ? "Desafixar widget" : "Fixar widget aberto",
-                        action: onTogglePin
-                    )
-                    miniHeaderIconButton(
-                        symbol: "slider.horizontal.3",
-                        tint: Color.white.opacity(0.76),
-                        help: "Configurar perfil de \(activeAppLabel)",
-                        action: onConfigureCurrentApp
-                    )
+                if let folder = contextStore.activeDefaultWorkspacePath {
+                    Text("📁 \(URL(fileURLWithPath: folder).lastPathComponent)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.56, green: 0.84, blue: 1.0))
+                        .lineLimit(1)
                 }
-            } else {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.45))
-                    .padding(.trailing, 2)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 40)
-        .background {
-            ZStack {
-                orbitGlassFill(cornerRadius: 20, highlightAccent: topUrgentSignal != nil)
-                MiniBoxUniversalDragHandle(
-                    onDragFinished: onDragFinished,
-                    onClick: onPillClicked
+
+                Spacer(minLength: 4)
+
+                iconButton(
+                    symbol: contextStore.universalWidgetPinned ? "pin.fill" : "pin",
+                    tint: contextStore.universalWidgetPinned ? MiniBoxTheme.signalAmber : .white.opacity(0.55),
+                    help: contextStore.universalWidgetPinned ? "Desafixar" : "Fixar aberto",
+                    action: onTogglePin
+                )
+                iconButton(
+                    symbol: "slider.horizontal.3",
+                    tint: .white.opacity(0.72),
+                    help: "Perfis por App",
+                    action: onConfigureCurrentApp
                 )
             }
-        }
-        .contentShape(Capsule())
-    }
+            .padding(.horizontal, 2)
+            .background(MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: onPillClicked))
 
-    private var pillSubtitle: String {
-        if let urgent = topUrgentSignal {
-            return urgent.label
-        }
-        if let profile = contextStore.activeProfile {
-            return profile.ruleSummary
-        }
-        return "MiniBox · Passe o mouse"
-    }
-
-    // MARK: - Expanded Spatial Orbit Islands
-
-    private var expandedSpatialIslands: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Island 1: Active App Context Card (Workspace / Quick Prompt / Configure)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text(contextStore.activeProfile != nil ? "PERFIL ATIVO" : "SEM PERFIL PARA ESTE APP")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.46))
-
-                    Spacer()
-
-                    if let profile = contextStore.activeProfile, !profile.focusChannels.isEmpty {
-                        Text(profile.focusChannels.prefix(2).map { "#\($0)" }.joined(separator: " "))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color(red: 0.56, green: 0.84, blue: 1.0))
+            // Optional 1-line alert ONLY when something actually needs attention
+            if let urgent = topUrgentSignal {
+                Button(action: urgent.onTap) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(urgent.accent)
+                            .frame(width: 6, height: 6)
+                        Text(urgent.label)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.95))
                             .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.5))
                     }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(urgent.accent.opacity(0.16)))
                 }
-
-                if let profile = contextStore.activeProfile {
-                    if let folderPath = contextStore.activeDefaultWorkspacePath {
-                        let folderName = URL(fileURLWithPath: folderPath).lastPathComponent
-                        Button {
-                            onOpenQuickChat(profile.quickPromptHint, "Pi · \(profile.appName)")
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(Color(red: 0.45, green: 0.78, blue: 1.0))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("Abrir ⚡ Pi em 📁 \(folderName)")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color.white.opacity(0.95))
-                                        .lineLimit(1)
-                                    if let hint = profile.quickPromptHint {
-                                        Text(hint)
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(Color.white.opacity(0.62))
-                                            .lineLimit(1)
-                                    }
-                                }
-                                Spacer(minLength: 4)
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(Color.white.opacity(0.55))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .fill(Color.white.opacity(0.08))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    } else if let hint = profile.quickPromptHint {
-                        Button {
-                            onOpenQuickChat(hint, "Pi · \(profile.appName)")
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(Color(red: 0.58, green: 0.76, blue: 1.0))
-                                Text(hint)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(Color.white.opacity(0.90))
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Spacer(minLength: 4)
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(Color.white.opacity(0.5))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .fill(Color.white.opacity(0.07))
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } else {
-                    Button {
-                        onConfigureCurrentApp()
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(MiniBoxTheme.signalAmber)
-                            Text("Criar regra de Hover para \(activeAppLabel)")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(Color.white.opacity(0.92))
-                                .lineLimit(1)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Color.white.opacity(0.07))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                // Live Calm Radar signals (e.g., pending Ticker 2-way actions)
-                if !liveSignals.isEmpty {
-                    VStack(spacing: 5) {
-                        ForEach(liveSignals.prefix(2)) { signal in
-                            Button {
-                                signal.onTap()
-                            } label: {
-                                HStack(spacing: 7) {
-                                    Image(systemName: signal.symbolName)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(signal.accent)
-                                    Text(signal.label)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(Color.white.opacity(0.94))
-                                        .lineLimit(1)
-                                    if let detail = signal.detail, !detail.isEmpty {
-                                        Text("· \(detail)")
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(Color.white.opacity(0.52))
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(signal.accent.opacity(0.14))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .strokeBorder(signal.accent.opacity(0.28), lineWidth: 0.75)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                .buttonStyle(.plain)
             }
-            .padding(12)
-            .background(orbitGlassFill(cornerRadius: 16, highlightAccent: false))
 
-            // Island 2: Instant Mini-App Spatial Launchpad
-            HStack(spacing: 6) {
-                spatialActionTile(
-                    title: "Ticker",
-                    symbol: "dot.radiowaves.left.and.right",
-                    accent: MiniBoxTheme.signalAmber
-                ) {
-                    onLaunchMiniApp("ticker")
-                }
+            // Clean 2×2 Primary Grid with real shortcuts
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                actionTile(
+                    title: "Voz",
+                    shortcut: "⌥⇧V",
+                    symbol: "mic.fill",
+                    accent: MiniBoxTheme.vermilion,
+                    emphasized: true,
+                    action: onStartVoice
+                )
 
-                spatialActionTile(
-                    title: "⚡ Pi",
-                    symbol: "bolt.circle.fill",
-                    accent: Color(red: 0.42, green: 0.62, blue: 1.0)
+                actionTile(
+                    title: "Prism / Pi",
+                    shortcut: "⌥⇧Space",
+                    symbol: "diamond.fill",
+                    accent: Color(red: 0.45, green: 0.65, blue: 1.0),
+                    emphasized: false
                 ) {
                     onOpenQuickChat(nil, nil)
                 }
 
-                spatialActionTile(
+                actionTile(
+                    title: "Ticker",
+                    shortcut: "⌘⇧T",
+                    symbol: "dot.radiowaves.left.and.right",
+                    accent: MiniBoxTheme.signalAmber,
+                    emphasized: false
+                ) {
+                    onLaunchMiniApp("ticker")
+                }
+
+                actionTile(
                     title: "SnapShot",
+                    shortcut: "⌘⇧X",
                     symbol: "camera.viewfinder",
-                    accent: MiniBoxTheme.vermilion
+                    accent: MiniBoxTheme.signalGreen,
+                    emphasized: false
                 ) {
                     onLaunchMiniApp("snapshot")
                 }
+            }
 
-                spatialActionTile(
-                    title: "Digest",
-                    symbol: "tray.full.fill",
-                    accent: MiniBoxTheme.signalGreen
-                ) {
+            // Minimal footer strip
+            HStack(spacing: 6) {
+                subtleChip("Resumo ⌘⇧E") {
+                    onLaunchMiniApp("prism")
+                }
+                subtleChip("Digest") {
                     onLaunchMiniApp("digest")
                 }
-            }
-            .padding(8)
-            .background(orbitGlassFill(cornerRadius: 16, highlightAccent: false))
-
-            // Island 3: Calm Footer Controls
-            HStack(spacing: 6) {
-                footerChip(
-                    title: contextStore.universalWidgetAutoHide ? "Auto-Hide ON" : "Sempre Aberto",
-                    symbol: contextStore.universalWidgetAutoHide ? "eye.slash" : "eye",
-                    isActive: contextStore.universalWidgetAutoHide,
-                    action: onToggleAutoHide
-                )
-
-                footerChip(
-                    title: "⌘K",
-                    symbol: "magnifyingglass",
-                    isActive: false,
-                    action: onOpenPalette
-                )
-
-                footerChip(
-                    title: "Perfis",
-                    symbol: "app.badge.checkmark",
-                    isActive: contextStore.activeProfile != nil,
-                    action: onConfigureCurrentApp
-                )
-
+                subtleChip("⌘K", action: onOpenPalette)
                 Spacer(minLength: 2)
-
-                footerChip(
-                    title: "Hub",
-                    symbol: "square.grid.2x2",
-                    isActive: false,
-                    action: onOpenHub
-                )
+                subtleChip("Hub", action: onOpenHub)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(orbitGlassFill(cornerRadius: 14, highlightAccent: false))
         }
+        .padding(12)
+        .background(glassSurface(cornerRadius: 16, highlightAmber: topUrgentSignal != nil))
     }
 
     // MARK: - Subcomponents
 
-    private func spatialActionTile(
+    private func actionTile(
         title: String,
+        shortcut: String,
         symbol: String,
         accent: Color,
+        emphasized: Bool,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 5) {
+            HStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(accent)
-                Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.90))
-                    .lineLimit(1)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(emphasized ? .white : accent)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(emphasized ? accent : accent.opacity(0.16)))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .lineLimit(1)
+                    Text(shortcut)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.48))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
+                    .fill(emphasized ? accent.opacity(0.20) : Color.white.opacity(0.06))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
+                    .strokeBorder(emphasized ? accent.opacity(0.45) : Color.white.opacity(0.09), lineWidth: 0.75)
             )
         }
         .buttonStyle(.plain)
     }
 
-    private func footerChip(
-        title: String,
-        symbol: String,
-        isActive: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
+    private func subtleChip(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 9.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 10, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.72))
-            .padding(.horizontal, 7.5)
-            .padding(.vertical, 4)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(isActive ? Color.white.opacity(0.16) : Color.white.opacity(0.06))
-            )
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.68))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(Color.white.opacity(0.06)))
         }
         .buttonStyle(.plain)
     }
 
-    private func miniHeaderIconButton(
-        symbol: String,
-        tint: Color,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
+    private func iconButton(symbol: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.white.opacity(0.08)))
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(Color.white.opacity(0.07)))
         }
         .buttonStyle(.plain)
         .help(help)
     }
 
-    private func orbitGlassFill(cornerRadius: CGFloat, highlightAccent: Bool) -> some View {
+    private func glassSurface(cornerRadius: CGFloat, highlightAmber: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return ZStack {
             VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-            Color(red: 0.055, green: 0.06, blue: 0.085).opacity(0.74)
-            LinearGradient(
-                colors: [
-                    Color.white.opacity(0.09),
-                    Color.white.opacity(0.015),
-                    (highlightAccent ? MiniBoxTheme.signalAmber : Color.blue).opacity(0.06)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            Color(red: 0.06, green: 0.065, blue: 0.085).opacity(0.76)
         }
         .clipShape(shape)
         .overlay(
             shape.strokeBorder(
-                LinearGradient(
-                    colors: [
-                        highlightAccent ? MiniBoxTheme.signalAmber.opacity(0.55) : Color.white.opacity(0.30),
-                        Color.white.opacity(0.10),
-                        Color.white.opacity(0.05)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: highlightAccent ? 1.0 : 0.8
+                highlightAmber ? MiniBoxTheme.signalAmber.opacity(0.48) : Color.white.opacity(0.18),
+                lineWidth: 0.8
             )
         )
-        .shadow(color: Color.black.opacity(0.36), radius: 14, y: 7)
-        .shadow(color: Color.black.opacity(0.18), radius: 3, y: 1)
+        .shadow(color: .black.opacity(0.36), radius: 14, y: 7)
     }
 }

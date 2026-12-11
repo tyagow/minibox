@@ -141,6 +141,16 @@ struct MiniBoxAppProfilesView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
 
+                Divider().frame(height: 16)
+
+                Toggle(isOn: $contextStore.autoSwitchTickerLayout) {
+                    Text("Mudar layout Ticker no ⌘Tab")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .help("Desligado por padrão para evitar layout shift no Ticker ao trocar de aplicativo")
+
                 Spacer()
 
                 if !contextStore.lastExternalAppName.isEmpty {

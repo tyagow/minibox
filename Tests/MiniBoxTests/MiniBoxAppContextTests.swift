@@ -299,11 +299,14 @@ struct MiniBoxAppContextTests {
             .appendingPathComponent("minibox-appcontext-reg-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: tempStoreURL) }
 
-        // 1. P1-4: findOrCreateProfile preserves existing Zoom rules instead of resetting them
+        // 1. P1-4: findOrCreateProfile preserves existing Zoom rules (including customized tickerBehavior) instead of resetting them
         let contextStore = MiniBoxAppContextStore(defaults: defaults, observeWorkspace: false)
-        let originalZoom = try #require(contextStore.profiles.first(where: { $0.bundleIdentifier == "us.zoom.xos" }))
+        #expect(contextStore.autoSwitchTickerLayout == false)
+        var originalZoom = try #require(contextStore.profiles.first(where: { $0.bundleIdentifier == "us.zoom.xos" }))
         #expect(originalZoom.enableDND == true)
-        #expect(originalZoom.tickerBehavior == .calmPill)
+        #expect(originalZoom.tickerBehavior == .keep)
+        originalZoom.tickerBehavior = .calmPill
+        _ = contextStore.upsertProfile(originalZoom)
 
         let pickedAgain = contextStore.findOrCreateProfile(
             bundleIdentifier: "us.zoom.xos",
@@ -554,5 +557,21 @@ struct MiniBoxAppContextTests {
         contextStore.toggleProfile(id: appB.id)
         #expect(contextStore.activeProfile == nil)
         _ = appA
+
+        // 4. Calm default: when autoSwitchTickerLayout == false, switching apps never shifts Ticker HUD layout
+        modeStore.viewMode = .inboxStack
+        tickerApp.applyAppContextSnapshot(
+            MiniBoxAppContextSnapshot(
+                bundleIdentifier: "com.test.calm",
+                appName: "Calm",
+                appPath: nil,
+                profile: calmProfile,
+                isContextEngineEnabled: true,
+                autoSwitchTickerLayout: false
+            ),
+            urgencyStore: urgency,
+            modeStore: modeStore
+        )
+        #expect(modeStore.viewMode == .inboxStack)
     }
 }

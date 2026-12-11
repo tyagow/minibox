@@ -354,8 +354,10 @@ public final class TickerMiniApp: MiniApp {
             restoreDNDIfUnmodified(urgencyStore: urgencyStore)
         }
 
-        // 2. Per-app Ticker HUD mode / auto-hide / visibility override with persisted baseline
-        let behavior = activeProfile?.tickerBehavior ?? .keep
+        // 2. Per-app Ticker HUD mode / auto-hide / visibility override (only when user explicitly opts in)
+        let behavior: MiniBoxAppTickerBehavior = snapshot.autoSwitchTickerLayout
+            ? (activeProfile?.tickerBehavior ?? .keep)
+            : .keep
         config.isHUDSuppressedByAppProfile = (behavior == .hidden)
 
         if behavior != .keep {

@@ -229,6 +229,7 @@ public final class MiniBoxHandoff {
     public var onBroadcastToTicker: (@MainActor (MiniBoxEntity) -> Void)?
     public var onRequestScreenCapture: (@MainActor () -> Void)?
     public var onOpenQuickChatWithContext: (@MainActor (String, String?, String?) -> Void)?
+    public var onOpenQuickChatVoice: (@MainActor () -> Void)?
 
     // Generic discoverable entity actions (any mini-app can register & discover!)
     public private(set) var entityActions: [MiniBoxEntityAction] = []
@@ -244,6 +245,7 @@ public final class MiniBoxHandoff {
     public var canBroadcastToTicker: Bool { onBroadcastToTicker != nil }
     public var canCaptureScreen: Bool { onRequestScreenCapture != nil }
     public var canOpenQuickChatWithContext: Bool { onOpenQuickChatWithContext != nil }
+    public var canOpenQuickChatVoice: Bool { onOpenQuickChatVoice != nil }
 
     // MARK: - Direct Typed Dispatchers
 
@@ -297,6 +299,13 @@ public final class MiniBoxHandoff {
     ) -> Bool {
         guard let handler = onOpenQuickChatWithContext else { return false }
         handler(prompt, title, workspacePath)
+        return true
+    }
+
+    @discardableResult
+    public func openQuickChatVoice() -> Bool {
+        guard let handler = onOpenQuickChatVoice else { return false }
+        handler()
         return true
     }
 

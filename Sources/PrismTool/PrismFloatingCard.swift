@@ -1048,6 +1048,7 @@ final class PrismCardHostState {
     var historyQuery: String = ""
     var isHistorySearchFocused: Bool = false
     var commandFocusTrigger: Int = 0
+    var voiceStartTrigger: Int = 0
     var historyStack: [UUID] = []
     var historyCursor: Int = -1
     /// Preserves live sessions that have unsent `commandText` drafts (including 0-turn Quick Chats
@@ -1209,6 +1210,10 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             currentPanel.animator().alphaValue = 1
         }
+    }
+
+    public var isVisible: Bool {
+        panel?.isVisible == true
     }
 
     /// Toggles visibility of the active Prism window without losing its live session.
@@ -1556,7 +1561,8 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         sessionTitle: String? = nil,
         preferPiFullPower: Bool = false,
         autoRun: Bool = true,
-        forceNew: Bool = false
+        forceNew: Bool = false,
+        startVoiceListening: Bool = false
     ) {
         let trimmedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cleanedTitle: String? = {
@@ -1606,6 +1612,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             existingPanel.alphaValue = 1
             bringPanelToFront(existingPanel)
             host.commandFocusTrigger &+= 1
+            if startVoiceListening {
+                host.voiceStartTrigger &+= 1
+            }
             return
         }
 
@@ -1624,6 +1633,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         }
         presentSession(chatSession, autoRunInstruction: nil, shouldAutoRun: false)
         hostState?.commandFocusTrigger &+= 1
+        if startVoiceListening {
+            hostState?.voiceStartTrigger &+= 1
+        }
 
         if !trimmedPrompt.isEmpty {
             if autoRun {
@@ -1963,6 +1975,8 @@ private struct PrismFloatingCardView: View {
     @State private var scratchInputText: String = ""
     @State private var hoverHint: PrismHoverHint?
     @State private var hoveredControlID: String?
+    @State private var voiceController = MiniBoxVoiceDictationController()
+    @State private var voiceBaseCommandText: String = ""
 
     private var session: PrismCardSession {
         hostState.activeSession
@@ -2216,12 +2230,21 @@ private struct PrismFloatingCardView: View {
             .accessibilityHidden(true)
         }
         .onAppear {
+            bindVoiceTranscriptHandler()
             if isEmptyQuickChat {
                 scheduleCommandFocus()
             }
         }
+        .onDisappear {
+            if voiceController.state.isListening || voiceController.state == .requestingPermission {
+                voiceController.stopListening(commitFinal: false)
+            }
+        }
         .onChange(of: hostState.commandFocusTrigger) { _, _ in
             scheduleCommandFocus()
+        }
+        .onChange(of: hostState.voiceStartTrigger) { _, _ in
+            startVoiceDictation()
         }
         .onChange(of: session.sessionID) { _, _ in
             showManualContextComposer = false
@@ -4351,8 +4374,37 @@ private struct PrismFloatingCardView: View {
                 modelSwitcherPillButton
             }
 
-            HStack(spacing: 9) {
-                TextField(commandPlaceholder, text: commandTextBinding)
+            if let voiceErr = voiceController.state.errorMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "mic.slash.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(MiniBoxTheme.signalAmber)
+                    Text(voiceErr)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        voiceController.clearError()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(MiniBoxTheme.signalAmber.opacity(0.14)))
+            }
+
+            HStack(spacing: 8) {
+                TextField(
+                    voiceController.state.isListening
+                        ? "🎙️ Ouvindo (\(voiceController.language.shortLabel))… fale agora"
+                        : commandPlaceholder,
+                    text: commandTextBinding
+                )
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .foregroundStyle(.white)
@@ -4360,6 +4412,60 @@ private struct PrismFloatingCardView: View {
                     .onSubmit {
                         submitCommand()
                     }
+
+                // Direct Voice Dictation button + PT/EN toggle
+                if !session.isRunning {
+                    HStack(spacing: 4) {
+                        if voiceController.state.isListening || voiceController.state == .requestingPermission {
+                            Button {
+                                voiceController.toggleLanguage()
+                            } label: {
+                                Text(voiceController.language.shortLabel)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Trocar idioma do ditado (PT / EN)")
+                        }
+
+                        Button {
+                            toggleVoiceDictation()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: voiceController.state.isListening ? "waveform.circle.fill" : "mic.fill")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                if voiceController.state.isListening {
+                                    Text("Parar")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                } else if voiceController.state == .requestingPermission {
+                                    Text("…")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                }
+                            }
+                            .foregroundStyle(
+                                voiceController.state.isListening
+                                    ? .white
+                                    : .white.opacity(0.76)
+                            )
+                            .padding(.horizontal, voiceController.state.isListening ? 8 : 6)
+                            .frame(height: 24)
+                            .background(
+                                Capsule().fill(
+                                    voiceController.state.isListening
+                                        ? MiniBoxTheme.vermilion
+                                        : Color.white.opacity(0.08)
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(voiceController.state.isListening
+                              ? "Parar ditado por voz"
+                              : "Falar por voz (\(voiceController.language.shortLabel) · ⌥⇧V)")
+                    }
+                }
 
                 if session.isRunning {
                     Button(action: onHideWindow) {
@@ -4418,7 +4524,42 @@ private struct PrismFloatingCardView: View {
         }
     }
 
+    private func bindVoiceTranscriptHandler() {
+        voiceController.onTranscript = { transcript, _ in
+            let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if voiceBaseCommandText.isEmpty {
+                session.commandText = trimmed
+            } else {
+                session.commandText = "\(voiceBaseCommandText) \(trimmed)"
+            }
+        }
+    }
+
+    private func startVoiceDictation() {
+        bindVoiceTranscriptHandler()
+        if !voiceController.state.isListening && voiceController.state != .requestingPermission {
+            voiceBaseCommandText = session.commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+            voiceController.startListening()
+            isCommandFocused = true
+        }
+    }
+
+    private func toggleVoiceDictation() {
+        bindVoiceTranscriptHandler()
+        if voiceController.state.isListening || voiceController.state == .requestingPermission {
+            voiceController.stopListening(commitFinal: true)
+        } else {
+            voiceBaseCommandText = session.commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+            voiceController.startListening()
+            isCommandFocused = true
+        }
+    }
+
     private func submitCommand() {
+        if voiceController.state.isListening || voiceController.state == .requestingPermission {
+            voiceController.stopListening(commitFinal: true)
+        }
         applyScratchInputIfNeeded()
         let rawPrompt = session.commandText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawPrompt.isEmpty else { return }

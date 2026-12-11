@@ -3,6 +3,14 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.7.1] — 2026-12-11
+
+### Fixed & Improved
+- **Zero Ticker Layout Shift on `⌘Tab`:** Per-app automatic Ticker HUD mode switching is now **opt-in (`autoSwitchTickerLayout = false`)** and all starter profiles default to `Manter HUD atual`, so switching apps never causes jarring Ticker layout shifts unless explicitly enabled.
+- **Fixed `⌥⌘E` Stuck in Orbit:** Opening Quick Chat/Card now cleanly dismisses Spatial Stage (Orbit), and `⌥⌘E` reliably toggles the Prism Card (or expands hidden Orbit into the full Prism Card / opens Quick Chat) instead of blinking Orbit panels.
+- **Direct Voice Everywhere (`🎙️` + `⌥⇧V`):** Added shared `MiniBoxVoiceDictationController` in `MiniBoxCore`, a direct **`🎙️` Voice button + `PT/EN` toggle** inside Prism Card & Quick Chat's input bar, global shortcut **`⌥⇧V`** to open Prism already listening, and a 1-click **`🎙️`** mic button directly on the Hover Widget pill.
+- **Cleaner, Zero-Clutter Hover Widget:** Replaced the 3 stacked boxes with a single compact, readable glass card showing **Voz (`⌥⇧V`)**, **Prism / Pi (`⌥⇧Space`)**, **Ticker (`⌘⇧T`)**, and **SnapShot (`⌘⇧X`)**.
+
 ## [2.7.0] — 2026-12-11
 
 ### Added

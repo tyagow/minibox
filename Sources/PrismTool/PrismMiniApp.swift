@@ -19,9 +19,15 @@ public final class PrismMiniApp: MiniApp {
     public static let spatialStageActionID = "prism.spatial-stage"
     public static let toggleVisibilityActionID = "prism.toggle-visibility"
     public static let quickChatActionID = "prism.quick-chat"
+    public static let voiceChatActionID = "prism.voice-chat"
     /// ⌥⇧Space — Prism Quick Chat (opens an empty, immediately focused AI chat & web research card from anywhere).
     public static let quickChatHotkey = HotkeyDescriptor(
         keyCode: UInt32(kVK_Space),
+        carbonModifiers: UInt32(optionKey | shiftKey)
+    )
+    /// ⌥⇧V — Direct Voice Chat with Prism (opens Quick Chat already listening to your microphone).
+    public static let voiceChatHotkey = HotkeyDescriptor(
+        keyCode: UInt32(kVK_ANSI_V),
         carbonModifiers: UInt32(optionKey | shiftKey)
     )
     /// ⌥⇧E — Prism Spatial Stage (never collides with ⌘⇧E card, ⌃⇧E clipboard, ⌃⇧T ticker, ⌘⇧L audio, ⌥⌘E toggle, ⌥⇧Space chat).
@@ -175,6 +181,10 @@ public final class PrismMiniApp: MiniApp {
                 preferPiFullPower: true,
                 autoRun: false
             )
+        }
+
+        MiniBoxHandoff.shared.onOpenQuickChatVoice = { [weak self] in
+            self?.openQuickChatWithVoice()
         }
 
         MiniBoxHandoff.shared.registerEntityAction(
@@ -520,6 +530,14 @@ public final class PrismMiniApp: MiniApp {
                 self?.openQuickChat()
             },
             MiniAppShortcutAction(
+                id: Self.voiceChatActionID,
+                title: "Falar com Prism (Voz)",
+                symbolName: "mic.fill",
+                defaultHotkey: Self.voiceChatHotkey
+            ) { [weak self] in
+                self?.openQuickChatWithVoice()
+            },
+            MiniAppShortcutAction(
                 id: Self.clipboardActionID,
                 title: "Analyze Clipboard with Prism",
                 symbolName: "doc.on.clipboard",
@@ -606,6 +624,14 @@ public final class PrismMiniApp: MiniApp {
                 self?.openQuickChat()
             },
             MiniAppMenuAction(
+                id: Self.voiceChatActionID,
+                title: "Falar com Prism (Voz)",
+                symbolName: "mic.fill",
+                shortcutHint: "⌥⇧V"
+            ) { [weak self] in
+                self?.openQuickChatWithVoice()
+            },
+            MiniAppMenuAction(
                 id: Self.spatialStageActionID,
                 title: "Spatial Stage (3D) — Selected Text",
                 symbolName: "cube.transparent",
@@ -675,6 +701,11 @@ public final class PrismMiniApp: MiniApp {
 
     // MARK: - Prism Card Actions
 
+    /// Opens Prism Quick Chat and immediately begins voice dictation in PT-BR/EN-US.
+    public func openQuickChatWithVoice() {
+        openQuickChat(startVoiceListening: true)
+    }
+
     /// Opens an empty, auto-focused Prism Quick Chat card (optionally running an initial prompt immediately
     /// and/or attaching a workspace folder with Pi Full Power).
     public func openQuickChat(
@@ -684,10 +715,11 @@ public final class PrismMiniApp: MiniApp {
         workspacePath: String? = nil,
         sessionTitle: String? = nil,
         preferPiFullPower: Bool = false,
-        autoRun: Bool = true
+        autoRun: Bool = true,
+        startVoiceListening: Bool = false
     ) {
-        if stageController.isPresented && !stageController.isHidden {
-            stageController.hideStage()
+        if stageController.isPresented {
+            stageController.dismiss(animated: false)
         }
         // Security (P1): Never silently switch an auto-running prompt (e.g. Command Palette Splash / L1 query)
         // to Pi Full Power with shell/filesystem tools. Only auto-attach the active app's linked project folder
@@ -714,7 +746,8 @@ public final class PrismMiniApp: MiniApp {
             workspacePath: resolvedWorkspace,
             sessionTitle: sessionTitle,
             preferPiFullPower: shouldPreferPi,
-            autoRun: autoRun
+            autoRun: autoRun,
+            startVoiceListening: startVoiceListening
         )
     }
 
@@ -1119,13 +1152,28 @@ public final class PrismMiniApp: MiniApp {
     /// ⌥⌘E: Hide / show the active Prism Card or Spatial Stage without closing or cancelling the session.
     /// If no Prism window is currently open, seamlessly reopens the most recent saved session.
     public func toggleWindowVisibility() {
-        if stageController.toggleVisibility() {
+        // 1. If the Prism Card is already visible on screen, hide it cleanly.
+        if cardController.isVisible {
+            cardController.hideWindow()
             return
         }
+        // 2. If Spatial Stage (Orbit) is currently visible on screen, dismiss it cleanly so ⌥⌘E never gets stuck blinking Orbit.
+        if stageController.isPresented && !stageController.isHidden {
+            stageController.dismiss(animated: true)
+            return
+        }
+        // 3. If a hidden Orbit session exists, convert it into the full Prism Card so the user gets Prism back immediately.
+        if stageController.isPresented {
+            stageController.expandToFullCard(showVisual: false, turnID: nil)
+            return
+        }
+        // 4. Otherwise show the hidden Prism Card, or reopen last session, or open a fresh Quick Chat.
         if cardController.toggleVisibility() {
             return
         }
-        _ = reopenLastSession()
+        if !reopenLastSession() {
+            openQuickChat()
+        }
     }
 
     @discardableResult
