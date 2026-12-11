@@ -230,6 +230,8 @@ public final class MiniBoxHandoff {
     public var onRequestScreenCapture: (@MainActor () -> Void)?
     public var onOpenQuickChatWithContext: (@MainActor (String, String?, String?) -> Void)?
     public var onOpenQuickChatVoice: (@MainActor () -> Void)?
+    /// Intercepts global `⌥⇧V` voice trigger when the unified Living Capsule is active; return `true` if handled.
+    public var onTriggerGlobalVoice: (@MainActor () -> Bool)?
 
     // Generic discoverable entity actions (any mini-app can register & discover!)
     public private(set) var entityActions: [MiniBoxEntityAction] = []

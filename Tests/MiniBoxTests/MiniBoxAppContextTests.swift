@@ -86,13 +86,23 @@ struct MiniBoxAppContextTests {
         #expect(store.activeProfile?.appName == "Cursor")
         #expect(snapshots.count == 1)
 
-        // Activating MiniBox itself must NOT clear lastExternal* or activeProfile
+        // Activating MiniBox itself or macOS system daemons (loginwindow, Spotlight) must NOT overwrite lastExternal*
         store.handleAppActivation(
             bundleIdentifier: "com.tiago.minibox",
             appName: "MiniBox",
             appPath: "/Applications/MiniBox.app"
         )
-        #expect(store.frontmostBundleID == "com.tiago.minibox")
+        store.handleAppActivation(
+            bundleIdentifier: "com.apple.loginwindow",
+            appName: "loginwindow",
+            appPath: "/System/Library/CoreServices/loginwindow.app"
+        )
+        store.handleAppActivation(
+            bundleIdentifier: "com.apple.Spotlight",
+            appName: "Spotlight",
+            appPath: nil
+        )
+        #expect(store.frontmostBundleID == "com.apple.spotlight")
         #expect(store.lastExternalBundleID == "com.todesktop.230313mzl4w4u92")
         #expect(store.activeProfile?.appName == "Cursor")
         #expect(snapshots.count == 1)

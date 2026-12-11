@@ -177,10 +177,20 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
     }
 
+    private var isCalmPillDelegatedToLivingCapsule: Bool {
+        modeStore.viewMode == .calmPill && MiniBoxAppContextStore.shared.universalWidgetEnabled
+    }
+
     public func showHUD() {
         config.isHUDVisible = true
         store.pruneExpired()
         startExpiryTimer()
+
+        if isCalmPillDelegatedToLivingCapsule {
+            hudPanel?.orderOut(nil)
+            widgetWindowController?.syncWindows()
+            return
+        }
 
         if let existing = hudPanel {
             applyWindowChrome(to: existing)
@@ -284,7 +294,19 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         if modeStore.viewMode != .inboxStack || !config.autoHideOnIdle {
             isInboxAutoHideCollapsed = false
         }
-        guard let panel = hudPanel else { return }
+        if isCalmPillDelegatedToLivingCapsule {
+            hudPanel?.orderOut(nil)
+            return
+        }
+        guard let panel = hudPanel else {
+            if config.isHUDVisible {
+                showHUD()
+            }
+            return
+        }
+        if config.isHUDVisible && !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
         hudMovePersistTask?.cancel()
         isApplyingLayout = true
         defer { isApplyingLayout = false }

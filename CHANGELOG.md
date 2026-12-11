@@ -3,6 +3,17 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.8.0] — 2026-12-11
+
+### Added & Redesigned
+- **MiniBox Living Capsule (Dynamic Island Obsidian Glass Redesign):**
+  - Replaced the 2×2 floating shortcut menu with **ONE calm, morphing living surface** inspired by Prism Orbit obsidian glass (`MiniBoxLivingCapsuleView`):
+    - **Calm Whisper (30pt):** Ultra-minimal frosted pill with breathing status orb, active app context (filtering macOS system daemons like `loginwindow`), and 1-click monochrome mic.
+    - **Live Decision Pill (36pt):** Morphs smoothly with a soft warm-amber rim when an AI agent awaits a 2-way decision, showing the headline + ice-white 1-click primary action inline (zero extra windows, zero Space switches).
+    - **Unified Command & Decision Ribbon (452pt):** Single **Voice + Text Brain Bar** (`MiniBoxCapsuleIntentRouter`) routing automatically across (A) 2-way card replies with mandatory inline confirmation preview, (B) explicit Ticker HUD/DND controls with 1-click inline Undo, and (C) Prism / `⚡ Pi` / Live Web Search, plus a whisper-quiet monochrome footer toolbar.
+    - **Real-Time 20Hz RMS Audio Waveform:** Added thread-safe RMS metering in `MiniBoxVoiceDictationController` driving a pure SwiftUI `Canvas` waveform when speaking (`⌥⇧V` or mic click).
+  - **Single-Surface Coexistence:** When Living Capsule is active and Ticker is in `.calmPill`, Ticker delegates the pill surface to the Living Capsule so two pills never compete on screen.
+
 ## [2.7.1] — 2026-12-11
 
 ### Fixed & Improved

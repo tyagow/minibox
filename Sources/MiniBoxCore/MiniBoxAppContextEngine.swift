@@ -307,6 +307,21 @@ public final class MiniBoxAppContextStore {
     public static let miniBoxBundleID = "com.tiago.minibox"
     public static let openProfilesNotification = Notification.Name("MiniBoxAppContext.openProfiles")
 
+    private static let ignoredSystemBundleIDs: Set<String> = [
+        "com.tiago.minibox",
+        "com.apple.loginwindow",
+        "com.apple.usernotificationcenter",
+        "com.apple.controlcenter",
+        "com.apple.notificationcenterui",
+        "com.apple.dock",
+        "com.apple.windowmanager",
+        "com.apple.screensaver.engine",
+        "com.apple.securityagent",
+        "com.apple.spotlight",
+        "com.apple.systemuiserver",
+        "com.apple.universalcontrol"
+    ]
+
     public private(set) var profiles: [MiniBoxAppHoverProfile] = []
     public private(set) var frontmostBundleID: String = ""
     public private(set) var frontmostAppName: String = ""
@@ -557,8 +572,10 @@ public final class MiniBoxAppContextStore {
         frontmostAppName = cleanName
         frontmostAppPath = appPath
 
-        let isSelf = normalizedID == Self.miniBoxBundleID || cleanName.lowercased() == "minibox"
-        guard !isSelf else { return }
+        let isIgnoredSystemOrSelf = Self.ignoredSystemBundleIDs.contains(normalizedID)
+            || cleanName.lowercased() == "minibox"
+            || cleanName.lowercased() == "loginwindow"
+        guard !isIgnoredSystemOrSelf else { return }
         guard !normalizedID.isEmpty || !cleanName.isEmpty else { return }
 
         lastExternalBundleID = normalizedID

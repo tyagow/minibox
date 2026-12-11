@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import Observation
+import os
 import Speech
 
 // MARK: - Shared Voice Dictation Language & State (Rule R06)
@@ -53,6 +54,7 @@ public enum MiniBoxVoiceDictationState: Equatable, Sendable {
 
 private final class MiniBoxSpeechAudioForwarder: @unchecked Sendable {
     private let request: SFSpeechAudioBufferRecognitionRequest
+    private let latestRMS = OSAllocatedUnfairLock<Float>(initialState: 0)
 
     init(request: SFSpeechAudioBufferRecognitionRequest) {
         self.request = request
@@ -60,6 +62,30 @@ private final class MiniBoxSpeechAudioForwarder: @unchecked Sendable {
 
     func append(_ buffer: AVAudioPCMBuffer) {
         request.append(buffer)
+        let frameLength = Int(buffer.frameLength)
+        let channelCount = Int(buffer.format.channelCount)
+        guard frameLength > 0, channelCount > 0, let channels = buffer.floatChannelData else { return }
+
+        let stride = max(1, buffer.stride)
+        var sumSquares: Double = 0
+        for ch in 0..<channelCount {
+            let ptr = channels[ch]
+            var i = 0
+            while i < frameLength {
+                let sample = Double(ptr[i * stride])
+                sumSquares += sample * sample
+                i += 1
+            }
+        }
+        let rms = Float(sqrt(sumSquares / Double(frameLength * channelCount)))
+        latestRMS.withLock { $0 = rms }
+    }
+
+    func normalizedLevel() -> Double {
+        let rms = Double(latestRMS.withLock { $0 })
+        let clamped = max(rms, 1e-5)
+        let db = 20.0 * log10(clamped)
+        return min(max((db + 60.0) / 60.0, 0.0), 1.0)
     }
 }
 
@@ -78,6 +104,7 @@ public final class MiniBoxVoiceDictationController {
 
     public private(set) var state: MiniBoxVoiceDictationState = .idle
     public private(set) var liveTranscript: String = ""
+    public private(set) var audioLevel: Double = 0
 
     /// Called on MainActor with `(transcript, isFinal)` whenever speech updates arrive.
     @ObservationIgnored
@@ -91,6 +118,8 @@ public final class MiniBoxVoiceDictationController {
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     @ObservationIgnored
     private var recognitionTask: SFSpeechRecognitionTask?
+    @ObservationIgnored
+    private var levelSamplingTask: Task<Void, Never>?
     @ObservationIgnored
     private var activeSessionID = UUID()
 
@@ -220,6 +249,19 @@ public final class MiniBoxVoiceDictationController {
         self.recognitionRequest = request
         self.state = .listening
 
+        levelSamplingTask?.cancel()
+        levelSamplingTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, let self, self.activeSessionID == sessionID, self.state.isListening else {
+                    break
+                }
+                let target = forwarder.normalizedLevel()
+                // Smooth rise/fall for organic waveform feel
+                self.audioLevel = (self.audioLevel * 0.35) + (target * 0.65)
+            }
+        }
+
         self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let isFinal = result?.isFinal ?? false
@@ -257,6 +299,9 @@ public final class MiniBoxVoiceDictationController {
         if resetSessionID {
             activeSessionID = UUID()
         }
+        levelSamplingTask?.cancel()
+        levelSamplingTask = nil
+        audioLevel = 0
         if let engine = audioEngine {
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)

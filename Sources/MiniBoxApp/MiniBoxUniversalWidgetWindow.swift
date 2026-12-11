@@ -1,9 +1,11 @@
 import AppKit
 import MiniBoxCore
 import Observation
+import PrismTool
 import SwiftUI
+import TickerTool
 
-// MARK: - Non-Activating Orbit Hover Panel (Zero Space Switching, APPKIT-001 Compliant)
+// MARK: - Non-Activating Living Capsule Panel (Zero Space Switching, APPKIT-001 Compliant)
 
 @MainActor
 final class MiniBoxUniversalWidgetPanel: NSPanel {
@@ -112,7 +114,23 @@ private struct MiniBoxUniversalDragHandle: NSViewRepresentable {
     }
 }
 
-// MARK: - Universal Hover Widget State & Controller
+// MARK: - Living Capsule State & Models
+
+struct MiniBoxCapsulePendingConfirmation: Equatable {
+    let itemID: UUID
+    let interactionID: String
+    let sourceName: String
+    let headline: String
+    let actionID: String
+    let actionLabel: String
+    let requiresInput: Bool
+    var note: String
+}
+
+struct MiniBoxCapsuleUndoBanner: Equatable {
+    let summary: String
+    let snapshot: TickerHUDLayoutSnapshot
+}
 
 @MainActor
 @Observable
@@ -120,12 +138,45 @@ final class MiniBoxUniversalWidgetState {
     var isExpanded = false
     var expandsUpward = false
     var expandsLeftward = false
+
+    var inputText = ""
+    var inputFocusTrigger = 0
+    var selectedPendingIndex = 0
+
+    /// Active inline confirmation when voice/text matched a 2-way card reply (Route A).
+    var pendingConfirmation: MiniBoxCapsulePendingConfirmation?
+    /// Inline input prompt when user clicked a `requiresInput: true` button directly on the card.
+    var inlineInputAction: (itemID: UUID, interactionID: String, actionID: String, actionLabel: String)?
+    var inlineNoteText = ""
+
+    /// Brief status feedback / Undo banner after HUD control or 2-way commit.
+    var undoBanner: MiniBoxCapsuleUndoBanner?
+    var receiptMessage: String?
+
+    /// Shared voice dictation controller with real 20Hz RMS audioLevel.
+    let voiceController = MiniBoxVoiceDictationController()
+    var voiceBaseInputText = ""
+
+    /// Captured context when typing/listening started so mid-utterance app switches never drift targets.
+    var capturedSnapshot: MiniBoxAppContextSnapshot?
+    var capturedPendingItemID: UUID?
+
+    var hasActiveWork: Bool {
+        voiceController.state.isListening
+            || voiceController.state == .requestingPermission
+            || !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || pendingConfirmation != nil
+            || inlineInputAction != nil
+    }
 }
+
+// MARK: - Living Capsule Window Controller
 
 @MainActor
 final class MiniBoxUniversalWidgetController {
     private let registry: MiniAppRegistry
     private let contextStore: MiniBoxAppContextStore
+    private let tickerStore: TickerStore
     private let state = MiniBoxUniversalWidgetState()
 
     private let onOpenHub: () -> Void
@@ -134,23 +185,40 @@ final class MiniBoxUniversalWidgetController {
 
     private var panel: MiniBoxUniversalWidgetPanel?
     private var hoverCollapseTask: Task<Void, Never>?
+    private var transientToastTask: Task<Void, Never>?
     private var isPointerInside = false
 
-    private static let collapsedSize = NSSize(width: 242, height: 62)
-    private static let expandedSize = NSSize(width: 316, height: 252)
+    // Exact craft geometry (generous transparent padding so dual shadows dissolve completely with zero edge clipping)
+    private static let calmCollapsedSize = NSSize(width: 244, height: 82)
+    private static let decisionCollapsedSize = NSSize(width: 412, height: 88)
+    private static let expandedCompactSize = NSSize(width: 500, height: 162)
+    private static let expandedRichSize = NSSize(width: 500, height: 278)
 
     init(
         registry: MiniAppRegistry,
         contextStore: MiniBoxAppContextStore = .shared,
+        tickerStore: TickerStore = .shared,
         onOpenHub: @escaping () -> Void,
         onOpenPalette: @escaping () -> Void,
         onConfigureCurrentApp: @escaping () -> Void
     ) {
         self.registry = registry
         self.contextStore = contextStore
+        self.tickerStore = tickerStore
         self.onOpenHub = onOpenHub
         self.onOpenPalette = onOpenPalette
         self.onConfigureCurrentApp = onConfigureCurrentApp
+
+        state.voiceController.onTranscript = { [weak self] transcript, _ in
+            guard let self else { return }
+            let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if self.state.voiceBaseInputText.isEmpty {
+                self.state.inputText = trimmed
+            } else {
+                self.state.inputText = "\(self.state.voiceBaseInputText) \(trimmed)"
+            }
+        }
 
         contextStore.addObserver(id: "minibox.universal-widget", deliverInitial: false) { [weak self] _ in
             self?.syncVisibilityForContext()
@@ -159,6 +227,23 @@ final class MiniBoxUniversalWidgetController {
 
     var isVisible: Bool {
         panel?.isVisible ?? false
+    }
+
+    private var hasPendingDecisions: Bool {
+        !tickerStore.pendingActionItems.isEmpty
+    }
+
+    private var currentTargetSize: NSSize {
+        if state.isExpanded {
+            let needsRichHeight = hasPendingDecisions
+                || state.pendingConfirmation != nil
+                || state.inlineInputAction != nil
+                || state.undoBanner != nil
+                || state.receiptMessage != nil
+                || state.voiceController.state.errorMessage != nil
+            return needsRichHeight ? Self.expandedRichSize : Self.expandedCompactSize
+        }
+        return hasPendingDecisions ? Self.decisionCollapsedSize : Self.calmCollapsedSize
     }
 
     func syncVisibilityForContext() {
@@ -172,6 +257,22 @@ final class MiniBoxUniversalWidgetController {
         }
     }
 
+    /// Opens the Living Capsule directly in Voice Listening mode (called by `⌥⇧V` or mic click).
+    func startVoiceInCapsule() {
+        guard NSApp != nil else { return }
+        if !isVisible {
+            show()
+        }
+        captureCurrentContextIfNeeded()
+        setExpanded(true, animated: true)
+        panel?.makeKeyAndOrderFront(nil)
+        state.inputFocusTrigger &+= 1
+        if !state.voiceController.state.isListening && state.voiceController.state != .requestingPermission {
+            state.voiceBaseInputText = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+            state.voiceController.startListening()
+        }
+    }
+
     func show() {
         guard NSApp != nil else { return }
         let shouldStartExpanded = !contextStore.universalWidgetAutoHide || contextStore.universalWidgetPinned
@@ -181,11 +282,11 @@ final class MiniBoxUniversalWidgetController {
             if !panel.isVisible {
                 panel.orderFrontRegardless()
             }
-            resizeForCurrentState(animated: false)
+            resizeForCurrentState()
             return
         }
 
-        let collapsedAnchor = contextStore.savedWidgetOrigin() ?? defaultOrigin(for: Self.collapsedSize)
+        let collapsedAnchor = contextStore.savedWidgetOrigin() ?? defaultOrigin(for: Self.calmCollapsedSize)
         if shouldStartExpanded {
             updateExpansionDirection(forCollapsedOrigin: collapsedAnchor)
         } else {
@@ -193,14 +294,15 @@ final class MiniBoxUniversalWidgetController {
             state.expandsLeftward = false
         }
 
-        let initialSize = shouldStartExpanded ? Self.expandedSize : Self.collapsedSize
+        let initialSize = currentTargetSize
         let origin = resolvedInitialOrigin(for: initialSize)
         let newPanel = MiniBoxUniversalWidgetPanel(
             contentRect: NSRect(origin: origin, size: initialSize)
         )
-        let rootView = MiniBoxUniversalWidgetView(
+        let rootView = MiniBoxLivingCapsuleView(
             registry: registry,
             contextStore: contextStore,
+            tickerStore: tickerStore,
             state: state,
             onHoverChanged: { [weak self] hovering in
                 self?.handleHoverChanged(hovering)
@@ -211,29 +313,48 @@ final class MiniBoxUniversalWidgetController {
             onPillClicked: { [weak self] in
                 self?.toggleExpandedManually()
             },
+            onRequestFocus: { [weak self] in
+                self?.focusCapsuleForTyping()
+            },
+            onToggleVoice: { [weak self] in
+                self?.toggleVoiceListening()
+            },
+            onSubmitInput: { [weak self] in
+                self?.submitUnifiedInput()
+            },
+            onCommitCardAction: { [weak self] item, action in
+                self?.handleCardActionClick(item: item, action: action)
+            },
+            onSubmitInlineNote: { [weak self] in
+                self?.commitInlineNoteAction()
+            },
+            onConfirmRoutedReply: { [weak self] in
+                self?.confirmPendingReply()
+            },
+            onCancelRoutedReply: { [weak self] in
+                self?.state.pendingConfirmation = nil
+                self?.resizeForCurrentState()
+            },
+            onUndoHUDControl: { [weak self] in
+                self?.performUndoHUDControl()
+            },
             onTogglePin: { [weak self] in
                 self?.togglePin()
-            },
-            onToggleAutoHide: { [weak self] in
-                self?.toggleAutoHide()
             },
             onConfigureCurrentApp: { [weak self] in
                 self?.onConfigureCurrentApp()
             },
-            onStartVoice: { [weak self] in
-                self?.openVoiceQuickChat()
-            },
-            onOpenQuickChat: { [weak self] prompt, title in
-                self?.openContextualQuickChat(prompt: prompt, title: title)
+            onOpenPrism: { [weak self] in
+                self?.openContextualPrism(prompt: nil, mode: .fast, workspacePath: self?.contextStore.activeDefaultWorkspacePath, preferPi: nil)
             },
             onLaunchMiniApp: { [weak self] appID in
                 self?.registry.launch(appID)
             },
-            onOpenPalette: { [weak self] in
-                self?.onOpenPalette()
-            },
             onOpenHub: { [weak self] in
                 self?.onOpenHub()
+            },
+            onContentStateChanged: { [weak self] in
+                self?.resizeForCurrentState()
             }
         )
         let hosting = NSHostingView(rootView: rootView)
@@ -247,6 +368,9 @@ final class MiniBoxUniversalWidgetController {
     func hide() {
         hoverCollapseTask?.cancel()
         hoverCollapseTask = nil
+        if state.voiceController.state.isListening || state.voiceController.state == .requestingPermission {
+            state.voiceController.stopListening(commitFinal: false)
+        }
         isPointerInside = false
         panel?.orderOut(nil)
     }
@@ -264,7 +388,270 @@ final class MiniBoxUniversalWidgetController {
         persistAnchoredOrigin(from: targetOrigin)
     }
 
-    // MARK: - Hover & Expansion Lifecycle
+    // MARK: - Unified Brain Actions
+
+    private func captureCurrentContextIfNeeded() {
+        if state.capturedSnapshot == nil {
+            state.capturedSnapshot = contextStore.currentSnapshot
+        }
+        if state.capturedPendingItemID == nil {
+            state.capturedPendingItemID = currentDisplayedPendingItem()?.id
+        }
+    }
+
+    private func clearCapturedContext() {
+        state.capturedSnapshot = nil
+        state.capturedPendingItemID = nil
+    }
+
+    private func currentDisplayedPendingItem() -> TickerItem? {
+        let pending = tickerStore.pendingActionItems
+        guard !pending.isEmpty else { return nil }
+        let idx = min(max(state.selectedPendingIndex, 0), pending.count - 1)
+        return pending[idx]
+    }
+
+    private func focusCapsuleForTyping() {
+        captureCurrentContextIfNeeded()
+        if !state.isExpanded {
+            setExpanded(true, animated: true)
+        }
+        panel?.makeKeyAndOrderFront(nil)
+        state.inputFocusTrigger &+= 1
+    }
+
+    private func toggleVoiceListening() {
+        if state.voiceController.state.isListening || state.voiceController.state == .requestingPermission {
+            state.voiceController.stopListening(commitFinal: true)
+            let spoken = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !spoken.isEmpty {
+                submitUnifiedInput()
+            }
+        } else {
+            startVoiceInCapsule()
+        }
+    }
+
+    private func submitUnifiedInput() {
+        if state.voiceController.state.isListening || state.voiceController.state == .requestingPermission {
+            state.voiceController.stopListening(commitFinal: true)
+        }
+
+        // If a confirmation preview is already waiting and the user hits Return, confirm it!
+        if state.pendingConfirmation != nil && state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            confirmPendingReply()
+            return
+        }
+
+        let raw = state.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+
+        let snapshot = state.capturedSnapshot ?? contextStore.currentSnapshot
+        let pendingItem: TickerItem? = {
+            if let capturedID = state.capturedPendingItemID,
+               let stillOpen = tickerStore.pendingActionItems.first(where: { $0.id == capturedID }) {
+                return stillOpen
+            }
+            return currentDisplayedPendingItem()
+        }()
+
+        state.inputText = ""
+        clearCapturedContext()
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let route = await MiniBoxCapsuleIntentRouter.route(
+                utterance: raw,
+                activePendingItem: pendingItem,
+                appContext: snapshot
+            )
+            switch route {
+            case .confirmCardReply(let itemID, let interactionID, let sourceName, let headline, let actionID, let actionLabel, let requiresInput, let note):
+                self.state.pendingConfirmation = MiniBoxCapsulePendingConfirmation(
+                    itemID: itemID,
+                    interactionID: interactionID,
+                    sourceName: sourceName,
+                    headline: headline,
+                    actionID: actionID,
+                    actionLabel: actionLabel,
+                    requiresInput: requiresInput,
+                    note: note
+                )
+                self.resizeForCurrentState()
+
+            case .applyHUDControl(let plan, let summary):
+                let prior = TickerHUDAssistantEngine.apply(
+                    plan: plan,
+                    config: .shared,
+                    modeStore: .shared,
+                    urgencyStore: .shared,
+                    deckStore: .shared,
+                    recordUndo: true
+                )
+                if let tickerApp = self.registry.app(withID: "ticker") as? TickerMiniApp {
+                    tickerApp.hudController.refreshLayout()
+                }
+                self.state.undoBanner = MiniBoxCapsuleUndoBanner(summary: summary, snapshot: prior)
+                self.scheduleClearTransientBanners(afterSeconds: 8)
+                self.resizeForCurrentState()
+
+            case .askPrism(let prompt, let mode, let workspacePath, let preferPi):
+                self.openContextualPrism(
+                    prompt: prompt,
+                    mode: mode,
+                    workspacePath: workspacePath,
+                    preferPi: preferPi
+                )
+                if self.contextStore.universalWidgetAutoHide && !self.contextStore.universalWidgetPinned {
+                    self.setExpanded(false, animated: true)
+                }
+            }
+        }
+    }
+
+    private func handleCardActionClick(item: TickerItem, action: TickerCardAction) {
+        guard let interaction = item.interaction, interaction.isPendingAction else { return }
+        if action.requiresInput {
+            state.inlineInputAction = (
+                itemID: item.id,
+                interactionID: interaction.interactionID,
+                actionID: action.id,
+                actionLabel: action.label
+            )
+            state.inlineNoteText = ""
+            setExpanded(true, animated: true)
+            panel?.makeKeyAndOrderFront(nil)
+            resizeForCurrentState()
+            return
+        }
+        commitBrokerResponse(
+            interactionID: interaction.interactionID,
+            actionID: action.id,
+            textValue: nil,
+            sourceName: interaction.provenance.isEmpty ? item.source : interaction.provenance
+        )
+    }
+
+    private func commitInlineNoteAction() {
+        guard let inline = state.inlineInputAction else { return }
+        let note = state.inlineNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !note.isEmpty else { return }
+        let source = tickerStore.item(interactionID: inline.interactionID)?.source ?? "Agente"
+        state.inlineInputAction = nil
+        state.inlineNoteText = ""
+        commitBrokerResponse(
+            interactionID: inline.interactionID,
+            actionID: inline.actionID,
+            textValue: note,
+            sourceName: source
+        )
+    }
+
+    private func confirmPendingReply() {
+        guard let confirm = state.pendingConfirmation else { return }
+        let note = confirm.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if confirm.requiresInput && note.isEmpty {
+            showReceipt("Adicione uma nota antes de confirmar \(confirm.actionLabel).")
+            return
+        }
+        // Revalidate card is still open before committing
+        guard let currentItem = tickerStore.item(interactionID: confirm.interactionID),
+              let interaction = currentItem.interaction,
+              interaction.isPendingAction,
+              interaction.actions.contains(where: { $0.id == confirm.actionID }) else {
+            state.pendingConfirmation = nil
+            showReceipt("Card expirado ou já respondido.")
+            return
+        }
+        state.pendingConfirmation = nil
+        commitBrokerResponse(
+            interactionID: confirm.interactionID,
+            actionID: confirm.actionID,
+            textValue: note.isEmpty ? nil : note,
+            sourceName: confirm.sourceName
+        )
+    }
+
+    private func commitBrokerResponse(
+        interactionID: String,
+        actionID: String,
+        textValue: String?,
+        sourceName: String
+    ) {
+        let outcome = TickerResponseBroker.shared.commitResponse(
+            interactionID: interactionID,
+            actionID: actionID,
+            inputText: textValue,
+            store: tickerStore
+        )
+        switch outcome {
+        case .committed:
+            showReceipt("Enviado para \(sourceName)")
+        case .alreadyResponded, .conflict:
+            showReceipt("Já respondido")
+        case .closed(let status):
+            showReceipt(status == .expired ? "Card expirado" : "Card encerrado")
+        case .notFound, .invalidAction:
+            showReceipt("Não foi possível enviar")
+        }
+    }
+
+    private func performUndoHUDControl() {
+        guard let banner = state.undoBanner else { return }
+        TickerHUDAssistantEngine.restore(
+            snapshot: banner.snapshot,
+            config: .shared,
+            modeStore: .shared,
+            urgencyStore: .shared,
+            deckStore: .shared
+        )
+        if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
+            tickerApp.hudController.refreshLayout()
+        }
+        state.undoBanner = nil
+        showReceipt("Alteração desfeita")
+    }
+
+    private func showReceipt(_ text: String) {
+        state.receiptMessage = text
+        resizeForCurrentState()
+        scheduleClearTransientBanners(afterSeconds: 2.2)
+    }
+
+    private func scheduleClearTransientBanners(afterSeconds seconds: Double) {
+        transientToastTask?.cancel()
+        transientToastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
+            guard !Task.isCancelled, let self else { return }
+            self.state.receiptMessage = nil
+            self.state.undoBanner = nil
+            self.resizeForCurrentState()
+        }
+    }
+
+    private func openContextualPrism(
+        prompt: String?,
+        mode: PrismChatMode,
+        workspacePath: String?,
+        preferPi: Bool?
+    ) {
+        if let prismApp = registry.app(withID: "prism") as? PrismMiniApp {
+            let trimmed = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let shouldAutoRun = !trimmed.isEmpty && workspacePath == nil
+            prismApp.openQuickChat(
+                initialPrompt: trimmed.isEmpty ? nil : trimmed,
+                mode: mode,
+                displayPrompt: (mode == .web && !trimmed.isEmpty) ? "🌐 Web · \(trimmed)" : nil,
+                workspacePath: workspacePath,
+                preferPiFullPower: preferPi ?? (workspacePath != nil && PrismWorkspaceStore.shared.autoActivatePiOnFolderAttach),
+                autoRun: shouldAutoRun
+            )
+        } else {
+            registry.launch("prism")
+        }
+    }
+
+    // MARK: - Hover & Morphing Lifecycle
 
     private func handleHoverChanged(_ hovering: Bool) {
         isPointerInside = hovering
@@ -278,36 +665,34 @@ final class MiniBoxUniversalWidgetController {
             return
         }
 
-        guard contextStore.universalWidgetAutoHide && !contextStore.universalWidgetPinned else {
+        guard contextStore.universalWidgetAutoHide
+            && !contextStore.universalWidgetPinned
+            && !state.hasActiveWork else {
             return
         }
 
         hoverCollapseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(280))
+            try? await Task.sleep(for: .milliseconds(320))
             guard !Task.isCancelled, let self, !self.isPointerInside else { return }
-            guard self.contextStore.universalWidgetAutoHide && !self.contextStore.universalWidgetPinned else { return }
+            guard self.contextStore.universalWidgetAutoHide
+                && !self.contextStore.universalWidgetPinned
+                && !self.state.hasActiveWork else { return }
             self.setExpanded(false, animated: true)
         }
     }
 
     private func toggleExpandedManually() {
         setExpanded(!state.isExpanded, animated: true)
+        if state.isExpanded {
+            panel?.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func togglePin() {
         contextStore.universalWidgetPinned.toggle()
         if contextStore.universalWidgetPinned {
             setExpanded(true, animated: true)
-        } else if contextStore.universalWidgetAutoHide && !isPointerInside {
-            setExpanded(false, animated: true)
-        }
-    }
-
-    private func toggleAutoHide() {
-        contextStore.universalWidgetAutoHide.toggle()
-        if !contextStore.universalWidgetAutoHide {
-            setExpanded(true, animated: true)
-        } else if !contextStore.universalWidgetPinned && !isPointerInside {
+        } else if contextStore.universalWidgetAutoHide && !isPointerInside && !state.hasActiveWork {
             setExpanded(false, animated: true)
         }
     }
@@ -317,10 +702,10 @@ final class MiniBoxUniversalWidgetController {
         if expanded {
             updateExpansionDirection()
         }
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
             state.isExpanded = expanded
         }
-        resizeForCurrentState(animated: animated)
+        resizeForCurrentState()
     }
 
     private func updateExpansionDirection() {
@@ -339,25 +724,29 @@ final class MiniBoxUniversalWidgetController {
             return
         }
         let spaceBelow = collapsedOrigin.y - visible.minY
-        let neededHeightGrowth = Self.expandedSize.height - Self.collapsedSize.height
+        let neededHeightGrowth = Self.expandedRichSize.height - Self.calmCollapsedSize.height
         state.expandsUpward = spaceBelow < (neededHeightGrowth + 24)
 
         let spaceRight = visible.maxX - collapsedOrigin.x
-        state.expandsLeftward = spaceRight < (Self.expandedSize.width + 16)
+        state.expandsLeftward = spaceRight < (Self.expandedRichSize.width + 16)
     }
 
-    private func resizeForCurrentState(animated: Bool) {
+    private func resizeForCurrentState() {
         guard let panel else { return }
         let currentFrame = panel.frame
-        let targetSize = state.isExpanded ? Self.expandedSize : Self.collapsedSize
+        let targetSize = currentTargetSize
         guard abs(currentFrame.width - targetSize.width) > 0.5
             || abs(currentFrame.height - targetSize.height) > 0.5 else {
             return
         }
 
-        let newX = state.expandsLeftward
-            ? (currentFrame.maxX - targetSize.width)
-            : currentFrame.minX
+        // Center horizontally around current pill center unless near screen edge (Dynamic Island morph!)
+        let newX: CGFloat
+        if state.expandsLeftward {
+            newX = currentFrame.maxX - targetSize.width
+        } else {
+            newX = currentFrame.midX - (targetSize.width / 2)
+        }
         let newY = state.expandsUpward
             ? currentFrame.minY
             : (currentFrame.maxY - targetSize.height)
@@ -366,27 +755,16 @@ final class MiniBoxUniversalWidgetController {
         panel.setFrame(NSRect(origin: clampedOrigin, size: targetSize), display: true, animate: false)
     }
 
-    private func openVoiceQuickChat() {
-        if !MiniBoxHandoff.shared.openQuickChatVoice() {
-            openContextualQuickChat(prompt: nil, title: nil)
-        }
-    }
-
-    private func openContextualQuickChat(prompt: String?, title: String?) {
-        let workspacePath = contextStore.activeDefaultWorkspacePath
-        if let openWithContext = MiniBoxHandoff.shared.onOpenQuickChatWithContext {
-            openWithContext(prompt ?? "", title, workspacePath)
-        } else {
-            registry.launch("prism")
-        }
-    }
-
-    // MARK: - Multi-Monitor Geometry Helpers
+    // MARK: - Multi-Monitor Geometry Helpers (Default Top-Center Dynamic Island Anchor)
 
     private func resolvedInitialOrigin(for size: NSSize) -> NSPoint {
-        if let savedTopOrigin = contextStore.savedWidgetOrigin() {
-            let x = state.expandsLeftward ? (savedTopOrigin.x - (size.width - Self.collapsedSize.width)) : savedTopOrigin.x
-            let y = state.expandsUpward ? savedTopOrigin.y : (savedTopOrigin.y - (size.height - Self.collapsedSize.height))
+        if let savedAnchor = contextStore.savedWidgetOrigin() {
+            let x = state.expandsLeftward
+                ? (savedAnchor.x - (size.width - Self.calmCollapsedSize.width))
+                : (savedAnchor.x + (Self.calmCollapsedSize.width - size.width) / 2)
+            let y = state.expandsUpward
+                ? savedAnchor.y
+                : (savedAnchor.y - (size.height - Self.calmCollapsedSize.height))
             return Self.clampOriginToScreens(NSPoint(x: x, y: y), size: size)
         }
         return defaultOrigin(for: size)
@@ -395,7 +773,10 @@ final class MiniBoxUniversalWidgetController {
     private func defaultOrigin(for size: NSSize) -> NSPoint {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSPoint(x: visible.minX + 18, y: visible.maxY - size.height - 14)
+        // Top-center floating Dynamic Island position
+        let x = visible.midX - (size.width / 2)
+        let y = visible.maxY - size.height - 6
+        return NSPoint(x: x, y: y)
     }
 
     private func persistAnchoredOrigin(from origin: NSPoint) {
@@ -403,12 +784,15 @@ final class MiniBoxUniversalWidgetController {
             contextStore.saveWidgetOrigin(origin)
             return
         }
-        let anchorX = state.expandsLeftward
-            ? (origin.x + panel.frame.width - Self.collapsedSize.width)
-            : origin.x
+        let anchorX: CGFloat
+        if state.expandsLeftward {
+            anchorX = origin.x + panel.frame.width - Self.calmCollapsedSize.width
+        } else {
+            anchorX = origin.x + (panel.frame.width - Self.calmCollapsedSize.width) / 2
+        }
         let anchorY = state.expandsUpward
             ? origin.y
-            : (origin.y + panel.frame.height - Self.collapsedSize.height)
+            : (origin.y + panel.frame.height - Self.calmCollapsedSize.height)
         contextStore.saveWidgetOrigin(NSPoint(x: anchorX, y: anchorY))
     }
 
@@ -432,26 +816,89 @@ final class MiniBoxUniversalWidgetController {
     }
 }
 
-// MARK: - Clean, Minimal Orbit Glass View (Zero Clutter)
+// MARK: - Real-Time Organic Audio Waveform (Pure SwiftUI Canvas, 20Hz RMS)
 
-private struct MiniBoxUniversalWidgetView: View {
+private struct MiniBoxLivingWaveform: View {
+    let level: Double
+    let isListening: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isListening)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                let barCount = 7
+                let barWidth: CGFloat = 2.4
+                let spacing: CGFloat = 2.6
+                let totalWidth = CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * spacing
+                let startX = (size.width - totalWidth) / 2
+                let midY = size.height / 2
+
+                for i in 0..<barCount {
+                    let normIdx = Double(i) / Double(barCount - 1)
+                    let envelope = sin(normIdx * .pi) // taller in center, tapered at edges
+                    let wave = 0.5 + 0.5 * sin(t * 7.2 + Double(i) * 0.95)
+                    let energy = max(0.18, min(1.0, level * 1.15 + 0.14))
+                    let barHeight = max(3.5, CGFloat(envelope * (0.30 + 0.70 * wave) * energy) * size.height)
+
+                    let x = startX + CGFloat(i) * (barWidth + spacing)
+                    let rect = CGRect(x: x, y: midY - barHeight / 2, width: barWidth, height: barHeight)
+                    let path = Path(roundedRect: rect, cornerRadius: barWidth / 2)
+                    let color = Color(
+                        red: 0.98,
+                        green: 0.42 + 0.25 * envelope,
+                        blue: 0.38 + 0.35 * (1 - envelope)
+                    )
+                    ctx.fill(path, with: .color(color.opacity(0.92)))
+                }
+            }
+        }
+        .frame(width: 38, height: 18)
+    }
+}
+
+// MARK: - Living Capsule SwiftUI View (Prism Orbit Obsidian Glass Craft)
+
+private struct MiniBoxLivingCapsuleView: View {
     let registry: MiniAppRegistry
     @Bindable var contextStore: MiniBoxAppContextStore
+    @Bindable var tickerStore: TickerStore
     @Bindable var state: MiniBoxUniversalWidgetState
 
     let onHoverChanged: (Bool) -> Void
     let onDragFinished: (NSPoint) -> Void
     let onPillClicked: () -> Void
+    let onRequestFocus: () -> Void
+    let onToggleVoice: () -> Void
+    let onSubmitInput: () -> Void
+    let onCommitCardAction: (TickerItem, TickerCardAction) -> Void
+    let onSubmitInlineNote: () -> Void
+    let onConfirmRoutedReply: () -> Void
+    let onCancelRoutedReply: () -> Void
+    let onUndoHUDControl: () -> Void
     let onTogglePin: () -> Void
-    let onToggleAutoHide: () -> Void
     let onConfigureCurrentApp: () -> Void
-    let onStartVoice: () -> Void
-    let onOpenQuickChat: (String?, String?) -> Void
+    let onOpenPrism: () -> Void
     let onLaunchMiniApp: (String) -> Void
-    let onOpenPalette: () -> Void
     let onOpenHub: () -> Void
+    let onContentStateChanged: () -> Void
 
-    @Bindable private var radar = MiniBoxCalmRadar.shared
+    @FocusState private var isBrainFieldFocused: Bool
+    @FocusState private var isInlineNoteFocused: Bool
+    @State private var hoveredToolID: String?
+
+    private static let obsidian = Color(red: 0.045, green: 0.05, blue: 0.075)
+    private static let warmAmber = Color(red: 0.98, green: 0.72, blue: 0.26)
+    private static let electricIndigo = Color(red: 0.44, green: 0.56, blue: 0.98)
+
+    private var pendingItems: [TickerItem] {
+        tickerStore.pendingActionItems
+    }
+
+    private var focusedPendingItem: TickerItem? {
+        guard !pendingItems.isEmpty else { return nil }
+        let idx = min(max(state.selectedPendingIndex, 0), pendingItems.count - 1)
+        return pendingItems[idx]
+    }
 
     private var activeAppLabel: String {
         if let profile = contextStore.activeProfile {
@@ -460,322 +907,699 @@ private struct MiniBoxUniversalWidgetView: View {
         if !contextStore.lastExternalAppName.isEmpty {
             return contextStore.lastExternalAppName
         }
-        return "MiniBox"
+        return "Pronto"
     }
 
     private var activeAppIcon: NSImage? {
+        guard !contextStore.lastExternalBundleID.isEmpty || contextStore.activeProfile != nil else {
+            return nil
+        }
         let path = contextStore.activeProfile?.appPath ?? contextStore.lastExternalAppPath
         let bundle = contextStore.activeProfile?.bundleIdentifier ?? contextStore.lastExternalBundleID
         return MiniBoxAppContextStore.appIcon(forPath: path, bundleIdentifier: bundle)
     }
 
-    private var topUrgentSignal: MiniBoxRadarSignal? {
-        _ = radar.revision
-        let allowed = Set(registry.enabledApps.map(\.id))
-        return radar.collectSignals(allowedAppIDs: allowed).first(where: { $0.urgency >= .attention })
+    private var isListening: Bool {
+        state.voiceController.state.isListening || state.voiceController.state == .requestingPermission
     }
 
     private var contentAlignment: Alignment {
-        switch (state.expandsUpward, state.expandsLeftward) {
-        case (false, false): return .topLeading
-        case (false, true): return .topTrailing
-        case (true, false): return .bottomLeading
-        case (true, true): return .bottomTrailing
+        if state.expandsLeftward {
+            return state.expandsUpward ? .bottomTrailing : .topTrailing
         }
+        return state.expandsUpward ? .bottom : .top
     }
 
     var body: some View {
         Group {
             if state.isExpanded {
-                expandedUnifiedCard
-                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: state.expandsUpward ? .bottom : .top)))
+                expandedRibbon
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: state.expandsUpward ? .bottom : .top)))
+            } else if let item = focusedPendingItem {
+                liveDecisionPill(item: item)
+                    .transition(.opacity)
             } else {
-                compactPill
+                calmWhisperPill
                     .transition(.opacity)
             }
         }
-        .padding(11)
+        .padding(.top, state.isExpanded ? 18 : 16)
+        .padding(.bottom, state.isExpanded ? 26 : 28)
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: contentAlignment)
         .background(Color.clear)
+        .onExitCommand {
+            if isListening {
+                onToggleVoice()
+            } else if state.pendingConfirmation != nil {
+                onCancelRoutedReply()
+            } else if state.isExpanded {
+                onPillClicked()
+            }
+        }
         .onHover { hovering in
             onHoverChanged(hovering)
         }
+        .onChange(of: state.inputFocusTrigger) { _, _ in
+            isBrainFieldFocused = true
+        }
+        .onChange(of: pendingItems.count) { _, newCount in
+            if newCount == 0 {
+                state.selectedPendingIndex = 0
+            } else if state.selectedPendingIndex >= newCount {
+                state.selectedPendingIndex = newCount - 1
+            }
+            onContentStateChanged()
+        }
+        .onChange(of: state.inlineInputAction != nil) { _, active in
+            if active {
+                isInlineNoteFocused = true
+            }
+        }
     }
 
-    // MARK: - Compact Draggable Pill (1-Click Voice Always Ready)
+    // MARK: - State 1: Calm Whisper Pill (30pt, Ultra-Minimal)
 
-    private var compactPill: some View {
+    private var calmWhisperPill: some View {
         HStack(spacing: 8) {
-            ZStack {
-                if let icon = activeAppIcon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 17, height: 17)
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                } else {
-                    Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                }
+            Circle()
+                .fill(contextStore.activeProfile?.enableDND == true
+                      ? Color(red: 0.68, green: 0.56, blue: 0.98)
+                      : Self.electricIndigo.opacity(0.85))
+                .frame(width: 5.5, height: 5.5)
+                .shadow(color: Self.electricIndigo.opacity(0.5), radius: 3)
 
-                if topUrgentSignal != nil {
-                    Circle()
-                        .fill(MiniBoxTheme.signalAmber)
-                        .frame(width: 6, height: 6)
-                        .offset(x: 7, y: -7)
-                }
-            }
-            .frame(width: 18, height: 18)
+            Text(activeAppLabel)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.84))
+                .lineLimit(1)
 
-            VStack(alignment: .leading, spacing: 0.5) {
-                Text(activeAppLabel)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .lineLimit(1)
-
-                Text(topUrgentSignal?.label ?? (contextStore.activeProfile?.enableDND == true ? "DND ativo" : "MiniBox"))
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(topUrgentSignal != nil ? MiniBoxTheme.signalAmber : .white.opacity(0.52))
-                    .lineLimit(1)
+            if contextStore.activeProfile?.enableDND == true {
+                Text("DND")
+                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.46))
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 6)
 
-            // Direct 1-click Voice button right on the collapsed pill!
-            Button(action: onStartVoice) {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 26, height: 26)
-                    .background(Circle().fill(MiniBoxTheme.vermilion.opacity(0.85)))
+            Button(action: onToggleVoice) {
+                Image(systemName: "mic")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(hoveredToolID == "pill.mic" ? 0.94 : 0.46))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("Falar com Prism agora (⌥⇧V)")
+            .onHover { hoveredToolID = $0 ? "pill.mic" : nil }
+            .help("Falar agora (⌥⇧V)")
         }
-        .padding(.leading, 11)
-        .padding(.trailing, 7)
-        .frame(height: 38)
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: 30)
+        .frame(minWidth: 168, maxWidth: 196)
         .background {
             ZStack {
-                glassSurface(cornerRadius: 19, highlightAmber: topUrgentSignal != nil)
+                orbitGlass(cornerRadius: 15, accentState: .calm)
                 MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: onPillClicked)
             }
         }
         .contentShape(Capsule())
     }
 
-    // MARK: - Single Clean Unified Card on Hover (No Stacked Clutter)
+    // MARK: - State 2: Live Decision Pill (36pt, Inline 1-Click Action)
 
-    private var expandedUnifiedCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Draggable Header
-            HStack(spacing: 8) {
-                if let icon = activeAppIcon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 18, height: 18)
-                        .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                } else {
-                    Image(systemName: "square.grid.2x2.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                }
+    private func liveDecisionPill(item: TickerItem) -> some View {
+        let primaryAction = item.interaction?.actions.first
+        return HStack(spacing: 9) {
+            Circle()
+                .fill(Self.warmAmber)
+                .frame(width: 6, height: 6)
+                .shadow(color: Self.warmAmber.opacity(0.65), radius: 4)
 
-                Text(activeAppLabel)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.95))
-                    .lineLimit(1)
+            Text(item.text)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.95))
+                .lineLimit(1)
+                .truncationMode(.tail)
 
-                if let folder = contextStore.activeDefaultWorkspacePath {
-                    Text("📁 \(URL(fileURLWithPath: folder).lastPathComponent)")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.56, green: 0.84, blue: 1.0))
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                iconButton(
-                    symbol: contextStore.universalWidgetPinned ? "pin.fill" : "pin",
-                    tint: contextStore.universalWidgetPinned ? MiniBoxTheme.signalAmber : .white.opacity(0.55),
-                    help: contextStore.universalWidgetPinned ? "Desafixar" : "Fixar aberto",
-                    action: onTogglePin
-                )
-                iconButton(
-                    symbol: "slider.horizontal.3",
-                    tint: .white.opacity(0.72),
-                    help: "Perfis por App",
-                    action: onConfigureCurrentApp
-                )
+            if pendingItems.count > 1 {
+                Text("+\(pendingItems.count - 1)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.48))
             }
-            .padding(.horizontal, 2)
-            .background(MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: onPillClicked))
 
-            // Optional 1-line alert ONLY when something actually needs attention
-            if let urgent = topUrgentSignal {
-                Button(action: urgent.onTap) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(urgent.accent)
-                            .frame(width: 6, height: 6)
-                        Text(urgent.label)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.95))
-                            .lineLimit(1)
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.5))
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(urgent.accent.opacity(0.16)))
+            Spacer(minLength: 4)
+
+            if let primaryAction {
+                Button {
+                    onCommitCardAction(item, primaryAction)
+                } label: {
+                    Text(primaryAction.label)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.05, green: 0.06, blue: 0.09))
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .frame(height: 23)
+                        .background(Capsule().fill(Color.white.opacity(0.94)))
                 }
                 .buttonStyle(.plain)
             }
-
-            // Clean 2×2 Primary Grid with real shortcuts
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                actionTile(
-                    title: "Voz",
-                    shortcut: "⌥⇧V",
-                    symbol: "mic.fill",
-                    accent: MiniBoxTheme.vermilion,
-                    emphasized: true,
-                    action: onStartVoice
-                )
-
-                actionTile(
-                    title: "Prism / Pi",
-                    shortcut: "⌥⇧Space",
-                    symbol: "diamond.fill",
-                    accent: Color(red: 0.45, green: 0.65, blue: 1.0),
-                    emphasized: false
-                ) {
-                    onOpenQuickChat(nil, nil)
-                }
-
-                actionTile(
-                    title: "Ticker",
-                    shortcut: "⌘⇧T",
-                    symbol: "dot.radiowaves.left.and.right",
-                    accent: MiniBoxTheme.signalAmber,
-                    emphasized: false
-                ) {
-                    onLaunchMiniApp("ticker")
-                }
-
-                actionTile(
-                    title: "SnapShot",
-                    shortcut: "⌘⇧X",
-                    symbol: "camera.viewfinder",
-                    accent: MiniBoxTheme.signalGreen,
-                    emphasized: false
-                ) {
-                    onLaunchMiniApp("snapshot")
-                }
-            }
-
-            // Minimal footer strip
-            HStack(spacing: 6) {
-                subtleChip("Resumo ⌘⇧E") {
-                    onLaunchMiniApp("prism")
-                }
-                subtleChip("Digest") {
-                    onLaunchMiniApp("digest")
-                }
-                subtleChip("⌘K", action: onOpenPalette)
-                Spacer(minLength: 2)
-                subtleChip("Hub", action: onOpenHub)
+        }
+        .padding(.leading, 13)
+        .padding(.trailing, 7)
+        .frame(height: 36)
+        .frame(maxWidth: 360)
+        .background {
+            ZStack {
+                orbitGlass(cornerRadius: 18, accentState: .decision)
+                MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: onPillClicked)
             }
         }
-        .padding(12)
-        .background(glassSurface(cornerRadius: 16, highlightAmber: topUrgentSignal != nil))
+        .contentShape(Capsule())
     }
 
-    // MARK: - Subcomponents
+    // MARK: - State 3 & 4: Unified Command & Decision Ribbon (Prism Orbit Glass)
 
-    private func actionTile(
-        title: String,
-        shortcut: String,
-        symbol: String,
-        accent: Color,
-        emphasized: Bool,
+    private var expandedRibbon: some View {
+        let accentMode: CapsuleGlassAccent = isListening
+            ? .voice
+            : ((focusedPendingItem != nil || state.pendingConfirmation != nil) ? .decision : .calm)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Subtle top drag strip (makes dragging effortless from anywhere along top edge)
+            MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: {})
+                .frame(height: 8)
+
+            // ROW 1: Single Living Brain Bar (Unified Voice + Text)
+            HStack(spacing: 10) {
+                if isListening {
+                    MiniBoxLivingWaveform(
+                        level: state.voiceController.audioLevel,
+                        isListening: state.voiceController.state.isListening
+                    )
+                } else {
+                    Circle()
+                        .fill(focusedPendingItem != nil ? Self.warmAmber : Self.electricIndigo)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: (focusedPendingItem != nil ? Self.warmAmber : Self.electricIndigo).opacity(0.55), radius: 4)
+                }
+
+                ZStack(alignment: .leading) {
+                    if state.inputText.isEmpty {
+                        Text(brainPlaceholder)
+                            .font(.system(size: 13.5, weight: .regular))
+                            .foregroundStyle(Color.white.opacity(0.46))
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                    }
+                    TextField("", text: $state.inputText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13.5, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.96))
+                        .focused($isBrainFieldFocused)
+                        .onTapGesture {
+                            onRequestFocus()
+                        }
+                        .onSubmit {
+                            onSubmitInput()
+                        }
+                }
+
+                if isListening {
+                    Button {
+                        state.voiceController.toggleLanguage()
+                    } label: {
+                        Text(state.voiceController.language.shortLabel)
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.76))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Alternar idioma PT / EN")
+                }
+
+                Button(action: onToggleVoice) {
+                    Image(systemName: isListening ? "stop.fill" : "mic")
+                        .font(.system(size: isListening ? 10 : 12.5, weight: .semibold))
+                        .foregroundStyle(isListening ? .white : .white.opacity(hoveredToolID == "bar.mic" ? 0.95 : 0.56))
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle().fill(
+                                isListening
+                                    ? Color(red: 0.95, green: 0.34, blue: 0.30).opacity(0.88)
+                                    : Color.white.opacity(hoveredToolID == "bar.mic" ? 0.12 : 0.05)
+                            )
+                        )
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveredToolID = $0 ? "bar.mic" : nil }
+                .help(isListening ? "Parar e enviar" : "Falar (⌥⇧V)")
+
+                if !state.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: onSubmitInput) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color(red: 0.05, green: 0.06, blue: 0.09))
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color.white.opacity(0.94)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Enviar (Return)")
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+
+            // ROW 2: Contextual Live Slot (ONLY shown when genuinely active!)
+            if let voiceErr = state.voiceController.state.errorMessage {
+                hairlineDivider
+                HStack(spacing: 8) {
+                    Image(systemName: "mic.slash")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Self.warmAmber)
+                    Text(voiceErr)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.80))
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        state.voiceController.clearError()
+                        onContentStateChanged()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            } else if let confirm = state.pendingConfirmation {
+                hairlineDivider
+                confirmationPreviewSlot(confirm)
+            } else if let inline = state.inlineInputAction {
+                hairlineDivider
+                inlineNoteInputSlot(inline)
+            } else if let undo = state.undoBanner {
+                hairlineDivider
+                HStack(spacing: 8) {
+                    Circle().fill(Self.electricIndigo).frame(width: 5.5, height: 5.5)
+                    Text(undo.summary)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Desfazer", action: onUndoHUDControl)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            } else if let receipt = state.receiptMessage {
+                hairlineDivider
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color(red: 0.34, green: 0.85, blue: 0.56))
+                    Text(receipt)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            } else if let item = focusedPendingItem {
+                hairlineDivider
+                pendingDecisionSlot(item)
+            }
+
+            // ROW 3: Quiet Whisper Footer (Monochrome Chrome — Zero Clutter)
+            hairlineDivider
+            HStack(spacing: 8) {
+                Button(action: onConfigureCurrentApp) {
+                    HStack(spacing: 6) {
+                        if let icon = activeAppIcon {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: 13, height: 13)
+                                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                        } else {
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.44))
+                        }
+                        Text(activeAppLabel)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.56))
+                            .lineLimit(1)
+
+                        if let folder = contextStore.activeDefaultWorkspacePath {
+                            Text("· \(URL(fileURLWithPath: folder).lastPathComponent)")
+                                .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.38))
+                                .lineLimit(1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Configurar perfil de \(activeAppLabel)")
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 2) {
+                    whisperIcon("diamond", id: "foot.prism", help: "Abrir Prism / ⚡ Pi", action: onOpenPrism)
+                    whisperIcon("dot.radiowaves.left.and.right", id: "foot.ticker", help: "Abrir Ticker HUD") {
+                        onLaunchMiniApp("ticker")
+                    }
+                    whisperIcon("camera.viewfinder", id: "foot.snap", help: "Capturar tela (SnapShot)") {
+                        onLaunchMiniApp("snapshot")
+                    }
+                    whisperIcon(
+                        contextStore.universalWidgetPinned ? "pin.fill" : "pin",
+                        id: "foot.pin",
+                        isActive: contextStore.universalWidgetPinned,
+                        help: contextStore.universalWidgetPinned ? "Desafixar cápsula" : "Fixar cápsula aberta",
+                        action: onTogglePin
+                    )
+                    whisperIcon("square.grid.2x2", id: "foot.hub", help: "Abrir MiniBox Hub", action: onOpenHub)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+        .frame(width: 452)
+        .background(orbitGlass(cornerRadius: 20, accentState: accentMode))
+    }
+
+    private var brainPlaceholder: String {
+        if isListening {
+            return "Ouvindo (\(state.voiceController.language.shortLabel))…"
+        }
+        if let item = focusedPendingItem {
+            let src = item.interaction?.provenance ?? item.source
+            return "Responder \(src) ou perguntar algo…"
+        }
+        return "Fale ou digite para qualquer IA…"
+    }
+
+    // MARK: - Inline Contextual Slots
+
+    private func pendingDecisionSlot(_ item: TickerItem) -> some View {
+        let actions = item.interaction?.actions ?? []
+        let source = item.interaction?.provenance.isEmpty == false ? item.interaction!.provenance : item.source
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(source)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Self.warmAmber.opacity(0.92))
+                Text("· #\(item.channel)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.38))
+
+                Spacer()
+
+                if pendingItems.count > 1 {
+                    HStack(spacing: 4) {
+                        Button {
+                            state.selectedPendingIndex = (state.selectedPendingIndex - 1 + pendingItems.count) % pendingItems.count
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.5))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+
+                        Text("\(min(state.selectedPendingIndex + 1, pendingItems.count))/\(pendingItems.count)")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.48))
+
+                        Button {
+                            state.selectedPendingIndex = (state.selectedPendingIndex + 1) % pendingItems.count
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.5))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Text(item.text)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.94))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !actions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(actions.prefix(3).enumerated()), id: \.element.id) { index, action in
+                        let isPrimary = index == 0 && action.style != .destructive
+                        Button {
+                            onCommitCardAction(item, action)
+                        } label: {
+                            Text(action.label)
+                                .font(.system(size: 11, weight: isPrimary ? .semibold : .medium))
+                                .foregroundStyle(
+                                    isPrimary
+                                        ? Color(red: 0.05, green: 0.06, blue: 0.09)
+                                        : (action.style == .destructive
+                                            ? Color(red: 1.0, green: 0.56, blue: 0.52)
+                                            : Color.white.opacity(0.84))
+                                )
+                                .lineLimit(1)
+                                .padding(.horizontal, 11)
+                                .frame(height: 25)
+                                .background(
+                                    Capsule().fill(
+                                        isPrimary
+                                            ? Color.white.opacity(0.94)
+                                            : Color.white.opacity(0.08)
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    private func confirmationPreviewSlot(_ confirm: MiniBoxCapsulePendingConfirmation) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Confirmar resposta · \(confirm.sourceName)")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Self.warmAmber)
+                Spacer()
+                Text(confirm.actionLabel)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+            }
+
+            Text(confirm.headline)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(1)
+
+            if confirm.requiresInput || !confirm.note.isEmpty {
+                TextField("Nota para o agente…", text: Binding(
+                    get: { state.pendingConfirmation?.note ?? "" },
+                    set: { state.pendingConfirmation?.note = $0 }
+                ))
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.94))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.07)))
+                .onSubmit { onConfirmRoutedReply() }
+            }
+
+            HStack(spacing: 8) {
+                Button(action: onConfirmRoutedReply) {
+                    Text("Confirmar ↩")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.05, green: 0.06, blue: 0.09))
+                        .padding(.horizontal, 11)
+                        .frame(height: 25)
+                        .background(Capsule().fill(Color.white.opacity(0.94)))
+                }
+                .buttonStyle(.plain)
+
+                Button("Cancelar", action: onCancelRoutedReply)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.62))
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func inlineNoteInputSlot(_ inline: (itemID: UUID, interactionID: String, actionID: String, actionLabel: String)) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(inline.actionLabel)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Self.warmAmber)
+                Spacer()
+                Button("Cancelar") {
+                    state.inlineInputAction = nil
+                    state.inlineNoteText = ""
+                    onContentStateChanged()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.52))
+            }
+
+            HStack(spacing: 8) {
+                TextField("Digite a nota para o agente…", text: $state.inlineNoteText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white)
+                    .focused($isInlineNoteFocused)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.08)))
+                    .onSubmit { onSubmitInlineNote() }
+
+                Button(action: onSubmitInlineNote) {
+                    Text("Enviar")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.05, green: 0.06, blue: 0.09))
+                        .padding(.horizontal, 11)
+                        .frame(height: 26)
+                        .background(Capsule().fill(Color.white.opacity(0.94)))
+                }
+                .buttonStyle(.plain)
+                .disabled(state.inlineNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    // MARK: - Prism Orbit Glass Materiality & Micro-Chrome
+
+    private enum CapsuleGlassAccent {
+        case calm
+        case decision
+        case voice
+    }
+
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(height: 0.75)
+            .padding(.horizontal, 14)
+    }
+
+    private func whisperIcon(
+        _ symbol: String,
+        id: String,
+        isActive: Bool = false,
+        help: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(emphasized ? .white : accent)
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(emphasized ? accent : accent.opacity(0.16)))
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
-                        .lineLimit(1)
-                    Text(shortcut)
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.48))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(emphasized ? accent.opacity(0.20) : Color.white.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(emphasized ? accent.opacity(0.45) : Color.white.opacity(0.09), lineWidth: 0.75)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func subtleChip(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white.opacity(0.68))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(Capsule().fill(Color.white.opacity(0.06)))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func iconButton(symbol: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let hovered = hoveredToolID == id
+        return Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(Color.white.opacity(0.07)))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(
+                    isActive
+                        ? Self.warmAmber
+                        : Color.white.opacity(hovered ? 0.92 : 0.44)
+                )
+                .frame(width: 24, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(hovered ? Color.white.opacity(0.09) : Color.clear)
+                )
         }
         .buttonStyle(.plain)
+        .onHover { hoveredToolID = $0 ? id : nil }
         .help(help)
     }
 
-    private func glassSurface(cornerRadius: CGFloat, highlightAmber: Bool) -> some View {
+    private func orbitGlass(cornerRadius: CGFloat, accentState: CapsuleGlassAccent) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let ambientTint: Color = {
+            switch accentState {
+            case .calm: return Self.electricIndigo
+            case .decision: return Self.warmAmber
+            case .voice: return Color(red: 0.96, green: 0.40, blue: 0.36)
+            }
+        }()
+        let borderColors: [Color] = {
+            switch accentState {
+            case .calm:
+                return [.white.opacity(0.24), .white.opacity(0.09), .white.opacity(0.04)]
+            case .decision:
+                return [Self.warmAmber.opacity(0.48), .white.opacity(0.15), .white.opacity(0.06)]
+            case .voice:
+                return [Color(red: 0.98, green: 0.45, blue: 0.40).opacity(0.62), Self.electricIndigo.opacity(0.28), .white.opacity(0.08)]
+            }
+        }()
+
         return ZStack {
             VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-            Color(red: 0.06, green: 0.065, blue: 0.085).opacity(0.76)
+            Self.obsidian.opacity(0.80)
+            LinearGradient(
+                colors: [
+                    Color.white.opacity(0.08),
+                    Color.white.opacity(0.01),
+                    ambientTint.opacity(0.06)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
         }
         .clipShape(shape)
         .overlay(
-            shape.strokeBorder(
-                highlightAmber ? MiniBoxTheme.signalAmber.opacity(0.48) : Color.white.opacity(0.18),
-                lineWidth: 0.8
-            )
+            shape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: borderColors,
+                        startPoint: UnitPoint(x: 0.18, y: 0),
+                        endPoint: UnitPoint(x: 0.82, y: 1)
+                    ),
+                    lineWidth: accentState == .calm ? 0.8 : 0.95
+                )
+                .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.36), radius: 14, y: 7)
+        .overlay(alignment: .top) {
+            LinearGradient(
+                colors: [.white.opacity(0), .white.opacity(0.24), .white.opacity(0)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(height: 1)
+            .padding(.horizontal, 18)
+            .padding(.top, 0.5)
+            .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.46), radius: 18, x: 0, y: 10)
+        .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
     }
 }

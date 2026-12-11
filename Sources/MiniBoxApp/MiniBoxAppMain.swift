@@ -441,7 +441,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         menu.addItem(hubItem)
 
         let widgetItem = NSMenuItem(
-            title: "Universal Hover Widget",
+            title: "Living Capsule (Dynamic Island)",
             action: #selector(toggleUniversalHoverWidget),
             keyEquivalent: ""
         )
@@ -860,11 +860,22 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             }
         )
         self.universalWidget = controller
+        MiniBoxHandoff.shared.onTriggerGlobalVoice = { [weak self] in
+            guard MiniBoxAppContextStore.shared.universalWidgetEnabled,
+                  let widget = self?.universalWidget else {
+                return false
+            }
+            widget.startVoiceInCapsule()
+            return true
+        }
         controller.syncVisibilityForContext()
     }
 
     @objc func toggleUniversalHoverWidget() {
         universalWidget?.toggle()
+        if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
+            tickerApp.hudController.refreshLayout()
+        }
     }
 
     @objc func showAppHoverProfiles() {

@@ -14,6 +14,11 @@
 
 ## Shipped & Verified
 
+### `v2.8.0` — MiniBox Living Capsule (Unified Voice + 2-Way Decision + Command Ribbon)
+- [x] **4-State Dynamic-Island Obsidian Glass Capsule** (`MiniBoxUniversalWidgetWindow.swift`): Calm Whisper (30pt), Live Decision Pill (36pt with 1-click inline 2-way commit), Unified Command & Decision Ribbon (452pt with Prism Orbit glass & whisper monochrome chrome), and real-time 20Hz RMS Canvas Voice Waveform (`MiniBoxVoiceDictation.swift`).
+- [x] **Single-Brain Intent Router** (`MiniBoxCapsuleIntentRouter.swift`): routes one voice/text utterance across (A) 2-way card reply with mandatory inline confirmation, (B) explicit Ticker HUD/DND controls with 1-click inline Undo, and (C) Prism Quick Chat / Live Web Search / `⚡ Pi`.
+- [x] **Single-Surface Coexistence & Live Visual QA**: Living Capsule owns `.calmPill` (zero duplicate pills), filters macOS system daemons (`loginwindow`, `Spotlight`, etc.), visually inspected & polished from real live screenshots.
+
 ### `v2.7.0` — MiniBox Universal Draggable Hover Widget + Per-App Context OS
 - [x] **Pure `MiniBoxCore` App Context Engine (`Sources/MiniBoxCore/MiniBoxAppContextEngine.swift`)**:
   - Live `NSWorkspace.didActivateApplicationNotification` tracking ignoring MiniBox self-activation (`lastExternalBundleID` / `lastExternalAppName`), exact bundle-ID precedence over same-name apps (honoring disabled exact bundle IDs), decoupled multi-observer bus (Rule R01/R02), `minibox.appContext.*` scoped persistence (Rule R06).

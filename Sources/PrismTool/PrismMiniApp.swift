@@ -701,8 +701,11 @@ public final class PrismMiniApp: MiniApp {
 
     // MARK: - Prism Card Actions
 
-    /// Opens Prism Quick Chat and immediately begins voice dictation in PT-BR/EN-US.
+    /// Opens the unified Living Capsule in Voice Listening mode (when active), or falls back to Prism Quick Chat Voice.
     public func openQuickChatWithVoice() {
+        if MiniBoxHandoff.shared.onTriggerGlobalVoice?() == true {
+            return
+        }
         openQuickChat(startVoiceListening: true)
     }
 
