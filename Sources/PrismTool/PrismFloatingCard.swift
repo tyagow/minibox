@@ -1744,6 +1744,8 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         cardPanel.title = "Prism"
         cardPanel.titleVisibility = .hidden
         cardPanel.titlebarAppearsTransparent = true
+        cardPanel.titlebarSeparatorStyle = .none
+        cardPanel.appearance = NSAppearance(named: .darkAqua)
         cardPanel.isOpaque = false
         cardPanel.backgroundColor = .clear
         cardPanel.hasShadow = true
@@ -1757,7 +1759,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         // Window dragging is handled explicitly by WindowDragHandleView in the top titlebar.
         cardPanel.isMovableByWindowBackground = false
         cardPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        cardPanel.minSize = NSSize(width: 740, height: 480)
+        cardPanel.minSize = NSSize(width: 560, height: 440)
         cardPanel.delegate = self
         cardPanel.onClearHistorySearchIfFocused = { [weak self] in
             guard let host = self?.hostState,
@@ -1969,12 +1971,14 @@ private struct PrismFloatingCardView: View {
     }
     @State private var showSystemPopover: Bool = false
     @State private var showMemoryPopover: Bool = false
+    @State private var showModePopover: Bool = false
     @State private var showWorkspacePopover: Bool = false
     @State private var showModelSwitcherPopover: Bool = false
     @State private var showShortcutsPopover: Bool = false
     @State private var scratchInputText: String = ""
     @State private var hoverHint: PrismHoverHint?
     @State private var hoveredControlID: String?
+    @State private var hoveredTurnID: UUID?
     @State private var voiceController = MiniBoxVoiceDictationController()
     @State private var voiceBaseCommandText: String = ""
 
@@ -2172,17 +2176,34 @@ private struct PrismFloatingCardView: View {
                             }
                         }
 
-                    Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
                     if !isEmptyQuickChat {
-                        quickChipsBar
+                        if !session.isRunning {
+                            quickChipsBar
+                                .frame(maxWidth: isPureQuickChat ? 808 : .infinity)
+                        }
+                        commandBar
+                            .frame(maxWidth: isPureQuickChat ? 808 : .infinity)
                     }
-                    commandBar
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .animation(.easeInOut(duration: 0.18), value: hostState.showHistorySidebar)
         }
-        .background(cardBackdrop)
+        .ignoresSafeArea(.container, edges: .top)
+        .background(cardBackdrop.ignoresSafeArea())
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, .white.opacity(0.16), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(height: 1)
+                .padding(.horizontal, 24)
+                .allowsHitTesting(false)
+        }
         .background {
             Group {
                 Button("") {
@@ -2362,15 +2383,39 @@ private struct PrismFloatingCardView: View {
         if session.isTranslucent {
             ZStack {
                 VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-                Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.32)
+                Color(red: 0.045, green: 0.050, blue: 0.068).opacity(0.84)
+                LinearGradient(
+                    colors: [
+                        .white.opacity(0.05),
+                        .clear,
+                        prismAccent.opacity(0.03)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             }
         } else {
-            Color(red: 0.10, green: 0.105, blue: 0.125)
+            ZStack {
+                Color(red: 0.062, green: 0.066, blue: 0.084)
+                LinearGradient(
+                    colors: [
+                        .white.opacity(0.03),
+                        .clear,
+                        prismAccent.opacity(0.025)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
         }
     }
 
+    private var isPureQuickChat: Bool {
+        !session.hasOriginalSourceText && !session.ingested.hasImage
+    }
+
     private var isEmptyQuickChat: Bool {
-        session.turns.isEmpty && !session.hasOriginalSourceText && !session.ingested.hasImage
+        session.turns.isEmpty && isPureQuickChat
     }
 
     private func scheduleCommandFocus() {
@@ -2435,29 +2480,29 @@ private struct PrismFloatingCardView: View {
     // MARK: - Native Draggable Titlebar
 
     private var titleBar: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             Color.clear.frame(width: 68, height: 1)
 
-            // History Rail Toggle
+            // History Rail Toggle (clean ghost style)
             Button(action: onToggleSidebar) {
                 HStack(spacing: 4) {
                     Image(systemName: "sidebar.left")
                         .font(.system(size: 11.5, weight: .medium))
-                    if !sessionStore.index.isEmpty {
+                    if !sessionStore.index.isEmpty && (hostState.showHistorySidebar || hoveredControlID == "header.history") {
                         Text("\(sessionStore.index.count)")
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     }
                 }
-                .foregroundStyle(hostState.showHistorySidebar ? .white : .white.opacity(0.76))
+                .foregroundStyle(hostState.showHistorySidebar ? .white : .white.opacity(hoveredControlID == "header.history" ? 0.94 : 0.62))
                 .padding(.horizontal, 7)
-                .frame(height: 25)
+                .frame(height: 26)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hostState.showHistorySidebar ? prismAccent.opacity(0.42) : Color.white.opacity(0.06))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(hostState.showHistorySidebar ? prismAccent.opacity(0.65) : Color.clear, lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            hostState.showHistorySidebar
+                                ? prismAccent.opacity(0.32)
+                                : (hoveredControlID == "header.history" ? Color.white.opacity(0.08) : Color.clear)
+                        )
                 )
             }
             .buttonStyle(.plain)
@@ -2466,8 +2511,8 @@ private struct PrismFloatingCardView: View {
                 setHover(
                     hovering,
                     id: "header.history",
-                    title: "History Rail",
-                    detail: hostState.showHistorySidebar ? "Hide saved sessions" : "Browse & search saved sessions (⌘F)",
+                    title: "Histórico",
+                    detail: hostState.showHistorySidebar ? "Ocultar sessões salvas" : "Navegar e buscar conversas (⌘F)",
                     symbol: "sidebar.left"
                 )
             }
@@ -2477,8 +2522,8 @@ private struct PrismFloatingCardView: View {
                 HStack(spacing: 1) {
                     Button(action: onGoBack) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(hostState.canGoBack ? .white.opacity(0.84) : .white.opacity(0.22))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(hostState.canGoBack ? .white.opacity(0.76) : .white.opacity(0.20))
                             .frame(width: 22, height: 24)
                     }
                     .buttonStyle(.plain)
@@ -2488,16 +2533,16 @@ private struct PrismFloatingCardView: View {
                         setHover(
                             hovering,
                             id: "header.back",
-                            title: "Previous Item",
-                            detail: hostState.canGoBack ? "Return to earlier session" : "No previous session",
+                            title: "Anterior",
+                            detail: hostState.canGoBack ? "Voltar para sessão anterior" : "Sem sessão anterior",
                             symbol: "chevron.left"
                         )
                     }
 
                     Button(action: onGoForward) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(hostState.canGoForward ? .white.opacity(0.84) : .white.opacity(0.22))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(hostState.canGoForward ? .white.opacity(0.76) : .white.opacity(0.20))
                             .frame(width: 22, height: 24)
                     }
                     .buttonStyle(.plain)
@@ -2507,27 +2552,61 @@ private struct PrismFloatingCardView: View {
                         setHover(
                             hovering,
                             id: "header.forward",
-                            title: "Next Item",
-                            detail: hostState.canGoForward ? "Move forward in history" : "At latest session",
+                            title: "Próxima",
+                            detail: hostState.canGoForward ? "Avançar no histórico" : "Na sessão mais recente",
                             symbol: "chevron.right"
                         )
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
             }
 
-            // Brand + Source Pill
-            HStack(spacing: 5) {
-                Image(systemName: "diamond.fill")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(prismAccent)
-                Text("Prism")
-                    .font(.system(size: 12.5, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            .padding(.leading, 2)
+            // Brand / Conversation Title
+            if isPureQuickChat {
+                if !session.turns.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "diamond.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(prismAccent.opacity(0.88))
+                        Text(session.title == "Quick Chat" ? "Prism" : session.title)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: 280, alignment: .leading)
+                    }
+                    .padding(.leading, 2)
 
-            if session.hasOriginalSourceText || session.ingested.hasImage {
+                    headerIconButton(
+                        id: "header.newchat",
+                        symbol: "square.and.pencil",
+                        tint: .white.opacity(0.60),
+                        label: "Nova conversa (⌘N)",
+                        detail: "Abrir um Quick Chat limpo"
+                    ) {
+                        onNewScratchSession()
+                    }
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: "diamond.fill")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(prismAccent.opacity(0.85))
+                        Text("Prism")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    .padding(.leading, 2)
+                }
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: "diamond.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(prismAccent)
+                    Text("Prism")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .padding(.leading, 2)
+
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         session.showSourcePreview.toggle()
@@ -2570,19 +2649,6 @@ private struct PrismFloatingCardView: View {
                         symbol: session.ingested.hasImage ? "photo" : "doc.plaintext"
                     )
                 }
-            } else {
-                HStack(spacing: 4) {
-                    Image(systemName: "bubble.left.and.text.bubble.right.fill")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(prismAccent)
-                    Text("Quick Chat")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.78))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .background(Capsule().fill(prismAccent.opacity(0.14)))
-                .overlay(Capsule().strokeBorder(prismAccent.opacity(0.32), lineWidth: 0.6))
             }
 
             Spacer(minLength: 8)
@@ -2597,7 +2663,7 @@ private struct PrismFloatingCardView: View {
                     }
                 }
                 .padding(2)
-                .background(Capsule().fill(Color.white.opacity(0.09)))
+                .background(Capsule().fill(Color.white.opacity(0.08)))
             }
 
             if session.loadedFromCache {
@@ -2634,45 +2700,47 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
-            // Calm / Chat Reading Mode Toggle
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    readingModeRaw = (readingMode == .classic ? PrismReadingMode.relief : PrismReadingMode.classic).rawValue
-                }
-            } label: {
-                HStack(spacing: 4.5) {
-                    Image(systemName: readingMode == .classic ? "doc.text" : "leaf")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text(readingMode == .classic ? "Chat" : "Calm")
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-                .foregroundStyle(readingMode == .classic ? .white.opacity(0.80) : .white)
-                .padding(.horizontal, 8.5)
-                .frame(height: 25)
-                .background(
-                    Capsule().fill(
-                        readingMode == .classic
-                            ? Color.white.opacity(hoveredControlID == "header.mode" ? 0.13 : 0.07)
-                            : prismAccent.opacity(hoveredControlID == "header.mode" ? 0.42 : 0.28)
+            // Calm / Chat Reading Mode Toggle (only surfaced directly in Document mode; in Quick Chat lives cleanly inside ⋯)
+            if !isPureQuickChat {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        readingModeRaw = (readingMode == .classic ? PrismReadingMode.relief : PrismReadingMode.classic).rawValue
+                    }
+                } label: {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: readingMode == .classic ? "doc.text" : "leaf")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(readingMode == .classic ? "Chat" : "Calm")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(readingMode == .classic ? .white.opacity(0.80) : .white)
+                    .padding(.horizontal, 8.5)
+                    .frame(height: 25)
+                    .background(
+                        Capsule().fill(
+                            readingMode == .classic
+                                ? Color.white.opacity(hoveredControlID == "header.mode" ? 0.13 : 0.07)
+                                : prismAccent.opacity(hoveredControlID == "header.mode" ? 0.42 : 0.28)
+                        )
                     )
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        readingMode == .classic ? Color.white.opacity(0.11) : prismAccent.opacity(0.55),
-                        lineWidth: 0.7
+                    .overlay(
+                        Capsule().strokeBorder(
+                            readingMode == .classic ? Color.white.opacity(0.11) : prismAccent.opacity(0.55),
+                            lineWidth: 0.7
+                        )
                     )
-                )
-            }
-            .buttonStyle(.plain)
-            .help(readingMode == .classic ? "Switch to Calm reading mode (Alívio)" : "Switch to full Chat / Markdown mode")
-            .onHover { hovering in
-                setHover(
-                    hovering,
-                    id: "header.mode",
-                    title: readingMode == .classic ? "Chat Mode" : "Calm Mode",
-                    detail: readingMode == .classic ? "Switch to Alívio brief view" : "Switch to full Markdown chat view",
-                    symbol: readingMode == .classic ? "doc.text" : "leaf"
-                )
+                }
+                .buttonStyle(.plain)
+                .help(readingMode == .classic ? "Switch to Calm reading mode (Alívio)" : "Switch to full Chat / Markdown mode")
+                .onHover { hovering in
+                    setHover(
+                        hovering,
+                        id: "header.mode",
+                        title: readingMode == .classic ? "Chat Mode" : "Calm Mode",
+                        detail: readingMode == .classic ? "Switch to Alívio brief view" : "Switch to full Markdown chat view",
+                        symbol: readingMode == .classic ? "doc.text" : "leaf"
+                    )
+                }
             }
 
             // Active context indicators only appear when populated (always accessible via Actions menu)
@@ -2690,9 +2758,9 @@ private struct PrismFloatingCardView: View {
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 7.5)
-                    .frame(height: 25)
-                    .background(Capsule().fill(prismAccent.opacity(0.36)))
-                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.65), lineWidth: 0.7))
+                    .frame(height: 24)
+                    .background(Capsule().fill(prismAccent.opacity(0.30)))
+                    .overlay(Capsule().strokeBorder(prismAccent.opacity(0.55), lineWidth: 0.65))
                 }
                 .buttonStyle(.plain)
                 .help("System Context: \(ctx.name)")
@@ -2707,7 +2775,7 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
-            if !session.memory.isEmpty || session.isDistillingMemory || !session.turns.isEmpty {
+            if !session.memory.isEmpty || session.isDistillingMemory || (!isPureQuickChat && !session.turns.isEmpty) {
                 let hasMemory = !session.memory.isEmpty
                 Button {
                     showMemoryPopover.toggle()
@@ -2726,22 +2794,22 @@ private struct PrismFloatingCardView: View {
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         }
                     }
-                    .foregroundStyle(hasMemory || session.isDistillingMemory ? prismAccent : .white.opacity(0.62))
+                    .foregroundStyle(hasMemory || session.isDistillingMemory ? prismAccent : .white.opacity(0.60))
                     .padding(.horizontal, hasMemory ? 7.5 : 6.5)
-                    .frame(height: 25)
+                    .frame(height: 24)
                     .background(
                         Capsule().fill(
                             hasMemory || session.isDistillingMemory
-                                ? prismAccent.opacity(0.18)
-                                : Color.white.opacity(hoveredControlID == "header.memory" ? 0.13 : 0.06)
+                                ? prismAccent.opacity(0.16)
+                                : Color.white.opacity(hoveredControlID == "header.memory" ? 0.12 : 0.05)
                         )
                     )
                     .overlay(
                         Capsule().strokeBorder(
                             hasMemory || session.isDistillingMemory
-                                ? prismAccent.opacity(0.48)
-                                : Color.white.opacity(0.10),
-                            lineWidth: 0.7
+                                ? prismAccent.opacity(0.42)
+                                : Color.white.opacity(0.08),
+                            lineWidth: 0.65
                         )
                     )
                 }
@@ -2755,20 +2823,20 @@ private struct PrismFloatingCardView: View {
                     setHover(
                         hovering,
                         id: "header.memory",
-                        title: "Chat Memory",
+                        title: "Memória do Chat",
                         detail: session.isDistillingMemory
-                            ? "Distilling key facts into long-term memory…"
+                            ? "Destilando fatos-chave para memória…"
                             : (hasMemory
-                                ? "\(session.memory.noteCount) saved note(s) injected into every turn"
-                                : "Click to inspect, add, or distill memory for this chat"),
+                                ? "\(session.memory.noteCount) nota(s) injetadas em cada turno"
+                                : "Inspecionar ou adicionar memória"),
                         symbol: hasMemory ? "bookmark.fill" : "bookmark"
                     )
                 }
             }
 
-            // Calm Primary Controls: Spatial Stage (⌥⇧E), Hide (⌥⌘E), Shortcuts (?), Pin, and Consolidated Actions Menu
-            HStack(spacing: 3) {
-                if canOpenSpatialStage() {
+            // Zen Right Controls: ghost buttons (no heavy capsule box in Quick Chat!)
+            HStack(spacing: 2) {
+                if !isPureQuickChat && canOpenSpatialStage() {
                     headerIconButton(
                         id: "header.stage",
                         symbol: "cube.transparent",
@@ -2781,34 +2849,33 @@ private struct PrismFloatingCardView: View {
                     }
                 }
 
-                headerIconButton(
-                    id: "header.hide",
-                    symbol: "eye.slash",
-                    label: "Hide Prism (⌥⌘E)",
-                    detail: "keeps running in background"
-                ) {
-                    onHideWindow()
-                }
+                if !isPureQuickChat {
+                    headerIconButton(
+                        id: "header.hide",
+                        symbol: "eye.slash",
+                        label: "Hide Prism (⌥⌘E)",
+                        detail: "keeps running in background"
+                    ) {
+                        onHideWindow()
+                    }
 
-                headerIconButton(
-                    id: "header.shortcuts",
-                    symbol: "questionmark.circle",
-                    label: "Shortcuts",
-                    detail: "Prism & Stage keyboard shortcuts (?)",
-                    isActive: showShortcutsPopover
-                ) {
-                    showShortcutsPopover.toggle()
-                }
-                .popover(isPresented: $showShortcutsPopover, arrowEdge: .bottom) {
-                    PrismShortcutsHelperPopover()
+                    headerIconButton(
+                        id: "header.shortcuts",
+                        symbol: "questionmark.circle",
+                        label: "Shortcuts",
+                        detail: "Prism & Stage keyboard shortcuts (?)",
+                        isActive: showShortcutsPopover
+                    ) {
+                        showShortcutsPopover.toggle()
+                    }
                 }
 
                 headerIconButton(
                     id: "header.pin",
                     symbol: session.isPinned ? "pin.fill" : "pin",
-                    tint: session.isPinned ? .white : .white.opacity(0.80),
-                    label: session.isPinned ? "Pinned on Top" : "Pin on Top",
-                    detail: session.isPinned ? "Floating above apps & Esc-safe · click to unpin" : "Keep floating above all apps",
+                    tint: session.isPinned ? .white : .white.opacity(0.62),
+                    label: session.isPinned ? "Fixado no topo" : "Fixar no topo",
+                    detail: session.isPinned ? "Flutuando sobre apps e protegido do Esc" : "Manter acima de todas as janelas",
                     isActive: session.isPinned
                 ) {
                     session.isPinned.toggle()
@@ -2817,15 +2884,9 @@ private struct PrismFloatingCardView: View {
 
                 headerOverflowMenu
             }
-            .padding(2.5)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.65)
-            )
+            .popover(isPresented: $showShortcutsPopover, arrowEdge: .bottom) {
+                PrismShortcutsHelperPopover()
+            }
             .popover(isPresented: $showSystemPopover, arrowEdge: .bottom) {
                 PrismSystemContextPopover(
                     activeContext: session.systemContext,
@@ -2848,8 +2909,8 @@ private struct PrismFloatingCardView: View {
                 PrismItemMemoryPopover(session: session)
             }
         }
-        .padding(.trailing, 14)
-        .frame(height: 48)
+        .padding(.trailing, 12)
+        .frame(height: 42)
         .background(WindowDragHandleView())
     }
 
@@ -2970,6 +3031,36 @@ private struct PrismFloatingCardView: View {
             }
 
             Section("Window") {
+                if isPureQuickChat && canOpenSpatialStage() {
+                    Button {
+                        onOpenSpatialStage()
+                    } label: {
+                        Label("Abrir no Orbit Stage (⌥⇧E)", systemImage: "cube.transparent")
+                    }
+                    .disabled(session.latestMarkdown.isEmpty)
+                }
+
+                if isPureQuickChat {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            readingModeRaw = (readingMode == .classic ? PrismReadingMode.relief : PrismReadingMode.classic).rawValue
+                        }
+                    } label: {
+                        Label(
+                            readingMode == .classic ? "Modo Leitura Calma (Alívio)" : "Modo Chat Markdown",
+                            systemImage: readingMode == .classic ? "leaf" : "doc.text"
+                        )
+                    }
+
+                    Button {
+                        Task { @MainActor in
+                            showShortcutsPopover = true
+                        }
+                    } label: {
+                        Label("Atalhos de Teclado (?)", systemImage: "keyboard")
+                    }
+                }
+
                 if session.loadedFromCache {
                     Button {
                         onReRunFresh()
@@ -2981,7 +3072,7 @@ private struct PrismFloatingCardView: View {
                 Button {
                     onHideWindow()
                 } label: {
-                    Label("Hide Prism (⌥⌘E)", systemImage: "eye.slash")
+                    Label("Esconder Prism (⌥⌘E)", systemImage: "eye.slash")
                 }
 
                 Button {
@@ -2990,7 +3081,7 @@ private struct PrismFloatingCardView: View {
                     }
                 } label: {
                     Label(
-                        session.isTranslucent ? "Switch to Solid Mode" : "Switch to Glass Mode",
+                        session.isTranslucent ? "Modo Sólido" : "Modo Vidro Obsidiana",
                         systemImage: session.isTranslucent ? "circle.fill" : "circle.lefthalf.filled"
                     )
                 }
@@ -2998,21 +3089,17 @@ private struct PrismFloatingCardView: View {
                 Button {
                     onToggleZoom()
                 } label: {
-                    Label("Expand / Restore Size", systemImage: "arrow.up.left.and.arrow.down.right")
+                    Label("Expandir / Restaurar Tamanho", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(hoveredControlID == "header.more" ? .white : .white.opacity(0.82))
-                .frame(width: 27, height: 26)
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(hoveredControlID == "header.more" ? .white : .white.opacity(0.62))
+                .frame(width: 26, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hoveredControlID == "header.more" ? prismAccent.opacity(0.34) : Color.clear)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(hoveredControlID == "header.more" ? prismAccent.opacity(0.62) : Color.clear, lineWidth: 0.75)
+                        .fill(hoveredControlID == "header.more" ? Color.white.opacity(0.10) : Color.clear)
                 )
         }
         .menuStyle(.borderlessButton)
@@ -3442,120 +3529,108 @@ private struct PrismFloatingCardView: View {
         } else {
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
-                    calmReadingModeStrip
-                    Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+                    if !isPureQuickChat {
+                        calmReadingModeStrip
+                        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+                    }
 
                     ZStack(alignment: .bottomTrailing) {
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 18) {
+                            LazyVStack(alignment: .leading, spacing: 20) {
                                 ForEach(session.turns) { turn in
-                                    turnCard(turn)
+                                    turnCard(turn, isLatest: turn.id == session.turns.last?.id)
                                         .id(turn.id)
                                 }
                                 Color.clear
                                     .frame(height: 1)
                                     .id("prism-thread-bottom")
                             }
-                            .padding(.horizontal, 18)
-                            .padding(.top, 16)
-                            .padding(.bottom, 48)
+                            .frame(maxWidth: isPureQuickChat ? 780 : .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.horizontal, isPureQuickChat ? 22 : 18)
+                            .padding(.top, 18)
+                            .padding(.bottom, 26)
                         }
 
-                    // Easy 1-click Scroll-to-Bottom + Auto-Scroll on Finish toggle
-                    HStack(spacing: 4) {
-                        Button {
-                            autoScrollOnFinish.toggle()
-                        } label: {
-                            Image(systemName: autoScrollOnFinish ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(autoScrollOnFinish ? prismAccent : .white.opacity(0.60))
-                                .frame(width: 26, height: 26)
-                                .background(
-                                    Circle().fill(
-                                        hoveredControlID == "thread.autoscroll"
-                                            ? prismAccent.opacity(0.24)
-                                            : Color.clear
-                                    )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help(autoScrollOnFinish ? "Auto-scroll on finish: On" : "Auto-scroll on finish: Off")
-                        .onHover { hovering in
-                            setHover(
-                                hovering,
-                                id: "thread.autoscroll",
-                                title: autoScrollOnFinish ? "Auto-Scroll: On" : "Auto-Scroll: Off",
-                                detail: autoScrollOnFinish
-                                    ? "Automatically jumps to bottom when a reply finishes"
-                                    : "Stay in place when a reply finishes (click to enable)",
-                                symbol: "arrow.down.to.line.circle",
-                                accent: prismAccent,
-                                placement: .bottom
-                            )
-                        }
-
-                        Rectangle()
-                            .fill(Color.white.opacity(0.14))
-                            .frame(width: 1, height: 14)
-
-                        Button {
-                            scrollToBottom(proxy: proxy, animated: true)
-                        } label: {
+                        // Subtle Scroll-to-Bottom pill only when thread has multiple turns
+                        if session.turns.count > 1 {
                             HStack(spacing: 4) {
-                                Image(systemName: "arrow.down")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                Text("Bottom")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                Button {
+                                    autoScrollOnFinish.toggle()
+                                } label: {
+                                    Image(systemName: autoScrollOnFinish ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(autoScrollOnFinish ? prismAccent : .white.opacity(0.54))
+                                        .frame(width: 24, height: 24)
+                                }
+                                .buttonStyle(.plain)
+                                .help(autoScrollOnFinish ? "Auto-scroll on finish: On" : "Auto-scroll on finish: Off")
+                                .onHover { hovering in
+                                    setHover(
+                                        hovering,
+                                        id: "thread.autoscroll",
+                                        title: autoScrollOnFinish ? "Auto-Scroll: On" : "Auto-Scroll: Off",
+                                        detail: autoScrollOnFinish
+                                            ? "Desce automaticamente ao terminar resposta"
+                                            : "Mantém posição de leitura",
+                                        symbol: "arrow.down.to.line.circle",
+                                        accent: prismAccent,
+                                        placement: .bottom
+                                    )
+                                }
+
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.12))
+                                    .frame(width: 1, height: 12)
+
+                                Button {
+                                    scrollToBottom(proxy: proxy, animated: true)
+                                } label: {
+                                    Image(systemName: "arrow.down")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundStyle(.white.opacity(hoveredControlID == "thread.bottom" ? 1.0 : 0.78))
+                                        .frame(width: 24, height: 24)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Ir para a última resposta")
+                                .onHover { hovering in
+                                    setHover(
+                                        hovering,
+                                        id: "thread.bottom",
+                                        title: "Ir para o final",
+                                        detail: "Rolar direto para a última resposta",
+                                        symbol: "arrow.down",
+                                        accent: prismAccent,
+                                        placement: .bottom
+                                    )
+                                }
                             }
-                            .foregroundStyle(.white.opacity(hoveredControlID == "thread.bottom" ? 1.0 : 0.86))
-                            .padding(.horizontal, 9)
-                            .frame(height: 26)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 2)
                             .background(
-                                Capsule().fill(
-                                    hoveredControlID == "thread.bottom"
-                                        ? prismAccent.opacity(0.32)
-                                        : Color.clear
-                                )
+                                Capsule()
+                                    .fill(Color(red: 0.08, green: 0.085, blue: 0.11).opacity(0.90))
                             )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Scroll to bottom of conversation")
-                        .onHover { hovering in
-                            setHover(
-                                hovering,
-                                id: "thread.bottom",
-                                title: "Scroll to Bottom",
-                                detail: "Jump directly to the latest reply",
-                                symbol: "arrow.down",
-                                accent: prismAccent,
-                                placement: .bottom
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
                             )
+                            .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
+                            .padding(.trailing, 16)
+                            .padding(.bottom, 10)
                         }
                     }
-                    .padding(3)
-                    .background(
-                        Capsule()
-                            .fill(Color(red: 0.08, green: 0.085, blue: 0.11).opacity(0.92))
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
-                    )
-                    .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 10)
-                }
-                .onChange(of: session.turns.count) { _, _ in
-                    guard autoScrollOnFinish else { return }
-                    scrollToBottom(proxy: proxy, animated: true)
-                }
-                .onChange(of: session.isRunning) { wasRunning, isRunning in
-                    guard wasRunning && !isRunning && autoScrollOnFinish else { return }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(50))
+                    .onChange(of: session.turns.count) { _, _ in
+                        guard autoScrollOnFinish else { return }
                         scrollToBottom(proxy: proxy, animated: true)
                     }
-                }
+                    .onChange(of: session.isRunning) { wasRunning, isRunning in
+                        guard wasRunning && !isRunning && autoScrollOnFinish else { return }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(50))
+                            scrollToBottom(proxy: proxy, animated: true)
+                        }
+                    }
                 }
             }
         }
@@ -3614,292 +3689,358 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    private var emptySessionArea: some View {
-        ScrollView {
-            if session.ingested.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !session.ingested.hasImage {
-                VStack(alignment: .leading, spacing: 18) {
-                    // Calm Zen Header
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "diamond.fill")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(prismAccent)
-                            Text("Prism Quick Chat")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(.white)
-                            Text(Self.liveQuickChatShortcutLabel)
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.62))
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2.5)
-                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.08)))
-                                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
-                            Spacer()
-                        }
-
-                        Text("Faça uma pergunta direta ou uma pesquisa rápida na web — digite abaixo e aperte Enter.")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.white.opacity(0.62))
-                    }
-
-                    // 4-Way On-the-Fly Mode Switcher (Rápido · Web Live · Diagrama · Profundo)
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        ForEach(PrismChatMode.allCases) { mode in
-                            quickChatModeCard(mode: mode)
-                        }
-                    }
-
-                    // Unobtrusive Context Helpers (collapsed by default so chat stays front and center)
-                    HStack(spacing: 8) {
-                        Button {
-                            if let clip = SelectedTextIngestor.captureClipboardText() {
-                                if PrismYouTubeTranscriptFetcher.extractVideoID(from: clip.text) != nil {
-                                    loadDroppedTextOrYouTube(clip.text)
-                                } else {
-                                    session.updateIngestedSource(clip)
-                                    scratchInputText = clip.text
-                                    ToastHUD.shared.show(
-                                        title: "Clipboard anexado",
-                                        subtitle: "\(clip.wordCount) palavras prontas para perguntar",
-                                        symbolName: "doc.on.clipboard",
-                                        accent: prismAccent
-                                    )
-                                    scheduleCommandFocus()
-                                }
-                            } else {
-                                ToastHUD.shared.show(
-                                    title: "Clipboard vazio",
-                                    subtitle: "Copie um texto ou link do YouTube antes",
-                                    symbolName: "doc.on.clipboard",
-                                    accent: MiniBoxTheme.signalAmber
-                                )
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "doc.on.clipboard")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text("Usar Clipboard")
-                                    .font(.system(size: 11.5, weight: .medium))
-                            }
-                            .foregroundStyle(.white.opacity(0.84))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(Color.white.opacity(0.07)))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                showManualContextComposer.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: showManualContextComposer ? "chevron.up" : "doc.text.badge.plus")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(showManualContextComposer ? "Ocultar contexto" : "Anexar texto / URL")
-                                    .font(.system(size: 11.5, weight: .medium))
-                            }
-                            .foregroundStyle(.white.opacity(showManualContextComposer ? 0.96 : 0.76))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(showManualContextComposer ? prismAccent.opacity(0.22) : Color.white.opacity(0.06)))
-                            .overlay(Capsule().strokeBorder(showManualContextComposer ? prismAccent.opacity(0.48) : Color.white.opacity(0.10), lineWidth: 0.7))
-                        }
-                        .buttonStyle(.plain)
-
-                        Spacer()
-                    }
-
-                    if showManualContextComposer {
-                        VStack(alignment: .leading, spacing: 8) {
-                            TextEditor(text: $scratchInputText)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.white)
-                                .scrollContentBackground(.hidden)
-                                .padding(8)
-                                .frame(minHeight: 96, maxHeight: 150)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Color.black.opacity(0.26))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
-                                )
-
-                            HStack {
-                                Text("Você também pode arrastar arquivos (.srt, .vtt, .md, .txt) direto aqui.")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.white.opacity(0.45))
-                                Spacer()
-                                Button {
-                                    let trimmed = scratchInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    guard !trimmed.isEmpty else { return }
-                                    if PrismYouTubeTranscriptFetcher.extractVideoID(from: trimmed) != nil {
-                                        loadDroppedTextOrYouTube(trimmed)
-                                    } else {
-                                        session.updateIngestedSource(
-                                            IngestedText(text: trimmed, sourceAppName: "Quick Chat", method: "Manual Input")
-                                        )
-                                        session.run(tier: .quickSummary)
-                                    }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "sparkles")
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                        Text("Resumir contexto")
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                    }
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(prismAccent))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(scratchInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .opacity(scratchInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
-                            }
-                        }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-
-                    // Crisp slash shortcuts hint
-                    HStack(spacing: 6) {
-                        Image(systemName: "command")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.40))
-                        Text("Mude de modo a qualquer hora com ")
-                            .foregroundStyle(.white.opacity(0.45))
-                        + Text("⌘1–4")
-                            .foregroundStyle(.white.opacity(0.82))
-                            .fontWeight(.semibold)
-                        + Text(" ou ")
-                            .foregroundStyle(.white.opacity(0.45))
-                        + Text("/web")
-                            .foregroundStyle(Color(red: 0.36, green: 0.80, blue: 0.98))
-                            .fontWeight(.semibold)
-                        + Text(" · ")
-                            .foregroundStyle(.white.opacity(0.35))
-                        + Text("/visual")
-                            .foregroundStyle(MiniBoxTheme.signalAmber)
-                            .fontWeight(.semibold)
-                        + Text(" · ")
-                            .foregroundStyle(.white.opacity(0.35))
-                        + Text("/deep")
-                            .foregroundStyle(MiniBoxTheme.vermilion)
-                            .fontWeight(.semibold)
-                        + Text(" · ")
-                            .foregroundStyle(.white.opacity(0.35))
-                        + Text("/clip")
-                            .foregroundStyle(prismAccent)
-                            .fontWeight(.semibold)
-                    }
-                    .font(.system(size: 11))
-                }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 26)
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 10) {
-                        Text("Contexto carregado (\(sourcePillLabel)). Resuma em 1 clique ou pergunte abaixo.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.72))
-                        Spacer()
-                        Button("Resumir") {
-                            session.run(tier: .quickSummary)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(prismAccent)
-                        .controlSize(.small)
-                    }
-                }
-                .padding(20)
+    private var quickProjectSuggestions: [(name: String, path: String)] {
+        let store = PrismWorkspaceStore.shared
+        var seen = Set<String>()
+        var result: [(name: String, path: String)] = []
+        for project in store.savedProjects {
+            let norm = PrismWorkspaceStore.normalizedDirectoryPath(project.path)
+            if !norm.isEmpty, seen.insert(norm).inserted {
+                result.append((name: project.name, path: project.path))
             }
+            if result.count >= 3 { return result }
         }
+        for folder in store.recentFolders {
+            let norm = PrismWorkspaceStore.normalizedDirectoryPath(folder)
+            if !norm.isEmpty, seen.insert(norm).inserted {
+                let name = URL(fileURLWithPath: folder).lastPathComponent
+                result.append((name: name.isEmpty ? folder : name, path: folder))
+            }
+            if result.count >= 3 { return result }
+        }
+        return result
     }
 
-    private func quickChatModeCard(mode: PrismChatMode) -> some View {
-        let isSelected = session.chatMode == mode
-        let accent = accentColor(for: mode)
+    private func emptyProjectPill(name: String, path: String) -> some View {
+        let isCurrent: Bool = {
+            guard let attached = session.workspacePath else { return false }
+            return PrismWorkspaceStore.normalizedDirectoryPath(attached)
+                == PrismWorkspaceStore.normalizedDirectoryPath(path)
+        }()
+        let fg: Color = isCurrent ? .white : .white.opacity(0.76)
+        let iconColor: Color = isCurrent ? MiniBoxTheme.signalGreen : .white.opacity(0.55)
+        let fill: Color = isCurrent ? MiniBoxTheme.signalGreen.opacity(0.16) : Color.white.opacity(0.055)
+        let stroke: Color = isCurrent ? MiniBoxTheme.signalGreen.opacity(0.45) : Color.white.opacity(0.09)
+
         return Button {
-            switchChatMode(mode)
+            session.setWorkspacePath(path)
+            scheduleCommandFocus()
         } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: mode.symbolName)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(isSelected ? accent : .white.opacity(0.65))
-                    Text(mode.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.84))
-                    Spacer(minLength: 4)
-                    Text(mode.shortcutHint)
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(isSelected ? accent : .white.opacity(0.42))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white.opacity(0.07)))
-                }
-                Text(modelSubtitle(for: mode))
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(isSelected ? 0.72 : 0.45))
+            HStack(spacing: 5) {
+                Image(systemName: isCurrent ? "bolt.fill" : "folder")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(iconColor)
+                Text(name)
+                    .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
             }
+            .foregroundStyle(fg)
             .padding(.horizontal, 11)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? accent.opacity(0.18) : Color.white.opacity(0.05))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(isSelected ? accent.opacity(0.64) : Color.white.opacity(0.10), lineWidth: isSelected ? 1 : 0.7)
-            )
+            .padding(.vertical, 6)
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().strokeBorder(stroke, lineWidth: 0.7))
         }
         .buttonStyle(.plain)
+        .help("Conectar pasta \(path) com Pi Full Power")
     }
 
-    private func turnCard(_ turn: PrismConversationTurn) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(prismAccent)
-                        .padding(.top, 3)
-                    SelectableMarkdownView(markdown: visiblePrompt, accent: prismAccentNS)
+    private var emptySessionArea: some View {
+        Group {
+            if isPureQuickChat {
+                GeometryReader { geo in
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 22) {
+                            Spacer(minLength: 16)
+
+                            // Silent, centered focal emblem
+                            VStack(spacing: 10) {
+                                ZStack {
+                                    Circle()
+                                        .fill(
+                                            RadialGradient(
+                                                colors: [
+                                                    (session.isFullPowerWorkspaceActive ? MiniBoxTheme.signalGreen : accentColor(for: session.chatMode)).opacity(0.24),
+                                                    .clear
+                                                ],
+                                                center: .center,
+                                                startRadius: 2,
+                                                endRadius: 34
+                                            )
+                                        )
+                                        .frame(width: 68, height: 68)
+
+                                    Image(systemName: session.isFullPowerWorkspaceActive ? "bolt.fill" : "diamond.fill")
+                                        .font(.system(size: 19, weight: .semibold))
+                                        .foregroundStyle(
+                                            session.isFullPowerWorkspaceActive
+                                                ? MiniBoxTheme.signalGreen
+                                                : accentColor(for: session.chatMode)
+                                        )
+                                }
+
+                                if let folderName = session.workspaceDisplayName {
+                                    VStack(spacing: 4) {
+                                        Text(folderName)
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundStyle(.white.opacity(0.94))
+                                        Text(
+                                            session.isFullPowerWorkspaceActive
+                                                ? "Pi Full Power ativo · leia, edite e execute nesta pasta"
+                                                : "Pasta conectada em modo leitura · ⌘O para Full Power"
+                                        )
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.white.opacity(0.48))
+                                    }
+                                } else {
+                                    VStack(spacing: 4) {
+                                        Text("Como posso ajudar?")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundStyle(.white.opacity(0.92))
+                                        Text(modelSubtitle(for: session.chatMode))
+                                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(.white.opacity(0.38))
+                                    }
+                                }
+                            }
+                            .multilineTextAlignment(.center)
+
+                            // Hero Floating Composer centered right in the focal stack when empty
+                            commandBar
+                                .frame(maxWidth: 680)
+
+                            // Single clean row of unobtrusive context triggers (Saved/Recent Projects + Clipboard + Texto/URL)
+                            VStack(spacing: 10) {
+                                let projects = quickProjectSuggestions
+                                FlowWrapRow(spacing: 7) {
+                                    ForEach(projects, id: \.path) { proj in
+                                        emptyProjectPill(name: proj.name, path: proj.path)
+                                    }
+
+                                    Button {
+                                        if let clip = SelectedTextIngestor.captureClipboardText() {
+                                            if PrismYouTubeTranscriptFetcher.extractVideoID(from: clip.text) != nil {
+                                                loadDroppedTextOrYouTube(clip.text)
+                                            } else {
+                                                session.updateIngestedSource(clip)
+                                                scratchInputText = clip.text
+                                                ToastHUD.shared.show(
+                                                    title: "Clipboard anexado",
+                                                    subtitle: "\(clip.wordCount) palavras prontas para perguntar",
+                                                    symbolName: "doc.on.clipboard",
+                                                    accent: prismAccent
+                                                )
+                                                scheduleCommandFocus()
+                                            }
+                                        } else {
+                                            ToastHUD.shared.show(
+                                                title: "Clipboard vazio",
+                                                subtitle: "Copie um texto ou link do YouTube antes",
+                                                symbolName: "doc.on.clipboard",
+                                                accent: MiniBoxTheme.signalAmber
+                                            )
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "doc.on.clipboard")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(.white.opacity(0.55))
+                                            Text("Clipboard")
+                                                .font(.system(size: 11.5, weight: .medium))
+                                        }
+                                        .foregroundStyle(.white.opacity(0.74))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(Color.white.opacity(0.055)))
+                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            showManualContextComposer.toggle()
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: showManualContextComposer ? "chevron.up" : "doc.text.badge.plus")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(showManualContextComposer ? prismAccent : .white.opacity(0.55))
+                                            Text("Texto / URL")
+                                                .font(.system(size: 11.5, weight: .medium))
+                                        }
+                                        .foregroundStyle(showManualContextComposer ? .white : .white.opacity(0.74))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(Capsule().fill(showManualContextComposer ? prismAccent.opacity(0.20) : Color.white.opacity(0.055)))
+                                        .overlay(Capsule().strokeBorder(showManualContextComposer ? prismAccent.opacity(0.45) : Color.white.opacity(0.09), lineWidth: 0.7))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .frame(maxWidth: 520)
+
+                                if showManualContextComposer {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        TextEditor(text: $scratchInputText)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(.white)
+                                            .scrollContentBackground(.hidden)
+                                            .padding(10)
+                                            .frame(minHeight: 88, maxHeight: 140)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .fill(Color.black.opacity(0.30))
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
+                                            )
+
+                                        HStack {
+                                            Text("Cole texto, link do YouTube ou arraste arquivos (.md, .txt, .srt)")
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(.white.opacity(0.40))
+                                            Spacer()
+                                            Button {
+                                                let trimmed = scratchInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                guard !trimmed.isEmpty else { return }
+                                                if PrismYouTubeTranscriptFetcher.extractVideoID(from: trimmed) != nil {
+                                                    loadDroppedTextOrYouTube(trimmed)
+                                                } else {
+                                                    session.updateIngestedSource(
+                                                        IngestedText(text: trimmed, sourceAppName: "Quick Chat", method: "Manual Input")
+                                                    )
+                                                    session.run(tier: .quickSummary)
+                                                }
+                                            } label: {
+                                                Text("Resumir")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(.black)
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 5)
+                                                    .background(Capsule().fill(Color.white.opacity(0.92)))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(scratchInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                            .opacity(scratchInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.35 : 1)
+                                        }
+                                    }
+                                    .frame(maxWidth: 500)
+                                    .padding(.top, 4)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                                }
+                            }
+
+                            Spacer(minLength: 16)
+
+                            HStack(spacing: 12) {
+                                Text("⌘O Pasta")
+                                Text("·")
+                                Text("⌘M Modelo")
+                                Text("·")
+                                Text("⌘1–4 Modo")
+                                Text("·")
+                                Text("⌥⇧V Voz")
+                            }
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.26))
+                            .padding(.bottom, 12)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: max(geo.size.height - 24, 180))
+                        .padding(.horizontal, 28)
+                    }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(prismAccent.opacity(0.14))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(prismAccent.opacity(0.30), lineWidth: 0.75)
-                )
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 10) {
+                            Text("Contexto carregado (\(sourcePillLabel)). Resuma em 1 clique ou pergunte abaixo.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.72))
+                            Spacer()
+                            Button("Resumir") {
+                                session.run(tier: .quickSummary)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(prismAccent)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+        }
+    }
+
+    private func turnCard(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
+        let isTurnHovered = hoveredTurnID == turn.id
+        let showActionsOpacity: Double = isTurnHovered ? 1.0 : (isLatest ? 0.56 : 0.0)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
+                if isPureQuickChat {
+                    // Clean right-aligned obsidian user bubble (hugs text width naturally, selectable, zero bonequinho)
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 56)
+                        Text(visiblePrompt)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    .fill(Color.white.opacity(0.085))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
+                            )
+                            .frame(maxWidth: 540, alignment: .trailing)
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(prismAccent)
+                            .padding(.top, 3)
+                        SelectableMarkdownView(markdown: visiblePrompt, accent: prismAccentNS)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.white.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+                    )
+                }
             }
 
             if let error = turn.error {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Harness Error", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.signalAmber)
                     SelectableMarkdownView(markdown: error, accent: prismAccentNS)
-                    Button("Retry") {
+                    Button("Tentar novamente") {
                         session.retryTurn(turn)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(prismAccent)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(MiniBoxTheme.signalAmber.opacity(0.24)))
+                    .overlay(Capsule().strokeBorder(MiniBoxTheme.signalAmber.opacity(0.50), lineWidth: 0.7))
                 }
-                .padding(12)
+                .padding(13)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 9).fill(Color.orange.opacity(0.10)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.09)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MiniBoxTheme.signalAmber.opacity(0.25), lineWidth: 0.7))
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     if !turn.webSources.isEmpty {
@@ -3925,8 +4066,8 @@ private struct PrismFloatingCardView: View {
                                         .foregroundStyle(.white.opacity(0.86))
                                         .padding(.horizontal, 7.5)
                                         .padding(.vertical, 3.5)
-                                        .background(Capsule().fill(Color(red: 0.20, green: 0.72, blue: 0.96).opacity(0.16)))
-                                        .overlay(Capsule().strokeBorder(Color(red: 0.28, green: 0.78, blue: 0.98).opacity(0.38), lineWidth: 0.65))
+                                        .background(Capsule().fill(Color(red: 0.20, green: 0.72, blue: 0.96).opacity(0.14)))
+                                        .overlay(Capsule().strokeBorder(Color(red: 0.28, green: 0.78, blue: 0.98).opacity(0.32), lineWidth: 0.65))
                                     }
                                     .buttonStyle(.plain)
                                     .help("\(source.title)\n\(source.url)")
@@ -3936,23 +4077,25 @@ private struct PrismFloatingCardView: View {
                     }
 
                     if turn.isRunning && (turn.markdown.isEmpty || isStreamingDeSlopJSON(turn) || isStreamingCalmJSON(turn)) {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 9) {
                             ProgressView()
                                 .controlSize(.small)
+                                .scaleEffect(0.82)
                             Text(
                                 isStreamingDeSlopJSON(turn)
-                                    ? "Distilling decisions, hard facts & hidden risks…"
+                                    ? "Destilando decisões, fatos e riscos…"
                                     : (isStreamingCalmJSON(turn)
                                         ? "Destilando o essencial com calma…"
-                                        : (turn.status.isEmpty ? "Running…" : turn.status))
+                                        : (turn.status.isEmpty ? "Pensando…" : turn.status))
                             )
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.72))
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.60))
                         }
                         .padding(.vertical, 6)
                     } else if !turn.isRunning, let report = turn.deSlopReport {
                         PrismDeSlopView(report: report)
                     } else if !turn.isRunning,
+                              !isPureQuickChat,
                               readingMode != .classic,
                               turn.prompt == nil || turn.calmBrief != nil,
                               let brief = turn.calmBrief ?? PrismCalmBrief.fromMarkdown(turn.markdown) {
@@ -3965,85 +4108,116 @@ private struct PrismFloatingCardView: View {
                         SelectableMarkdownView(markdown: turn.markdown, accent: prismAccentNS)
                     }
 
-                    // Per-turn footer: metrics + Open Visual / Copy Code / Audio Brief / Remember / Copy
+                    // Quiet hover-revealed per-turn action bar
                     if !turn.isRunning && !turn.markdown.isEmpty {
                         HStack(spacing: 6) {
                             if let metrics = turn.metrics {
                                 HStack(spacing: 5) {
                                     Circle()
-                                        .fill(MiniBoxTheme.signalGreen)
-                                        .frame(width: 5, height: 5)
+                                        .fill(MiniBoxTheme.signalGreen.opacity(0.75))
+                                        .frame(width: 4.5, height: 4.5)
                                     Text(metrics)
                                         .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.48))
+                                        .foregroundStyle(.white.opacity(isTurnHovered ? 0.56 : 0.34))
                                         .lineLimit(1)
                                 }
                             }
 
                             Spacer(minLength: 6)
 
-                            if let artifact = turn.visualArtifact {
-                                turnActionPill("Visual", symbol: "sparkles.rectangle.stack") {
-                                    session.activeVisualArtifact = artifact
-                                    session.activeVisualTurnID = turn.id
-                                    session.showVisualTab = true
+                            HStack(spacing: 4) {
+                                if let artifact = turn.visualArtifact {
+                                    turnActionPill("Visual", symbol: "sparkles.rectangle.stack") {
+                                        session.activeVisualArtifact = artifact
+                                        session.activeVisualTurnID = turn.id
+                                        session.showVisualTab = true
+                                    }
                                 }
-                            }
 
-                            if turn.deSlopReport == nil, let code = turn.firstCodeBlock {
-                                turnActionPill("Code", symbol: "chevron.left.forwardslash.chevron.right") {
-                                    copyText(code, title: "Copied Code Block")
+                                if turn.deSlopReport == nil, let code = turn.firstCodeBlock {
+                                    turnActionPill("Código", symbol: "chevron.left.forwardslash.chevron.right") {
+                                        copyText(code, title: "Código copiado")
+                                    }
                                 }
-                            }
 
-                            if canTriggerAudioBrief() {
+                                if canTriggerAudioBrief() {
+                                    turnActionIconPill(
+                                        id: "turn.audio.\(turn.id.uuidString)",
+                                        symbol: "waveform",
+                                        label: "Ouvir esta resposta",
+                                        detail: "Audio Brief só deste turno",
+                                        accent: AudioBriefTheme.accent
+                                    ) {
+                                        let speakable = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
+                                        triggerAudioBrief(text: speakable)
+                                    }
+                                }
+
                                 turnActionIconPill(
-                                    id: "turn.audio.\(turn.id.uuidString)",
-                                    symbol: "waveform",
-                                    label: "Listen to This Reply",
-                                    detail: "Audio Brief from this turn only",
-                                    accent: AudioBriefTheme.accent
+                                    id: "turn.memory.\(turn.id.uuidString)",
+                                    symbol: "bookmark",
+                                    label: "Salvar na memória",
+                                    detail: "Guardar ponto-chave na memória longa do chat",
+                                    accent: prismAccent
                                 ) {
-                                    let speakable = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
-                                    triggerAudioBrief(text: speakable)
+                                    if let snippet = turn.extractMemorySnippet() {
+                                        session.addMemoryNote(snippet)
+                                        ToastHUD.shared.show(
+                                            title: "Salvo na memória",
+                                            subtitle: String(snippet.prefix(64)),
+                                            symbolName: "bookmark.fill",
+                                            accent: prismAccent
+                                        )
+                                    }
+                                }
+
+                                turnActionIconPill(
+                                    id: "turn.retry.\(turn.id.uuidString)",
+                                    symbol: "arrow.clockwise",
+                                    label: "Refazer turno",
+                                    detail: "Gerar nova resposta para esta pergunta",
+                                    accent: prismAccent
+                                ) {
+                                    session.retryTurn(turn)
+                                }
+
+                                turnActionPill("Copiar", symbol: "doc.on.doc") {
+                                    copyText(turn.deSlopReport?.formattedMarkdown ?? turn.markdown, title: "Resposta copiada")
                                 }
                             }
-
-                            turnActionIconPill(
-                                id: "turn.memory.\(turn.id.uuidString)",
-                                symbol: "bookmark",
-                                label: "Remember Takeaway",
-                                detail: "Save key point to this item's memory",
-                                accent: prismAccent
-                            ) {
-                                if let snippet = turn.extractMemorySnippet() {
-                                    session.addMemoryNote(snippet)
-                                    ToastHUD.shared.show(
-                                        title: "Saved to Item Memory",
-                                        subtitle: String(snippet.prefix(64)),
-                                        symbolName: "bookmark.fill",
-                                        accent: prismAccent
-                                    )
-                                }
-                            }
-
-                            turnActionPill("Copy", symbol: "doc.on.doc") {
-                                copyText(turn.deSlopReport?.formattedMarkdown ?? turn.markdown, title: "Copied Response")
-                            }
+                            .opacity(showActionsOpacity)
+                            .animation(.easeOut(duration: 0.14), value: showActionsOpacity)
                         }
-                        .padding(.top, 2)
+                        .padding(.top, 3)
                     }
                 }
-                .padding(14)
+                .padding(.horizontal, isPureQuickChat ? 4 : 14)
+                .padding(.vertical, isPureQuickChat ? 2 : 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.white.opacity(session.isTranslucent ? 0.045 : 0.055))
+                    Group {
+                        if !isPureQuickChat {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Color.white.opacity(session.isTranslucent ? 0.04 : 0.05))
+                        }
+                    }
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
+                    Group {
+                        if !isPureQuickChat {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
+                        }
+                    }
                 )
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredTurnID = turn.id
+            } else if hoveredTurnID == turn.id {
+                hoveredTurnID = nil
             }
         }
     }
@@ -4115,6 +4289,7 @@ private struct PrismFloatingCardView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(activeQuickChips) { chip in
+                    let isHovered = hoveredControlID == "chip.\(chip.id)"
                     Button {
                         applyScratchInputIfNeeded()
                         session.commandText = ""
@@ -4125,21 +4300,21 @@ private struct PrismFloatingCardView: View {
                             useWebSearch: chip.useWebSearch
                         )
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4.5) {
                             Image(systemName: chip.symbol)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(chip.accent ?? .white.opacity(0.86))
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle((chip.accent ?? .white).opacity(isHovered ? 0.96 : 0.72))
                             Text(chip.title)
-                                .font(.system(size: 11, weight: chip.accent != nil ? .semibold : .medium))
+                                .font(.system(size: 10.5, weight: .medium))
                         }
-                        .foregroundStyle(.white.opacity(chip.accent != nil ? 0.94 : 0.86))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .foregroundStyle(.white.opacity(isHovered ? 0.94 : 0.68))
+                        .padding(.horizontal, 9.5)
+                        .padding(.vertical, 4.5)
                         .background(
-                            Capsule().fill((chip.accent ?? Color.white).opacity(chip.accent != nil ? 0.16 : 0.08))
+                            Capsule().fill(Color.white.opacity(isHovered ? 0.095 : 0.045))
                         )
                         .overlay(
-                            Capsule().strokeBorder((chip.accent ?? Color.white).opacity(chip.accent != nil ? 0.36 : 0.11), lineWidth: 0.7)
+                            Capsule().strokeBorder(Color.white.opacity(isHovered ? 0.16 : 0.08), lineWidth: 0.65)
                         )
                     }
                     .buttonStyle(.plain)
@@ -4158,8 +4333,9 @@ private struct PrismFloatingCardView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
         }
     }
 
@@ -4171,23 +4347,22 @@ private struct PrismFloatingCardView: View {
     }
 
     private var commandPlaceholder: String {
-        let activeBackend = session.effectiveProfile.backend.shortName
         switch session.chatMode {
         case .web:
-            return "Pesquisar na web com \(activeBackend) (Enter para enviar)…"
+            return "Pesquisar na web ao vivo…"
         case .visual:
-            return "Peça um diagrama Mermaid ou card visual (Enter para enviar)…"
+            return "Descreva o diagrama ou card visual…"
         case .deep:
-            return "Análise profunda / MCP com \(activeBackend) (Enter para enviar)…"
+            return "Pergunte para análise profunda…"
         case .fast:
             if let folderName = session.workspaceDisplayName {
                 return session.isFullPowerWorkspaceActive
-                    ? "Pergunte ou execute em \(folderName) (@arquivo · Enter)…"
-                    : "Pergunte sobre \(folderName) (@arquivo · ⌘O Full Power)…"
+                    ? "Pergunte ou peça para o Pi agir em \(folderName)…"
+                    : "Pergunte sobre \(folderName) (@arquivo)…"
             }
             return session.hasOriginalSourceText || session.ingested.hasImage
-                ? "Pergunte sobre o texto, peça diagrama ou /web…"
-                : "Pergunte qualquer coisa… (⌘O Pasta · ⌘2 Web · ⌘M Modelo)"
+                ? "Pergunte sobre o contexto…"
+                : "Pergunte qualquer coisa…"
         }
     }
 
@@ -4226,8 +4401,8 @@ private struct PrismFloatingCardView: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 9)
+            .frame(height: 25)
             .background(
                 Capsule().fill(
                     isAttached
@@ -4301,8 +4476,8 @@ private struct PrismFloatingCardView: View {
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.white.opacity(isCustom || isHovered ? 0.85 : 0.48))
             }
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 9)
+            .frame(height: 25)
             .background(
                 Capsule().fill(
                     isCustom || showModelSwitcherPopover
@@ -4337,43 +4512,113 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    private var commandBar: some View {
-        VStack(spacing: 7) {
-            // Compact On-the-Fly Mode Switcher Strip (always 1 click or ⌘1–4 away)
-            HStack(spacing: 5) {
+    private var modePickerMenuButton: some View {
+        let activeMode = session.chatMode
+        let modeAccent = accentColor(for: activeMode)
+        let isHovered = hoveredControlID == "command.mode"
+
+        return Button {
+            showModePopover.toggle()
+        } label: {
+            HStack(spacing: 4.5) {
+                Image(systemName: activeMode.symbolName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(activeMode == .fast ? .white.opacity(0.74) : modeAccent)
+                Text(activeMode.title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(activeMode == .fast ? .white.opacity(0.86) : .white)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white.opacity(isHovered || showModePopover ? 0.85 : 0.45))
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 25)
+            .background(
+                Capsule().fill(
+                    activeMode == .fast
+                        ? Color.white.opacity(isHovered || showModePopover ? 0.12 : 0.06)
+                        : modeAccent.opacity(isHovered || showModePopover ? 0.26 : 0.17)
+                )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    activeMode == .fast
+                        ? Color.white.opacity(isHovered || showModePopover ? 0.22 : 0.10)
+                        : modeAccent.opacity(0.52),
+                    lineWidth: 0.7
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showModePopover, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(PrismChatMode.allCases) { mode in
                     let isSelected = session.chatMode == mode
                     let accent = accentColor(for: mode)
                     Button {
                         switchChatMode(mode)
+                        showModePopover = false
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 8) {
                             Image(systemName: mode.symbolName)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(isSelected ? accent : .white.opacity(0.55))
-                            Text(mode.title)
-                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? .white : .white.opacity(0.64))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(isSelected ? accent : .white.opacity(0.65))
+                                .frame(width: 16)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(mode.title)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                Text(modelSubtitle(for: mode))
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.48))
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 10)
+                            Text(mode.shortcutHint)
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(isSelected ? accent : .white.opacity(0.38))
                         }
-                        .padding(.horizontal, 8.5)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
                         .background(
-                            Capsule().fill(isSelected ? accent.opacity(0.24) : Color.white.opacity(0.05))
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(isSelected ? accent.opacity(0.62) : Color.white.opacity(0.09), lineWidth: 0.7)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isSelected ? accent.opacity(0.18) : Color.clear)
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("\(mode.title) (\(mode.shortcutHint)) — \(modelSubtitle(for: mode))")
                 }
-
-                Spacer(minLength: 6)
-
-                workspacePillButton
-                modelSwitcherPillButton
             }
+            .padding(8)
+            .frame(width: 248)
+            .preferredColorScheme(.dark)
+        }
+        .help("Modo de resposta: \(activeMode.title) (⌘1–4)")
+        .onHover { hovering in
+            setHover(
+                hovering,
+                id: "command.mode",
+                title: "Modo · \(activeMode.title)",
+                detail: "\(modelSubtitle(for: activeMode)) · ⌘1 Rápido · ⌘2 Web · ⌘3 Visual · ⌘4 Deep",
+                symbol: activeMode.symbolName,
+                accent: modeAccent,
+                placement: .bottom
+            )
+        }
+    }
 
+    private var commandBar: some View {
+        let isListening = voiceController.state.isListening
+        let isRequestingVoice = voiceController.state == .requestingPermission
+        let hasText = !session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let composerShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let borderColor: Color = {
+            if isListening { return MiniBoxTheme.vermilion.opacity(0.62) }
+            if isCommandFocused { return Color.white.opacity(0.22) }
+            return Color.white.opacity(0.11)
+        }()
+
+        return VStack(spacing: 8) {
             if let voiceErr = voiceController.state.errorMessage {
                 HStack(spacing: 6) {
                     Image(systemName: "mic.slash.fill")
@@ -4393,126 +4638,198 @@ private struct PrismFloatingCardView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(MiniBoxTheme.signalAmber.opacity(0.14)))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(MiniBoxTheme.signalAmber.opacity(0.14)))
             }
 
-            HStack(spacing: 8) {
-                TextField(
-                    voiceController.state.isListening
-                        ? "🎙️ Ouvindo (\(voiceController.language.shortLabel))… fale agora"
-                        : commandPlaceholder,
-                    text: commandTextBinding
-                )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white)
-                    .focused($isCommandFocused)
-                    .onSubmit {
-                        submitCommand()
-                    }
-
-                // Direct Voice Dictation button + PT/EN toggle
-                if !session.isRunning {
-                    HStack(spacing: 4) {
-                        if voiceController.state.isListening || voiceController.state == .requestingPermission {
-                            Button {
-                                voiceController.toggleLanguage()
-                            } label: {
-                                Text(voiceController.language.shortLabel)
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.88))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(Color.white.opacity(0.12)))
-                            }
-                            .buttonStyle(.plain)
-                            .help("Trocar idioma do ditado (PT / EN)")
+            // Elevated Obsidian Glass Multiline Composer Card
+            VStack(alignment: .leading, spacing: 9) {
+                if isListening || isRequestingVoice {
+                    HStack(spacing: 8) {
+                        PrismVoiceWaveform(level: voiceController.audioLevel, isListening: isListening)
+                        Text(isListening ? "Ouvindo (\(voiceController.language.shortLabel))…" : "Preparando microfone…")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.86))
+                        Spacer(minLength: 6)
+                        Button {
+                            voiceController.toggleLanguage()
+                        } label: {
+                            Text(voiceController.language.shortLabel)
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.white.opacity(0.11)))
                         }
+                        .buttonStyle(.plain)
+                        .help("Trocar idioma do ditado (PT / EN)")
+                    }
+                    .padding(.bottom, 1)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
 
+                // Auto-growing Multiline Input (1 to 6 lines; Return sends, Shift+Return adds newline)
+                TextField(
+                    isListening
+                        ? "Fale agora — o texto aparece aqui em tempo real…"
+                        : commandPlaceholder,
+                    text: commandTextBinding,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5))
+                .foregroundStyle(.white.opacity(0.95))
+                .lineLimit(1...6)
+                .focused($isCommandFocused)
+                .onSubmit {
+                    submitCommand()
+                }
+
+                // Integrated Bottom Composer Toolbar (1 Mode Menu + Workspace + Model | Voice + Ice-White Send)
+                HStack(spacing: 6) {
+                    modePickerMenuButton
+                    workspacePillButton
+                    modelSwitcherPillButton
+
+                    Spacer(minLength: 6)
+
+                    if !session.isRunning {
                         Button {
                             toggleVoiceDictation()
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: voiceController.state.isListening ? "waveform.circle.fill" : "mic.fill")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                if voiceController.state.isListening {
+                                Image(systemName: isListening ? "stop.fill" : "mic.fill")
+                                    .font(.system(size: isListening ? 9.5 : 11.5, weight: .semibold))
+                                if isListening {
                                     Text("Parar")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                } else if voiceController.state == .requestingPermission {
-                                    Text("…")
-                                        .font(.system(size: 10.5, weight: .bold))
+                                        .font(.system(size: 10.5, weight: .semibold))
                                 }
                             }
-                            .foregroundStyle(
-                                voiceController.state.isListening
-                                    ? .white
-                                    : .white.opacity(0.76)
-                            )
-                            .padding(.horizontal, voiceController.state.isListening ? 8 : 6)
-                            .frame(height: 24)
+                            .foregroundStyle(isListening ? .white : .white.opacity(hoveredControlID == "command.voice" ? 0.96 : 0.66))
+                            .padding(.horizontal, isListening ? 9.5 : 0)
+                            .frame(minWidth: 28)
+                            .frame(height: 28)
                             .background(
                                 Capsule().fill(
-                                    voiceController.state.isListening
+                                    isListening
                                         ? MiniBoxTheme.vermilion
-                                        : Color.white.opacity(0.08)
+                                        : Color.white.opacity(hoveredControlID == "command.voice" ? 0.11 : 0.055)
+                                )
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    isListening
+                                        ? MiniBoxTheme.vermilion.opacity(0.8)
+                                        : Color.white.opacity(0.09),
+                                    lineWidth: 0.65
                                 )
                             )
                         }
                         .buttonStyle(.plain)
-                        .help(voiceController.state.isListening
-                              ? "Parar ditado por voz"
-                              : "Falar por voz (\(voiceController.language.shortLabel) · ⌥⇧V)")
-                    }
-                }
-
-                if session.isRunning {
-                    Button(action: onHideWindow) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "eye.slash")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text("Esconder · ⌥⌘E")
-                                .font(.system(size: 11, weight: .semibold))
+                        .help(isListening ? "Parar ditado por voz" : "Ditar por voz (\(voiceController.language.shortLabel) · ⌥⇧V)")
+                        .onHover { hovering in
+                            setHover(
+                                hovering,
+                                id: "command.voice",
+                                title: isListening ? "Parar Voz" : "Ditar por Voz (⌥⇧V)",
+                                detail: isListening ? "Encerrar captura e manter texto" : "Fale direto no Quick Chat (\(voiceController.language.shortLabel))",
+                                symbol: isListening ? "waveform" : "mic.fill",
+                                accent: MiniBoxTheme.vermilion,
+                                placement: .bottom
+                            )
                         }
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(prismAccent.opacity(0.24)))
-                        .overlay(Capsule().strokeBorder(prismAccent.opacity(0.50), lineWidth: 0.7))
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .help("Hide Prism (⌥⌘E) — keeps running in background")
 
-                    Button {
-                        session.cancel()
-                    } label: {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 18))
-                            .foregroundStyle(MiniBoxTheme.vermilion)
+                    if session.isRunning {
+                        Button(action: onHideWindow) {
+                            HStack(spacing: 4.5) {
+                                Image(systemName: "eye.slash")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("Esconder")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white.opacity(0.86))
+                            .padding(.horizontal, 9.5)
+                            .frame(height: 28)
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.65))
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Esconder Prism (⌥⌘E) — continua rodando em segundo plano")
+
+                        Button {
+                            session.cancel()
+                        } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(Circle().fill(MiniBoxTheme.vermilion))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Parar geração")
+                    } else {
+                        Button {
+                            submitCommand()
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(hasText ? Color(red: 0.06, green: 0.065, blue: 0.08) : .white.opacity(0.28))
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    Circle().fill(
+                                        hasText
+                                            ? Color.white.opacity(0.94)
+                                            : Color.white.opacity(0.06)
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!hasText)
+                        .help("Enviar (Return · ⇧Return quebra linha)")
                     }
-                    .buttonStyle(.plain)
-                    .help("Stop generation")
-                } else {
-                    Button {
-                        submitCommand()
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 19))
-                            .foregroundStyle(session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? .white.opacity(0.25)
-                                : accentColor(for: session.chatMode))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .help("Send (Return)")
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+            .background(
+                ZStack {
+                    composerShape.fill(Color(red: 0.095, green: 0.102, blue: 0.128).opacity(session.isTranslucent ? 0.88 : 0.96))
+                    composerShape.fill(
+                        LinearGradient(
+                            colors: [.white.opacity(0.045), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                }
+            )
+            .overlay(
+                composerShape.strokeBorder(borderColor, lineWidth: isListening ? 1.0 : 0.8)
+            )
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [.clear, .white.opacity(0.16), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 0.75)
+                    .padding(.horizontal, 22)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(0.32), radius: 14, y: 6)
+            .animation(.easeOut(duration: 0.14), value: isListening)
+            .animation(.easeOut(duration: 0.14), value: isCommandFocused)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color.black.opacity(session.isTranslucent ? 0.24 : 0.34))
+        .padding(.horizontal, isEmptyQuickChat ? 0 : 14)
+        .padding(.top, isEmptyQuickChat ? 0 : 6)
+        .padding(.bottom, isEmptyQuickChat ? 0 : 14)
     }
 
     private func applyScratchInputIfNeeded() {
@@ -6375,6 +6692,105 @@ struct PrismShortcutsHelperPopover: View {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.65)
             )
+    }
+}
+
+// MARK: - Centered Wrapping Flow Row & Live Voice Waveform
+
+private struct FlowWrapRow: Layout {
+    var spacing: CGFloat = 7
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? 520
+        var rowWidth: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        var widestRow: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if rowWidth > 0 && rowWidth + spacing + size.width > maxWidth {
+                widestRow = max(widestRow, rowWidth)
+                totalHeight += rowHeight + spacing
+                rowWidth = size.width
+                rowHeight = size.height
+            } else {
+                rowWidth = rowWidth > 0 ? rowWidth + spacing + size.width : size.width
+                rowHeight = max(rowHeight, size.height)
+            }
+        }
+        widestRow = max(widestRow, rowWidth)
+        totalHeight += rowHeight
+        return CGSize(width: min(maxWidth, widestRow), height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var rows: [[(LayoutSubview, CGSize)]] = [[]]
+        var currentWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if !rows[rows.count - 1].isEmpty && currentWidth + spacing + size.width > bounds.width {
+                rows.append([(subview, size)])
+                currentWidth = size.width
+            } else {
+                rows[rows.count - 1].append((subview, size))
+                currentWidth = currentWidth > 0 ? currentWidth + spacing + size.width : size.width
+            }
+        }
+
+        var y = bounds.minY
+        for row in rows {
+            let rowTotalWidth = row.reduce(CGFloat(0)) { $0 + $1.1.width } + CGFloat(max(0, row.count - 1)) * spacing
+            let rowMaxHeight = row.map(\.1.height).max() ?? 0
+            var x = bounds.minX + max(0, (bounds.width - rowTotalWidth) / 2)
+            for (subview, size) in row {
+                subview.place(
+                    at: CGPoint(x: x, y: y + (rowMaxHeight - size.height) / 2),
+                    proposal: ProposedViewSize(size)
+                )
+                x += size.width + spacing
+            }
+            y += rowMaxHeight + spacing
+        }
+    }
+}
+
+private struct PrismVoiceWaveform: View {
+    let level: Double
+    let isListening: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isListening)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                let barCount = 7
+                let barWidth: CGFloat = 2.4
+                let spacing: CGFloat = 2.6
+                let totalWidth = CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * spacing
+                let startX = (size.width - totalWidth) / 2
+                let midY = size.height / 2
+
+                for i in 0..<barCount {
+                    let normIdx = Double(i) / Double(barCount - 1)
+                    let envelope = sin(normIdx * .pi)
+                    let wave = 0.5 + 0.5 * sin(t * 7.2 + Double(i) * 0.95)
+                    let energy = max(0.18, min(1.0, level * 1.15 + 0.14))
+                    let barHeight = max(3.5, CGFloat(envelope * (0.30 + 0.70 * wave) * energy) * size.height)
+
+                    let x = startX + CGFloat(i) * (barWidth + spacing)
+                    let rect = CGRect(x: x, y: midY - barHeight / 2, width: barWidth, height: barHeight)
+                    let path = Path(roundedRect: rect, cornerRadius: barWidth / 2)
+                    let color = Color(
+                        red: 0.98,
+                        green: 0.42 + 0.25 * envelope,
+                        blue: 0.38 + 0.35 * (1 - envelope)
+                    )
+                    ctx.fill(path, with: .color(color.opacity(0.92)))
+                }
+            }
+        }
+        .frame(width: 38, height: 18)
     }
 }
 

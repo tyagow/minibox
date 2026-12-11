@@ -3,6 +3,14 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.9.0] — 2026-12-11
+
+### Redesigned
+- **Prism Quick Chat Obsidian Zen Redesign:**
+  - **Minimal 42pt Header + Native Dark Titlebar:** Enforced `.darkAqua` panel appearance with edge-to-edge obsidian glass (eliminating the white Light-Mode titlebar strip) and collapsed Quick Chat's top chrome down to History, clean conversation title / New Chat (`⌘N`), `Pin`, and a consolidated `⋯` overflow menu.
+  - **Centered Empty Canvas + Floating Multiline Composer:** Removed the duplicated 2×2 mode card grid and tutorial text. Quick Chat now opens to a calm centered focal stack with an elevated **auto-growing multiline obsidian composer (`1…6` lines)**, a single compact **Mode selector popover (`⌘1–4`)**, aligned `Pasta (⌘O)` and `Modelo (⌘M)` pills, live **20Hz RMS voice waveform** (`⌥⇧V`), ice-white circular send button, and 1-click saved/recent project & clipboard triggers.
+  - **Editorial Conversation Flow:** Constrained Quick Chat threads and composer to a readable centered column (`780pt`), replaced full-width tinted prompt banners with sleek right-aligned glass bubbles, removed redundant document chrome (`Alívio` bar) from pure chat sessions, and made per-turn action buttons appear cleanly on hover.
+
 ## [2.8.1] — 2026-12-11
 
 ### Fixed

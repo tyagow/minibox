@@ -446,7 +446,7 @@ public final class PrismWorkspaceStore {
 
     // MARK: - Private Helpers
 
-    private nonisolated static func normalizedDirectoryPath(_ rawPath: String) -> String {
+    nonisolated static func normalizedDirectoryPath(_ rawPath: String) -> String {
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         let expanded = (trimmed as NSString).expandingTildeInPath
