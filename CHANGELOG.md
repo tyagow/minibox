@@ -3,6 +3,13 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [3.1.0] — 2026-12-11
+
+- Open Ticker inside Prism Quick Chat or the main window. Toggle the drawer with ⌘T, detach the HUD, or open a single card in its own window.
+- Review an agent request with an instant second opinion, local Qwen refinement and on-device dictation. Stage a note for explicit confirmation or open a draft in Prism.
+- Manage Skills & Contexto from the Hub or Prism. Select local Markdown skills, personas and policies for the observer and Prism HTTP or CLI prompts. The composer shows usage and lets you remove selections.
+- Focus now includes the full document, facts, thread, actions and receipts. Inbox and Mapa IA separate decisions from read-only alerts and keep raw metadata in detail.
+
 ## [3.0.0] — 2026-12-11
 
 ### AI-Native Layered Dump OS & Trustworthy 2-Way Relay

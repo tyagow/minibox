@@ -381,7 +381,7 @@ public final class TickerAISynthesisStore {
         )
 
         return TickerPulseBrief(
-            headline: parsedHeadline ?? fallback.headline,
+            headline: parsedHeadline.map { TickerAILayerEngine.humanizeHeadline($0) } ?? fallback.headline,
             humanSummary: parsedSummary ?? fallback.humanSummary,
             recommendedAction: parsedAction ?? fallback.recommendedAction,
             focusItemIDs: fallback.focusItemIDs,
@@ -552,46 +552,7 @@ public final class TickerAISynthesisStore {
     }
 
     private nonisolated static func humanizeText(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let prefixes = [
-            "[NEEDS DECISION]",
-            "[CONTAINED]",
-            "[ALERT]",
-            "[BREAKING]",
-            "[RESOLVED]",
-            "[INFO]",
-            "[WARN]",
-            "[WARNING]"
-        ]
-        for prefix in prefixes {
-            if text.uppercased().hasPrefix(prefix) {
-                text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
-
-        // Remove raw entity hashes like `on entity:ec7a05ff7a...`
-        if let regex = try? NSRegularExpression(pattern: #"\bon\s+entity:[A-Za-z0-9_-]+"#, options: .caseInsensitive) {
-            let range = NSRange(text.startIndex..., in: text)
-            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
-        }
-        if let regex = try? NSRegularExpression(pattern: #"entity:[A-Za-z0-9_-]+"#, options: .caseInsensitive) {
-            let range = NSRange(text.startIndex..., in: text)
-            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "entidade monitorada")
-        }
-
-        // Make snake_case identifiers readable
-        let words = text.split(separator: " ").map { token -> String in
-            let s = String(token)
-            if s.contains("_") && !s.contains("://") {
-                return s.replacingOccurrences(of: "_", with: " ")
-            }
-            return s
-        }
-        let joined = words.joined(separator: " ")
-            .replacingOccurrences(of: "  ", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return joined.isEmpty ? raw : String(joined.prefix(110))
+        String(TickerAILayerEngine.humanizeHeadline(raw).prefix(110))
     }
 
     private nonisolated static func topChannelSummary(for items: [TickerItem]) -> String {

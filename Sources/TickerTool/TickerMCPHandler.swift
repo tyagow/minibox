@@ -1864,11 +1864,21 @@ public final class TickerMCPHandler {
             }
             config.isHUDVisible = visible
             onSetHUDVisible?(visible)
-            response = mcpToolJSONResponse([
-                "hud_visible": visible,
+            let actualVisible = config.isHUDVisible
+            let consolidatedInPrism = visible
+                && !actualVisible
+                && MiniBoxUnifiedSurfaceBus.shared.bridge != nil
+                && MiniBoxUnifiedSurfaceBus.shared.isPrismAvailable
+                && !MiniBoxUnifiedSurfaceBus.shared.detached
+            var payload: [String: Any] = [
+                "hud_visible": actualVisible,
                 "active_count": store.activeItems.count
-            ])
-            activitySummary = visible ? "Showed HUD" : "Hid HUD"
+            ]
+            if consolidatedInPrism {
+                payload["consolidated_in_prism"] = true
+            }
+            response = mcpToolJSONResponse(payload)
+            activitySummary = actualVisible ? "Showed HUD" : (consolidatedInPrism ? "HUD consolidated in Prism" : "Hid HUD")
 
         case "ticker_set_hud_layout":
             guard principal.scope == .fullSuite else {

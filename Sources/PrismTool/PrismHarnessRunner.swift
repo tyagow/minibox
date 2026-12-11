@@ -1194,7 +1194,8 @@ public actor PrismHarnessRunner {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (bytes, response) = try await URLSession.shared.bytes(for: request)
+            let session = profile.backend.isLocal ? MiniBoxAIRunner.localNoRedirectSession : URLSession.shared
+            (bytes, response) = try await session.bytes(for: request)
         } catch {
             invalidateModelCache(for: base)
             throw PrismRunnerError.serverUnreachable(base)

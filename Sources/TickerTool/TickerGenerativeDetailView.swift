@@ -11,12 +11,18 @@ internal struct TickerGenerativeDetailView: View {
     let accent: Color
     let onHeightChanged: (() -> Void)?
 
+    let store: TickerStore
+    var onActionCommitted: ((TickerCardAction, TickerUserResponse) -> Void)?
+    @State private var observer = TickerLocalObserverEngine.shared
+    @State private var voice = TickerVoiceInputController(onDeviceOnly: true)
+    @State private var staged: TickerStagedReply?
     @State private var layerEngine = TickerAILayerEngine.shared
     @State private var isCompactMode = false
     @State private var showRawDump = false
     @State private var expandedSectionIDs: Set<String> = []
     @State private var coPilotDraft = ""
     @State private var didSeedSections = false
+    @State private var hostWindowBox = TickerHostWindowBox()
 
     private var blueprint: TickerDynamicBlueprint {
         layerEngine.blueprint(for: item)
@@ -31,11 +37,11 @@ internal struct TickerGenerativeDetailView: View {
     }
 
     private var coPilotTurns: [TickerCoPilotTurn] {
-        layerEngine.coPilotTurnsByItemID[item.id] ?? []
+        layerEngine.coPilotTurns(for: item)
     }
 
     private var isCoPilotBusy: Bool {
-        layerEngine.coPilotBusyItemIDs.contains(item.id)
+        layerEngine.isCoPilotBusy(for: item)
     }
 
     var body: some View {
@@ -180,11 +186,39 @@ internal struct TickerGenerativeDetailView: View {
                     }
                 }
 
-                // Inline Local Co-Pilot (Ask anything about this dump without leaving the HUD!)
-                inlineCoPilotPanel(suggestedQuestions: bp.suggestedQuestions)
+            }
+
+            inlineCoPilotPanel(suggestedQuestions: bp.suggestedQuestions)
+            if item.interaction != nil {
+                responseCard
             }
         }
+        .task(id: TickerLocalObserverEngine.key(item, context: MiniBoxContextVault.shared.injection.text)) {
+            TickerLocalObserverEngine.prepare(item)
+        }
+        .onChange(of: contentHash) { _, _ in
+            didSeedSections = false
+            seedExpandedSectionsIfNeeded()
+            layerEngine.refineBlueprintIfNeeded(for: item)
+            staged = nil
+            coPilotDraft = ""
+            voice.stopListening(commitFinal: false)
+            layerEngine.clearCoPilot(for: item)
+        }
+        .background(TickerHostWindowBinder(box: hostWindowBox))
+        .onReceive(NotificationCenter.default.publisher(for: MiniBoxUnifiedSurfaceBus.stopObserverVoiceNotification)) { note in
+            // Only stop dictation when the notification targets THIS hosting window (or global nil),
+            // never interrupting unrelated standalone Ticker Inspect windows!
+            if note.object == nil || (note.object as? NSWindow) === hostWindowBox.window {
+                voice.stopListening(commitFinal: false)
+            }
+        }
+        .onDisappear {
+            voice.stopListening(commitFinal: false)
+            voice.onTranscript = nil
+        }
         .onAppear {
+            voice.onTranscript = { text, _ in coPilotDraft = text }
             seedExpandedSectionsIfNeeded()
             layerEngine.refineBlueprintIfNeeded(for: item)
         }
@@ -279,7 +313,7 @@ internal struct TickerGenerativeDetailView: View {
                     .frame(height: 0.75)
                     .padding(.horizontal, 10)
 
-                Text(section.body)
+                (section.isCode ? Text(verbatim: section.body) : TickerEditorialText.markdown(section.body))
                     .font(section.isCode ? .system(size: 11, design: .monospaced) : .system(size: 11.8))
                     .foregroundStyle(style.primaryText.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
@@ -338,25 +372,50 @@ internal struct TickerGenerativeDetailView: View {
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(style.hairline, lineWidth: 0.7))
     }
 
+    private var responseCard: some View {
+        var form = TickerDynamicCardView(item: item, style: style, store: store,
+                                         onActionCommitted: onActionCommitted, onHeightChanged: onHeightChanged)
+        form.observerDraft = staged
+        form.embedded = onActionCommitted == nil
+        return form
+    }
+
+    private func stage(_ text: String) {
+        staged = TickerStagedReply(item: item, text: text)
+        onHeightChanged?()
+    }
+
     private func inlineCoPilotPanel(suggestedQuestions: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(accent)
-                Text("Perguntar sobre este item (Qwen local)")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(style.secondaryText)
+        let context = MiniBoxContextVault.shared.injection.text
+        let brief = observer.brief(for: item, context: context)
+        let busy = observer.pending.contains(TickerLocalObserverEngine.key(item, context: context))
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Label("Observador local", systemImage: "sparkles").font(.headline)
+                if busy { ProgressView().controlSize(.mini) }
+                Text(brief.refined ? "Qwen" : "Prévia").font(.caption).foregroundStyle(style.secondaryText)
                 Spacer()
-                if !coPilotTurns.isEmpty {
-                    Button("Limpar") {
-                        layerEngine.clearCoPilot(for: item.id)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(style.tertiaryText)
+                Button {
+                    openTickerItemInPiQuickChat(item)
+                } label: {
+                    Label("Prism · Pi", systemImage: "bolt.fill")
+                }.buttonStyle(.plain).help("Abrir no Prism com o cartão e o contexto ativo, sem enviar")
+            }
+            Text(brief.intent).font(.body.weight(.medium)).textSelection(.enabled)
+            if let risk = brief.risk {
+                Label(risk, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(style.secondaryText).font(.callout)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Resposta sugerida").font(.caption.weight(.semibold)).foregroundStyle(style.secondaryText)
+                Text(brief.draft).font(.callout).textSelection(.enabled)
+                if item.hasPendingInteraction {
+                    Button("Usar como resposta 2-way") { stage(brief.draft) }.controlSize(.small)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(9)
+            .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            MiniBoxContextBar(draft: $coPilotDraft)
 
             if !coPilotTurns.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -378,6 +437,14 @@ internal struct TickerGenerativeDetailView: View {
                         }
                     }
                 }
+                HStack {
+                    Button("Limpar") { layerEngine.clearCoPilot(for: item) }
+                    Spacer()
+                    if item.hasPendingInteraction, let last = coPilotTurns.last, last.role == .agent,
+                       !last.text.hasPrefix("Qwen local indisponível") {
+                        Button("Usar como resposta 2-way") { stage(last.text) }
+                    }
+                }.controlSize(.small)
             } else if !suggestedQuestions.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
@@ -400,8 +467,15 @@ internal struct TickerGenerativeDetailView: View {
                 }
             }
 
+            if let error = voice.state.errorMessage {
+                Text(error).font(.caption).foregroundStyle(.orange)
+            }
             HStack(spacing: 7) {
-                TextField("Ex: qual o risco real? o que mudou?", text: $coPilotDraft)
+                Button { voice.toggleListening() } label: {
+                    Image(systemName: voice.state.isListening ? "stop.circle.fill" : "mic.fill")
+                        .foregroundStyle(voice.state.isListening ? Color.orange : style.secondaryText)
+                }.buttonStyle(.plain).help("Ditar pergunta no dispositivo")
+                TextField("Perguntar à IA local…", text: $coPilotDraft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(style.primaryText)
@@ -429,6 +503,8 @@ internal struct TickerGenerativeDetailView: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.20)))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(style.hairline, lineWidth: 0.7))
         }
+        .foregroundStyle(style.primaryText)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(style.surface.opacity(0.75)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(style.hairline, lineWidth: 0.7))
@@ -436,7 +512,8 @@ internal struct TickerGenerativeDetailView: View {
 
     private func submitCoPilotQuestion() {
         let q = coPilotDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
+        guard !q.isEmpty, !isCoPilotBusy else { return }
+        voice.stopListening(commitFinal: false)
         coPilotDraft = ""
         layerEngine.askCoPilot(about: item, question: q)
     }

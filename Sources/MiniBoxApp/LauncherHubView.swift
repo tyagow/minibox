@@ -7,6 +7,7 @@ import TickerTool
 private enum HubDestination: Hashable {
     case tool(String)
     case appHoverProfiles
+    case contextVault
     case screenshotsLibrary
 }
 
@@ -193,6 +194,11 @@ struct LauncherHubView: View {
                     // LIBRARY Section
                     VStack(alignment: .leading, spacing: 3) {
                         sidebarSectionHeader("Library")
+                        SidebarRowButton(
+                            title: "Skills & Contexto", symbol: "square.stack.3d.up",
+                            accentTint: MiniBoxTheme.signalGreen, badge: nil, keycap: nil,
+                            isSelected: selection == .contextVault, isDimmed: false
+                        ) { selection = .contextVault }
                         SidebarRowButton(
                             title: "Screenshots",
                             symbol: "photo.stack",
@@ -546,6 +552,8 @@ struct LauncherHubView: View {
     @ViewBuilder
     private var detailStage: some View {
         switch selection {
+        case .contextVault:
+            MiniBoxContextPanel()
         case .appHoverProfiles:
             MiniBoxAppProfilesView(
                 onResetWidgetPosition: onResetWidgetPosition,

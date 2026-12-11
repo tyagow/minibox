@@ -1266,14 +1266,7 @@ private struct TickerFloatingWidgetRowView: View {
                                 .lineLimit(1)
                         }
 
-                        if isActionable {
-                            Text("⇄")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(Self.warmAmber)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Self.warmAmber.opacity(0.14)))
-                        }
+                        TickerStatusPill(item: item)
 
                         Spacer(minLength: 4)
 
@@ -1311,7 +1304,7 @@ private struct TickerFloatingWidgetRowView: View {
                         }
                     }
 
-                    Text(item.text)
+                    Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
                         .font(.system(size: (isActionable ? 13.5 : 13) * clampedScale, weight: isActionable ? .semibold : .medium))
                         .foregroundStyle(primaryText)
                         .lineSpacing(2.5)
@@ -1319,14 +1312,10 @@ private struct TickerFloatingWidgetRowView: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if let details = item.details, !details.isEmpty {
-                        TickerEditorialText.markdown(details)
-                            .font(.system(size: 11.5 * scale))
-                            .foregroundStyle(secondaryText)
-                            .lineSpacing(3)
-                            .lineLimit(isActionable ? 2 : 1)
-                            .multilineTextAlignment(.leading)
-                    }
+                    Text(TickerAILayerEngine.shared.cleanLayer1Takeaway(for: item))
+                        .font(.system(size: 11.5 * scale))
+                        .foregroundStyle(secondaryText)
+                        .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())

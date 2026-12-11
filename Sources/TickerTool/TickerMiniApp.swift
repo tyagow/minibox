@@ -80,7 +80,7 @@ public final class TickerMiniApp: MiniApp {
                 }
                 ToastHUD.shared.show(
                     title: "Breaking · \(item.source)",
-                    subtitle: item.text,
+                    subtitle: TickerAILayerEngine.shared.cleanLayer1Title(for: item),
                     symbolName: "dot.radiowaves.left.and.right",
                     accent: TickerTheme.breaking
                 )
@@ -99,6 +99,7 @@ public final class TickerMiniApp: MiniApp {
 
         store.onItemPosted = { [weak self] item, _ in
             guard let self else { return }
+            TickerLocalObserverEngine.prepare(item)
             let decision = TickerUrgencyStore.shared.evaluate(
                 item,
                 mutedChannels: self.config.mutedChannels
@@ -119,7 +120,7 @@ public final class TickerMiniApp: MiniApp {
                 && self.config.autoShowOnIncoming
                 && !self.isHUDSuppressedByAppProfile
                 && NSApp != nil {
-                self.showHUD()
+                self.hudController.showHUD()
             }
         }
 
@@ -220,7 +221,7 @@ public final class TickerMiniApp: MiniApp {
             }
             poller.start()
             TickerRemoteStreamManager.shared.startAllEnabled()
-            if config.isHUDVisible {
+            if config.isHUDVisible && (MiniBoxUnifiedSurfaceBus.shared.detached || !MiniBoxUnifiedSurfaceBus.shared.isPrismAvailable) {
                 hud.showHUD()
             }
             MiniBoxAppContextStore.shared.addObserver(id: "ticker.app-context", deliverInitial: true) { [weak self] snapshot in

@@ -446,7 +446,8 @@ public actor MiniBoxAIRunner {
         var req = URLRequest(url: url)
         req.timeoutInterval = 2.0
 
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+        let session = Self.isLoopbackHost(url) ? Self.localNoRedirectSession : URLSession.shared
+        guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse,
               http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -676,8 +677,9 @@ public actor MiniBoxAIRunner {
         }
     }
 
-    private static let localNoRedirectSession: URLSession = {
+    public static let localNoRedirectSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
         config.httpCookieStorage = nil
         config.urlCache = nil
         return URLSession(configuration: config, delegate: LocalNoRedirectDelegate(), delegateQueue: nil)

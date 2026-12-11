@@ -80,7 +80,7 @@ public struct PrismMainView: View {
     public var body: some View {
         MiniAppStageContainer(
             title: "Prism",
-            subtitle: "Interactive AI comprehension studio — instant card, 30s neural Audio Brief, memory & visuals.",
+            subtitle: "Sessões, áudio e agentes",
             symbolName: "diamond.fill",
             statusColor: splashModelDetected != nil ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber,
             statusHelp: splashModelDetected != nil ? "Splash local engine reachable at 127.0.0.1:8000" : "Splash local engine offline",
@@ -89,10 +89,10 @@ public struct PrismMainView: View {
             showsHeaderDivider: true
         ) {
             HStack(spacing: 8) {
+                PrismTickerControls()
                 MiniAppActionButton(
                     "Clipboard",
                     symbolName: "doc.on.clipboard",
-                    keycap: "⌃⇧E",
                     variant: .secondary,
                     size: .compact
                 ) {
@@ -102,7 +102,6 @@ public struct PrismMainView: View {
                 MiniAppActionButton(
                     "3D Stage",
                     symbolName: "cube.transparent",
-                    keycap: "⌥⇧E",
                     variant: .secondary,
                     size: .compact
                 ) {
@@ -113,7 +112,6 @@ public struct PrismMainView: View {
                 MiniAppActionButton(
                     "Open Card",
                     symbolName: "diamond.fill",
-                    keycap: "⌘⇧E",
                     variant: .primary,
                     size: .compact
                 ) {
@@ -154,6 +152,7 @@ public struct PrismMainView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(PrismTickerDrawer(minimumChatWidth: 590))
         }
         .task {
             ptMacVoices = SpeechEngine.availableVoices(matchingLanguagePrefix: "pt")

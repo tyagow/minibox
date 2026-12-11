@@ -93,7 +93,10 @@ public final class TickerVoiceInputController {
     private var recognitionTask: SFSpeechRecognitionTask?
     private var activeSessionID = UUID()
 
-    public init(defaults: UserDefaults = .standard) {
+    private let onDeviceOnly: Bool
+
+    public init(defaults: UserDefaults = .standard, onDeviceOnly: Bool = false) {
+        self.onDeviceOnly = onDeviceOnly
         self.defaults = defaults
         self.language = defaults.string(forKey: TickerDefaultsKey.voiceLanguage)
             .flatMap(TickerVoiceLanguage.init(rawValue:)) ?? .ptBR
@@ -177,9 +180,11 @@ public final class TickerVoiceInputController {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = false
+        guard !onDeviceOnly || recognizer.supportsOnDeviceRecognition else {
+            state = .error("Ditado local indisponível neste idioma. Digite sua pergunta.")
+            return
         }
+        request.requiresOnDeviceRecognition = onDeviceOnly
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode

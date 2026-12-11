@@ -58,7 +58,7 @@ public struct TickerHUDViewSpec: Sendable, Equatable {
                 mode: .focus,
                 minSize: NSSize(width: 380, height: 260),
                 maxSize: NSSize(width: 780, height: 760),
-                defaultSize: NSSize(width: 500, height: 400),
+                defaultSize: NSSize(width: 560, height: 720),
                 allowsHorizontalResize: true,
                 allowsVerticalResize: true,
                 isSpatialIslandSurface: true,

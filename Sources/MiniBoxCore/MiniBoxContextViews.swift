@@ -1,0 +1,187 @@
+import AppKit
+import SwiftUI
+
+public struct MiniBoxContextBar: View {
+    private let vault = MiniBoxContextVault.shared
+    @State private var picking = false
+    @Binding private var draft: String
+    public init(draft: Binding<String>) { _draft = draft }
+
+    public var body: some View {
+        let active = vault.injection
+        HStack(spacing: 7) {
+            Button { picking.toggle() } label: {
+                Text("@skill  + Contexto").fontWeight(.semibold)
+            }
+            .popover(isPresented: $picking) {
+                MiniBoxContextPanel(compact: true).frame(width: 390, height: 380)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(active.entries) { entry in
+                        Button { vault.toggle(entry) } label: {
+                            HStack(spacing: 5) {
+                                Text(entry.title)
+                                Image(systemName: "xmark").imageScale(.small)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.tint.opacity(0.15), in: Capsule())
+                        }
+                        .help("Remover \(entry.title)")
+                    }
+                }
+            }
+            .frame(height: 24)
+            if !active.text.isEmpty {
+                Text("\(active.truncated ? "⚠︎ " : "")\(active.utf8ByteCount)/12k B · ~\((active.utf8ByteCount + 3) / 4) tok")
+                    .monospacedDigit().foregroundStyle(active.truncated ? Color.orange : Color.secondary)
+                    .help(active.truncated ? "Limite de 12.000 bytes atingido. Só os trechos exibidos serão incluídos." : "Bytes UTF-8 e estimativa de tokens")
+                    .fixedSize()
+            }
+        }
+        .font(.caption)
+        .buttonStyle(.plain)
+        .onChange(of: draft) { _, text in
+            guard text == "@skill" || text.hasSuffix(" @skill") else { return }
+            draft = String(text.dropLast(6))
+            picking = true
+        }
+    }
+}
+
+public struct MiniBoxContextButton: View {
+    @State private var presenting = false
+    public init() {}
+    public var body: some View {
+        Button { presenting.toggle() } label: {
+            Image(systemName: "square.stack.3d.up").frame(width: 24, height: 26)
+        }
+        .buttonStyle(.plain)
+        .help("Skills & Contexto")
+        .popover(isPresented: $presenting) {
+            MiniBoxContextPanel().frame(width: 520, height: 500)
+        }
+    }
+}
+
+public struct MiniBoxContextPanel: View {
+    private let vault = MiniBoxContextVault.shared
+    private let compact: Bool
+    @State private var search = ""
+    @State private var editing: MiniBoxContextVault.Entry?
+    @State private var deleting: MiniBoxContextVault.Entry?
+    public init(compact: Bool = false) { self.compact = compact }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Skills & Contexto", systemImage: "square.stack.3d.up").font(.headline)
+                Spacer()
+                if vault.scanning { ProgressView().controlSize(.small) }
+                Button { vault.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar arquivos")
+                Button("Novo bloco") { editing = .init(title: "", body: "") }
+            }
+            if let entry = editing {
+                editor(entry)
+            } else {
+                Text("A seleção vale para o observador local e acompanha o próximo envio do Prism, inclusive para modelos externos.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                TextField("Buscar @skill, contexto ou persona", text: $search)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(vault.entries.filter(matches)) { entry in
+                            row(entry)
+                            Divider()
+                        }
+                        if !compact {
+                            Text("Pastas de busca").font(.headline)
+                            ForEach(vault.directories, id: \.self) { path in
+                                HStack {
+                                    Text(path).lineLimit(1).truncationMode(.middle)
+                                    Spacer()
+                                    Button { vault.setDirectories(vault.directories.filter { $0 != path }) } label: {
+                                        Image(systemName: "minus.circle")
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                            Button("Adicionar pasta…") {
+                                let panel = NSOpenPanel()
+                                panel.canChooseFiles = false
+                                panel.canChooseDirectories = true
+                                panel.begin { response in
+                                    Task { @MainActor in
+                                        if response == .OK, let url = panel.url, !vault.directories.contains(url.path) {
+                                            vault.setDirectories(vault.directories + [url.path])
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let injection = vault.injection
+                Text("\(injection.entries.count) em uso · \(injection.utf8ByteCount) de 12.000 bytes" +
+                     (injection.truncated ? " · Seleção parcial" : ""))
+                    .font(.caption).foregroundStyle(injection.truncated ? Color.orange : Color.secondary)
+            }
+        }
+        .padding(16)
+        .alert("Excluir bloco?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Excluir", role: .destructive) { if let deleting { vault.remove(deleting.id) } }
+            Button("Cancelar", role: .cancel) {}
+        }
+    }
+
+    private func matches(_ entry: MiniBoxContextVault.Entry) -> Bool {
+        let needle = search.hasPrefix("@") ? String(search.dropFirst()) : search
+        return (!search.hasPrefix("@") || entry.kind == .skill) &&
+            (needle.isEmpty || entry.title.localizedCaseInsensitiveContains(needle) ||
+             entry.kind.rawValue.localizedCaseInsensitiveContains(needle))
+    }
+
+    private func row(_ entry: MiniBoxContextVault.Entry) -> some View {
+        HStack {
+            Button { vault.toggle(entry) } label: {
+                HStack {
+                    Image(systemName: entry.enabled ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(entry.enabled ? Color.accentColor : Color.secondary)
+                    VStack(alignment: .leading) {
+                        Text(entry.title).fontWeight(.medium).lineLimit(1)
+                        Text(entry.path ?? entry.kind.rawValue).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer()
+                }.contentShape(Rectangle())
+            }
+            Button { vault.toggle(entry, pin: true) } label: {
+                Image(systemName: entry.pinned ? "pin.fill" : "pin")
+            }.help(entry.pinned ? "Desafixar" : "Fixar")
+            Button { editing = entry } label: {
+                Image(systemName: entry.path == nil ? "pencil" : "eye")
+            }.help("Ver conteúdo")
+            if entry.path == nil {
+                Button { deleting = entry } label: { Image(systemName: "trash") }.help("Excluir")
+            }
+        }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func editor(_ entry: MiniBoxContextVault.Entry) -> some View {
+        if entry.path != nil {
+            ScrollView { Text(entry.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+            Button("Voltar") { editing = nil }
+        } else if let value = Binding($editing) {
+            TextField("Nome do bloco", text: value.title)
+            Picker("Tipo", selection: value.kind) {
+                ForEach(MiniBoxContextVault.Entry.Kind.allCases.filter { $0 != .skill }, id: \.self) { Text($0.rawValue) }
+            }.pickerStyle(.segmented)
+            TextEditor(text: value.body).font(.body)
+            HStack {
+                Button("Cancelar") { editing = nil }
+                Spacer()
+                Text("\(entry.body.utf8.count) / 65536 bytes").font(.caption)
+                Button("Salvar") { vault.upsert(entry); editing = nil }
+                    .disabled(entry.title.isEmpty || entry.title.count > 80 || entry.body.isEmpty || entry.body.utf8.count > MiniBoxContextVault.byteLimit)
+            }
+        }
+    }
+}

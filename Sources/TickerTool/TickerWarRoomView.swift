@@ -703,7 +703,7 @@ private struct WarRoomListRow: View {
                             .foregroundStyle(.tertiary)
                     }
 
-                    Text(item.text)
+                    Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
                         .font(.system(size: 12, weight: (isSelected || !item.isRead) ? .semibold : .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(2)

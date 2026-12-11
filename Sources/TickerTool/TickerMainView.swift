@@ -756,20 +756,21 @@ public struct TickerMainView: View {
                             .foregroundStyle(.tertiary)
                     }
 
-                    Text(item.text)
+                    Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
                         .font(.system(size: 12.5, weight: item.isRead ? .regular : .medium))
                         .foregroundStyle(item.isRead ? .secondary : .primary)
                         .textSelection(.enabled)
 
                     if let details = item.details {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(details)
+                            let takeaway = TickerAILayerEngine.shared.cleanLayer1Takeaway(for: item)
+                            Text(isExpanded ? details : takeaway)
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(isExpanded ? nil : 2)
                                 .textSelection(.enabled)
 
-                            if details.count > 90 || details.contains("\n") {
+                            if details != takeaway {
                                 Button {
                                     withAnimation(MiniBoxTheme.hoverAnimation) {
                                         if isExpanded {

@@ -470,6 +470,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
     public let createdAt: Date
     public var updatedAt: Date
     public var isPinned: Bool
+    public var isTickerDraft: Bool
 
     public init(
         id: UUID = UUID(),
@@ -490,7 +491,8 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         workspacePath: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        isTickerDraft: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -511,13 +513,14 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.isPinned = isPinned
+        self.isTickerDraft = isTickerDraft
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, sourceAppName, captureMethod, sourceText
         case imageFileName, imagePixelWidth, imagePixelHeight
         case turns, memory, systemContext, audioFilePath
-        case selectedTier, chatMode, profileOverride, workspacePath, createdAt, updatedAt, isPinned
+        case selectedTier, chatMode, profileOverride, workspacePath, createdAt, updatedAt, isPinned, isTickerDraft
     }
 
     public init(from decoder: Decoder) throws {
@@ -541,6 +544,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         updatedAt = try c.decode(Date.self, forKey: .updatedAt)
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        isTickerDraft = try c.decodeIfPresent(Bool.self, forKey: .isTickerDraft) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -564,6 +568,9 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
         try c.encode(createdAt, forKey: .createdAt)
         try c.encode(updatedAt, forKey: .updatedAt)
         try c.encode(isPinned, forKey: .isPinned)
+        if isTickerDraft {
+            try c.encode(true, forKey: .isTickerDraft)
+        }
     }
 
     public func makeSummary(contentFingerprint: String? = nil) -> PrismSessionSummary {

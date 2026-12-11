@@ -42,6 +42,8 @@ public struct TickerDynamicCardView: View {
     public var onActionCommitted: ((TickerCardAction, TickerUserResponse) -> Void)?
     public var onHeightChanged: (() -> Void)?
 
+    var embedded = false
+    var observerDraft: TickerStagedReply?
     @State private var inputText = ""
     @State private var formValues: [String: String] = [:]
     @State private var checkedIDs: [String: Set<String>] = [:]
@@ -50,6 +52,7 @@ public struct TickerDynamicCardView: View {
     @State private var templateNameDraft = ""
     @State private var commitFeedback: String?
     @State private var pendingInputActionID: String?
+    @State private var hasUnconfirmedObserverDraft = false
     @State private var highlightInputRequired = false
     @State private var copiedBlockIDs: Set<String> = []
     @State private var keyMonitor: Any?
@@ -99,7 +102,7 @@ public struct TickerDynamicCardView: View {
         if let spec = interaction.input {
             return spec
         }
-        if interaction.actions.contains(where: \.requiresInput) {
+        if observerDraft != nil || interaction.actions.contains(where: \.requiresInput) {
             return TickerCardInputSpec(
                 placeholder: "Digite sua nota ou ajuste aqui…",
                 multiline: true,
@@ -112,7 +115,7 @@ public struct TickerDynamicCardView: View {
     private func focusInputAndRequestNote(for action: TickerCardAction) {
         pendingInputActionID = action.id
         highlightInputRequired = true
-        commitFeedback = "Digite sua nota abaixo e pressione ⌘↩ ou clique em '\(action.label)' novamente."
+        commitFeedback = embedded ? "Digite sua nota e escolha a ação para enviar." : "Digite sua nota abaixo e pressione ⌘↩ ou clique em '\(action.label)' novamente."
         if let win = windowBox.window {
             win.makeKeyAndOrderFront(nil)
         }
@@ -138,7 +141,7 @@ public struct TickerDynamicCardView: View {
                     threadHistoryView(messages: interaction.threadMessages)
                 }
 
-                if let fullContent = liveItem.fullContent, !fullContent.isEmpty {
+                if !embedded, let fullContent = liveItem.fullContent, !fullContent.isEmpty {
                     inlineFullContentBanner(fullContent)
                 }
 
@@ -237,7 +240,7 @@ public struct TickerDynamicCardView: View {
             .animation(.easeOut(duration: 0.2), value: status)
             .onAppear {
                 seedLocalState(from: interaction)
-                installHotkeyMonitor()
+                if !embedded { installHotkeyMonitor() }
                 voiceController.onTranscript = { text, isFinal in
                     inputText = text
                     if isFinal && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -249,6 +252,30 @@ public struct TickerDynamicCardView: View {
                     livePulseOn = true
                 }
             }
+            .onChange(of: observerDraft) { _, draft in
+                guard let note = draft?.note(for: liveItem) else {
+                    if hasUnconfirmedObserverDraft {
+                        inputText = ""
+                        hasUnconfirmedObserverDraft = false
+                        commitFeedback = nil
+                    }
+                    return
+                }
+                inputText = note
+                hasUnconfirmedObserverDraft = true
+                pendingInputActionID = nil
+                highlightInputRequired = false
+                commitFeedback = "Rascunho pronto. Revise e clique na ação desejada para enviar."
+                isQuickNoteFocused = true
+                onHeightChanged?()
+            }
+            .onChange(of: TickerAILayerEngine.contentHash(for: liveItem)) { _, _ in
+                if hasUnconfirmedObserverDraft && observerDraft?.note(for: liveItem) == nil {
+                    inputText = ""
+                    hasUnconfirmedObserverDraft = false
+                    commitFeedback = nil
+                }
+            }
             .onChange(of: interaction.interactionID) { _, _ in
                 seedLocalState(from: interaction)
                 applyInitialPendingActionIfNeeded(interaction: interaction)
@@ -258,6 +285,7 @@ public struct TickerDynamicCardView: View {
                     // Reseed form state on every new multi-turn round (works even past 40-message history trimming!).
                     initializedInteractionID = nil
                     inputText = ""
+                    hasUnconfirmedObserverDraft = false
                     commitFeedback = nil
                     pendingInputActionID = nil
                     highlightInputRequired = false
@@ -272,7 +300,7 @@ public struct TickerDynamicCardView: View {
             }
             .onChange(of: inputText) { _, newValue in
                 if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if highlightInputRequired || commitFeedback != nil {
+                    if observerDraft?.text != newValue && (highlightInputRequired || commitFeedback != nil) {
                         highlightInputRequired = false
                         commitFeedback = nil
                     }
@@ -1245,7 +1273,7 @@ public struct TickerDynamicCardView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.system(size: 10.5, weight: .semibold))
-                    Text("Digite ou dite sua nota para '\(pendingAction.label)' e pressione ⌘↩ ou clique novamente")
+                    Text(embedded ? "Digite ou dite a nota e escolha uma ação." : "Digite ou dite sua nota para '\(pendingAction.label)' e pressione ⌘↩ ou clique novamente")
                         .font(.system(size: 11, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1278,6 +1306,9 @@ public struct TickerDynamicCardView: View {
                             voiceController.stopListening(commitFinal: true)
                         } else if let pendingAction {
                             commitAction(pendingAction, interaction: interaction)
+                        } else if hasUnconfirmedObserverDraft {
+                            // Never commit an Observer-staged draft via Return without an explicit action choice!
+                            commitFeedback = "Escolha um botão de ação abaixo para confirmar o envio."
                         } else if let primary = interaction.actions.first(where: { $0.style == .primary }) ?? interaction.actions.first {
                             commitAction(primary, interaction: interaction)
                         }
@@ -1356,7 +1387,7 @@ public struct TickerDynamicCardView: View {
                         Text(action.label)
                             .font(.system(size: 12.5, weight: .semibold))
                             .lineLimit(1)
-                        if let keycapLabel {
+                        if let keycapLabel, !embedded {
                             Text(keycapLabel)
                                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                                 .padding(.horizontal, 5)
@@ -1726,6 +1757,7 @@ public struct TickerDynamicCardView: View {
 
         switch result {
         case .committed(let response), .alreadyResponded(let response):
+            hasUnconfirmedObserverDraft = false
             let toastTitle = isLive
                 ? "✓ Resposta salva · enviando ao agente · \(response.actionLabel)"
                 : "✓ Resposta salva · aguardando agente buscar · \(response.actionLabel)"
@@ -1769,10 +1801,12 @@ public struct TickerDynamicCardView: View {
     }
 
     private func handleHotkeyEvent(_ event: NSEvent) -> NSEvent? {
-        // Strictly scope card hotkeys to this card's own active key window.
+        // Strictly scope card hotkeys to this card's own active key window (NSPanel or regular War Room window),
+        // without stealing keystrokes while typing in an unrelated NSTextView.
         guard let hostWindow = windowBox.window,
               event.window === hostWindow,
-              hostWindow.isKeyWindow else {
+              hostWindow.isKeyWindow,
+              isQuickNoteFocused || !(hostWindow.firstResponder is NSTextView) else {
             return event
         }
         guard let interaction = liveItem.interaction,
@@ -1788,6 +1822,11 @@ public struct TickerDynamicCardView: View {
            Int(event.keyCode) == kVK_Return || Int(event.keyCode) == kVK_ANSI_KeypadEnter {
             let preferredAction = pendingInputActionID.flatMap { targetID in
                 interaction.actions.first(where: { $0.id == targetID })
+            }
+            if preferredAction == nil && hasUnconfirmedObserverDraft {
+                // Never commit an Observer-staged draft via ⌘↩ without an explicit action choice!
+                commitFeedback = "Escolha um botão de ação abaixo para confirmar o envio."
+                return nil
             }
             let primaryAction = preferredAction
                 ?? interaction.actions.first(where: { $0.style == .primary })
@@ -2190,7 +2229,7 @@ public struct TickerInlinePrismPanel: View {
                     userPrompt: contextPrompt,
                     temperature: 0.25,
                     disableThinking: true,
-                    allowFallback: true,
+                    allowFallback: false,
                     onStatus: { status in
                         Task { @MainActor in
                             if !status.isEmpty {
@@ -2244,24 +2283,7 @@ public struct TickerInlinePrismPanel: View {
     }
 
     private func openInFullPrism() {
-        let context = buildItemContextPrompt(item: item, question: nil)
-        let entity = MiniBoxEntity.text(
-            context,
-            title: item.text,
-            details: item.details,
-            urlString: item.urlString,
-            sourceAppID: "ticker",
-            sourceName: "Mission Control · \(item.source)"
-        )
-        let sent = MiniBoxHandoff.shared.sendTextForPrism(entity)
-        if !sent {
-            ToastHUD.shared.show(
-                title: "Prism indisponível",
-                subtitle: "Ative o Prism nas Configurações do MiniBox",
-                symbolName: "exclamationmark.triangle",
-                accent: TickerTheme.urgent
-            )
-        }
+        openTickerItemInPiQuickChat(item)
     }
 
     private func buildItemContextPrompt(item: TickerItem, question: String?) -> String {

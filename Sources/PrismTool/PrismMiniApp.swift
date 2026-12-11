@@ -1154,6 +1154,11 @@ public final class PrismMiniApp: MiniApp {
 
     /// ⌥⌘E: Hide / show the active Prism Card or Spatial Stage without closing or cancelling the session.
     /// If no Prism window is currently open, seamlessly reopens the most recent saved session.
+    public func revealTickerDrawer() {
+        if cardController.hasOpenCard { cardController.showWindow() }
+        else { openQuickChat() }
+    }
+
     public func toggleWindowVisibility() {
         // 1. If the Prism Card is already visible on screen, hide it cleanly.
         if cardController.isVisible {

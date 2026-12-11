@@ -12,6 +12,15 @@
 
 ---
 
+## 3.1.0 · Ready for release review
+
+[Unified Prism and Ticker specification](specs/V3_1_UNIFIED_PRISM_TICKER_OS.md)
+
+- [x] Core bridge and native Ticker rail for both Prism hosts, detachable HUD and individual detail windows.
+- [x] Local observer, microphone opt-in, staged replies and Skills & Contexto library.
+- [x] Shared Focus deck, semantic alert labels and original v3 receipt path.
+- [ ] Coordinator sign-off, installed-app screenshots, ProMotion drag/resize measurement and live two-way acceptance.
+
 ## Shipped & Verified
 
 ### `v2.10.0` – `v2.10.1` — `TickerSurfaceEngine`, Movable Obsidian Director, Living Capsule Drag & `⌥⇧⌘T` (`6ecb1c9`, `bfa25ae`)

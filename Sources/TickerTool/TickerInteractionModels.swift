@@ -2807,6 +2807,7 @@ public final class TickerResponseBroker {
             )
         }
 
+        if let persistedItem { TickerLocalObserverEngine.prepare(persistedItem) }
         if closedOpenCardWithoutHumanResponse {
             let cancelOutcome = TickerWaitOutcome(
                 status: .cancelled,

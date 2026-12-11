@@ -155,6 +155,7 @@ public final class PrismCardSession {
     public var selectedTier: PrismTier = .quickSummary
     public var chatMode: PrismChatMode = .fast
     public var profileOverride: PrismProfile? = nil
+    public var isTickerDraft = false
     public var workspacePath: String? = nil
     public var commandText: String = ""
     public var turns: [PrismConversationTurn] = []
@@ -312,6 +313,7 @@ public final class PrismCardSession {
         self.profileOverride = record.profileOverride?.sanitizedForSessionStorage()
         self.workspacePath = record.workspacePath
         self.isSessionPinned = record.isPinned
+        self.isTickerDraft = record.isTickerDraft
         self.hasDerivedAnswerTitle = record.turns.contains(where: { !$0.markdown.isEmpty })
         self.lastAutoDistilledTurnCount = restoredTurns.filter { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }.count
         let lastVisualTurn = restoredTurns.last(where: { $0.visualArtifact != nil })
@@ -408,7 +410,8 @@ public final class PrismCardSession {
             workspacePath: workspacePath,
             createdAt: createdAt,
             updatedAt: Date(),
-            isPinned: isSessionPinned
+            isPinned: isSessionPinned,
+            isTickerDraft: isTickerDraft
         )
         return PrismSessionStore.shared.saveSession(record, imagePNGData: ingested.imagePNGData)
     }
@@ -522,7 +525,8 @@ public final class PrismCardSession {
         tier: PrismTier? = nil,
         instruction: String? = nil,
         displayPrompt: String? = nil,
-        useWebSearch: Bool = false
+        useWebSearch: Bool = false,
+        includeVault: Bool = false
     ) {
         activeTask?.cancel()
         let effectiveTier = tier ?? chatMode.routingTier
@@ -572,7 +576,9 @@ public final class PrismCardSession {
         let sourceText = ingested.text
         let imagePNGData = ingested.imagePNGData
         let memoryBlock = memory.promptBlock()
-        let loadedSystemInstructions = systemContext?.instructions
+        let injection = includeVault ? MiniBoxContextVault.shared.injection : nil
+        let allowProviderFallback = (injection?.text.isEmpty ?? true) && !isTickerDraft
+        let loadedSystemInstructions = injection?.merging(systemContext?.instructions) ?? systemContext?.instructions
         let activeWorkspacePath = workspacePath
         let shouldUseCalmMode = normalizedPrompt == nil
             && effectiveTier == .quickSummary
@@ -624,6 +630,7 @@ public final class PrismCardSession {
                     customSystemContext: loadedSystemInstructions,
                     workspacePath: activeWorkspacePath,
                     calmMode: shouldUseCalmMode,
+                    allowFallback: allowProviderFallback,
                     onStatus: { [weak strongSelf] status in
                         Task { @MainActor in
                             strongSelf?.updateTurn(id: turnID) { $0.status = status }
@@ -657,7 +664,7 @@ public final class PrismCardSession {
                 }
                 strongSelf.persistToStore()
                 let completedValidCount = strongSelf.turns.filter { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }.count
-                if completedValidCount >= 3,
+                if !strongSelf.isTickerDraft, completedValidCount >= 3,
                    completedValidCount % 3 == 0,
                    completedValidCount > strongSelf.lastAutoDistilledTurnCount {
                     strongSelf.distillMemory(silent: true, autoDistillTurnCount: completedValidCount)
@@ -718,7 +725,8 @@ public final class PrismCardSession {
                     priorTurns: [],
                     imagePNGData: nil,
                     itemMemoryBlock: nil,
-                    customSystemContext: nil
+                    customSystemContext: nil,
+                    allowFallback: !strongSelf.isTickerDraft
                 )
                 guard !Task.isCancelled, let repaired = result.visualArtifact else { return }
                 strongSelf.healedMermaidSources.insert(repaired.rawSource.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -917,7 +925,7 @@ public final class PrismCardSession {
                     imagePNGData: nil,
                     itemMemoryBlock: existingMemoryBlock,
                     customSystemContext: nil,
-                    allowFallback: allowFallback
+                    allowFallback: allowFallback && !strongSelf.isTickerDraft
                 )
                 guard !Task.isCancelled else { return }
                 if let distilled = Self.parseDistilledMemory(from: result.cleanedMarkdown) {
@@ -1182,6 +1190,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     /// Smoothly hides the active Prism window WITHOUT closing or cancelling its live session.
     public func hideWindow() {
         guard let currentPanel = panel, currentPanel.isVisible else { return }
+        MiniBoxUnifiedSurfaceBus.shared.notifySurfaceHidden(window: currentPanel)
         savePanelFrame(currentPanel)
         visibilityGeneration &+= 1
         let gen = visibilityGeneration
@@ -1628,8 +1637,21 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         if let workspacePath {
             chatSession.setWorkspacePath(workspacePath, autoEnableFullPower: !preferPiFullPower)
         }
-        if preferPiFullPower && PrismWorkspaceStore.isPiCLIInstalled() {
-            chatSession.activatePiFullPower()
+        if preferPiFullPower {
+            if PrismWorkspaceStore.isPiCLIInstalled() {
+                chatSession.activatePiFullPower()
+            } else {
+                // Keep Pi/Ticker handoff strictly local when Pi CLI is absent so Enter never silently sends evidence to cloud.
+                let summaryRouting = PrismConfigStore.shared.routing.summary
+                let localModel = summaryRouting.backend == .splashLocal && !summaryRouting.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? summaryRouting.model
+                    : MiniBoxAIBackend.splashLocal.defaultModel
+                chatSession.setProfileOverride(PrismProfile(
+                    backend: .splashLocal,
+                    model: localModel,
+                    effort: .off
+                ))
+            }
         }
         presentSession(chatSession, autoRunInstruction: nil, shouldAutoRun: false)
         hostState?.commandFocusTrigger &+= 1
@@ -1652,6 +1674,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
                 )
             } else {
                 // Stage draft for explicit user review & Enter confirmation before running CLI tools
+                chatSession.isTickerDraft = true
                 chatSession.commandText = trimmedPrompt
             }
         }
@@ -2191,7 +2214,12 @@ private struct PrismFloatingCardView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .modifier(PrismTickerDrawer(minimumChatWidth: hostState.showHistorySidebar ? 760 : 530))
             .animation(.easeInOut(duration: 0.18), value: hostState.showHistorySidebar)
+            .task(id: session.workspacePath) {
+                let projects = PrismWorkspaceStore.shared.savedProjects.map(\.path)
+                MiniBoxContextVault.shared.refresh(workspaces: projects + [session.workspacePath].compactMap { $0 })
+            }
         }
         .background(cardBackdrop.ignoresSafeArea())
         .background {
@@ -2677,6 +2705,7 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
+            PrismTickerControls()
             // Right Visual Shortcut Pills — clear, tactile, 1-click accessible
             HStack(spacing: 5) {
                 if !isPureQuickChat {
@@ -3877,7 +3906,7 @@ private struct PrismFloatingCardView: View {
                                                     session.updateIngestedSource(
                                                         IngestedText(text: trimmed, sourceAppName: "Quick Chat", method: "Manual Input")
                                                     )
-                                                    session.run(tier: .quickSummary)
+                                                    session.run(tier: .quickSummary, includeVault: true)
                                                 }
                                             } label: {
                                                 Text("Resumir")
@@ -3926,7 +3955,7 @@ private struct PrismFloatingCardView: View {
                                 .foregroundStyle(.white.opacity(0.72))
                             Spacer()
                             Button("Resumir") {
-                                session.run(tier: .quickSummary)
+                                session.run(tier: .quickSummary, includeVault: true)
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(prismAccent)
@@ -4265,7 +4294,8 @@ private struct PrismFloatingCardView: View {
                             tier: chip.tier,
                             instruction: chip.prompt,
                             displayPrompt: chip.displayPrompt,
-                            useWebSearch: chip.useWebSearch
+                            useWebSearch: chip.useWebSearch,
+                            includeVault: true
                         )
                     } label: {
                         HStack(spacing: 4.5) {
@@ -4583,6 +4613,7 @@ private struct PrismFloatingCardView: View {
         }()
 
         return VStack(spacing: 8) {
+            MiniBoxContextBar(draft: commandTextBinding)
             if let voiceErr = voiceController.state.errorMessage {
                 HStack(spacing: 6) {
                     Image(systemName: "mic.slash.fill")
@@ -4873,7 +4904,7 @@ private struct PrismFloatingCardView: View {
         session.commandText = ""
 
         if parsed.attachClipboard && parsed.prompt.isEmpty {
-            session.run(tier: .quickSummary, instruction: nil, displayPrompt: parsed.displayPrompt)
+            session.run(tier: .quickSummary, instruction: nil, displayPrompt: parsed.displayPrompt, includeVault: true)
             return
         }
 
@@ -4891,7 +4922,7 @@ private struct PrismFloatingCardView: View {
         let effectiveMode: PrismChatMode
         if let overrideMode = parsed.overrideChatMode {
             effectiveMode = overrideMode
-        } else if wantsVisual && session.chatMode == .fast {
+        } else if !session.isTickerDraft && wantsVisual && session.chatMode == .fast {
             effectiveMode = .visual
         } else {
             effectiveMode = session.chatMode
@@ -4904,7 +4935,8 @@ private struct PrismFloatingCardView: View {
             tier: effectiveMode.routingTier,
             instruction: prompt,
             displayPrompt: resolvedDisplay,
-            useWebSearch: effectiveMode.usesLiveWebSearch
+            useWebSearch: effectiveMode.usesLiveWebSearch,
+            includeVault: true
         )
     }
 

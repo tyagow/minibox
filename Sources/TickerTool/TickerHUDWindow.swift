@@ -244,7 +244,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             modeStore.viewMode = mode
         }
         if userInitiated && !isVisible {
-            showHUD(userInitiated: false)
+            showHUD(userInitiated: true)
         } else {
             refreshLayout()
         }
@@ -257,6 +257,17 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func showHUD(userInitiated: Bool = false) {
+        let bus = MiniBoxUnifiedSurfaceBus.shared
+        if bus.bridge != nil && bus.isPrismAvailable && !bus.detached {
+            if userInitiated {
+                bus.detach()
+            } else {
+                // Keep floating panel ordered out and config.isHUDVisible truthful while consolidated inside Prism!
+                config.isHUDVisible = false
+                hudPanel?.orderOut(nil)
+            }
+            return
+        }
         if userInitiated && isCalmPillDelegatedToLivingCapsule {
             let promoted: TickerHUDViewMode = !store.pendingActionItems.isEmpty
                 ? .inboxStack
@@ -809,7 +820,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         return (hasDetails || hasVisual) ? 460 : 360
     }
 
-    private func presentInspectPanel(for item: TickerItem) {
+    func presentInspectPanel(for item: TickerItem) {
         // Clicking the already-inspected headline toggles it closed cleanly.
         if inspectedItemID == item.id, inspectPanel?.isVisible == true {
             dismissInspectPanel()
@@ -1355,7 +1366,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         case .board:
             return NSSize(width: 900, height: 540)
         case .focus:
-            return NSSize(width: 486, height: 372)
+            return TickerHUDViewSpec.spec(for: .focus).defaultSize
         }
     }
 
@@ -2211,7 +2222,8 @@ private struct TickerHUDMarqueeBarView: View {
     @State private var activeInlineReplyIDs: Set<UUID> = []
     @State private var hoveredTooltip: String? = nil
     @State private var inboxLens: TickerInboxLens = .all
-    @State private var focusCardIndex: Int = 0
+    @State private var focusID: UUID?
+    @FocusState private var deckFocused: Bool
     @State private var boardShowsCustomColumns: Bool = false
 
     private static let warmAmber = Color(red: 0.98, green: 0.72, blue: 0.26)
@@ -2274,7 +2286,7 @@ private struct TickerHUDMarqueeBarView: View {
         case .actions:
             return inboxPrioritizedItems.filter(\.hasPendingInteraction)
         case .alerts:
-            return inboxPrioritizedItems.filter { $0.priority == .breaking || $0.priority == .urgent }
+            return inboxPrioritizedItems.filter { !$0.hasPendingInteraction && ($0.priority == .breaking || $0.priority == .urgent) }
         case .channel(let ch):
             return inboxPrioritizedItems.filter { TickerItem.normalizeChannel($0.channel) == ch }
         }
@@ -2785,7 +2797,7 @@ private struct TickerHUDMarqueeBarView: View {
 
     /// Flexible 1-line filter & density bar inside Spatial Inbox (lens chips + channel pills + 1-click detach widget + compact toggle).
     private var inboxFilterRibbon: some View {
-        let alertsCount = inboxPrioritizedItems.filter { $0.priority == .breaking || $0.priority == .urgent }.count
+        let alertsCount = inboxPrioritizedItems.filter { !$0.hasPendingInteraction && ($0.priority == .breaking || $0.priority == .urgent) }.count
         return HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
@@ -2979,6 +2991,7 @@ private struct TickerHUDMarqueeBarView: View {
                         Spacer(minLength: 4)
                     }
                     HStack(spacing: 5) {
+                        TickerStatusPill(item: item)
                         if !item.source.isEmpty {
                             Text(item.source)
                                 .font(.system(size: 9.5, weight: .medium))
@@ -3606,12 +3619,7 @@ private struct TickerHUDMarqueeBarView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(palette.secondaryText)
                     .lineLimit(1)
-                if !item.channel.isEmpty {
-                    Text("#\(item.channel)")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(palette.tertiaryText)
-                        .lineLimit(1)
-                }
+                TickerStatusPill(item: item)
                 Spacer(minLength: 4)
                 Text(item.shortAgeLabel)
                     .font(.system(size: 9.5, design: .monospaced))
@@ -3629,13 +3637,13 @@ private struct TickerHUDMarqueeBarView: View {
             }
 
             Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
-                .font(.system(size: 12.2, weight: isPending ? .semibold : .medium))
+                .font(.system(size: 13, weight: isPending ? .semibold : .medium))
                 .foregroundStyle(palette.primaryText)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(TickerAILayerEngine.shared.cleanLayer1Takeaway(for: item))
-                .font(.system(size: 10.6))
+                .font(.system(size: 11.5))
                 .foregroundStyle(palette.secondaryText)
                 .lineLimit(1)
 
@@ -3714,7 +3722,7 @@ private struct TickerHUDMarqueeBarView: View {
 
     private var focusModeBody: some View {
         let queue = filteredInboxItems
-        let safeIndex = queue.isEmpty ? 0 : min(max(focusCardIndex, 0), queue.count - 1)
+        let safeIndex = queue.firstIndex { $0.id == focusID } ?? 0
         let currentItem: TickerItem? = queue.isEmpty ? nil : queue[safeIndex]
 
         return VStack(alignment: .leading, spacing: 9) {
@@ -3729,36 +3737,15 @@ private struct TickerHUDMarqueeBarView: View {
             }
 
             if let item = currentItem {
-                ScrollView(.vertical, showsIndicators: false) {
-                    TickerInboxCardView(
-                        item: item,
-                        store: store,
-                        config: config,
-                        deckStore: deckStore,
-                        palette: palette,
-                        onSelectItem: onSelectItem,
-                        onDismissItem: { id in
-                            onDismissItem(id)
-                            if focusCardIndex >= max(0, queue.count - 2) {
-                                focusCardIndex = max(0, queue.count - 2)
-                            }
-                        },
-                        onInlineReplyActiveChanged: { active in
-                            if active {
-                                activeInlineReplyIDs.insert(item.id)
-                            } else {
-                                activeInlineReplyIDs.remove(item.id)
-                            }
-                        }
-                    )
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                TickerCommandDeck(item: item, store: store, style: palette.visualStyle, accent: palette.accent)
+                    .id(item.id)
+                    .modifier(TickerGlassIsland(isLight: palette.isLight, accent: palette.accent, nsAppearance: palette.nsAppearance))
+                    .onAppear { focusID = item.id }
 
                 HStack(spacing: 8) {
                     Button {
                         withAnimation(.easeOut(duration: 0.14)) {
-                            focusCardIndex = (safeIndex - 1 + queue.count) % queue.count
+                            focusID = queue[(safeIndex - 1 + queue.count) % queue.count].id
                         }
                     } label: {
                         HStack(spacing: 4) {
@@ -3796,7 +3783,7 @@ private struct TickerHUDMarqueeBarView: View {
 
                     Button {
                         withAnimation(.easeOut(duration: 0.14)) {
-                            focusCardIndex = (safeIndex + 1) % queue.count
+                            focusID = queue[(safeIndex + 1) % queue.count].id
                         }
                     } label: {
                         HStack(spacing: 4) {
@@ -3841,14 +3828,18 @@ private struct TickerHUDMarqueeBarView: View {
             spatialHoverTooltipOverlay
         }
         .animation(.easeOut(duration: 0.10), value: hoveredTooltip)
+        .focusable()
+        .focused($deckFocused)
+        .focusEffectDisabled()
+        .onAppear { deckFocused = true }
         .onKeyPress(.leftArrow) {
-            guard queue.count > 1 else { return .ignored }
-            focusCardIndex = (safeIndex - 1 + queue.count) % queue.count
+            guard queue.count > 1, !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
+            focusID = queue[(safeIndex - 1 + queue.count) % queue.count].id
             return .handled
         }
         .onKeyPress(.rightArrow) {
-            guard queue.count > 1 else { return .ignored }
-            focusCardIndex = (safeIndex + 1) % queue.count
+            guard queue.count > 1, !(NSApp.keyWindow?.firstResponder is NSTextView) else { return .ignored }
+            focusID = queue[(safeIndex + 1) % queue.count].id
             return .handled
         }
     }
@@ -4466,6 +4457,19 @@ private struct TickerHUDMarqueeBarView: View {
     private func hudModeSwitcher(compact: Bool) -> some View {
         let pillHeight: CGFloat = compact ? 20 : (isSlim ? 19 : 22)
         return HStack(spacing: 1.5) {
+            if MiniBoxUnifiedSurfaceBus.shared.bridge != nil && MiniBoxUnifiedSurfaceBus.shared.isPrismAvailable {
+                Button { MiniBoxUnifiedSurfaceBus.shared.dock() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.down.left")
+                        Text("Prism").fontWeight(.semibold)
+                    }
+                    .font(.system(size: 10))
+                    .foregroundStyle(palette.primaryText)
+                    .padding(.horizontal, 6)
+                    .frame(height: pillHeight)
+                    .background(palette.accent.opacity(0.16), in: Capsule())
+                }.buttonStyle(.plain).help("Consolidar no Prism ↙")
+            }
             ForEach(TickerHUDViewMode.allCases) { mode in
                 let isSelected = modeStore.viewMode == mode
                 let showInboxBadge = (mode == .inboxStack && pendingActionsCount > 0)
@@ -5024,21 +5028,7 @@ private struct TickerInboxCardView: View {
                             .foregroundStyle(palette.tertiaryText)
                             .lineLimit(1)
 
-                        if isActionable {
-                            Text("⇄")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(Self.warmAmber)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Self.warmAmber.opacity(0.14)))
-                        } else if isBreakingAlert {
-                            Text("ALERTA")
-                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(TickerTheme.breaking)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(TickerTheme.breaking.opacity(0.14)))
-                        }
+                        TickerStatusPill(item: item)
 
                         Spacer(minLength: 4)
 
@@ -5110,14 +5100,10 @@ private struct TickerInboxCardView: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if let preview = compactPreviewText(for: item) {
-                        TickerEditorialText.markdown(preview)
-                            .font(.system(size: 11.5 * scale))
-                            .foregroundStyle(palette.secondaryText)
-                            .lineSpacing(3)
-                            .lineLimit(isActionable ? 2 : 1)
-                            .multilineTextAlignment(.leading)
-                    }
+                    Text(TickerAILayerEngine.shared.cleanLayer1Takeaway(for: item))
+                        .font(.system(size: 12 * scale))
+                        .foregroundStyle(palette.secondaryText)
+                        .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -5424,32 +5410,7 @@ private struct TickerInboxCardView: View {
         onInlineReplyActiveChanged(false)
     }
 
-    private func compactPreviewText(for item: TickerItem) -> String? {
-        if let details = item.details, !details.isEmpty {
-            return details
-        }
-        if let firstBlock = item.interaction?.blocks.first {
-            switch firstBlock {
-            case .callout(_, _, _, let body):
-                return body
-            case .progress(_, let label, let value, let detail):
-                let safeValue = value.isFinite ? min(max(value, 0.0), 1.0) : 0.0
-                let pct = Int((safeValue * 100.0).rounded())
-                return "\(label) · \(pct)%\(detail.map { " — \($0)" } ?? "")"
-            case .keyValue(_, _, let rows):
-                return rows.prefix(2).map { "\($0.label): \($0.value)" }.joined(separator: " · ")
-            case .checklist(_, let title, let items):
-                return "\(title ?? "Checklist"): \(items.count) itens"
-            case .choiceGroup(_, let title, let options, _):
-                return "\(title ?? "Escolha"): \(options.map(\.label).joined(separator: " / "))"
-            case .codeDiff(_, let title, _, _):
-                return "Diff: \(title ?? "Código anexado")"
-            case .textInput(_, let label, let placeholder, _, _):
-                return label ?? placeholder
-            }
-        }
-        return nil
-    }
+
 }
 
 private struct SpatialNoiseRowView: View {
@@ -5474,7 +5435,7 @@ private struct SpatialNoiseRowView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(palette.tertiaryText)
 
-                    Text(item.text)
+                    Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
                         .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(palette.primaryText.opacity(0.90))
                         .lineLimit(1)
@@ -5723,7 +5684,6 @@ private struct TickerItemInspectView: View {
     @State private var isLinkHovered = false
     @State private var isSendHovered = false
     @State private var isHeaderHovered = false
-    @State private var showInlinePrism = false
 
     private var liveItem: TickerItem {
         store.items.first(where: { $0.id == itemID }) ?? fallbackItem
@@ -5995,34 +5955,10 @@ private struct TickerItemInspectView: View {
                 item: item,
                 style: palette.visualStyle,
                 accent: palette.accent,
-                onHeightChanged: onRemeasure
+                onHeightChanged: onRemeasure,
+                store: store,
+                onActionCommitted: onActionCommitted
             )
-
-            if item.interaction != nil {
-                TickerDynamicCardView(
-                    item: item,
-                    style: palette.visualStyle,
-                    compact: false,
-                    store: store,
-                    onActionCommitted: { action, response in
-                        onActionCommitted(action, response)
-                    },
-                    onHeightChanged: {
-                        onRemeasure()
-                    }
-                )
-            }
-
-            if showInlinePrism {
-                TickerInlinePrismPanel(
-                    item: item,
-                    style: palette.visualStyle,
-                    onHeightChanged: {
-                        onRemeasure()
-                    }
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
 
             if let url = item.url {
                 linkPill(url)
@@ -6139,17 +6075,6 @@ private struct TickerItemInspectView: View {
             }
             .buttonStyle(InspectPillButtonStyle(kind: .primary, palette: palette))
             .help("Investigar e agir neste item com o Quick Chat (⚡ Pi)")
-
-            Button {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    showInlinePrism.toggle()
-                }
-                onRemeasure()
-            } label: {
-                pillLabel(showInlinePrism ? "Ocultar Prism" : "Prism Rápido", symbol: "diamond.fill")
-            }
-            .buttonStyle(InspectPillButtonStyle(kind: .secondary, palette: palette))
-            .help("Consultar Prism Rápido inline sobre este card")
 
             Button {
                 onOpenMissionControl()
@@ -6662,7 +6587,7 @@ internal func openTickerItemInPiQuickChat(_ item: TickerItem) {
     // Prism pre-fills the prompt for explicit user review before running any filesystem/shell tools.
     let opened = MiniBoxHandoff.shared.openQuickChatWithContext(
         prompt: item.quickChatInvestigationPrompt(),
-        title: item.text,
+        title: TickerAILayerEngine.shared.cleanLayer1Title(for: item),
         workspacePath: nil
     )
     if !opened {
