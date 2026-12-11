@@ -169,6 +169,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private var lastAppliedWidthFraction: Double
     private var isApplyingLayout = false
     private var isResizingHUD = false
+    private var dragStartFrame: NSRect?
     private var isInboxAutoHideCollapsed = false
     private var autoHideAnimGeneration: UInt64 = 0
     private var lastVisibleHUDMode: TickerHUDViewMode = .inboxStack
@@ -301,6 +302,18 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.isMovableByWindowBackground = false
         panel.delegate = self
+        panel.onSmartDragBegin = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.dragStartFrame = panel.frame
+            self.hudMovePersistTask?.cancel()
+            self.dismissInspectPanel()
+        }
+        panel.onSmartDragEnd = { [weak self] finalFrame in
+            guard let self else { return }
+            self.hudMovePersistTask?.cancel()
+            self.hudMovePersistTask = nil
+            self.handleInteractiveMoveEnded(finalFrame)
+        }
         applyWindowChrome(to: panel)
 
         let rootView = TickerHUDMarqueeBarView(
@@ -434,10 +447,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func applyWindowChrome(to panel: TickerHUDPanel) {
-        let isSpatial = modeStore.viewMode.isSpatialIslandSurface
-        panel.allowsKeyFocus = isSpatial
-        panel.hasShadow = !isSpatial
-        panel.level = isSpatial ? .floating : .statusBar
+        let spec = TickerHUDViewSpec.spec(for: modeStore.viewMode, stripBarHeight: config.density.barHeight)
+        panel.allowsKeyFocus = spec.isSpatialIslandSurface
+        panel.allowsSmartPanelDrag = spec.allowsSmartPanelDrag
+        panel.hasShadow = !spec.isSpatialIslandSurface
+        panel.level = spec.isSpatialIslandSurface ? .floating : .statusBar
         panel.invalidateShadow()
     }
 
@@ -912,6 +926,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
               win === hudPanel,
               !isApplyingLayout,
               !isResizingHUD else { return }
+        if dragStartFrame == nil {
+            dragStartFrame = win.frame
+        }
         dismissInspectPanel()
     }
 
@@ -1170,20 +1187,21 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     // MARK: - Interactive Drag & Resize Persistence
 
     private func handleInteractiveMoveEnded(_ droppedFrame: NSRect) {
+        let capturedStartFrame = dragStartFrame
+        dragStartFrame = nil
         guard let panel = hudPanel else { return }
         let screen = screenFor(frame: droppedFrame) ?? activeScreen() ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let detachThreshold: CGFloat = 20
+        let spec = TickerHUDViewSpec.spec(for: modeStore.viewMode, stripBarHeight: config.density.barHeight)
 
         isApplyingLayout = true
         defer { isApplyingLayout = false }
 
-        // AI Inbox Stack & Calm Pill persist their own independent frames —
+        // Spatial views & Calm Pill persist their own independent frames —
         // NEVER overwrite Strip's customFrame or docking position!
         if modeStore.viewMode == .inboxStack {
-            let clampedWidth = min(max(droppedFrame.width, 360), min(760, visible.width - 16))
+            let clampedWidth = min(max(droppedFrame.width, spec.minSize.width), min(spec.maxSize.width, visible.width - 16))
             if isInboxAutoHideCollapsed {
-                // CRITICAL: moving a collapsed 64pt pill updates (x, maxY) without overwriting saved full inboxStackHeight!
                 let pillH = Self.collapsedInboxHeight
                 let clampedX = min(max(droppedFrame.origin.x, visible.minX + 8), visible.maxX - clampedWidth - 8)
                 let clampedPillY = min(max(droppedFrame.origin.y, visible.minY + 8), visible.maxY - pillH - 8)
@@ -1194,8 +1212,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                     height: pillH
                 )
                 let savedFullHeight = min(
-                    max(config.inboxFrame?.height ?? CGFloat(config.inboxStackHeight), 260),
-                    min(820, visible.height - 16)
+                    max(config.inboxFrame?.height ?? CGFloat(config.inboxStackHeight), spec.minSize.height),
+                    min(spec.maxSize.height, visible.height - 16)
                 )
                 let expandedY = min(
                     max(clampedPillFrame.maxY - savedFullHeight, visible.minY + 8),
@@ -1214,15 +1232,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 }
                 return
             }
-            let clampedHeight = min(max(droppedFrame.height, 260), min(820, visible.height - 16))
-            let clampedX = min(max(droppedFrame.origin.x, visible.minX + 8), visible.maxX - clampedWidth - 8)
-            let clampedY = min(max(droppedFrame.origin.y, visible.minY + 8), visible.maxY - clampedHeight - 8)
-            let clampedFrame = NSRect(
-                x: round(clampedX),
-                y: round(clampedY),
-                width: round(clampedWidth),
-                height: round(clampedHeight)
-            )
+            let clampedFrame = TickerSurfaceGeometry.clampFrame(droppedFrame, spec: spec, in: visible)
             config.saveInboxFrame(clampedFrame)
             if clampedFrame != droppedFrame {
                 panel.setFrame(clampedFrame, display: true, animate: true)
@@ -1231,16 +1241,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
 
         if modeStore.viewMode == .board {
-            let clampedWidth = min(max(droppedFrame.width, 640), min(1280, visible.width - 16))
-            let clampedHeight = min(max(droppedFrame.height, 320), min(860, visible.height - 16))
-            let clampedX = min(max(droppedFrame.origin.x, visible.minX + 8), visible.maxX - clampedWidth - 8)
-            let clampedY = min(max(droppedFrame.origin.y, visible.minY + 8), visible.maxY - clampedHeight - 8)
-            let clampedFrame = NSRect(
-                x: round(clampedX),
-                y: round(clampedY),
-                width: round(clampedWidth),
-                height: round(clampedHeight)
-            )
+            let clampedFrame = TickerSurfaceGeometry.clampFrame(droppedFrame, spec: spec, in: visible)
             config.saveBoardFrame(clampedFrame)
             if clampedFrame != droppedFrame {
                 panel.setFrame(clampedFrame, display: true, animate: true)
@@ -1249,16 +1250,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
 
         if modeStore.viewMode == .focus {
-            let clampedWidth = min(max(droppedFrame.width, 380), min(680, visible.width - 16))
-            let clampedHeight = min(max(droppedFrame.height, 260), min(640, visible.height - 16))
-            let clampedX = min(max(droppedFrame.origin.x, visible.minX + 8), visible.maxX - clampedWidth - 8)
-            let clampedY = min(max(droppedFrame.origin.y, visible.minY + 8), visible.maxY - clampedHeight - 8)
-            let clampedFrame = NSRect(
-                x: round(clampedX),
-                y: round(clampedY),
-                width: round(clampedWidth),
-                height: round(clampedHeight)
-            )
+            let clampedFrame = TickerSurfaceGeometry.clampFrame(droppedFrame, spec: spec, in: visible)
             config.saveFocusFrame(clampedFrame)
             if clampedFrame != droppedFrame {
                 panel.setFrame(clampedFrame, display: true, animate: true)
@@ -1267,17 +1259,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
 
         if modeStore.viewMode == .calmPill {
-            let targetSize = computeCompactModeSize(for: .calmPill)
-            let clampedWidth = min(targetSize.width, visible.width - 16)
-            let clampedHeight = min(targetSize.height, visible.height - 16)
-            let clampedX = min(max(droppedFrame.origin.x, visible.minX + 8), visible.maxX - clampedWidth - 8)
-            let clampedY = min(max(droppedFrame.origin.y, visible.minY + 8), visible.maxY - clampedHeight - 8)
-            let clampedFrame = NSRect(
-                x: round(clampedX),
-                y: round(clampedY),
-                width: round(clampedWidth),
-                height: round(clampedHeight)
-            )
+            let clampedFrame = TickerSurfaceGeometry.clampFrame(droppedFrame, spec: spec, in: visible)
             config.savePillOrigin(clampedFrame.origin)
             if clampedFrame != droppedFrame {
                 panel.setFrame(clampedFrame, display: true, animate: true)
@@ -1285,34 +1267,23 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             return
         }
 
-        // For Strip mode: if started from a docked Top/Bottom edge and only nudged slightly, keep docked;
-        // if dragged clearly away from the edge, detach smoothly into Free Float!
-        if config.position == .top, droppedFrame.maxY >= visible.maxY - detachThreshold {
+        // For Strip mode: any deliberate drag horizontally (>=18pt) or vertically (>=14pt) immediately
+        // detaches into Free Float and persists the exact dropped position across any monitor!
+        if TickerSurfaceGeometry.shouldStripRemainDocked(
+            position: config.position,
+            startFrame: capturedStartFrame,
+            droppedFrame: droppedFrame,
+            in: visible
+        ) {
             config.clearCustomFrame()
             applyLayout(to: panel, on: screen, animate: true)
             return
         }
 
-        if config.position == .bottom, droppedFrame.minY <= visible.minY + detachThreshold {
-            config.clearCustomFrame()
-            applyLayout(to: panel, on: screen, animate: true)
-            return
-        }
-
-        let barHeight = config.density.barHeight
-        let clampedWidth = min(max(droppedFrame.width, Self.minFloatingWidth), visible.width - 16)
-        let clampedX = min(max(droppedFrame.origin.x, visible.minX + 8), visible.maxX - clampedWidth - 8)
-        let clampedY = min(max(droppedFrame.origin.y, visible.minY + 8), visible.maxY - barHeight - 8)
-        let clampedFrame = NSRect(
-            x: round(clampedX),
-            y: round(clampedY),
-            width: round(clampedWidth),
-            height: barHeight
-        )
-
+        let clampedFrame = TickerSurfaceGeometry.clampFrame(droppedFrame, spec: spec, in: visible)
         config.position = .floating
         config.saveCustomFrame(clampedFrame)
-        let fraction = min(max(Double(clampedWidth / max(visible.width, 1)), 0.35), 0.98)
+        let fraction = min(max(Double(clampedFrame.width / max(visible.width, 1)), 0.35), 0.98)
         lastAppliedWidthFraction = fraction
         config.floatingWidthFraction = fraction
 
@@ -1341,13 +1312,14 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             config.saveFocusFrame(finalFrame)
             return
         }
-        guard config.position == .floating else { return }
+        // Strip mode: resizing from either edge ALWAYS works, cleanly detaching docked Strip into Free Float!
         let screen = screenFor(frame: finalFrame) ?? activeScreen() ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
         isApplyingLayout = true
         defer { isApplyingLayout = false }
 
+        config.position = .floating
         config.saveCustomFrame(finalFrame)
         let fraction = min(max(Double(finalFrame.width / max(visible.width, 1)), 0.35), 0.98)
         lastAppliedWidthFraction = fraction
@@ -1432,6 +1404,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
 
         if modeStore.viewMode == .board {
+            let spec = TickerHUDViewSpec.spec(for: .board)
             let screen: NSScreen?
             if let preferredScreen {
                 screen = preferredScreen
@@ -1446,23 +1419,23 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 screen = activeScreen() ?? NSScreen.main
             }
             let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            let desiredSize = config.boardFrame?.size ?? computeCompactModeSize(for: .board)
-            let width = min(max(desiredSize.width, 640), min(1280, visible.width - 28))
-            let height = min(max(desiredSize.height, 320), min(860, visible.height - 28))
+            let desiredSize = config.boardFrame?.size ?? spec.defaultSize
+            let candidate: NSRect
             if let saved = config.boardFrame {
-                let x = min(max(saved.origin.x, visible.minX + 8), visible.maxX - width - 8)
-                let y = min(max(saved.origin.y, visible.minY + 8), visible.maxY - height - 8)
-                return NSRect(x: round(x), y: round(y), width: round(width), height: round(height))
+                candidate = saved
+            } else {
+                candidate = NSRect(
+                    x: round(visible.midX - desiredSize.width / 2),
+                    y: round(visible.maxY - desiredSize.height - 28),
+                    width: desiredSize.width,
+                    height: desiredSize.height
+                )
             }
-            return NSRect(
-                x: round(visible.midX - width / 2),
-                y: round(visible.maxY - height - 28),
-                width: round(width),
-                height: round(height)
-            )
+            return TickerSurfaceGeometry.clampFrame(candidate, spec: spec, in: visible)
         }
 
         if modeStore.viewMode == .focus {
+            let spec = TickerHUDViewSpec.spec(for: .focus)
             let screen: NSScreen?
             if let preferredScreen {
                 screen = preferredScreen
@@ -1477,20 +1450,19 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 screen = activeScreen() ?? NSScreen.main
             }
             let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            let desiredSize = config.focusFrame?.size ?? computeCompactModeSize(for: .focus)
-            let width = min(max(desiredSize.width, 380), min(680, visible.width - 24))
-            let height = min(max(desiredSize.height, 260), min(640, visible.height - 24))
+            let desiredSize = config.focusFrame?.size ?? spec.defaultSize
+            let candidate: NSRect
             if let saved = config.focusFrame {
-                let x = min(max(saved.origin.x, visible.minX + 8), visible.maxX - width - 8)
-                let y = min(max(saved.origin.y, visible.minY + 8), visible.maxY - height - 8)
-                return NSRect(x: round(x), y: round(y), width: round(width), height: round(height))
+                candidate = saved
+            } else {
+                candidate = NSRect(
+                    x: round(visible.maxX - desiredSize.width - 22),
+                    y: round(visible.maxY - desiredSize.height - 28),
+                    width: desiredSize.width,
+                    height: desiredSize.height
+                )
             }
-            return NSRect(
-                x: round(visible.maxX - width - 22),
-                y: round(visible.maxY - height - 28),
-                width: round(width),
-                height: round(height)
-            )
+            return TickerSurfaceGeometry.clampFrame(candidate, spec: spec, in: visible)
         }
 
         if modeStore.viewMode == .calmPill {
@@ -1620,8 +1592,104 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
 private final class TickerHUDPanel: NSPanel {
     var allowsKeyFocus: Bool = false
+    var allowsSmartPanelDrag: Bool = false
+    var onSmartDragBegin: (() -> Void)?
+    var onSmartDragEnd: ((NSRect) -> Void)?
+
+    private var pendingDownEvent: NSEvent?
+    private var smartDragStartMouse: NSPoint = .zero
+    private var smartDragStartOrigin: NSPoint = .zero
+    private var isSmartDragging: Bool = false
+    private var pushedDragCursor: Bool = false
+
     override var canBecomeKey: Bool { allowsKeyFocus }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard allowsSmartPanelDrag else {
+            cancelSmartDragIfNeeded()
+            super.sendEvent(event)
+            return
+        }
+
+        switch event.type {
+        case .leftMouseDown:
+            cancelSmartDragIfNeeded()
+            // Let explicit resize handles, direct drag handles, and text controls own their own events.
+            if let hit = contentView?.hitTest(event.locationInWindow),
+               isExcludedFromSmartDrag(hit) {
+                super.sendEvent(event)
+                return
+            }
+            pendingDownEvent = event
+            smartDragStartMouse = NSEvent.mouseLocation
+            smartDragStartOrigin = frame.origin
+            isSmartDragging = false
+            return
+
+        case .leftMouseDragged:
+            guard pendingDownEvent != nil else {
+                super.sendEvent(event)
+                return
+            }
+            let current = NSEvent.mouseLocation
+            let dx = current.x - smartDragStartMouse.x
+            let dy = current.y - smartDragStartMouse.y
+            if !isSmartDragging {
+                guard hypot(dx, dy) >= 5.0 else { return }
+                isSmartDragging = true
+                if !pushedDragCursor {
+                    NSCursor.closedHand.push()
+                    pushedDragCursor = true
+                }
+                onSmartDragBegin?()
+            }
+            setFrameOrigin(NSPoint(x: round(smartDragStartOrigin.x + dx), y: round(smartDragStartOrigin.y + dy)))
+            return
+
+        case .leftMouseUp:
+            guard let down = pendingDownEvent else {
+                super.sendEvent(event)
+                return
+            }
+            let wasDragging = isSmartDragging
+            cancelSmartDragIfNeeded()
+            if wasDragging {
+                onSmartDragEnd?(frame)
+            } else {
+                // Short click (< 5pt): replay mouseDown + mouseUp cleanly to SwiftUI buttons/chips!
+                super.sendEvent(down)
+                super.sendEvent(event)
+            }
+            return
+
+        default:
+            super.sendEvent(event)
+        }
+    }
+
+    private func isExcludedFromSmartDrag(_ view: NSView) -> Bool {
+        var cursor: NSView? = view
+        while let current = cursor {
+            if current is TickerSurfaceResizeNSView
+                || current is TickerHeaderDragNSView
+                || current is NSTextView
+                || current is NSTextField {
+                return true
+            }
+            cursor = current.superview
+        }
+        return false
+    }
+
+    private func cancelSmartDragIfNeeded() {
+        if pushedDragCursor {
+            NSCursor.pop()
+            pushedDragCursor = false
+        }
+        pendingDownEvent = nil
+        isSmartDragging = false
+    }
 }
 
 private final class TickerQuickPostPanel: NSPanel {
@@ -2237,7 +2305,8 @@ private struct TickerHUDMarqueeBarView: View {
     }
 
     var body: some View {
-        let isSpatial = modeStore.viewMode.isSpatialIslandSurface
+        let spec = TickerHUDViewSpec.spec(for: modeStore.viewMode, stripBarHeight: config.density.barHeight)
+        let isSpatial = spec.isSpatialIslandSurface
         let isInbox = (modeStore.viewMode == .inboxStack)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
@@ -2255,77 +2324,58 @@ private struct TickerHUDMarqueeBarView: View {
                 calmPillModeBody
             }
 
-            // Invisible 6pt Left & Right Resize Grabbers (Floating Strip OR Spatial Island views)
-            if (modeStore.viewMode == .strip && config.position == .floating) || isSpatial {
-                let minW: CGFloat = {
-                    switch modeStore.viewMode {
-                    case .board: return 640
-                    case .focus: return 380
-                    default: return 360
-                    }
-                }()
-                let maxW: CGFloat = {
-                    switch modeStore.viewMode {
-                    case .board: return 1280
-                    case .focus: return 680
-                    case .inboxStack: return 760
-                    default: return 4000
-                    }
-                }()
+            // Unified Non-Blocking Left & Right Resize Handles (ALWAYS enabled for Strip, Inbox, Board, Focus!)
+            if spec.allowsHorizontalResize {
                 HStack(spacing: 0) {
-                    EdgeResizeHandle(
-                        edge: .leading,
-                        minWidth: minW,
-                        maxWidthCap: maxW,
+                    TickerSurfaceResizeHandle(
+                        handle: .leading,
+                        spec: spec,
                         onBegin: onBeginEdgeResize,
                         onEnd: onEndEdgeResize
                     )
-                    .frame(width: 6)
+                    .frame(width: 7)
                     .frame(maxHeight: .infinity)
 
                     Spacer(minLength: 0)
 
-                    EdgeResizeHandle(
-                        edge: .trailing,
-                        minWidth: minW,
-                        maxWidthCap: maxW,
+                    TickerSurfaceResizeHandle(
+                        handle: .trailing,
+                        spec: spec,
                         onBegin: onBeginEdgeResize,
                         onEnd: onEndEdgeResize
                     )
-                    .frame(width: 6)
+                    .frame(width: 7)
                     .frame(maxHeight: .infinity)
                 }
             }
 
-            // Smooth bottom-left & bottom-right diagonal resize handles for Spatial views
-            if isSpatial && !(isInbox && isAutoHideCollapsed) {
-                let minW: CGFloat = modeStore.viewMode == .board ? 640 : (modeStore.viewMode == .focus ? 380 : 360)
-                let maxW: CGFloat = modeStore.viewMode == .board ? 1280 : (modeStore.viewMode == .focus ? 680 : 760)
-                let minH: CGFloat = modeStore.viewMode == .board ? 320 : 260
-                let maxH: CGFloat = modeStore.viewMode == .board ? 860 : (modeStore.viewMode == .focus ? 640 : 820)
-                VStack {
+            // Unified Non-Blocking Bottom Edge + Bottom-Left & Bottom-Right Diagonal Resize Handles (Spatial views)
+            if spec.allowsVerticalResize && !(isInbox && isAutoHideCollapsed) {
+                VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    HStack {
-                        CornerResizeHandle(
-                            anchor: .bottomLeading,
-                            minWidth: minW,
-                            maxWidth: maxW,
-                            minHeight: minH,
-                            maxHeight: maxH,
+                    HStack(spacing: 0) {
+                        TickerSurfaceResizeHandle(
+                            handle: .bottomLeading,
+                            spec: spec,
                             onBegin: onBeginEdgeResize,
                             onEnd: onEndEdgeResize
                         )
                         .frame(width: 22, height: 22)
 
-                        Spacer(minLength: 0)
+                        TickerSurfaceResizeHandle(
+                            handle: .bottom,
+                            spec: spec,
+                            onBegin: onBeginEdgeResize,
+                            onEnd: onEndEdgeResize
+                        )
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 8)
+                        .frame(maxHeight: 22, alignment: .bottom)
 
                         ZStack(alignment: .bottomTrailing) {
-                            CornerResizeHandle(
-                                anchor: .bottomTrailing,
-                                minWidth: minW,
-                                maxWidth: maxW,
-                                minHeight: minH,
-                                maxHeight: maxH,
+                            TickerSurfaceResizeHandle(
+                                handle: .bottomTrailing,
+                                spec: spec,
                                 onBegin: onBeginEdgeResize,
                                 onEnd: onEndEdgeResize
                             )
@@ -2987,44 +3037,43 @@ private struct TickerHUDMarqueeBarView: View {
     // MARK: - View #3: Command Board (Parallel Columns: Decisões · Alertas · Feed)
 
     private var boardModeBody: some View {
-        let actionItems = inboxPrioritizedItems.filter(\.hasPendingInteraction)
-        let alertItems = inboxPrioritizedItems.filter { !$0.hasPendingInteraction && ($0.priority == .breaking || $0.priority == .urgent) }
-        let feedItems = inboxPrioritizedItems.filter { !$0.hasPendingInteraction && $0.priority != .breaking && $0.priority != .urgent }
+        let allConfigured = config.boardColumns
+        let visibleColumns: [TickerBoardColumnSpec] = allConfigured.filter { col in
+            guard col.isVisible else { return false }
+            if config.boardHideEmptyColumns {
+                return !inboxPrioritizedItems.filter({ col.filter.matches($0) }).isEmpty
+            }
+            return true
+        }
+        let displayedColumns = visibleColumns.isEmpty ? Array(allConfigured.prefix(1)) : visibleColumns
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 9) {
             spatialModeHeaderCapsule(
                 title: "Board",
-                subtitle: "\(items.count) ativos",
+                subtitle: "\(items.count) ativos · \(displayedColumns.count) col",
                 accent: pendingActionsCount > 0 ? Self.warmAmber : palette.accent
             )
 
+            boardToolbarCapsule
+
             GeometryReader { geo in
-                let isTwoColumn = geo.size.width < 760
-                HStack(alignment: .top, spacing: 10) {
-                    boardColumnIsland(
-                        title: "Ações & Decisões",
-                        symbol: "bolt.fill",
-                        accent: Self.warmAmber,
-                        items: actionItems,
-                        emptyText: "Nenhuma decisão pendente"
-                    )
-
-                    boardColumnIsland(
-                        title: "Alertas & Incidentes",
-                        symbol: "exclamationmark.triangle.fill",
-                        accent: TickerTheme.breaking,
-                        items: alertItems,
-                        emptyText: "Sem alertas críticos"
-                    )
-
-                    if !isTwoColumn {
-                        boardColumnIsland(
-                            title: "Feed & Canais",
-                            symbol: "dot.radiowaves.left.and.right",
-                            accent: palette.accent,
-                            items: feedItems,
-                            emptyText: "Feed silencioso"
-                        )
+                let colCount = max(1, displayedColumns.count)
+                let needsHorizontalScroll = geo.size.width < CGFloat(colCount) * 235
+                if needsHorizontalScroll {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 10) {
+                            ForEach(displayedColumns) { col in
+                                boardColumnIsland(col)
+                                    .frame(width: max(250, min(340, geo.size.width * 0.72)))
+                            }
+                        }
+                        .frame(minHeight: geo.size.height, alignment: .top)
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(displayedColumns) { col in
+                            boardColumnIsland(col)
+                        }
                     }
                 }
             }
@@ -3036,35 +3085,230 @@ private struct TickerHUDMarqueeBarView: View {
         .overlay(alignment: .topTrailing) {
             spatialHoverTooltipOverlay
         }
-        .animation(.easeOut(duration: 0.10), value: hoveredTooltip)
+        .animation(.easeOut(duration: 0.12), value: hoveredTooltip)
     }
 
-    private func boardColumnIsland(
-        title: String,
-        symbol: String,
-        accent: Color,
-        items columnItems: [TickerItem],
-        emptyText: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
+    private var boardToolbarCapsule: some View {
+        let existingChannels: Set<String> = Set(config.boardColumns.compactMap { col in
+            if case .channel(let ch) = col.filter { return ch.lowercased() }
+            return nil
+        })
+        let addableChannels = activeInboxChannels.filter { !existingChannels.contains($0.lowercased()) }
+
+        return HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(config.boardColumns) { col in
+                        let colCount = inboxPrioritizedItems.filter { col.filter.matches($0) }.count
+                        let accent = boardColumnAccent(for: col.filter)
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                config.toggleBoardColumnVisibility(id: col.id)
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(col.isVisible ? accent : palette.tertiaryText.opacity(0.45))
+                                    .frame(width: 5, height: 5)
+                                Text(col.title)
+                                    .font(.system(size: 10.5, weight: col.isVisible ? .semibold : .medium))
+                                    .foregroundStyle(col.isVisible ? palette.primaryText : palette.tertiaryText)
+                                    .lineLimit(1)
+                                Text("\(colCount)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(col.isVisible ? accent : palette.tertiaryText)
+                            }
+                            .padding(.horizontal, 8.5)
+                            .frame(height: 23)
+                            .background(
+                                Capsule().fill(col.isVisible ? accent.opacity(0.14) : Color.white.opacity(0.035))
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    col.isVisible ? accent.opacity(0.32) : Color.white.opacity(0.08),
+                                    lineWidth: 0.75
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { hovering in
+                            hoveredTooltip = hovering ? (col.isVisible ? "Ocultar coluna \(col.title)" : "Mostrar coluna \(col.title)") : nil
+                        }
+                    }
+
+                    ForEach(addableChannels, id: \.self) { ch in
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                config.addBoardChannelColumn(ch)
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("#\(ch)")
+                                    .font(.system(size: 10, weight: .medium))
+                            }
+                            .foregroundStyle(palette.secondaryText)
+                            .padding(.horizontal, 8)
+                            .frame(height: 23)
+                            .background(Capsule().fill(Color.white.opacity(0.045)))
+                            .overlay(
+                                Capsule().strokeBorder(Color.white.opacity(0.10), style: StrokeStyle(lineWidth: 0.75, dash: [2.5, 2.5]))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { hovering in
+                            hoveredTooltip = hovering ? "Adicionar coluna #\(ch) ao Board" : nil
+                        }
+                    }
+                }
+                .padding(.vertical, 1)
+                .padding(.trailing, 14)
+            }
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.92),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+
+            // 1-click Hide Empty Columns toggle
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    config.boardHideEmptyColumns.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: config.boardHideEmptyColumns ? "eye.slash.fill" : "eye")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("Vazias")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(config.boardHideEmptyColumns ? palette.primaryText : palette.secondaryText)
+                .padding(.horizontal, 8.5)
+                .frame(height: 23)
+                .background(
+                    Capsule().fill(config.boardHideEmptyColumns ? palette.accent.opacity(0.24) : Color.white.opacity(0.05))
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        config.boardHideEmptyColumns ? palette.accent.opacity(0.45) : Color.white.opacity(0.10),
+                        lineWidth: 0.75
+                    )
+                )
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                hoveredTooltip = hovering ? (config.boardHideEmptyColumns ? "Mostrar colunas vazias" : "Ocultar colunas vazias automaticamente") : nil
+            }
+
+            // Compact vs Expanded cards in Board
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    config.boardCompactCards.toggle()
+                }
+            } label: {
+                Image(systemName: config.boardCompactCards ? "rectangle.grid.1x2" : "list.bullet")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(config.boardCompactCards ? palette.accent : palette.secondaryText)
+                    .frame(width: 24, height: 23)
+                    .background(
+                        Circle().fill(config.boardCompactCards ? palette.accent.opacity(0.18) : Color.white.opacity(0.05))
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                hoveredTooltip = hovering ? (config.boardCompactCards ? "Cards completos (2 linhas + ações)" : "Cards compactos (lista densa)") : nil
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 32)
+        .modifier(
+            TickerGlassIsland(
+                isCapsule: true,
+                isLight: palette.isLight,
+                accent: palette.accent,
+                nsAppearance: palette.nsAppearance
+            )
+        )
+    }
+
+    private func boardColumnAccent(for filter: TickerBoardColumnFilter) -> Color {
+        switch filter {
+        case .pendingActions: return Self.warmAmber
+        case .alerts: return TickerTheme.breaking
+        case .feed, .all, .channel: return palette.accent
+        }
+    }
+
+    private func boardColumnIsland(_ col: TickerBoardColumnSpec) -> some View {
+        let columnItems = inboxPrioritizedItems.filter { col.filter.matches($0) }
+        let accent = boardColumnAccent(for: col.filter)
+        let colIndex = config.boardColumns.firstIndex(where: { $0.id == col.id }) ?? 0
+        let canMoveLeft = colIndex > 0
+        let canMoveRight = colIndex < config.boardColumns.count - 1
+        let isRemovableCustom: Bool = {
+            if case .channel = col.filter { return true }
+            return false
+        }()
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: col.filter.defaultSymbol)
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(accent)
-                Text(title)
+                Text(col.title)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(palette.primaryText)
                     .lineLimit(1)
-                Spacer(minLength: 4)
+
                 Text("\(columnItems.count)")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(columnItems.isEmpty ? palette.tertiaryText : accent)
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
                     .background(Capsule().fill(columnItems.isEmpty ? Color.white.opacity(0.05) : accent.opacity(0.16)))
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 2) {
+                    if canMoveLeft {
+                        boardColIcon("chevron.left", help: "Mover coluna para esquerda") {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                config.moveBoardColumn(id: col.id, delta: -1)
+                            }
+                        }
+                    }
+                    if canMoveRight {
+                        boardColIcon("chevron.right", help: "Mover coluna para direita") {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                config.moveBoardColumn(id: col.id, delta: 1)
+                            }
+                        }
+                    }
+                    boardColIcon("arrow.up.forward.square", help: "Destacar coluna como widget flutuante") {
+                        detachBoardColumnToWidget(col)
+                    }
+                    if config.boardColumns.filter(\.isVisible).count > 1 {
+                        boardColIcon("xmark", help: isRemovableCustom ? "Remover coluna" : "Ocultar coluna") {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                if isRemovableCustom {
+                                    config.removeBoardColumn(id: col.id)
+                                } else {
+                                    config.toggleBoardColumnVisibility(id: col.id)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 11)
+            .padding(.horizontal, 11)
+            .padding(.top, 10)
 
             Rectangle()
                 .fill(Color.white.opacity(0.07))
@@ -3077,7 +3321,7 @@ private struct TickerHUDMarqueeBarView: View {
                     Image(systemName: "checkmark.circle")
                         .font(.system(size: 16))
                         .foregroundStyle(palette.tertiaryText.opacity(0.6))
-                    Text(emptyText)
+                    Text(col.filter.emptyMessage)
                         .font(.system(size: 11))
                         .foregroundStyle(palette.tertiaryText)
                     Spacer(minLength: 12)
@@ -3087,7 +3331,11 @@ private struct TickerHUDMarqueeBarView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(columnItems) { item in
-                            compactInboxRow(item)
+                            if config.boardCompactCards {
+                                compactInboxRow(item)
+                            } else {
+                                boardRichCard(item)
+                            }
                         }
                     }
                     .padding(.horizontal, 8)
@@ -3108,19 +3356,179 @@ private struct TickerHUDMarqueeBarView: View {
         )
     }
 
-    // MARK: - View #4: Zen Focus (1 Card at a Time · Zero Overload)
+    private func boardColIcon(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(palette.tertiaryText)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(Color.white.opacity(0.04)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredTooltip = hovering ? help : nil
+        }
+    }
+
+    private func detachBoardColumnToWidget(_ col: TickerBoardColumnSpec) {
+        let offset = deckStore.widgets.count
+        let widget: TickerFloatingWidgetSpec
+        switch col.filter {
+        case .pendingActions:
+            widget = .presetActions(offsetIndex: offset)
+        case .alerts:
+            widget = TickerFloatingWidgetSpec(
+                title: col.title,
+                priorities: [.breaking, .urgent],
+                accentHex: "#E04F40",
+                frame: TickerWidgetFrame(
+                    x: 64 + Double(offset % 4) * 32,
+                    y: 160 + Double(offset % 4) * 28,
+                    width: 360,
+                    height: 290
+                )
+            )
+        case .channel(let ch):
+            widget = .presetChannel(ch, offsetIndex: offset)
+        case .feed, .all:
+            widget = TickerFloatingWidgetSpec(
+                title: col.title,
+                frame: TickerWidgetFrame(
+                    x: 64 + Double(offset % 4) * 32,
+                    y: 160 + Double(offset % 4) * 28,
+                    width: 360,
+                    height: 290
+                )
+            )
+        }
+        deckStore.addWidget(widget)
+        onRequestLayoutRefresh()
+        ToastHUD.shared.show(
+            title: "Widget '\(col.title)' destacado",
+            subtitle: "Arraste e redimensione em qualquer tela",
+            symbolName: "rectangle.on.rectangle.angled",
+            accent: palette.accent
+        )
+    }
+
+    private func boardRichCard(_ item: TickerItem) -> some View {
+        let isPending = item.hasPendingInteraction
+        let isAlert = item.priority == .breaking || item.priority == .urgent
+        let dotColor: Color = isPending ? Self.warmAmber : (isAlert ? TickerTheme.breaking : palette.accent)
+        let actions = item.interaction?.actions ?? []
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 5.5, height: 5.5)
+                Text(item.source.isEmpty ? "#\(item.channel)" : item.source)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.secondaryText)
+                    .lineLimit(1)
+                if !item.channel.isEmpty {
+                    Text("#\(item.channel)")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(palette.tertiaryText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text(item.shortAgeLabel)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(palette.tertiaryText)
+                Button {
+                    onDismissItem(item.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(palette.tertiaryText)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(item.text)
+                .font(.system(size: 12.2, weight: isPending ? .semibold : .medium))
+                .foregroundStyle(palette.primaryText)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let details = item.details, !details.isEmpty {
+                Text(details)
+                    .font(.system(size: 10.8))
+                    .foregroundStyle(palette.secondaryText)
+                    .lineLimit(1)
+            }
+
+            if isPending, let interaction = item.interaction, !actions.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(Array(actions.prefix(2).enumerated()), id: \.element.id) { idx, action in
+                        let isPrimary = idx == 0 && action.style != .destructive
+                        Button {
+                            if action.requiresInput {
+                                onSelectItem(item)
+                            } else {
+                                _ = TickerResponseBroker.shared.commitResponse(
+                                    interactionID: interaction.interactionID,
+                                    actionID: action.id,
+                                    inputText: nil,
+                                    store: store
+                                )
+                            }
+                        } label: {
+                            Text(action.label)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(isPrimary ? Color(white: 0.08) : palette.primaryText)
+                                .lineLimit(1)
+                                .padding(.horizontal, 9)
+                                .frame(height: 22)
+                                .background(
+                                    Capsule().fill(isPrimary ? Color.white.opacity(0.92) : Color.white.opacity(0.09))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isPending ? Self.warmAmber.opacity(0.08) : Color.white.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(isPending ? Self.warmAmber.opacity(0.32) : Color.white.opacity(0.08), lineWidth: 0.75)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .onTapGesture {
+            onSelectItem(item)
+        }
+    }
+
+    // MARK: - View #4: Zen Focus (1 Card at a Time · Filtered & Keyboard-Navigable)
 
     private var focusModeBody: some View {
-        let queue = inboxPrioritizedItems
+        let queue = filteredInboxItems
         let safeIndex = queue.isEmpty ? 0 : min(max(focusCardIndex, 0), queue.count - 1)
         let currentItem: TickerItem? = queue.isEmpty ? nil : queue[safeIndex]
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 9) {
             spatialModeHeaderCapsule(
                 title: "Focus",
                 subtitle: queue.isEmpty ? "Zero fila" : "\(safeIndex + 1) de \(queue.count)",
                 accent: currentItem?.hasPendingInteraction == true ? Self.warmAmber : palette.accent
             )
+
+            if !items.isEmpty {
+                inboxFilterRibbon
+            }
 
             if let item = currentItem {
                 ScrollView(.vertical, showsIndicators: false) {
@@ -3235,6 +3643,16 @@ private struct TickerHUDMarqueeBarView: View {
             spatialHoverTooltipOverlay
         }
         .animation(.easeOut(duration: 0.10), value: hoveredTooltip)
+        .onKeyPress(.leftArrow) {
+            guard queue.count > 1 else { return .ignored }
+            focusCardIndex = (safeIndex - 1 + queue.count) % queue.count
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            guard queue.count > 1 else { return .ignored }
+            focusCardIndex = (safeIndex + 1) % queue.count
+            return .handled
+        }
     }
 
     private func spatialModeHeaderCapsule(title: String, subtitle: String, accent: Color) -> some View {
@@ -3963,11 +4381,10 @@ private struct TickerHUDMarqueeBarView: View {
 
     private var leadingCluster: some View {
         HStack(spacing: isSlim ? 6 : 7) {
-            // Subtle 6-dot drag grip — always draggable in every dock/float mode
-            DragGripDots(color: palette.tertiaryText.opacity(isHovering ? 0.95 : 0.45))
+            // Subtle 6-dot drag grip — entire leadingCluster background is immediately draggable!
+            DragGripDots(color: palette.tertiaryText.opacity(isHovering ? 0.95 : 0.55))
                 .frame(width: 10, height: 14)
-                .overlay(TickerHeaderDragArea())
-                .help("Drag to move · Snap to top or bottom edge")
+                .allowsHitTesting(false)
 
             // Refined status indicator dot
             let statusColor: Color = hasBreaking
@@ -3978,12 +4395,14 @@ private struct TickerHUDMarqueeBarView: View {
                 .fill(statusColor)
                 .frame(width: isSlim ? 5.5 : 6.5, height: isSlim ? 5.5 : 6.5)
                 .shadow(color: statusColor.opacity(hasBreaking ? 0.72 : 0.42), radius: hasBreaking ? 4 : 2.5)
+                .allowsHitTesting(false)
 
             if !isSlim {
                 Text(effectivePaused ? "PAUSED" : (hasBreaking ? "ALERT" : "LIVE"))
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .tracking(0.85)
                     .foregroundStyle(palette.secondaryText)
+                    .allowsHitTesting(false)
             }
 
             if pendingActionsCount > 0 {
@@ -4022,8 +4441,11 @@ private struct TickerHUDMarqueeBarView: View {
                     .padding(.vertical, 1)
                     .background(Capsule().fill(palette.accent.opacity(palette.isLight ? 0.14 : 0.16)))
                     .fixedSize()
+                    .allowsHitTesting(false)
             }
         }
+        .padding(.vertical, 4)
+        .background(TickerHeaderDragArea())
         .fixedSize()
     }
 
@@ -5137,12 +5559,18 @@ private struct TickerItemInspectView: View {
         )
         .overlay(alignment: .bottomTrailing) {
             ZStack(alignment: .bottomTrailing) {
-                CornerResizeHandle(
-                    anchor: .bottomTrailing,
-                    minWidth: 440,
-                    maxWidth: 960,
-                    minHeight: 380,
-                    maxHeight: 860,
+                TickerSurfaceResizeHandle(
+                    handle: .bottomTrailing,
+                    spec: TickerHUDViewSpec(
+                        mode: .inboxStack,
+                        minSize: NSSize(width: 440, height: 380),
+                        maxSize: NSSize(width: 960, height: 860),
+                        defaultSize: NSSize(width: 560, height: 500),
+                        allowsHorizontalResize: true,
+                        allowsVerticalResize: true,
+                        isSpatialIslandSurface: true,
+                        allowsSmartPanelDrag: false
+                    ),
                     onBegin: {},
                     onEnd: { finalFrame in
                         config.saveDetailSize(finalFrame.size)
@@ -6199,286 +6627,6 @@ internal final class TickerHeaderDragNSView: NSView {
         dragStartMouse = nil
         dragStartOrigin = nil
         didMove = false
-    }
-}
-
-private enum HorizontalResizeEdge {
-    case leading
-    case trailing
-}
-
-/// Invisible 6pt horizontal edge grabber for smooth live resizing in `.floating` or `.inboxStack` mode.
-private struct EdgeResizeHandle: NSViewRepresentable {
-    let edge: HorizontalResizeEdge
-    let minWidth: CGFloat
-    var maxWidthCap: CGFloat = 4000
-    let onBegin: () -> Void
-    let onEnd: (NSRect) -> Void
-
-    func makeNSView(context: Context) -> EdgeResizeNSView {
-        let view = EdgeResizeNSView(edge: edge, minWidth: minWidth, maxWidthCap: maxWidthCap)
-        view.onBegin = onBegin
-        view.onEnd = onEnd
-        return view
-    }
-
-    func updateNSView(_ nsView: EdgeResizeNSView, context: Context) {
-        nsView.edge = edge
-        nsView.minWidth = minWidth
-        nsView.maxWidthCap = maxWidthCap
-        nsView.onBegin = onBegin
-        nsView.onEnd = onEnd
-    }
-}
-
-private final class EdgeResizeNSView: NSView {
-    var edge: HorizontalResizeEdge
-    var minWidth: CGFloat
-    var maxWidthCap: CGFloat
-    var onBegin: (() -> Void)?
-    var onEnd: ((NSRect) -> Void)?
-
-    init(edge: HorizontalResizeEdge, minWidth: CGFloat, maxWidthCap: CGFloat = 4000) {
-        self.edge = edge
-        self.minWidth = minWidth
-        self.maxWidthCap = maxWidthCap
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .resizeLeftRight)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
-        onBegin?()
-
-        let startMouseX = NSEvent.mouseLocation.x
-        let startFrame = window.frame
-        let screen = window.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let maxWidth = min(maxWidthCap, max(minWidth, visible.width - 16))
-
-        NSCursor.resizeLeftRight.push()
-        defer { NSCursor.pop() }
-
-        var lastFrame = startFrame
-
-        while let nextEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            if nextEvent.type == .leftMouseUp {
-                break
-            }
-            let deltaX = NSEvent.mouseLocation.x - startMouseX
-            var nextFrame = startFrame
-
-            switch edge {
-            case .leading:
-                let proposedWidth = min(max(startFrame.width - deltaX, minWidth), maxWidth)
-                let proposedX = startFrame.maxX - proposedWidth
-                if proposedX < visible.minX + 8 {
-                    let clampedX = visible.minX + 8
-                    let finalWidth = min(proposedWidth, visible.maxX - 8 - clampedX)
-                    nextFrame.origin.x = round(clampedX)
-                    nextFrame.size.width = round(max(minWidth, finalWidth))
-                } else {
-                    nextFrame.origin.x = round(proposedX)
-                    nextFrame.size.width = round(proposedWidth)
-                }
-
-            case .trailing:
-                let proposedWidth = min(max(startFrame.width + deltaX, minWidth), maxWidth)
-                let proposedMaxX = startFrame.minX + proposedWidth
-                if proposedMaxX > visible.maxX - 8 {
-                    let shiftedX = max(visible.minX + 8, visible.maxX - 8 - proposedWidth)
-                    let finalWidth = min(proposedWidth, visible.maxX - 8 - shiftedX)
-                    nextFrame.origin.x = round(shiftedX)
-                    nextFrame.size.width = round(max(minWidth, finalWidth))
-                } else {
-                    nextFrame.origin.x = round(startFrame.origin.x)
-                    nextFrame.size.width = round(proposedWidth)
-                }
-            }
-
-            if nextFrame != lastFrame {
-                window.setFrame(nextFrame, display: true, animate: false)
-                lastFrame = nextFrame
-            }
-        }
-
-        onEnd?(window.frame)
-    }
-}
-
-private enum CornerResizeAnchor {
-    case bottomTrailing
-    case bottomLeading
-}
-
-/// Smooth bottom-left / bottom-right diagonal resize handle for Spatial Inbox (width + height).
-private struct CornerResizeHandle: NSViewRepresentable {
-    var anchor: CornerResizeAnchor = .bottomTrailing
-    let minWidth: CGFloat
-    let maxWidth: CGFloat
-    let minHeight: CGFloat
-    let maxHeight: CGFloat
-    let onBegin: () -> Void
-    let onEnd: (NSRect) -> Void
-
-    func makeNSView(context: Context) -> CornerResizeNSView {
-        let view = CornerResizeNSView(
-            anchor: anchor,
-            minWidth: minWidth,
-            maxWidth: maxWidth,
-            minHeight: minHeight,
-            maxHeight: maxHeight
-        )
-        view.onBegin = onBegin
-        view.onEnd = onEnd
-        return view
-    }
-
-    func updateNSView(_ nsView: CornerResizeNSView, context: Context) {
-        nsView.anchor = anchor
-        nsView.minWidth = minWidth
-        nsView.maxWidth = maxWidth
-        nsView.minHeight = minHeight
-        nsView.maxHeight = maxHeight
-        nsView.onBegin = onBegin
-        nsView.onEnd = onEnd
-    }
-}
-
-private final class CornerResizeNSView: NSView {
-    var anchor: CornerResizeAnchor
-    var minWidth: CGFloat
-    var maxWidth: CGFloat
-    var minHeight: CGFloat
-    var maxHeight: CGFloat
-    var onBegin: (() -> Void)?
-    var onEnd: ((NSRect) -> Void)?
-
-    init(
-        anchor: CornerResizeAnchor = .bottomTrailing,
-        minWidth: CGFloat,
-        maxWidth: CGFloat,
-        minHeight: CGFloat,
-        maxHeight: CGFloat
-    ) {
-        self.anchor = anchor
-        self.minWidth = minWidth
-        self.maxWidth = maxWidth
-        self.minHeight = minHeight
-        self.maxHeight = maxHeight
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    private var diagonalResizeCursor: NSCursor {
-        if #available(macOS 15.0, *) {
-            let pos: NSCursor.FrameResizePosition = (anchor == .bottomTrailing) ? .bottomRight : .bottomLeft
-            return NSCursor.frameResize(position: pos, directions: .all)
-        }
-        return .resizeLeftRight
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: diagonalResizeCursor)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
-        onBegin?()
-
-        let startMouse = NSEvent.mouseLocation
-        let startFrame = window.frame
-        let screen = window.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let allowedMaxWidth = min(maxWidth, max(minWidth, visible.width - 16))
-        let allowedMaxHeight = min(maxHeight, max(minHeight, visible.height - 16))
-
-        let activeCursor = diagonalResizeCursor
-        activeCursor.push()
-        defer { NSCursor.pop() }
-
-        var lastFrame = startFrame
-
-        while let nextEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            if nextEvent.type == .leftMouseUp {
-                break
-            }
-            let currentMouse = NSEvent.mouseLocation
-            // AppKit Y increases upward, so dragging downward increases height while anchoring top edge (maxY).
-            let deltaY = startMouse.y - currentMouse.y
-
-            let newOriginX: CGFloat
-            let newWidth: CGFloat
-
-            switch anchor {
-            case .bottomTrailing:
-                let deltaX = currentMouse.x - startMouse.x
-                let proposedWidth = min(max(startFrame.width + deltaX, minWidth), allowedMaxWidth)
-                if startFrame.origin.x + proposedWidth > visible.maxX - 8 {
-                    let shiftedX = max(visible.minX + 8, visible.maxX - 8 - proposedWidth)
-                    newOriginX = round(shiftedX)
-                    newWidth = round(max(minWidth, min(proposedWidth, visible.maxX - 8 - shiftedX)))
-                } else {
-                    newOriginX = round(startFrame.origin.x)
-                    newWidth = round(proposedWidth)
-                }
-
-            case .bottomLeading:
-                let deltaX = startMouse.x - currentMouse.x
-                let proposedWidth = min(max(startFrame.width + deltaX, minWidth), allowedMaxWidth)
-                let proposedX = startFrame.maxX - proposedWidth
-                if proposedX < visible.minX + 8 {
-                    let clampedX = visible.minX + 8
-                    newOriginX = round(clampedX)
-                    newWidth = round(max(minWidth, min(proposedWidth, visible.maxX - 8 - clampedX)))
-                } else {
-                    newOriginX = round(proposedX)
-                    newWidth = round(proposedWidth)
-                }
-            }
-
-            let proposedHeight = min(max(startFrame.height + deltaY, minHeight), allowedMaxHeight)
-            let proposedOriginY = startFrame.maxY - proposedHeight
-            let newOriginY: CGFloat
-            let newHeight: CGFloat
-            if proposedOriginY < visible.minY + 8 {
-                let clampedY = visible.minY + 8
-                newOriginY = round(clampedY)
-                newHeight = round(max(minHeight, min(proposedHeight, visible.maxY - 8 - clampedY)))
-            } else {
-                newOriginY = round(proposedOriginY)
-                newHeight = round(proposedHeight)
-            }
-
-            let nextFrame = NSRect(
-                x: newOriginX,
-                y: newOriginY,
-                width: newWidth,
-                height: newHeight
-            )
-            if nextFrame != lastFrame {
-                window.setFrame(nextFrame, display: true, animate: false)
-                lastFrame = nextFrame
-            }
-        }
-
-        onEnd?(window.frame)
     }
 }
 

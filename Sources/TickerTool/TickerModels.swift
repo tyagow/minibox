@@ -57,6 +57,9 @@ public enum TickerDefaultsKey {
     public static let boardFrame = "minibox.ticker.boardFrame"
     public static let focusFrame = "minibox.ticker.focusFrame"
     public static let inboxCompactCards = "minibox.ticker.inboxCompactCards"
+    public static let boardColumns = "minibox.ticker.boardColumns"
+    public static let boardHideEmptyColumns = "minibox.ticker.boardHideEmptyColumns"
+    public static let boardCompactCards = "minibox.ticker.boardCompactCards"
     public static let pillOrigin = "minibox.ticker.pillOrigin"
     public static let aiSynthesisEnabled = "minibox.ticker.aiSynthesisEnabled"
     public static let readingScale = "minibox.ticker.readingScale"
@@ -1770,6 +1773,22 @@ public final class TickerConfigStore {
         didSet { defaults.set(inboxCompactCards, forKey: TickerDefaultsKey.inboxCompactCards) }
     }
 
+    public var boardColumns: [TickerBoardColumnSpec] {
+        didSet {
+            if let data = try? JSONEncoder().encode(boardColumns) {
+                defaults.set(data, forKey: TickerDefaultsKey.boardColumns)
+            }
+        }
+    }
+
+    public var boardHideEmptyColumns: Bool {
+        didSet { defaults.set(boardHideEmptyColumns, forKey: TickerDefaultsKey.boardHideEmptyColumns) }
+    }
+
+    public var boardCompactCards: Bool {
+        didSet { defaults.set(boardCompactCards, forKey: TickerDefaultsKey.boardCompactCards) }
+    }
+
     public var pillOrigin: NSPoint? {
         didSet {
             if let point = pillOrigin {
@@ -2059,7 +2078,7 @@ public final class TickerConfigStore {
            let y = (rawBoard["y"] as? NSNumber)?.doubleValue,
            let w = (rawBoard["width"] as? NSNumber)?.doubleValue,
            let h = (rawBoard["height"] as? NSNumber)?.doubleValue,
-           w >= 620, h >= 320 {
+           w >= 460, h >= 280 {
             self.boardFrame = NSRect(x: x, y: y, width: w, height: h)
         } else {
             self.boardFrame = nil
@@ -2077,6 +2096,18 @@ public final class TickerConfigStore {
         }
 
         self.inboxCompactCards = defaults.bool(forKey: TickerDefaultsKey.inboxCompactCards)
+
+        if let rawCols = defaults.data(forKey: TickerDefaultsKey.boardColumns),
+           let decodedCols = try? JSONDecoder().decode([TickerBoardColumnSpec].self, from: rawCols),
+           !decodedCols.isEmpty {
+            self.boardColumns = decodedCols
+        } else {
+            self.boardColumns = TickerBoardColumnSpec.defaultColumns
+        }
+        self.boardHideEmptyColumns = defaults.bool(forKey: TickerDefaultsKey.boardHideEmptyColumns)
+        self.boardCompactCards = defaults.object(forKey: TickerDefaultsKey.boardCompactCards) == nil
+            ? false
+            : defaults.bool(forKey: TickerDefaultsKey.boardCompactCards)
 
         let savedMuted = defaults.stringArray(forKey: TickerDefaultsKey.mutedChannels) ?? []
         self.mutedChannels = Set(savedMuted.map { TickerItem.normalizeChannel($0) })
@@ -2298,8 +2329,9 @@ public final class TickerConfigStore {
     }
 
     public func saveBoardFrame(_ frame: NSRect) {
-        let clampedW = min(max(frame.size.width.rounded(), 640), 1280)
-        let clampedH = min(max(frame.size.height.rounded(), 320), 860)
+        let spec = TickerHUDViewSpec.spec(for: .board)
+        let clampedW = min(max(frame.size.width.rounded(), spec.minSize.width), spec.maxSize.width)
+        let clampedH = min(max(frame.size.height.rounded(), spec.minSize.height), spec.maxSize.height)
         boardFrame = NSRect(
             x: frame.origin.x.rounded(),
             y: frame.origin.y.rounded(),
@@ -2313,14 +2345,58 @@ public final class TickerConfigStore {
     }
 
     public func saveFocusFrame(_ frame: NSRect) {
-        let clampedW = min(max(frame.size.width.rounded(), 380), 680)
-        let clampedH = min(max(frame.size.height.rounded(), 260), 640)
+        let spec = TickerHUDViewSpec.spec(for: .focus)
+        let clampedW = min(max(frame.size.width.rounded(), spec.minSize.width), spec.maxSize.width)
+        let clampedH = min(max(frame.size.height.rounded(), spec.minSize.height), spec.maxSize.height)
         focusFrame = NSRect(
             x: frame.origin.x.rounded(),
             y: frame.origin.y.rounded(),
             width: clampedW,
             height: clampedH
         )
+    }
+
+    // MARK: - Dynamic Board Column Mutations
+
+    public func addBoardChannelColumn(_ rawChannel: String) {
+        let stripped = rawChannel.trimmingCharacters(in: .whitespacesAndNewlines)
+            .drop(while: { $0 == "#" })
+        let ch = TickerItem.normalizeChannel(String(stripped))
+        guard !ch.isEmpty else { return }
+        if let idx = boardColumns.firstIndex(where: { $0.filter == .channel(ch) }) {
+            boardColumns[idx].isVisible = true
+            return
+        }
+        boardColumns.append(TickerBoardColumnSpec(filter: .channel(ch), isVisible: true))
+    }
+
+    public func toggleBoardColumnVisibility(id: UUID) {
+        guard let idx = boardColumns.firstIndex(where: { $0.id == id }) else { return }
+        // Never allow hiding the very last visible column
+        let visibleCount = boardColumns.filter(\.isVisible).count
+        if boardColumns[idx].isVisible && visibleCount <= 1 { return }
+        boardColumns[idx].isVisible.toggle()
+    }
+
+    public func removeBoardColumn(id: UUID) {
+        guard boardColumns.count > 1 else { return }
+        boardColumns.removeAll(where: { $0.id == id })
+        if !boardColumns.contains(where: \.isVisible), !boardColumns.isEmpty {
+            boardColumns[0].isVisible = true
+        }
+    }
+
+    public func moveBoardColumn(id: UUID, delta: Int) {
+        guard let idx = boardColumns.firstIndex(where: { $0.id == id }) else { return }
+        let target = idx + delta
+        guard target >= 0 && target < boardColumns.count else { return }
+        let col = boardColumns.remove(at: idx)
+        boardColumns.insert(col, at: target)
+    }
+
+    public func resetBoardColumns() {
+        boardColumns = TickerBoardColumnSpec.defaultColumns
+        boardHideEmptyColumns = false
     }
 
     public func clearFocusFrame() {

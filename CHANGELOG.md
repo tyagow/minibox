@@ -3,6 +3,18 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.10.1] — 2026-12-11
+
+### Architecture & Flexibility Upgrade
+- **Unified `TickerSurfaceEngine` (Single Source of Truth for All 5 Views):**
+  - Replaced scattered per-view geometry/resize/drag special cases and blocking `nextEvent` modal resize loops with a clean, declarative **`TickerHUDViewSpec`** + pure **`TickerSurfaceGeometry`** + non-blocking **`TickerSurfaceResizeHandle`** (`leading`, `trailing`, `bottom`, `bottomLeading`, `bottomTrailing`) shared across every view mode.
+- **Bulletproof Drag & Resize in Strip & Calm Pill:**
+  - Added a non-blocking **Smart Panel Drag** state machine directly on `TickerHUDPanel` (`>= 5pt` drag moves the entire Strip or Pill smoothly at 120Hz from *anywhere* on the bar; short `< 5pt` clicks still activate headlines and buttons cleanly).
+  - Left/right resize handles are now **always active in Strip mode** (even when starting docked), and any deliberate horizontal (`>= 18pt`) or vertical (`>= 14pt`) drag detaches cleanly into Free Float without snapping back.
+- **Truly Flexible `Board` & `Focus` Views:**
+  - **`Board`:** Replaced hardcoded 3 columns with **user-configurable, persisted `boardColumns`** — toggle any column on/off, click **`+ #canal`** to add dedicated channel columns (`#waf-attacks`, `#app-security`, etc.), 1-click **`Vazias`** to auto-hide empty columns, reorder (`←`/`→`), detach any column into an independent floating widget (`↗`), and toggle **`Compacto / Expandido`** cards (with 2-line headlines + inline 2-way actions).
+  - **`Focus`:** Added inline lens/channel filters (`Tudo · Ações · Alertas · #canais`) and **`←`/`→` keyboard navigation**.
+
 ## [2.10.0] — 2026-12-11
 
 ### Added & Redesigned
