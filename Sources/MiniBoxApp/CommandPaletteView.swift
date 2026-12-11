@@ -158,7 +158,7 @@ enum CommandPaletteIntentExpander {
 @Observable
 final class CommandPaletteModel {
     private static let preferredQuickShortcutOrder: [String] = [
-        "⌥⇧SPACE", "⌘⇧E", "⌥⌘E", "⌥⇧E", "⌘⇧X", "⌘⇧D", "⌘⇧T", "⌘⇧L", "⌘⇧M"
+        "⌥⇧SPACE", "⌘⇧E", "⌥⌘E", "⌥⇧E", "⌘⇧X", "⌘⇧D", "⌥⇧⌘T", "⌘⇧L", "⌘⇧M"
     ]
 
     private static let shortcutModifierSymbols: Set<Character> = ["⌘", "⌥", "⌃", "⇧"]

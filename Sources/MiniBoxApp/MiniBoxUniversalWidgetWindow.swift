@@ -30,12 +30,14 @@ final class MiniBoxUniversalWidgetPanel: NSPanel {
         isMovableByWindowBackground = false
         acceptsMouseMovedEvents = true
         animationBehavior = .none
+        appearance = NSAppearance(named: .darkAqua)
     }
 }
 
 // MARK: - Non-Blocking Native AppKit Drag Handle (120Hz Smooth, Multi-Monitor, Zero Modal Loop)
 
 private final class MiniBoxUniversalDragNSView: NSView {
+    var onDragStarted: (() -> Void)?
     var onDragFinished: ((NSPoint) -> Void)?
     var onClick: (() -> Void)?
 
@@ -43,6 +45,8 @@ private final class MiniBoxUniversalDragNSView: NSView {
     private var dragStartOrigin: NSPoint = .zero
     private var didMoveBeyondThreshold = false
     private var isDraggingWindow = false
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: isDraggingWindow ? .closedHand : .openHand)
@@ -55,9 +59,24 @@ private final class MiniBoxUniversalDragNSView: NSView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil && isDraggingWindow {
-            isDraggingWindow = false
-            didMoveBeyondThreshold = false
-            NSCursor.pop()
+            endDragCleanup(notifyFinish: false)
+        }
+    }
+
+    private func endDragCleanup(notifyFinish: Bool) {
+        let moved = didMoveBeyondThreshold
+        let finalOrigin = window?.frame.origin
+        isDraggingWindow = false
+        didMoveBeyondThreshold = false
+        NSCursor.pop()
+        window?.invalidateCursorRects(for: self)
+        if notifyFinish {
+            if moved, let finalOrigin {
+                onDragFinished?(finalOrigin)
+            } else {
+                onDragFinished?(window?.frame.origin ?? dragStartOrigin)
+                onClick?()
+            }
         }
     }
 
@@ -67,7 +86,9 @@ private final class MiniBoxUniversalDragNSView: NSView {
         dragStartOrigin = window.frame.origin
         didMoveBeyondThreshold = false
         isDraggingWindow = true
+        onDragStarted?()
         NSCursor.closedHand.push()
+        window.invalidateCursorRects(for: self)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -75,7 +96,7 @@ private final class MiniBoxUniversalDragNSView: NSView {
         let current = NSEvent.mouseLocation
         let dx = current.x - dragStartMouse.x
         let dy = current.y - dragStartMouse.y
-        if !didMoveBeyondThreshold, hypot(dx, dy) > 3.5 {
+        if !didMoveBeyondThreshold, hypot(dx, dy) > 3.0 {
             didMoveBeyondThreshold = true
         }
         guard didMoveBeyondThreshold else { return }
@@ -86,29 +107,36 @@ private final class MiniBoxUniversalDragNSView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard isDraggingWindow else { return }
+        let moved = didMoveBeyondThreshold
+        let finalOrigin = window?.frame.origin
         isDraggingWindow = false
+        didMoveBeyondThreshold = false
         NSCursor.pop()
-        if didMoveBeyondThreshold, let window {
-            onDragFinished?(window.frame.origin)
+        window?.invalidateCursorRects(for: self)
+        if moved, let finalOrigin {
+            onDragFinished?(finalOrigin)
         } else {
+            onDragFinished?(finalOrigin ?? dragStartOrigin)
             onClick?()
         }
-        didMoveBeyondThreshold = false
     }
 }
 
 private struct MiniBoxUniversalDragHandle: NSViewRepresentable {
+    let onDragStarted: () -> Void
     let onDragFinished: (NSPoint) -> Void
     let onClick: () -> Void
 
     func makeNSView(context: Context) -> MiniBoxUniversalDragNSView {
         let view = MiniBoxUniversalDragNSView()
+        view.onDragStarted = onDragStarted
         view.onDragFinished = onDragFinished
         view.onClick = onClick
         return view
     }
 
     func updateNSView(_ nsView: MiniBoxUniversalDragNSView, context: Context) {
+        nsView.onDragStarted = onDragStarted
         nsView.onDragFinished = onDragFinished
         nsView.onClick = onClick
     }
@@ -136,6 +164,7 @@ struct MiniBoxCapsuleUndoBanner: Equatable {
 @Observable
 final class MiniBoxUniversalWidgetState {
     var isExpanded = false
+    var isDragging = false
     var expandsUpward = false
     var expandsLeftward = false
 
@@ -162,7 +191,8 @@ final class MiniBoxUniversalWidgetState {
     var capturedPendingItemID: UUID?
 
     var hasActiveWork: Bool {
-        voiceController.state.isListening
+        isDragging
+            || voiceController.state.isListening
             || voiceController.state == .requestingPermission
             || !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || pendingConfirmation != nil
@@ -184,15 +214,16 @@ final class MiniBoxUniversalWidgetController {
     private let onConfigureCurrentApp: () -> Void
 
     private var panel: MiniBoxUniversalWidgetPanel?
+    private var hoverExpandTask: Task<Void, Never>?
     private var hoverCollapseTask: Task<Void, Never>?
     private var transientToastTask: Task<Void, Never>?
     private var isPointerInside = false
 
     // Exact craft geometry (generous transparent padding so dual shadows dissolve completely with zero edge clipping)
-    private static let calmCollapsedSize = NSSize(width: 244, height: 82)
-    private static let decisionCollapsedSize = NSSize(width: 412, height: 88)
-    private static let expandedCompactSize = NSSize(width: 500, height: 162)
-    private static let expandedRichSize = NSSize(width: 500, height: 278)
+    private static let calmCollapsedSize = NSSize(width: 280, height: 86)
+    private static let decisionCollapsedSize = NSSize(width: 420, height: 90)
+    private static let expandedCompactSize = NSSize(width: 508, height: 186)
+    private static let expandedRichSize = NSSize(width: 508, height: 306)
 
     init(
         registry: MiniAppRegistry,
@@ -307,8 +338,11 @@ final class MiniBoxUniversalWidgetController {
             onHoverChanged: { [weak self] hovering in
                 self?.handleHoverChanged(hovering)
             },
+            onDragStarted: { [weak self] in
+                self?.handleDragStarted()
+            },
             onDragFinished: { [weak self] origin in
-                self?.persistAnchoredOrigin(from: origin)
+                self?.handleDragFinished(origin)
             },
             onPillClicked: { [weak self] in
                 self?.toggleExpandedManually()
@@ -366,8 +400,11 @@ final class MiniBoxUniversalWidgetController {
     }
 
     func hide() {
+        hoverExpandTask?.cancel()
+        hoverExpandTask = nil
         hoverCollapseTask?.cancel()
         hoverCollapseTask = nil
+        state.isDragging = false
         if state.voiceController.state.isListening || state.voiceController.state == .requestingPermission {
             state.voiceController.stopListening(commitFinal: false)
         }
@@ -651,16 +688,41 @@ final class MiniBoxUniversalWidgetController {
         }
     }
 
-    // MARK: - Hover & Morphing Lifecycle
+    // MARK: - Drag & Hover Morphing Lifecycle
+
+    private func handleDragStarted() {
+        hoverExpandTask?.cancel()
+        hoverExpandTask = nil
+        hoverCollapseTask?.cancel()
+        hoverCollapseTask = nil
+        state.isDragging = true
+    }
+
+    private func handleDragFinished(_ origin: NSPoint) {
+        state.isDragging = false
+        if !state.isExpanded {
+            updateExpansionDirection(forCollapsedOrigin: origin)
+        }
+        persistAnchoredOrigin(from: origin)
+    }
 
     private func handleHoverChanged(_ hovering: Bool) {
         isPointerInside = hovering
+        hoverExpandTask?.cancel()
+        hoverExpandTask = nil
         hoverCollapseTask?.cancel()
         hoverCollapseTask = nil
 
+        guard !state.isDragging else { return }
+
         if hovering {
             if !state.isExpanded {
-                setExpanded(true, animated: true)
+                // Smooth 170ms hover-intent delay so grabbing the collapsed pill to drag never morphs under your cursor.
+                hoverExpandTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(170))
+                    guard !Task.isCancelled, let self, self.isPointerInside, !self.state.isDragging else { return }
+                    self.setExpanded(true, animated: true)
+                }
             }
             return
         }
@@ -672,8 +734,8 @@ final class MiniBoxUniversalWidgetController {
         }
 
         hoverCollapseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(320))
-            guard !Task.isCancelled, let self, !self.isPointerInside else { return }
+            try? await Task.sleep(for: .milliseconds(360))
+            guard !Task.isCancelled, let self, !self.isPointerInside, !self.state.isDragging else { return }
             guard self.contextStore.universalWidgetAutoHide
                 && !self.contextStore.universalWidgetPinned
                 && !self.state.hasActiveWork else { return }
@@ -865,6 +927,7 @@ private struct MiniBoxLivingCapsuleView: View {
     @Bindable var state: MiniBoxUniversalWidgetState
 
     let onHoverChanged: (Bool) -> Void
+    let onDragStarted: () -> Void
     let onDragFinished: (NSPoint) -> Void
     let onPillClicked: () -> Void
     let onRequestFocus: () -> Void
@@ -979,74 +1042,112 @@ private struct MiniBoxLivingCapsuleView: View {
         }
     }
 
-    // MARK: - State 1: Calm Whisper Pill (30pt, Ultra-Minimal)
+    // MARK: - State 1: Calm Whisper Pill (34pt, Effortlessly Draggable Per-App Pill)
 
     private var calmWhisperPill: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(contextStore.activeProfile?.enableDND == true
-                      ? Color(red: 0.68, green: 0.56, blue: 0.98)
-                      : Self.electricIndigo.opacity(0.85))
-                .frame(width: 5.5, height: 5.5)
-                .shadow(color: Self.electricIndigo.opacity(0.5), radius: 3)
+        HStack(spacing: 7) {
+            // Subtle 6-dot drag grip affordance
+            gripDots(opacity: state.isDragging ? 0.72 : 0.30)
+                .allowsHitTesting(false)
+
+            if let icon = activeAppIcon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 14, height: 14)
+                    .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                    .allowsHitTesting(false)
+            } else {
+                Circle()
+                    .fill(contextStore.activeProfile?.enableDND == true
+                          ? Color(red: 0.68, green: 0.56, blue: 0.98)
+                          : Self.electricIndigo.opacity(0.88))
+                    .frame(width: 6, height: 6)
+                    .shadow(color: Self.electricIndigo.opacity(0.5), radius: 3)
+                    .allowsHitTesting(false)
+            }
 
             Text(activeAppLabel)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.84))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.90))
                 .lineLimit(1)
+                .allowsHitTesting(false)
 
             if contextStore.activeProfile?.enableDND == true {
                 Text("DND")
-                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.46))
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(red: 0.76, green: 0.66, blue: 1.0))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color(red: 0.68, green: 0.56, blue: 0.98).opacity(0.18)))
+                    .allowsHitTesting(false)
+            } else if contextStore.activeDefaultWorkspacePath != nil {
+                Circle()
+                    .fill(Color(red: 0.34, green: 0.85, blue: 0.56))
+                    .frame(width: 5, height: 5)
+                    .allowsHitTesting(false)
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
             Button(action: onToggleVoice) {
                 Image(systemName: "mic")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(hoveredToolID == "pill.mic" ? 0.94 : 0.46))
+                    .foregroundStyle(.white.opacity(hoveredToolID == "pill.mic" ? 0.96 : 0.52))
                     .frame(width: 22, height: 22)
+                    .background(
+                        Circle().fill(hoveredToolID == "pill.mic" ? Color.white.opacity(0.12) : Color.clear)
+                    )
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .onHover { hoveredToolID = $0 ? "pill.mic" : nil }
             .help("Falar agora (⌥⇧V)")
         }
-        .padding(.leading, 12)
+        .padding(.leading, 10)
         .padding(.trailing, 6)
-        .frame(height: 30)
-        .frame(minWidth: 168, maxWidth: 196)
+        .frame(height: 34)
+        .frame(minWidth: 186, maxWidth: 232)
         .background {
             ZStack {
-                orbitGlass(cornerRadius: 15, accentState: .calm)
-                MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: onPillClicked)
+                orbitGlass(cornerRadius: 17, accentState: .calm)
+                    .allowsHitTesting(false)
+                MiniBoxUniversalDragHandle(
+                    onDragStarted: onDragStarted,
+                    onDragFinished: onDragFinished,
+                    onClick: onPillClicked
+                )
             }
         }
         .contentShape(Capsule())
     }
 
-    // MARK: - State 2: Live Decision Pill (36pt, Inline 1-Click Action)
+    // MARK: - State 2: Live Decision Pill (38pt, Inline 1-Click Action + Drag Anywhere)
 
     private func liveDecisionPill(item: TickerItem) -> some View {
         let primaryAction = item.interaction?.actions.first
-        return HStack(spacing: 9) {
+        return HStack(spacing: 8) {
+            gripDots(opacity: state.isDragging ? 0.72 : 0.30)
+                .allowsHitTesting(false)
+
             Circle()
                 .fill(Self.warmAmber)
                 .frame(width: 6, height: 6)
                 .shadow(color: Self.warmAmber.opacity(0.65), radius: 4)
+                .allowsHitTesting(false)
 
             Text(item.text)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.95))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .allowsHitTesting(false)
 
             if pendingItems.count > 1 {
                 Text("+\(pendingItems.count - 1)")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.48))
+                    .allowsHitTesting(false)
             }
 
             Spacer(minLength: 4)
@@ -1060,26 +1161,31 @@ private struct MiniBoxLivingCapsuleView: View {
                         .foregroundStyle(Color(red: 0.05, green: 0.06, blue: 0.09))
                         .lineLimit(1)
                         .padding(.horizontal, 10)
-                        .frame(height: 23)
+                        .frame(height: 24)
                         .background(Capsule().fill(Color.white.opacity(0.94)))
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.leading, 13)
+        .padding(.leading, 11)
         .padding(.trailing, 7)
-        .frame(height: 36)
-        .frame(maxWidth: 360)
+        .frame(height: 38)
+        .frame(maxWidth: 368)
         .background {
             ZStack {
-                orbitGlass(cornerRadius: 18, accentState: .decision)
-                MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: onPillClicked)
+                orbitGlass(cornerRadius: 19, accentState: .decision)
+                    .allowsHitTesting(false)
+                MiniBoxUniversalDragHandle(
+                    onDragStarted: onDragStarted,
+                    onDragFinished: onDragFinished,
+                    onClick: onPillClicked
+                )
             }
         }
         .contentShape(Capsule())
     }
 
-    // MARK: - State 3 & 4: Unified Command & Decision Ribbon (Prism Orbit Glass)
+    // MARK: - State 3 & 4: Unified Command & Decision Ribbon (Prism Orbit Glass + Full Drag Header)
 
     private var expandedRibbon: some View {
         let accentMode: CapsuleGlassAccent = isListening
@@ -1087,9 +1193,97 @@ private struct MiniBoxLivingCapsuleView: View {
             : ((focusedPendingItem != nil || state.pendingConfirmation != nil) ? .decision : .calm)
 
         return VStack(alignment: .leading, spacing: 0) {
-            // Subtle top drag strip (makes dragging effortless from anywhere along top edge)
-            MiniBoxUniversalDragHandle(onDragFinished: onDragFinished, onClick: {})
-                .frame(height: 8)
+            // ROW 0: Dedicated 30pt Draggable Per-App Header Bar (grab anywhere on bar to move at 120Hz!)
+            ZStack {
+                MiniBoxUniversalDragHandle(
+                    onDragStarted: onDragStarted,
+                    onDragFinished: onDragFinished,
+                    onClick: {}
+                )
+
+                // Centered tactile Obsidian grabber pill
+                Capsule()
+                    .fill(Color.white.opacity(state.isDragging ? 0.55 : 0.20))
+                    .frame(width: 28, height: 3)
+                    .allowsHitTesting(false)
+
+                HStack(spacing: 7) {
+                    gripDots(opacity: state.isDragging ? 0.80 : 0.36)
+                        .allowsHitTesting(false)
+
+                    // Per-app identity badge (click to configure this app's profile)
+                    Button(action: onConfigureCurrentApp) {
+                        HStack(spacing: 5) {
+                            if let icon = activeAppIcon {
+                                Image(nsImage: icon)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 13, height: 13)
+                                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                            } else {
+                                Image(systemName: "app.dashed")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            Text(activeAppLabel)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.84))
+                                .lineLimit(1)
+
+                            if let folder = contextStore.activeDefaultWorkspacePath {
+                                Text("· \(URL(fileURLWithPath: folder).lastPathComponent)")
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(Color(red: 0.48, green: 0.88, blue: 0.66).opacity(0.88))
+                                    .lineLimit(1)
+                            }
+                            if contextStore.activeProfile?.enableDND == true {
+                                Text("DND")
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color(red: 0.76, green: 0.66, blue: 1.0))
+                                    .padding(.horizontal, 4.5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color(red: 0.68, green: 0.56, blue: 0.98).opacity(0.20)))
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(hoveredToolID == "head.app" ? Color.white.opacity(0.10) : Color.clear)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        withAnimation(.easeOut(duration: 0.1)) {
+                            hoveredToolID = hovering ? "head.app" : nil
+                            hoveredTooltip = hovering ? "Configurar regras de \(activeAppLabel) (pasta, DND, HUD)" : nil
+                        }
+                    }
+                    .help("Configurar perfil de \(activeAppLabel)")
+
+                    Spacer(minLength: 42)
+
+                    HStack(spacing: 2) {
+                        whisperIcon(
+                            contextStore.universalWidgetPinned ? "pin.fill" : "pin",
+                            id: "head.pin",
+                            isActive: contextStore.universalWidgetPinned,
+                            help: contextStore.universalWidgetPinned ? "Desafixar cápsula (voltar auto-hide)" : "Fixar cápsula sempre aberta",
+                            action: onTogglePin
+                        )
+                        whisperIcon(
+                            "chevron.up",
+                            id: "head.collapse",
+                            help: "Recolher cápsula (Esc)",
+                            action: onPillClicked
+                        )
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+            .frame(height: 30)
+
+            hairlineDivider
 
             // ROW 1: Single Living Brain Bar (Unified Voice + Text)
             HStack(spacing: 10) {
@@ -1256,7 +1450,7 @@ private struct MiniBoxLivingCapsuleView: View {
                 pendingDecisionSlot(item)
             }
 
-            // ROW 3: Quiet Whisper Footer (Left slot doubles as instant hover tooltip on non-activating panel!)
+            // ROW 3: Quiet Whisper Footer (Left slot shows hover tooltip or drag/context cue; entire empty area is draggable)
             hairlineDivider
             HStack(spacing: 8) {
                 if let tip = hoveredTooltip {
@@ -1265,68 +1459,49 @@ private struct MiniBoxLivingCapsuleView: View {
                         .foregroundStyle(.white.opacity(0.88))
                         .lineLimit(1)
                         .transition(.opacity)
+                        .allowsHitTesting(false)
                 } else {
-                    Button(action: onConfigureCurrentApp) {
-                        HStack(spacing: 6) {
-                            if let icon = activeAppIcon {
-                                Image(nsImage: icon)
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .frame(width: 13, height: 13)
-                                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                            } else {
-                                Image(systemName: "sparkle")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.44))
-                            }
-                            Text(activeAppLabel)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.56))
-                                .lineLimit(1)
-
-                            if let folder = contextStore.activeDefaultWorkspacePath {
-                                Text("· \(URL(fileURLWithPath: folder).lastPathComponent)")
-                                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.38))
-                                    .lineLimit(1)
-                            }
-                        }
-                        .contentShape(Rectangle())
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.32))
+                        Text("Arraste a barra para mover · ⌥⇧V voz")
+                            .font(.system(size: 10.5, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.40))
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .onHover { hovering in
-                        withAnimation(.easeOut(duration: 0.1)) {
-                            hoveredTooltip = hovering ? "Configurar perfil de \(activeAppLabel)" : nil
-                        }
-                    }
-                    .help("Configurar perfil de \(activeAppLabel)")
+                    .allowsHitTesting(false)
                 }
 
                 Spacer(minLength: 8)
 
-                HStack(spacing: 2) {
+                HStack(spacing: 3) {
                     whisperIcon("diamond", id: "foot.prism", help: "Abrir Prism / ⚡ Pi · ⌥⇧Space", action: onOpenPrism)
-                    whisperIcon("dot.radiowaves.left.and.right", id: "foot.ticker", help: "Alternar Ticker HUD · ⌘⇧T") {
+                    whisperIcon("dot.radiowaves.left.and.right", id: "foot.ticker", help: "Alternar Ticker HUD · ⌥⇧⌘T") {
                         onLaunchMiniApp("ticker")
                     }
                     whisperIcon("camera.viewfinder", id: "foot.snap", help: "Capturar tela (SnapShot) · ⌘⇧X") {
                         onLaunchMiniApp("snapshot")
                     }
-                    whisperIcon(
-                        contextStore.universalWidgetPinned ? "pin.fill" : "pin",
-                        id: "foot.pin",
-                        isActive: contextStore.universalWidgetPinned,
-                        help: contextStore.universalWidgetPinned ? "Desafixar cápsula" : "Fixar cápsula aberta",
-                        action: onTogglePin
-                    )
+                    whisperIcon("slider.horizontal.3", id: "foot.appcfg", help: "Regras por App (\(activeAppLabel))", action: onConfigureCurrentApp)
                     whisperIcon("square.grid.2x2", id: "foot.hub", help: "Abrir MiniBox Hub · ⌘⇧M", action: onOpenHub)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
         }
-        .frame(width: 452)
-        .background(orbitGlass(cornerRadius: 20, accentState: accentMode))
+        .frame(width: 460)
+        .background {
+            ZStack {
+                orbitGlass(cornerRadius: 18, accentState: accentMode)
+                    .allowsHitTesting(false)
+                MiniBoxUniversalDragHandle(
+                    onDragStarted: onDragStarted,
+                    onDragFinished: onDragFinished,
+                    onClick: {}
+                )
+            }
+        }
     }
 
     private var brainPlaceholder: String {
@@ -1542,6 +1717,20 @@ private struct MiniBoxLivingCapsuleView: View {
             .fill(Color.white.opacity(0.08))
             .frame(height: 0.75)
             .padding(.horizontal, 14)
+            .allowsHitTesting(false)
+    }
+
+    private func gripDots(opacity: Double) -> some View {
+        VStack(spacing: 2.5) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 2.5) {
+                    Circle().frame(width: 2.2, height: 2.2)
+                    Circle().frame(width: 2.2, height: 2.2)
+                }
+            }
+        }
+        .foregroundStyle(Color.white.opacity(opacity))
+        .frame(width: 10, height: 14)
     }
 
     private func whisperIcon(

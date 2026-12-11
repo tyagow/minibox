@@ -194,7 +194,7 @@ public struct TickerMainView: View {
             MiniAppActionButton(
                 showsAsOpen ? "Hide HUD" : "Show HUD",
                 symbolName: showsAsOpen ? "eye.slash" : "dot.radiowaves.left.and.right",
-                keycap: "⌘⇧T",
+                keycap: "⌥⇧⌘T",
                 variant: showsAsOpen ? .secondary : .primary,
                 size: .compact
             ) {
@@ -308,7 +308,7 @@ public struct TickerMainView: View {
                     Text("\(store.activeItems.count) items · \(allHubTools.count) MCP tools · \(server.requestCount) calls")
                         .font(MiniBoxTheme.fontRowSubtitle)
                         .foregroundStyle(.secondary)
-                    KeycapPill("⌘⇧T", compact: true, accent: TickerTheme.accent)
+                    KeycapPill("⌥⇧⌘T", compact: true, accent: TickerTheme.accent)
                 }
             }
         }
@@ -1313,7 +1313,7 @@ public struct TickerMainView: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(width: 230)
+                        .frame(width: 340)
                     }
 
                     hairline
@@ -1334,7 +1334,7 @@ public struct TickerMainView: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(width: 230)
+                        .frame(width: 340)
                     }
 
                     hairline

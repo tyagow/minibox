@@ -641,4 +641,37 @@ struct TickerHUDAssistantTests {
         #expect(env.modeStore.viewMode == .strip)
         #expect(controller.isDelegatedToLivingCapsule == false)
     }
+
+    @Test("All 5 Ticker HUD views (Strip, Inbox, Board, Focus, Pill) parse via NL, expose cognitive rationale, and persist independent frames")
+    @MainActor
+    func fiveTickerViewsAndIndependentFrames() throws {
+        let env = try makeIsolatedEnvironment(tag: "five-views")
+        defer { env.cleanup() }
+
+        #expect(TickerHUDViewMode.allCases == [.strip, .inboxStack, .board, .focus, .calmPill])
+        for mode in TickerHUDViewMode.allCases {
+            #expect(!mode.cognitiveRole.isEmpty)
+            #expect(!mode.rationale.isEmpty)
+        }
+
+        // Natural language parsing for Board and Zen Focus
+        let boardPlan = TickerHUDAssistantEngine.parseDeterministicFallback(for: "abre modo board com colunas")
+        #expect(boardPlan.viewMode == .board)
+
+        let focusPlan = TickerHUDAssistantEngine.parseDeterministicFallback(for: "quero foco 1 por vez")
+        #expect(focusPlan.viewMode == .focus)
+
+        #expect(TickerHUDLayoutPlan.parseViewMode("kanban") == .board)
+        #expect(TickerHUDLayoutPlan.parseViewMode("zen_focus") == .focus)
+
+        // Independent frame + compact card persistence
+        env.config.saveBoardFrame(NSRect(x: 120, y: 80, width: 920, height: 560))
+        env.config.saveFocusFrame(NSRect(x: 420, y: 200, width: 490, height: 380))
+        env.config.inboxCompactCards = true
+
+        let reloaded = TickerConfigStore(defaults: env.defaults)
+        #expect(reloaded.boardFrame == NSRect(x: 120, y: 80, width: 920, height: 560))
+        #expect(reloaded.focusFrame == NSRect(x: 420, y: 200, width: 490, height: 380))
+        #expect(reloaded.inboxCompactCards == true)
+    }
 }

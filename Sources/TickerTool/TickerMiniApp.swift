@@ -15,9 +15,9 @@ public final class TickerMiniApp: MiniApp {
     public let category: MiniAppCategory = .productivity
     public let defaultHotkey: HotkeyDescriptor? = HotkeyDescriptor(
         keyCode: UInt32(kVK_ANSI_T),
-        carbonModifiers: UInt32(cmdKey | shiftKey)
+        carbonModifiers: UInt32(cmdKey | optionKey | shiftKey)
     )
-    /// Global shortcut ⌘⇧T toggles the live scrolling desktop HUD directly without opening a duplicate window.
+    /// Global shortcut ⌥⇧⌘T toggles the live scrolling desktop HUD directly without opening a duplicate window.
     public let supportsStandaloneWindow = false
 
     public let store: TickerStore
@@ -248,7 +248,7 @@ public final class TickerMiniApp: MiniApp {
                 id: "ticker.toggle",
                 title: hudController.isVisible ? "Hide Ticker HUD" : "Show Ticker HUD",
                 symbolName: "dot.radiowaves.left.and.right",
-                shortcutHint: "⌘⇧T"
+                shortcutHint: "⌥⇧⌘T"
             ) { [weak self] in
                 self?.triggerPrimaryAction()
             },
@@ -624,7 +624,7 @@ public final class TickerMiniApp: MiniApp {
                     category: .action,
                     symbolName: "dot.radiowaves.left.and.right",
                     accent: TickerTheme.accent,
-                    badge: "⌘⇧T",
+                    badge: "⌥⇧⌘T",
                     score: query.isEmpty ? 58 : toggleScore + 5
                 ) { [weak self] in
                     self?.triggerPrimaryAction()

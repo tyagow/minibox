@@ -54,6 +54,9 @@ public enum TickerDefaultsKey {
     public static let inboxStackWidth = "minibox.ticker.inboxStackWidth"
     public static let inboxStackHeight = "minibox.ticker.inboxStackHeight"
     public static let inboxFrame = "minibox.ticker.inboxFrame"
+    public static let boardFrame = "minibox.ticker.boardFrame"
+    public static let focusFrame = "minibox.ticker.focusFrame"
+    public static let inboxCompactCards = "minibox.ticker.inboxCompactCards"
     public static let pillOrigin = "minibox.ticker.pillOrigin"
     public static let aiSynthesisEnabled = "minibox.ticker.aiSynthesisEnabled"
     public static let readingScale = "minibox.ticker.readingScale"
@@ -1727,6 +1730,46 @@ public final class TickerConfigStore {
         }
     }
 
+    public var boardFrame: NSRect? {
+        didSet {
+            if let rect = boardFrame {
+                defaults.set(
+                    [
+                        "x": Double(rect.origin.x.rounded()),
+                        "y": Double(rect.origin.y.rounded()),
+                        "width": Double(rect.size.width.rounded()),
+                        "height": Double(rect.size.height.rounded())
+                    ],
+                    forKey: TickerDefaultsKey.boardFrame
+                )
+            } else {
+                defaults.removeObject(forKey: TickerDefaultsKey.boardFrame)
+            }
+        }
+    }
+
+    public var focusFrame: NSRect? {
+        didSet {
+            if let rect = focusFrame {
+                defaults.set(
+                    [
+                        "x": Double(rect.origin.x.rounded()),
+                        "y": Double(rect.origin.y.rounded()),
+                        "width": Double(rect.size.width.rounded()),
+                        "height": Double(rect.size.height.rounded())
+                    ],
+                    forKey: TickerDefaultsKey.focusFrame
+                )
+            } else {
+                defaults.removeObject(forKey: TickerDefaultsKey.focusFrame)
+            }
+        }
+    }
+
+    public var inboxCompactCards: Bool {
+        didSet { defaults.set(inboxCompactCards, forKey: TickerDefaultsKey.inboxCompactCards) }
+    }
+
     public var pillOrigin: NSPoint? {
         didSet {
             if let point = pillOrigin {
@@ -2011,6 +2054,30 @@ public final class TickerConfigStore {
             self.pillOrigin = nil
         }
 
+        if let rawBoard = defaults.dictionary(forKey: TickerDefaultsKey.boardFrame),
+           let x = (rawBoard["x"] as? NSNumber)?.doubleValue,
+           let y = (rawBoard["y"] as? NSNumber)?.doubleValue,
+           let w = (rawBoard["width"] as? NSNumber)?.doubleValue,
+           let h = (rawBoard["height"] as? NSNumber)?.doubleValue,
+           w >= 620, h >= 320 {
+            self.boardFrame = NSRect(x: x, y: y, width: w, height: h)
+        } else {
+            self.boardFrame = nil
+        }
+
+        if let rawFocus = defaults.dictionary(forKey: TickerDefaultsKey.focusFrame),
+           let x = (rawFocus["x"] as? NSNumber)?.doubleValue,
+           let y = (rawFocus["y"] as? NSNumber)?.doubleValue,
+           let w = (rawFocus["width"] as? NSNumber)?.doubleValue,
+           let h = (rawFocus["height"] as? NSNumber)?.doubleValue,
+           w >= 380, h >= 260 {
+            self.focusFrame = NSRect(x: x, y: y, width: w, height: h)
+        } else {
+            self.focusFrame = nil
+        }
+
+        self.inboxCompactCards = defaults.bool(forKey: TickerDefaultsKey.inboxCompactCards)
+
         let savedMuted = defaults.stringArray(forKey: TickerDefaultsKey.mutedChannels) ?? []
         self.mutedChannels = Set(savedMuted.map { TickerItem.normalizeChannel($0) })
 
@@ -2228,6 +2295,36 @@ public final class TickerConfigStore {
 
     public func clearInboxFrame() {
         inboxFrame = nil
+    }
+
+    public func saveBoardFrame(_ frame: NSRect) {
+        let clampedW = min(max(frame.size.width.rounded(), 640), 1280)
+        let clampedH = min(max(frame.size.height.rounded(), 320), 860)
+        boardFrame = NSRect(
+            x: frame.origin.x.rounded(),
+            y: frame.origin.y.rounded(),
+            width: clampedW,
+            height: clampedH
+        )
+    }
+
+    public func clearBoardFrame() {
+        boardFrame = nil
+    }
+
+    public func saveFocusFrame(_ frame: NSRect) {
+        let clampedW = min(max(frame.size.width.rounded(), 380), 680)
+        let clampedH = min(max(frame.size.height.rounded(), 260), 640)
+        focusFrame = NSRect(
+            x: frame.origin.x.rounded(),
+            y: frame.origin.y.rounded(),
+            width: clampedW,
+            height: clampedH
+        )
+    }
+
+    public func clearFocusFrame() {
+        focusFrame = nil
     }
 
     public func savePillOrigin(_ origin: NSPoint) {

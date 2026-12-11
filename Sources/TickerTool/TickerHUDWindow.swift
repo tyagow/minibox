@@ -8,6 +8,8 @@ import SwiftUI
 public enum TickerHUDViewMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case strip
     case inboxStack = "inbox_stack"
+    case board
+    case focus
     case calmPill = "calm_pill"
 
     public var id: String { rawValue }
@@ -15,7 +17,9 @@ public enum TickerHUDViewMode: String, CaseIterable, Identifiable, Codable, Send
     public var displayName: String {
         switch self {
         case .strip: return "Billboard Strip"
-        case .inboxStack: return "AI Inbox Stack"
+        case .inboxStack: return "Spatial Inbox"
+        case .board: return "Command Board"
+        case .focus: return "Zen Focus"
         case .calmPill: return "Calm Pill"
         }
     }
@@ -24,6 +28,8 @@ public enum TickerHUDViewMode: String, CaseIterable, Identifiable, Codable, Send
         switch self {
         case .strip: return "Strip"
         case .inboxStack: return "Inbox"
+        case .board: return "Board"
+        case .focus: return "Focus"
         case .calmPill: return "Pill"
         }
     }
@@ -32,14 +38,53 @@ public enum TickerHUDViewMode: String, CaseIterable, Identifiable, Codable, Send
         switch self {
         case .strip: return "rectangle.split.3x1"
         case .inboxStack: return "rectangle.stack.fill"
+        case .board: return "rectangle.3.group.fill"
+        case .focus: return "scope"
         case .calmPill: return "bell.badge"
+        }
+    }
+
+    /// Clear 1-line cognitive purpose explaining WHY this view exists.
+    public var cognitiveRole: String {
+        switch self {
+        case .strip: return "Radar periférico horizontal"
+        case .inboxStack: return "Fila priorizada com IA e filtros"
+        case .board: return "Colunas paralelas: Ações · Alertas · Feed"
+        case .focus: return "1 decisão por vez · zero sobrecarga"
+        case .calmPill: return "Presença mínima silenciosa"
+        }
+    }
+
+    /// Detailed rationale shown inside the HUD Director gallery.
+    public var rationale: String {
+        switch self {
+        case .strip:
+            return "Ideal codando ou escrevendo: acompanha eventos no topo/rodapé sem ocupar altura útil."
+        case .inboxStack:
+            return "Para triar o fluxo com Pulso IA, filtrar por canal/tipo e responder agentes inline."
+        case .board:
+            return "Quando há muito volume paralelo: separa Decisões, Alertas e Feed lado a lado sem rolar ruído."
+        case .focus:
+            return "Quando a fila acumula e você quer resolver um card por vez com calma e avanço automático."
+        case .calmPill:
+            return "Para reuniões ou foco total: mostra só o contador discreto e expande em 1 clique."
+        }
+    }
+
+    /// Spatial multi-island glass views (no opaque outer box, floating glass islands with shadows).
+    public var isSpatialIslandSurface: Bool {
+        switch self {
+        case .inboxStack, .board, .focus: return true
+        case .strip, .calmPill: return false
         }
     }
 
     public var next: TickerHUDViewMode {
         switch self {
         case .strip: return .inboxStack
-        case .inboxStack: return .calmPill
+        case .inboxStack: return .board
+        case .board: return .focus
+        case .focus: return .calmPill
         case .calmPill: return .strip
         }
     }
@@ -131,7 +176,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     private static let minFloatingWidth: CGFloat = 360
     private static let magneticSnapThreshold: CGFloat = 24
-    private static let calmPillWidth: CGFloat = 376
+    private static let calmPillWidth: CGFloat = 456
     private static let calmPillHeight: CGFloat = 40
     private static let collapsedInboxHeight: CGFloat = 64
 
@@ -389,10 +434,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func applyWindowChrome(to panel: TickerHUDPanel) {
-        let isInbox = (modeStore.viewMode == .inboxStack)
-        panel.allowsKeyFocus = isInbox
-        panel.hasShadow = !isInbox
-        panel.level = isInbox ? .floating : .statusBar
+        let isSpatial = modeStore.viewMode.isSpatialIslandSurface
+        panel.allowsKeyFocus = isSpatial
+        panel.hasShadow = !isSpatial
+        panel.level = isSpatial ? .floating : .statusBar
         panel.invalidateShadow()
     }
 
@@ -453,6 +498,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         dismissInspectPanel()
         config.clearCustomFrame()
         config.clearInboxFrame()
+        config.clearBoardFrame()
+        config.clearFocusFrame()
         config.clearPillOrigin()
         config.position = .floating
         lastAppliedWidthFraction = config.floatingWidthFraction
@@ -570,13 +617,18 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         utilityOriginRect = originatingFrame(at: mousePoint)
         runtimeState.activeUtilityPopover = kind
 
+        let initialTab: TickerHUDDirectorTab = (kind == .urgency) ? .urgency : .views
+
         let rootView = TickerHUDUtilityPopoverContainer(
-            kind: kind,
+            initialTab: initialTab,
             store: store,
             config: config,
             modeStore: modeStore,
             urgencyStore: TickerUrgencyStore.shared,
             undoStore: TickerHUDAssistantUndoStore.shared,
+            onSelectViewMode: { [weak self] mode in
+                self?.selectViewMode(mode, userInitiated: true)
+            },
             onLayoutApplied: { [weak self] in
                 self?.refreshLayout()
             },
@@ -585,53 +637,85 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             }
         )
 
-        let hosting = NSHostingView(rootView: rootView)
-        let fitting = hosting.fittingSize
-        let width: CGFloat = (kind == .assistant) ? 478 : 458
-        let naturalHeight = fitting.height.isFinite ? ceil(fitting.height) : 480
-        let height = min(max(naturalHeight, 280), min(640, maxInspectCardHeight(originRect: utilityOriginRect)))
-        hosting.sizingOptions = []
+        let screen = screenFor(frame: hudPanel?.frame ?? utilityOriginRect ?? .zero)
+            ?? activeScreen()
+            ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let width: CGFloat = min(740, max(580, visible.width - 80))
+        let height: CGFloat = min(580, max(460, visible.height - 96))
 
-        let targetFrame = computeInspectFrame(
-            width: width,
-            height: height,
-            anchorX: utilityAnchorX,
-            originRect: utilityOriginRect
-        )
+        // Smart placement: try placing comfortably beside the Ticker HUD if room exists, else center cleanly
+        let origin: NSPoint = {
+            if let hudRect = hudPanel?.frame, hudPanel?.isVisible == true {
+                let leftCandidateX = hudRect.minX - width - 16
+                let rightCandidateX = hudRect.maxX + 16
+                let alignedY = min(max(hudRect.maxY - height, visible.minY + 24), visible.maxY - height - 24)
+                if leftCandidateX >= visible.minX + 16 {
+                    return NSPoint(x: round(leftCandidateX), y: round(alignedY))
+                }
+                if rightCandidateX + width <= visible.maxX - 16 {
+                    return NSPoint(x: round(rightCandidateX), y: round(alignedY))
+                }
+            }
+            return NSPoint(
+                x: round(visible.midX - width / 2),
+                y: round(visible.midY - height / 2)
+            )
+        }()
+
+        let targetFrame = NSRect(origin: origin, size: NSSize(width: width, height: height))
         let panel = TickerUtilityPopoverPanel(
             contentRect: targetFrame,
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
+        panel.title = "Configurar Ticker HUD"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.titlebarSeparatorStyle = .none
+        let toolbar = NSToolbar(identifier: NSToolbar.Identifier("TickerDirectorUnifiedToolbar"))
+        toolbar.showsBaselineSeparator = false
+        panel.toolbar = toolbar
+        panel.toolbarStyle = .unifiedCompact
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+        panel.level = .floating
         panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = false
+        panel.minSize = NSSize(width: 580, height: 440)
+        panel.maxSize = NSSize(width: 1120, height: 860)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
         panel.onEscape = { [weak self] in self?.dismissUtilityPopover() }
+
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = []
         panel.contentView = hosting
         panel.alphaValue = 0
 
-        // Non-activating key panel: accepts full keyboard input on the current Space without switching Desktops.
+        // Non-activating key panel: freely movable, freely resizable, stays open while you test Ticker live!
         panel.makeKeyAndOrderFront(nil)
 
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.14
+            ctx.duration = 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
 
         self.utilityPanel = panel
-        installUtilityOutsideClickMonitors()
     }
 
     private func dismissUtilityPopover() {
         removeUtilityOutsideClickMonitors()
-        utilityPanel?.orderOut(nil)
-        utilityPanel?.close()
+        if let panel = utilityPanel {
+            panel.delegate = nil
+            panel.orderOut(nil)
+            panel.close()
+        }
         utilityPanel = nil
         utilityKind = nil
         utilityAnchorX = nil
@@ -641,14 +725,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func repositionUtilityPopoverIfNeeded() {
-        guard let panel = utilityPanel, panel.isVisible else { return }
-        let updated = computeInspectFrame(
-            width: panel.frame.width,
-            height: panel.frame.height,
-            anchorX: utilityAnchorX,
-            originRect: hudPanel?.frame ?? utilityOriginRect
-        )
-        panel.setFrame(updated, display: true, animate: true)
+        // Director window is freely movable & resizable by the user — never yank it back on layout changes.
     }
 
     private func installUtilityOutsideClickMonitors() {
@@ -836,6 +913,19 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
               !isApplyingLayout,
               !isResizingHUD else { return }
         dismissInspectPanel()
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        guard let win = notification.object as? NSWindow else { return }
+        if win === utilityPanel {
+            utilityPanel?.delegate = nil
+            utilityPanel = nil
+            utilityKind = nil
+            utilityAnchorX = nil
+            utilityOriginRect = nil
+            runtimeState.activeUtilityPopover = nil
+            runtimeState.isVoiceListening = false
+        }
     }
 
     public func windowDidMove(_ notification: Notification) {
@@ -1140,6 +1230,42 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             return
         }
 
+        if modeStore.viewMode == .board {
+            let clampedWidth = min(max(droppedFrame.width, 640), min(1280, visible.width - 16))
+            let clampedHeight = min(max(droppedFrame.height, 320), min(860, visible.height - 16))
+            let clampedX = min(max(droppedFrame.origin.x, visible.minX + 8), visible.maxX - clampedWidth - 8)
+            let clampedY = min(max(droppedFrame.origin.y, visible.minY + 8), visible.maxY - clampedHeight - 8)
+            let clampedFrame = NSRect(
+                x: round(clampedX),
+                y: round(clampedY),
+                width: round(clampedWidth),
+                height: round(clampedHeight)
+            )
+            config.saveBoardFrame(clampedFrame)
+            if clampedFrame != droppedFrame {
+                panel.setFrame(clampedFrame, display: true, animate: true)
+            }
+            return
+        }
+
+        if modeStore.viewMode == .focus {
+            let clampedWidth = min(max(droppedFrame.width, 380), min(680, visible.width - 16))
+            let clampedHeight = min(max(droppedFrame.height, 260), min(640, visible.height - 16))
+            let clampedX = min(max(droppedFrame.origin.x, visible.minX + 8), visible.maxX - clampedWidth - 8)
+            let clampedY = min(max(droppedFrame.origin.y, visible.minY + 8), visible.maxY - clampedHeight - 8)
+            let clampedFrame = NSRect(
+                x: round(clampedX),
+                y: round(clampedY),
+                width: round(clampedWidth),
+                height: round(clampedHeight)
+            )
+            config.saveFocusFrame(clampedFrame)
+            if clampedFrame != droppedFrame {
+                panel.setFrame(clampedFrame, display: true, animate: true)
+            }
+            return
+        }
+
         if modeStore.viewMode == .calmPill {
             let targetSize = computeCompactModeSize(for: .calmPill)
             let clampedWidth = min(targetSize.width, visible.width - 16)
@@ -1203,6 +1329,18 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             config.saveInboxFrame(finalFrame)
             return
         }
+        if modeStore.viewMode == .board {
+            isApplyingLayout = true
+            defer { isApplyingLayout = false }
+            config.saveBoardFrame(finalFrame)
+            return
+        }
+        if modeStore.viewMode == .focus {
+            isApplyingLayout = true
+            defer { isApplyingLayout = false }
+            config.saveFocusFrame(finalFrame)
+            return
+        }
         guard config.position == .floating else { return }
         let screen = screenFor(frame: finalFrame) ?? activeScreen() ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -1242,6 +1380,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             let stackWidth = min(max(CGFloat(config.inboxStackWidth), 360), 760)
             let stackHeight = min(max(CGFloat(config.inboxStackHeight), 260), 820)
             return NSSize(width: stackWidth, height: stackHeight)
+        case .board:
+            return NSSize(width: 900, height: 540)
+        case .focus:
+            return NSSize(width: 486, height: 372)
         }
     }
 
@@ -1287,6 +1429,68 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 return NSRect(x: fullRect.origin.x, y: round(clampedPillY), width: fullRect.width, height: pillH)
             }
             return fullRect
+        }
+
+        if modeStore.viewMode == .board {
+            let screen: NSScreen?
+            if let preferredScreen {
+                screen = preferredScreen
+            } else if let saved = config.boardFrame {
+                let center = NSPoint(x: saved.midX, y: saved.midY)
+                screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+                    ?? activeScreen()
+                    ?? NSScreen.main
+            } else if let hudPanel {
+                screen = screenFor(frame: hudPanel.frame) ?? activeScreen() ?? NSScreen.main
+            } else {
+                screen = activeScreen() ?? NSScreen.main
+            }
+            let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let desiredSize = config.boardFrame?.size ?? computeCompactModeSize(for: .board)
+            let width = min(max(desiredSize.width, 640), min(1280, visible.width - 28))
+            let height = min(max(desiredSize.height, 320), min(860, visible.height - 28))
+            if let saved = config.boardFrame {
+                let x = min(max(saved.origin.x, visible.minX + 8), visible.maxX - width - 8)
+                let y = min(max(saved.origin.y, visible.minY + 8), visible.maxY - height - 8)
+                return NSRect(x: round(x), y: round(y), width: round(width), height: round(height))
+            }
+            return NSRect(
+                x: round(visible.midX - width / 2),
+                y: round(visible.maxY - height - 28),
+                width: round(width),
+                height: round(height)
+            )
+        }
+
+        if modeStore.viewMode == .focus {
+            let screen: NSScreen?
+            if let preferredScreen {
+                screen = preferredScreen
+            } else if let saved = config.focusFrame {
+                let center = NSPoint(x: saved.midX, y: saved.midY)
+                screen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+                    ?? activeScreen()
+                    ?? NSScreen.main
+            } else if let hudPanel {
+                screen = screenFor(frame: hudPanel.frame) ?? activeScreen() ?? NSScreen.main
+            } else {
+                screen = activeScreen() ?? NSScreen.main
+            }
+            let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let desiredSize = config.focusFrame?.size ?? computeCompactModeSize(for: .focus)
+            let width = min(max(desiredSize.width, 380), min(680, visible.width - 24))
+            let height = min(max(desiredSize.height, 260), min(640, visible.height - 24))
+            if let saved = config.focusFrame {
+                let x = min(max(saved.origin.x, visible.minX + 8), visible.maxX - width - 8)
+                let y = min(max(saved.origin.y, visible.minY + 8), visible.maxY - height - 8)
+                return NSRect(x: round(x), y: round(y), width: round(width), height: round(height))
+            }
+            return NSRect(
+                x: round(visible.maxX - width - 22),
+                y: round(visible.maxY - height - 28),
+                width: round(width),
+                height: round(height)
+            )
         }
 
         if modeStore.viewMode == .calmPill {
@@ -1454,77 +1658,52 @@ private final class TickerUtilityPopoverPanel: NSPanel {
 }
 
 private struct TickerHUDUtilityPopoverContainer: View {
-    let kind: TickerHUDUtilityKind
+    let initialTab: TickerHUDDirectorTab
     @Bindable var store: TickerStore
     @Bindable var config: TickerConfigStore
     @Bindable var modeStore: TickerHUDModeStore
     @Bindable var urgencyStore: TickerUrgencyStore
     @Bindable var undoStore: TickerHUDAssistantUndoStore
+    let onSelectViewMode: (TickerHUDViewMode) -> Void
     let onLayoutApplied: () -> Void
     let onClose: () -> Void
 
-    @Environment(\.colorScheme) private var systemColorScheme
-
-    private var palette: TickerHUDPalette {
-        TickerHUDPalette(
-            theme: config.appearanceTheme,
-            opacity: config.opacity,
-            accent: config.accentSwatch.color,
-            colorScheme: systemColorScheme
-        )
-    }
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        VStack(spacing: 0) {
-            // Native macOS draggable top grip strip so Assistente & Urgência popovers move effortlessly
-            HStack(spacing: 6) {
-                Spacer(minLength: 0)
-                Capsule()
-                    .fill(palette.tertiaryText.opacity(0.42))
-                    .frame(width: 34, height: 4)
-                    .allowsHitTesting(false)
-                Spacer(minLength: 0)
-            }
-            .frame(height: 18)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .background(TickerHeaderDragArea())
-
-            Group {
-                switch kind {
-                case .assistant:
-                    TickerHUDAssistantPopover(
-                        store: store,
-                        config: config,
-                        modeStore: modeStore,
-                        urgencyStore: urgencyStore,
-                        undoStore: undoStore,
-                        onLayoutApplied: onLayoutApplied,
-                        onClose: onClose
-                    )
-                case .urgency:
-                    TickerQuickUrgencyPopover(
-                        config: config,
-                        urgencyStore: urgencyStore,
-                        onClose: onClose
-                    )
-                }
-            }
-        }
+        TickerHUDAssistantPopover(
+            store: store,
+            config: config,
+            modeStore: modeStore,
+            urgencyStore: urgencyStore,
+            undoStore: undoStore,
+            initialTab: initialTab,
+            embeddedInWindow: true,
+            onSelectViewMode: onSelectViewMode,
+            onLayoutApplied: onLayoutApplied,
+            onClose: onClose
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             ZStack {
                 VisualEffectBackdrop(
-                    material: palette.visualEffectMaterial,
+                    material: .hudWindow,
                     blendingMode: .behindWindow,
-                    appearance: palette.nsAppearance
+                    appearance: NSAppearance(named: .darkAqua)
                 )
-                palette.cardBackdropTint
+                Color(red: 0.048, green: 0.052, blue: 0.072).opacity(0.86)
+                LinearGradient(
+                    colors: [
+                        .white.opacity(0.045),
+                        .clear,
+                        config.accentSwatch.color.opacity(0.03)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             }
+            .ignoresSafeArea()
         )
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(palette.borderStroke(hovering: true), lineWidth: 0.85))
-        .preferredColorScheme(palette.preferredColorScheme)
+        .ignoresSafeArea(.container, edges: .top)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -1954,8 +2133,17 @@ private struct TickerHUDMarqueeBarView: View {
     @State private var isPulsoExpanded = false
     @State private var isAutoHideCollapsed = false
     @State private var autoHideCollapseTask: Task<Void, Never>? = nil
+    private enum TickerInboxLens: Equatable {
+        case all
+        case actions
+        case alerts
+        case channel(String)
+    }
+
     @State private var activeInlineReplyIDs: Set<UUID> = []
     @State private var hoveredTooltip: String? = nil
+    @State private var inboxLens: TickerInboxLens = .all
+    @State private var focusCardIndex: Int = 0
 
     private static let warmAmber = Color(red: 0.98, green: 0.72, blue: 0.26)
 
@@ -2010,10 +2198,36 @@ private struct TickerHUDMarqueeBarView: View {
         isManuallyPaused || (config.pauseOnHover && isHovering) || runtimeState.isInspectOpen
     }
 
+    private var filteredInboxItems: [TickerItem] {
+        switch inboxLens {
+        case .all:
+            return inboxPrioritizedItems
+        case .actions:
+            return inboxPrioritizedItems.filter(\.hasPendingInteraction)
+        case .alerts:
+            return inboxPrioritizedItems.filter { $0.priority == .breaking || $0.priority == .urgent }
+        case .channel(let ch):
+            return inboxPrioritizedItems.filter { TickerItem.normalizeChannel($0.channel) == ch }
+        }
+    }
+
+    private var activeInboxChannels: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in items {
+            let norm = TickerItem.normalizeChannel(item.channel)
+            if !norm.isEmpty, seen.insert(norm).inserted {
+                result.append(norm)
+            }
+            if result.count >= 6 { break }
+        }
+        return result
+    }
+
     private var cornerRadius: CGFloat {
         switch modeStore.viewMode {
         case .strip: return CGFloat(config.cornerRadius)
-        case .inboxStack: return 15
+        case .inboxStack, .board, .focus: return 15
         case .calmPill: return 19
         }
     }
@@ -2023,6 +2237,7 @@ private struct TickerHUDMarqueeBarView: View {
     }
 
     var body: some View {
+        let isSpatial = modeStore.viewMode.isSpatialIslandSurface
         let isInbox = (modeStore.viewMode == .inboxStack)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
@@ -2032,14 +2247,31 @@ private struct TickerHUDMarqueeBarView: View {
                 stripModeBody
             case .inboxStack:
                 inboxStackModeBody
+            case .board:
+                boardModeBody
+            case .focus:
+                focusModeBody
             case .calmPill:
                 calmPillModeBody
             }
 
-            // Invisible 6pt Left & Right Resize Grabbers (Floating Strip OR Spatial Inbox)
-            if (modeStore.viewMode == .strip && config.position == .floating) || isInbox {
-                let minW: CGFloat = 360
-                let maxW: CGFloat = isInbox ? 760 : 4000
+            // Invisible 6pt Left & Right Resize Grabbers (Floating Strip OR Spatial Island views)
+            if (modeStore.viewMode == .strip && config.position == .floating) || isSpatial {
+                let minW: CGFloat = {
+                    switch modeStore.viewMode {
+                    case .board: return 640
+                    case .focus: return 380
+                    default: return 360
+                    }
+                }()
+                let maxW: CGFloat = {
+                    switch modeStore.viewMode {
+                    case .board: return 1280
+                    case .focus: return 680
+                    case .inboxStack: return 760
+                    default: return 4000
+                    }
+                }()
                 HStack(spacing: 0) {
                     EdgeResizeHandle(
                         edge: .leading,
@@ -2065,17 +2297,21 @@ private struct TickerHUDMarqueeBarView: View {
                 }
             }
 
-            // Smooth bottom-left & bottom-right diagonal resize handles for Spatial Inbox (hidden when auto-hide pill is collapsed)
-            if isInbox && !isAutoHideCollapsed {
+            // Smooth bottom-left & bottom-right diagonal resize handles for Spatial views
+            if isSpatial && !(isInbox && isAutoHideCollapsed) {
+                let minW: CGFloat = modeStore.viewMode == .board ? 640 : (modeStore.viewMode == .focus ? 380 : 360)
+                let maxW: CGFloat = modeStore.viewMode == .board ? 1280 : (modeStore.viewMode == .focus ? 680 : 760)
+                let minH: CGFloat = modeStore.viewMode == .board ? 320 : 260
+                let maxH: CGFloat = modeStore.viewMode == .board ? 860 : (modeStore.viewMode == .focus ? 640 : 820)
                 VStack {
                     Spacer(minLength: 0)
                     HStack {
                         CornerResizeHandle(
                             anchor: .bottomLeading,
-                            minWidth: 360,
-                            maxWidth: 760,
-                            minHeight: 260,
-                            maxHeight: 820,
+                            minWidth: minW,
+                            maxWidth: maxW,
+                            minHeight: minH,
+                            maxHeight: maxH,
                             onBegin: onBeginEdgeResize,
                             onEnd: onEndEdgeResize
                         )
@@ -2086,10 +2322,10 @@ private struct TickerHUDMarqueeBarView: View {
                         ZStack(alignment: .bottomTrailing) {
                             CornerResizeHandle(
                                 anchor: .bottomTrailing,
-                                minWidth: 360,
-                                maxWidth: 760,
-                                minHeight: 260,
-                                maxHeight: 820,
+                                minWidth: minW,
+                                maxWidth: maxW,
+                                minHeight: minH,
+                                maxHeight: maxH,
                                 onBegin: onBeginEdgeResize,
                                 onEnd: onEndEdgeResize
                             )
@@ -2106,7 +2342,7 @@ private struct TickerHUDMarqueeBarView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            if isInbox {
+            if isSpatial {
                 Color.clear
             } else {
                 ZStack {
@@ -2123,7 +2359,7 @@ private struct TickerHUDMarqueeBarView: View {
             }
         }
         .overlay {
-            if !isInbox {
+            if !isSpatial {
                 // Subtle 0.5pt top specular inner highlight
                 shape
                     .strokeBorder(
@@ -2142,7 +2378,7 @@ private struct TickerHUDMarqueeBarView: View {
             }
         }
         .overlay {
-            if !isInbox {
+            if !isSpatial {
                 shape
                     .strokeBorder(
                         palette.borderStroke(hovering: isHovering),
@@ -2299,7 +2535,8 @@ private struct TickerHUDMarqueeBarView: View {
     // MARK: - Prism Orbit Spatial Glass AI Inbox (Floating Glass Islands + Calm Hierarchy)
 
     private var inboxStackModeBody: some View {
-        let allItems = inboxPrioritizedItems
+        let scopedItems = filteredInboxItems
+        let isFiltered = (inboxLens != .all)
         let activeBrief: TickerPulseBrief = {
             if let existing = synthesisStore.currentBrief, existing.contentHash == itemsContentHash {
                 return existing
@@ -2310,22 +2547,59 @@ private struct TickerHUDMarqueeBarView: View {
         let focusItems: [TickerItem] = activeBrief.focusItemIDs.compactMap { id in
             items.first(where: { $0.id == id })
         }
-        let groupedItems: [TickerItem] = allItems.filter { !focusIDSet.contains($0.id) }
+        let groupedItems: [TickerItem] = inboxPrioritizedItems.filter { !focusIDSet.contains($0.id) }
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 9) {
             spatialInboxHeaderCapsule
 
             if !isAutoHideCollapsed {
                 Group {
-                    if items.isEmpty {
-                        spatialEmptyStateIsland
+                    if !items.isEmpty {
+                        inboxFilterRibbon
+                    }
+
+                    if scopedItems.isEmpty {
+                        if items.isEmpty {
+                            spatialEmptyStateIsland
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            VStack(spacing: 8) {
+                                Image(systemName: "line.3.horizontal.decrease.circle")
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(palette.tertiaryText)
+                                Text("Nenhum item neste filtro")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(palette.primaryText)
+                                Button("Mostrar tudo") {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        inboxLens = .all
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(palette.accent.opacity(0.85)))
+                            }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(20)
+                            .modifier(
+                                TickerGlassIsland(
+                                    isLight: palette.isLight,
+                                    accent: palette.accent,
+                                    nsAppearance: palette.nsAppearance
+                                )
+                            )
+                        }
                     } else {
                         ScrollView(.vertical, showsIndicators: false) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                pulsoIAQuietRibbon(brief: activeBrief)
+                            VStack(alignment: .leading, spacing: config.inboxCompactCards ? 6 : 10) {
+                                if !isFiltered {
+                                    pulsoIAQuietRibbon(brief: activeBrief)
+                                }
 
-                                let batchAckIDs = items.compactMap {
+                                let batchAckIDs = scopedItems.compactMap {
                                     ($0.interaction?.isSafeBatchAckEligible == true) ? $0.interaction?.interactionID : nil
                                 }
                                 if batchAckIDs.count >= 2 {
@@ -2373,25 +2647,10 @@ private struct TickerHUDMarqueeBarView: View {
                                     .help("Confirma em lote apenas cards read_ack seguros sem campos de entrada")
                                 }
 
-                                if synthesisStore.isEnabled {
+                                if !isFiltered && synthesisStore.isEnabled && !config.inboxCompactCards {
                                     if !focusItems.isEmpty {
                                         ForEach(focusItems) { item in
-                                            TickerInboxCardView(
-                                                item: item,
-                                                store: store,
-                                                config: config,
-                                                deckStore: deckStore,
-                                                palette: palette,
-                                                onSelectItem: onSelectItem,
-                                                onDismissItem: onDismissItem,
-                                                onInlineReplyActiveChanged: { active in
-                                                    if active {
-                                                        activeInlineReplyIDs.insert(item.id)
-                                                    } else {
-                                                        activeInlineReplyIDs.remove(item.id)
-                                                    }
-                                                }
-                                            )
+                                            inboxCardOrCompactRow(item)
                                         }
                                     }
 
@@ -2399,23 +2658,8 @@ private struct TickerHUDMarqueeBarView: View {
                                         groupedNoiseDisclosureSection(items: groupedItems)
                                     }
                                 } else {
-                                    ForEach(allItems) { item in
-                                        TickerInboxCardView(
-                                            item: item,
-                                            store: store,
-                                            config: config,
-                                            deckStore: deckStore,
-                                            palette: palette,
-                                            onSelectItem: onSelectItem,
-                                            onDismissItem: onDismissItem,
-                                            onInlineReplyActiveChanged: { active in
-                                                if active {
-                                                    activeInlineReplyIDs.insert(item.id)
-                                                } else {
-                                                    activeInlineReplyIDs.remove(item.id)
-                                                }
-                                            }
-                                        )
+                                    ForEach(scopedItems) { item in
+                                        inboxCardOrCompactRow(item)
                                     }
                                 }
                             }
@@ -2433,30 +2677,632 @@ private struct TickerHUDMarqueeBarView: View {
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .topTrailing) {
-            if let tip = hoveredTooltip, !tip.isEmpty {
-                Text(tip)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(palette.isLight ? .white : Color.white.opacity(0.95))
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(Color(red: 0.06, green: 0.065, blue: 0.09).opacity(0.94))
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
-                    )
-                    .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
-                    .padding(.top, 54)
-                    .padding(.trailing, 18)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
+            spatialHoverTooltipOverlay
         }
         .animation(.easeOut(duration: 0.10), value: hoveredTooltip)
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isAutoHideCollapsed)
+    }
+
+    @ViewBuilder
+    private var spatialHoverTooltipOverlay: some View {
+        if let tip = hoveredTooltip, !tip.isEmpty {
+            Text(tip)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(palette.isLight ? .white : Color.white.opacity(0.95))
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color(red: 0.06, green: 0.065, blue: 0.09).opacity(0.94))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(0.32), radius: 8, y: 4)
+                .padding(.top, 54)
+                .padding(.trailing, 18)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private func inboxCardOrCompactRow(_ item: TickerItem) -> some View {
+        if config.inboxCompactCards {
+            compactInboxRow(item)
+        } else {
+            TickerInboxCardView(
+                item: item,
+                store: store,
+                config: config,
+                deckStore: deckStore,
+                palette: palette,
+                onSelectItem: onSelectItem,
+                onDismissItem: onDismissItem,
+                onInlineReplyActiveChanged: { active in
+                    if active {
+                        activeInlineReplyIDs.insert(item.id)
+                    } else {
+                        activeInlineReplyIDs.remove(item.id)
+                    }
+                }
+            )
+        }
+    }
+
+    /// Flexible 1-line filter & density bar inside Spatial Inbox (lens chips + channel pills + 1-click detach widget + compact toggle).
+    private var inboxFilterRibbon: some View {
+        let alertsCount = inboxPrioritizedItems.filter { $0.priority == .breaking || $0.priority == .urgent }.count
+        return HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    inboxLensPill(
+                        title: "Tudo",
+                        count: inboxPrioritizedItems.count,
+                        accent: palette.accent,
+                        active: inboxLens == .all
+                    ) {
+                        inboxLens = .all
+                    }
+
+                    if pendingActionsCount > 0 {
+                        inboxLensPill(
+                            title: "Ações",
+                            count: pendingActionsCount,
+                            accent: Self.warmAmber,
+                            active: inboxLens == .actions
+                        ) {
+                            inboxLens = (inboxLens == .actions) ? .all : .actions
+                        }
+                    }
+
+                    if alertsCount > 0 {
+                        inboxLensPill(
+                            title: "Alertas",
+                            count: alertsCount,
+                            accent: TickerTheme.breaking,
+                            active: inboxLens == .alerts
+                        ) {
+                            inboxLens = (inboxLens == .alerts) ? .all : .alerts
+                        }
+                    }
+
+                    ForEach(activeInboxChannels, id: \.self) { ch in
+                        inboxLensPill(
+                            title: "#\(ch)",
+                            count: nil,
+                            accent: palette.accent,
+                            active: inboxLens == .channel(ch)
+                        ) {
+                            inboxLens = (inboxLens == .channel(ch)) ? .all : .channel(ch)
+                        }
+                    }
+                }
+                .padding(.vertical, 1)
+                .padding(.trailing, 14)
+            }
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.90),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+
+            if case .channel(let ch) = inboxLens {
+                Button {
+                    let widget = TickerFloatingWidgetSpec.presetChannel(ch, offsetIndex: deckStore.widgets.count)
+                    deckStore.addWidget(widget)
+                    onRequestLayoutRefresh()
+                    ToastHUD.shared.show(
+                        title: "Widget #\(ch) criado",
+                        subtitle: "Arraste e redimensione em qualquer tela",
+                        symbolName: "rectangle.on.rectangle.angled",
+                        accent: palette.accent
+                    )
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up.forward.square")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Widget")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .frame(height: 23)
+                    .background(Capsule().fill(palette.accent.opacity(0.85)))
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredTooltip = hovering ? "Destacar #\(ch) como widget flutuante independente" : nil
+                }
+            }
+
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    config.inboxCompactCards.toggle()
+                }
+            } label: {
+                Image(systemName: config.inboxCompactCards ? "rectangle.grid.1x2" : "list.bullet")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(config.inboxCompactCards ? palette.accent : palette.secondaryText)
+                    .frame(width: 24, height: 23)
+                    .background(
+                        Capsule().fill(
+                            config.inboxCompactCards
+                                ? palette.accent.opacity(0.18)
+                                : Color.white.opacity(0.06)
+                        )
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            config.inboxCompactCards ? palette.accent.opacity(0.42) : Color.white.opacity(0.10),
+                            lineWidth: 0.65
+                        )
+                    )
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                hoveredTooltip = hovering
+                    ? (config.inboxCompactCards ? "Modo Compacto · clique para Cards Confortáveis" : "Cards Confortáveis · clique para Lista Compacta")
+                    : nil
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .modifier(
+            TickerGlassIsland(
+                isCapsule: true,
+                isLight: palette.isLight,
+                accent: palette.accent,
+                nsAppearance: palette.nsAppearance
+            )
+        )
+    }
+
+    private func inboxLensPill(
+        title: String,
+        count: Int?,
+        accent: Color,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.14)) {
+                action()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .opacity(active ? 0.92 : 0.65)
+                }
+            }
+            .foregroundStyle(active ? .white : palette.secondaryText)
+            .padding(.horizontal, 8.5)
+            .frame(height: 22)
+            .background(
+                Capsule().fill(active ? accent.opacity(0.32) : Color.white.opacity(0.05))
+            )
+            .overlay(
+                Capsule().strokeBorder(active ? accent.opacity(0.60) : Color.white.opacity(0.08), lineWidth: 0.65)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func compactInboxRow(_ item: TickerItem) -> some View {
+        let isPending = item.hasPendingInteraction
+        let dotColor: Color = isPending
+            ? Self.warmAmber
+            : (item.priority == .breaking ? TickerTheme.breaking : (item.priority == .urgent ? TickerTheme.urgent : palette.accent))
+
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+
+            Button {
+                onSelectItem(item)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(item.text)
+                            .font(.system(size: 12, weight: isPending ? .semibold : .medium))
+                            .foregroundStyle(palette.primaryText)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    HStack(spacing: 5) {
+                        if !item.source.isEmpty {
+                            Text(item.source)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.tertiaryText)
+                                .lineLimit(1)
+                        }
+                        Text("#\(item.channel)")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(palette.tertiaryText.opacity(0.8))
+                            .lineLimit(1)
+                        Text("· \(item.shortAgeLabel)")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(palette.tertiaryText.opacity(0.7))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isPending, let firstAction = item.interaction?.actions.first(where: { !$0.requiresInput }),
+               let interactionID = item.interaction?.interactionID {
+                Button {
+                    _ = TickerResponseBroker.shared.commitResponse(
+                        interactionID: interactionID,
+                        actionID: firstAction.id,
+                        store: store
+                    )
+                } label: {
+                    Text(firstAction.label)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.isLight ? .white : Color(white: 0.08))
+                        .padding(.horizontal, 9)
+                        .frame(height: 22)
+                        .background(Capsule().fill(palette.isLight ? Color(white: 0.12) : Color.white.opacity(0.92)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                onDismissItem(item.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(palette.tertiaryText)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .modifier(
+            TickerGlassIsland(
+                cornerRadius: 12,
+                isLight: palette.isLight,
+                accent: isPending ? Self.warmAmber : palette.accent,
+                nsAppearance: palette.nsAppearance,
+                borderGlow: isPending ? Self.warmAmber.opacity(0.55) : nil
+            )
+        )
+    }
+
+    // MARK: - View #3: Command Board (Parallel Columns: Decisões · Alertas · Feed)
+
+    private var boardModeBody: some View {
+        let actionItems = inboxPrioritizedItems.filter(\.hasPendingInteraction)
+        let alertItems = inboxPrioritizedItems.filter { !$0.hasPendingInteraction && ($0.priority == .breaking || $0.priority == .urgent) }
+        let feedItems = inboxPrioritizedItems.filter { !$0.hasPendingInteraction && $0.priority != .breaking && $0.priority != .urgent }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            spatialModeHeaderCapsule(
+                title: "Board",
+                subtitle: "\(items.count) ativos",
+                accent: pendingActionsCount > 0 ? Self.warmAmber : palette.accent
+            )
+
+            GeometryReader { geo in
+                let isTwoColumn = geo.size.width < 760
+                HStack(alignment: .top, spacing: 10) {
+                    boardColumnIsland(
+                        title: "Ações & Decisões",
+                        symbol: "bolt.fill",
+                        accent: Self.warmAmber,
+                        items: actionItems,
+                        emptyText: "Nenhuma decisão pendente"
+                    )
+
+                    boardColumnIsland(
+                        title: "Alertas & Incidentes",
+                        symbol: "exclamationmark.triangle.fill",
+                        accent: TickerTheme.breaking,
+                        items: alertItems,
+                        emptyText: "Sem alertas críticos"
+                    )
+
+                    if !isTwoColumn {
+                        boardColumnIsland(
+                            title: "Feed & Canais",
+                            symbol: "dot.radiowaves.left.and.right",
+                            accent: palette.accent,
+                            items: feedItems,
+                            emptyText: "Feed silencioso"
+                        )
+                    }
+                }
+            }
+
+            spatialBottomDockPill
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .topTrailing) {
+            spatialHoverTooltipOverlay
+        }
+        .animation(.easeOut(duration: 0.10), value: hoveredTooltip)
+    }
+
+    private func boardColumnIsland(
+        title: String,
+        symbol: String,
+        accent: Color,
+        items columnItems: [TickerItem],
+        emptyText: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(palette.primaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(columnItems.count)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(columnItems.isEmpty ? palette.tertiaryText : accent)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(columnItems.isEmpty ? Color.white.opacity(0.05) : accent.opacity(0.16)))
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 11)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.07))
+                .frame(height: 1)
+                .padding(.horizontal, 10)
+
+            if columnItems.isEmpty {
+                VStack(spacing: 6) {
+                    Spacer(minLength: 12)
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 16))
+                        .foregroundStyle(palette.tertiaryText.opacity(0.6))
+                    Text(emptyText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.tertiaryText)
+                    Spacer(minLength: 12)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(columnItems) { item in
+                            compactInboxRow(item)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 10)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .modifier(
+            TickerGlassIsland(
+                cornerRadius: 16,
+                isLight: palette.isLight,
+                accent: accent,
+                nsAppearance: palette.nsAppearance,
+                borderGlow: (!columnItems.isEmpty && accent == Self.warmAmber) ? Self.warmAmber.opacity(0.45) : nil
+            )
+        )
+    }
+
+    // MARK: - View #4: Zen Focus (1 Card at a Time · Zero Overload)
+
+    private var focusModeBody: some View {
+        let queue = inboxPrioritizedItems
+        let safeIndex = queue.isEmpty ? 0 : min(max(focusCardIndex, 0), queue.count - 1)
+        let currentItem: TickerItem? = queue.isEmpty ? nil : queue[safeIndex]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            spatialModeHeaderCapsule(
+                title: "Focus",
+                subtitle: queue.isEmpty ? "Zero fila" : "\(safeIndex + 1) de \(queue.count)",
+                accent: currentItem?.hasPendingInteraction == true ? Self.warmAmber : palette.accent
+            )
+
+            if let item = currentItem {
+                ScrollView(.vertical, showsIndicators: false) {
+                    TickerInboxCardView(
+                        item: item,
+                        store: store,
+                        config: config,
+                        deckStore: deckStore,
+                        palette: palette,
+                        onSelectItem: onSelectItem,
+                        onDismissItem: { id in
+                            onDismissItem(id)
+                            if focusCardIndex >= max(0, queue.count - 2) {
+                                focusCardIndex = max(0, queue.count - 2)
+                            }
+                        },
+                        onInlineReplyActiveChanged: { active in
+                            if active {
+                                activeInlineReplyIDs.insert(item.id)
+                            } else {
+                                activeInlineReplyIDs.remove(item.id)
+                            }
+                        }
+                    )
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            focusCardIndex = (safeIndex - 1 + queue.count) % queue.count
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("Anterior")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(queue.count > 1 ? palette.primaryText : palette.tertiaryText)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(Capsule().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(queue.count <= 1)
+
+                    Spacer(minLength: 4)
+
+                    Text("\(safeIndex + 1) / \(queue.count)")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.secondaryText)
+
+                    Spacer(minLength: 4)
+
+                    SpatialCapsuleIconButton(
+                        symbol: "sparkles",
+                        tint: palette.accent,
+                        isActive: runtimeState.activeUtilityPopover == .assistant,
+                        palette: palette,
+                        help: "Configurar HUD (Visualizações, Widgets e Sons)",
+                        onHoverTooltip: { hoveredTooltip = $0 }
+                    ) {
+                        onToggleAssistant()
+                    }
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            focusCardIndex = (safeIndex + 1) % queue.count
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Próximo")
+                                .font(.system(size: 11, weight: .semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .foregroundStyle(queue.count > 1 ? (palette.isLight ? .white : Color(white: 0.08)) : palette.tertiaryText)
+                        .padding(.horizontal, 11)
+                        .frame(height: 26)
+                        .background(
+                            Capsule().fill(
+                                queue.count > 1
+                                    ? (palette.isLight ? Color(white: 0.12) : Color.white.opacity(0.92))
+                                    : Color.white.opacity(0.05)
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(queue.count <= 1)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 40)
+                .modifier(
+                    TickerGlassIsland(
+                        isCapsule: true,
+                        isLight: palette.isLight,
+                        accent: palette.accent,
+                        nsAppearance: palette.nsAppearance
+                    )
+                )
+            } else {
+                spatialEmptyStateIsland
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                spatialBottomDockPill
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .topTrailing) {
+            spatialHoverTooltipOverlay
+        }
+        .animation(.easeOut(duration: 0.10), value: hoveredTooltip)
+    }
+
+    private func spatialModeHeaderCapsule(title: String, subtitle: String, accent: Color) -> some View {
+        let statusColor: Color = urgencyStore.dndEnabled ? palette.tertiaryText : accent
+        return HStack(spacing: 7) {
+            DragGripDots(color: palette.tertiaryText.opacity((isHeaderHovered || isHovering) ? 0.85 : 0.35))
+                .frame(width: 9, height: 12)
+                .allowsHitTesting(false)
+
+            Circle()
+                .fill(statusColor)
+                .frame(width: 6.5, height: 6.5)
+                .shadow(color: statusColor.opacity(0.55), radius: 3)
+                .allowsHitTesting(false)
+
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(palette.primaryText)
+                .lineLimit(1)
+                .allowsHitTesting(false)
+
+            Text(subtitle)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(palette.tertiaryText)
+                .lineLimit(1)
+                .allowsHitTesting(false)
+
+            Spacer(minLength: 6)
+
+            hudModeSwitcher(compact: true)
+
+            SpatialCapsuleIconButton(
+                symbol: urgencyStore.dndEnabled ? "bell.slash.fill" : "bell.fill",
+                tint: urgencyStore.dndEnabled ? Self.warmAmber : palette.secondaryText,
+                isActive: runtimeState.activeUtilityPopover == .urgency,
+                palette: palette,
+                help: "Urgência, Sons & DND",
+                onHoverTooltip: { hoveredTooltip = $0 }
+            ) {
+                onToggleUrgency()
+            }
+
+            SpatialCapsuleIconButton(
+                symbol: "xmark",
+                tint: palette.secondaryText,
+                isActive: false,
+                palette: palette,
+                help: "Ocultar Ticker HUD (⌥⇧⌘T)",
+                onHoverTooltip: { hoveredTooltip = $0 }
+            ) {
+                onHide()
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .frame(maxWidth: .infinity)
+        .background(TickerHeaderDragArea())
+        .modifier(
+            TickerGlassIsland(
+                isCapsule: true,
+                isLight: palette.isLight,
+                accent: palette.accent,
+                nsAppearance: palette.nsAppearance
+            )
+        )
+        .onHover { hovering in
+            isHeaderHovered = hovering
+        }
     }
 
     private var spatialInboxHeaderCapsule: some View {
@@ -2535,7 +3381,7 @@ private struct TickerHUDMarqueeBarView: View {
                 tint: palette.secondaryText,
                 isActive: false,
                 palette: palette,
-                help: "Ocultar Ticker HUD (⌘⇧T)",
+                help: "Ocultar Ticker HUD (⌥⇧⌘T)",
                 onHoverTooltip: { hoveredTooltip = $0 }
             ) {
                 onHide()
@@ -2986,7 +3832,7 @@ private struct TickerHUDMarqueeBarView: View {
             hudIconButton(
                 symbol: "xmark",
                 size: 20,
-                help: "Ocultar Ticker HUD (⌘⇧T)"
+                help: "Ocultar Ticker HUD (⌥⇧⌘T)"
             ) {
                 onHide()
             }
@@ -3431,7 +4277,7 @@ private struct TickerHUDMarqueeBarView: View {
                 hudIconButton(
                     symbol: "xmark",
                     size: btnSize,
-                    help: "Ocultar Ticker HUD (⌘⇧T)"
+                    help: "Ocultar Ticker HUD (⌥⇧⌘T)"
                 ) {
                     onHide()
                 }

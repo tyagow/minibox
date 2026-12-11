@@ -384,6 +384,10 @@ public struct TickerHUDLayoutPlan: Codable, Equatable, Sendable {
             return .strip
         case "inbox_stack", "inboxstack", "inbox", "stack", "ai_inbox", "ai_inbox_stack", "pilha":
             return .inboxStack
+        case "board", "kanban", "columns", "colunas", "command_board", "split":
+            return .board
+        case "focus", "zen", "zen_focus", "single", "um_por_vez", "1_por_vez":
+            return .focus
         case "calm_pill", "calmpill", "pill", "calm", "minimal", "foco":
             return .calmPill
         default:
@@ -1052,7 +1056,11 @@ public enum TickerHUDAssistantEngine {
         }
 
         // 1. View Mode detection
-        if lower.contains("inbox") || lower.contains("stack") || lower.contains("pilha") || lower.contains("cards") {
+        if lower.contains("board") || lower.contains("kanban") || lower.contains("colunas") || lower.contains("paralelo") {
+            viewMode = .board
+        } else if lower.contains("zen focus") || lower.contains("modo focus") || lower.contains("modo foco") || lower.contains("um por vez") || lower.contains("1 por vez") || lower == "focus" || lower == "zen" {
+            viewMode = .focus
+        } else if lower.contains("inbox") || lower.contains("stack") || lower.contains("pilha") || lower.contains("cards") {
             viewMode = .inboxStack
         } else if lower.contains("calm pill") || lower.contains("pill") || lower.contains("modo calmo") || lower.contains("foco calmo") || lower.contains("discreto") || lower.contains("minimal") {
             viewMode = .calmPill
@@ -1822,7 +1830,31 @@ public enum TickerHUDAssistantEngine {
     }
 }
 
-// MARK: - Interactive HUD Assistant Popover (Used on HUD + Mission Control)
+// MARK: - HUD Director Studio (Spacious, Resizable Obsidian Glass Window)
+
+public enum TickerHUDDirectorTab: String, CaseIterable, Identifiable, Sendable {
+    case views
+    case widgets
+    case urgency
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .views: return "Visualizações"
+        case .widgets: return "Widgets & Filtros"
+        case .urgency: return "Urgência & Sons"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .views: return "rectangle.3.group"
+        case .widgets: return "square.grid.2x2"
+        case .urgency: return "bell.badge"
+        }
+    }
+}
 
 @MainActor
 public struct TickerHUDAssistantPopover: View {
@@ -1832,9 +1864,12 @@ public struct TickerHUDAssistantPopover: View {
     @Bindable var urgencyStore: TickerUrgencyStore
     @Bindable var undoStore: TickerHUDAssistantUndoStore
     @Bindable var deckStore: TickerWidgetDeckStore
+    var embeddedInWindow: Bool
+    var onSelectViewMode: ((TickerHUDViewMode) -> Void)?
     var onLayoutApplied: (() -> Void)?
     var onClose: (() -> Void)?
 
+    @State private var activeTab: TickerHUDDirectorTab
     @State private var instructionText = ""
     @State private var isPlanning = false
     @State private var plannedDraft: TickerHUDLayoutPlan?
@@ -1849,6 +1884,9 @@ public struct TickerHUDAssistantPopover: View {
         urgencyStore: TickerUrgencyStore = .shared,
         undoStore: TickerHUDAssistantUndoStore = .shared,
         deckStore: TickerWidgetDeckStore = .shared,
+        initialTab: TickerHUDDirectorTab = .views,
+        embeddedInWindow: Bool = false,
+        onSelectViewMode: ((TickerHUDViewMode) -> Void)? = nil,
         onLayoutApplied: (() -> Void)? = nil,
         onClose: (() -> Void)? = nil
     ) {
@@ -1858,61 +1896,77 @@ public struct TickerHUDAssistantPopover: View {
         self.urgencyStore = urgencyStore
         self.undoStore = undoStore
         self.deckStore = deckStore
+        self.embeddedInWindow = embeddedInWindow
+        self.onSelectViewMode = onSelectViewMode
         self.onLayoutApplied = onLayoutApplied
         self.onClose = onClose
+        self._activeTab = State(initialValue: initialTab)
     }
 
-    private var suggestion: TickerHUDPresetSuggestion {
-        TickerHUDAssistantEngine.suggestPreset(
-            store: store,
-            modeStore: modeStore,
-            urgencyStore: urgencyStore
-        )
+    private var accentColor: Color {
+        config.accentSwatch.color
     }
 
     public var body: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 12) {
-                headerBar
-                suggestionBanner
-                naturalLanguageInputRow
+        VStack(spacing: 0) {
+            directorTitleBar
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 1)
 
-                if let plan = plannedDraft {
-                    planPreviewCard(plan)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
+            // Hero Command Composer (Voice + Natural Language)
+            commandComposerSection
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
 
-                if let lastStatusMessage {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(MiniBoxTheme.signalGreen)
-                        Text(lastStatusMessage)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        Spacer()
+            // Main Tab Content (Spacious, Fluid, Resizable)
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let plan = plannedDraft {
+                        planPreviewBanner(plan)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    if let lastStatusMessage {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(MiniBoxTheme.signalGreen)
+                            Text(lastStatusMessage)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.76))
+                                .lineLimit(2)
+                            Spacer()
+                        }
+                    }
+
+                    switch activeTab {
+                    case .views:
+                        viewsGalleryTab
+                    case .widgets:
+                        widgetsAndFiltersTab
+                    case .urgency:
+                        urgencyTab
                     }
                 }
-
-                floatingWidgetsDeckSection
-                presetsGrid
-                readabilityFooter
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
             }
-            .padding(16)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 472)
-        .frame(maxHeight: 620)
+        .frame(
+            minWidth: embeddedInWindow ? 560 : 520,
+            maxWidth: .infinity,
+            minHeight: embeddedInWindow ? 420 : 480,
+            maxHeight: .infinity
+        )
         .onAppear {
             voiceController.onTranscript = { text, isFinal in
                 instructionText = text
                 if isFinal && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     runPlanner()
                 }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                isInputFocused = true
             }
         }
         .onChange(of: voiceController.state) { _, newState in
@@ -1926,26 +1980,64 @@ public struct TickerHUDAssistantPopover: View {
         }
     }
 
-    private var headerBar: some View {
+    // MARK: - Unified 38pt Titlebar (Natively Draggable)
+
+    private var directorTitleBar: some View {
         HStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(TickerTheme.accent.opacity(0.16))
+            if embeddedInWindow {
+                Color.clear.frame(width: 68, height: 1)
+            }
+
+            HStack(spacing: 6) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(TickerTheme.accent)
-            }
-            .frame(width: 26, height: 26)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Assistente de HUD")
-                    .font(.system(size: 13.5, weight: .semibold))
-                Text("Configure modo, filtros, sons e DND em linguagem natural")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accentColor)
+                    .allowsHitTesting(false)
+                Text("Ticker HUD")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .allowsHitTesting(false)
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
+
+            // Clean 3-Tab Segmented Switcher
+            HStack(spacing: 2) {
+                ForEach(TickerHUDDirectorTab.allCases) { tab in
+                    let isSelected = (activeTab == tab)
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            activeTab = tab
+                        }
+                    } label: {
+                        HStack(spacing: 4.5) {
+                            Image(systemName: tab.symbolName)
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(tab.title)
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        }
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.60))
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                .fill(isSelected ? Color.white.opacity(0.13) : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.white.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.65)
+            )
+
+            Spacer(minLength: 8)
 
             if undoStore.canUndo {
                 Button {
@@ -1953,131 +2045,56 @@ public struct TickerHUDAssistantPopover: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 9.5, weight: .semibold))
                         Text("Desfazer")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                     }
                     .foregroundStyle(TickerTheme.urgent)
                     .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
-                    .background(Capsule().fill(TickerTheme.urgent.opacity(0.14)))
+                    .frame(height: 24)
+                    .background(Capsule().fill(TickerTheme.urgent.opacity(0.16)))
+                    .overlay(Capsule().strokeBorder(TickerTheme.urgent.opacity(0.38), lineWidth: 0.65))
                 }
                 .buttonStyle(.plain)
-                .help("Restaurar configuração anterior do HUD")
             }
 
-            if let onClose {
+            if !embeddedInWindow, let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(MiniBoxTheme.subtleFill))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.white.opacity(0.07)))
                 }
                 .buttonStyle(.plain)
-                .help("Fechar (Esc)")
             }
         }
+        .padding(.horizontal, 12)
+        .frame(height: 38)
         .background(TickerHeaderDragArea())
     }
 
-    private var suggestionBanner: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return HStack(spacing: 9) {
-            Image(systemName: suggestion.preset.symbolName)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(suggestion.preset.accentColor)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(suggestion.preset.accentColor.opacity(0.15)))
+    // MARK: - Elevated Obsidian Command Composer (Voice + Text)
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text("SUGESTÃO CONTEXTUAL")
-                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .tracking(0.5)
-                    .foregroundStyle(.secondary)
-                Text(suggestion.reason)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 6)
-
-            Button {
-                applyPreset(suggestion.preset)
-            } label: {
-                Text("Aplicar")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(suggestion.preset.accentColor))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(shape.fill(suggestion.preset.accentColor.opacity(0.08)))
-        .overlay(shape.strokeBorder(suggestion.preset.accentColor.opacity(0.24), lineWidth: 0.8))
-    }
-
-    private var naturalLanguageInputRow: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+    private var commandComposerSection: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let trimmed = instructionText.trimmingCharacters(in: .whitespacesAndNewlines)
         let isListening = voiceController.state.isListening
 
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                // Native macOS Voice Dictation button + PT/EN pill
-                Button {
-                    voiceController.toggleListening()
-                } label: {
-                    Image(systemName: isListening ? "waveform.circle.fill" : "mic.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isListening ? .white : TickerTheme.accent)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                .fill(isListening ? MiniBoxTheme.vermilion : TickerTheme.accent.opacity(0.15))
-                        )
-                }
-                .buttonStyle(.plain)
-                .help(isListening ? "Parar ditado e planejar" : "Falar comando por voz (\(voiceController.language.displayName))")
-
-                Button {
-                    voiceController.toggleLanguage()
-                } label: {
-                    Text(voiceController.language.shortLabel)
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(MiniBoxTheme.subtleFill)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.7)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("Idioma do ditado: \(voiceController.language.displayName) — clique para alternar")
-
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
                 TextField(
-                    isListening ? "Ouvindo (\(voiceController.language.shortLabel))…" : "Fale ou digite: ex. cria widget só para deploys…",
-                    text: $instructionText
+                    isListening
+                        ? "🎙️ Ouvindo (\(voiceController.language.shortLabel))… fale como quer configurar o HUD"
+                        : "Peça em linguagem natural: ex. \"modo board\", \"foco 1 por vez\", \"cria widget só deploys\", \"ativa DND\"…",
+                    text: $instructionText,
+                    axis: .vertical
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.95))
+                .lineLimit(1...3)
                 .focused($isInputFocused)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7.5)
-                .background(shape.fill(MiniBoxTheme.subtleFill))
-                .overlay(
-                    shape.strokeBorder(
-                        isListening ? MiniBoxTheme.vermilion : (isInputFocused ? TickerTheme.accent.opacity(0.75) : MiniBoxTheme.hairline),
-                        lineWidth: (isListening || isInputFocused) ? 1.2 : 0.8
-                    )
-                )
                 .onSubmit {
                     if isListening {
                         voiceController.stopListening(commitFinal: true)
@@ -2086,319 +2103,245 @@ public struct TickerHUDAssistantPopover: View {
                     }
                 }
 
-                Button {
-                    if isListening {
-                        voiceController.stopListening(commitFinal: true)
-                    } else {
-                        runPlanner()
-                    }
-                } label: {
-                    if isPlanning {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(width: 72, height: 32)
-                    } else {
-                        HStack(spacing: 4) {
-                            Image(systemName: "wand.and.stars")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text("Planejar")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
-                        .background(shape.fill(trimmed.isEmpty ? TickerTheme.accent.opacity(0.45) : TickerTheme.accent))
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(trimmed.isEmpty && !isListening || isPlanning)
-            }
-
-            if isListening {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(MiniBoxTheme.vermilion)
-                        .frame(width: 7, height: 7)
-                    Text("Ouvindo em \(voiceController.language.displayName)… clique no microfone ou pressione Enter para aplicar.")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(MiniBoxTheme.vermilion)
+                    if isListening {
+                        Button {
+                            voiceController.toggleLanguage()
+                        } label: {
+                            Text(voiceController.language.shortLabel)
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .padding(.horizontal, 6.5)
+                                .frame(height: 26)
+                                .background(Capsule().fill(Color.white.opacity(0.11)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        voiceController.toggleListening()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isListening ? "stop.fill" : "mic.fill")
+                                .font(.system(size: isListening ? 9.5 : 11, weight: .semibold))
+                            if isListening {
+                                Text("Parar")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                        }
+                        .foregroundStyle(isListening ? .white : .white.opacity(0.75))
+                        .padding(.horizontal, isListening ? 9 : 0)
+                        .frame(minWidth: 28)
+                        .frame(height: 28)
+                        .background(
+                            Capsule().fill(
+                                isListening ? MiniBoxTheme.vermilion : Color.white.opacity(0.07)
+                            )
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isListening ? MiniBoxTheme.vermilion.opacity(0.8) : Color.white.opacity(0.10),
+                                lineWidth: 0.65
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        if isListening {
+                            voiceController.stopListening(commitFinal: true)
+                        } else {
+                            runPlanner()
+                        }
+                    } label: {
+                        if isPlanning {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 28, height: 28)
+                        } else {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(trimmed.isEmpty ? .white.opacity(0.28) : Color(red: 0.06, green: 0.065, blue: 0.08))
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    Circle().fill(
+                                        trimmed.isEmpty ? Color.white.opacity(0.06) : Color.white.opacity(0.94)
+                                    )
+                                )
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled((trimmed.isEmpty && !isListening) || isPlanning)
                 }
-            } else if let voiceError = voiceController.state.errorMessage {
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
+            .background(shape.fill(Color(red: 0.095, green: 0.102, blue: 0.128).opacity(0.92)))
+            .overlay(
+                shape.strokeBorder(
+                    isListening ? MiniBoxTheme.vermilion.opacity(0.65) : (isInputFocused ? Color.white.opacity(0.22) : Color.white.opacity(0.11)),
+                    lineWidth: isListening ? 1.0 : 0.75
+                )
+            )
+
+            if let voiceError = voiceController.state.errorMessage {
                 HStack(spacing: 6) {
                     Image(systemName: "mic.slash.fill")
                         .font(.system(size: 10.5))
                     Text(voiceError)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: 11, weight: .medium))
                 }
                 .foregroundStyle(TickerTheme.urgent)
             }
-
-            // Quick example chips
-            HStack(spacing: 5) {
-                exampleChip("Cria widget só para deploys")
-                exampleChip("Só aprovações · som Glass")
-                exampleChip("Aumenta a fonte")
-                Spacer(minLength: 0)
-            }
         }
     }
 
-    private var floatingWidgetsDeckSection: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Text("WIDGETS FLUTUANTES")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .tracking(0.5)
-                    .foregroundStyle(.secondary)
+    // MARK: - Plan Preview Banner
 
-                Spacer()
-
-                Button {
-                    let created = TickerFloatingWidgetSpec.presetActions(offsetIndex: deckStore.widgets.count)
-                    deckStore.addWidget(created)
-                    onLayoutApplied?()
-                } label: {
-                    Label("+ Ações", systemImage: "bolt.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.vermilion)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3.5)
-                        .background(Capsule().fill(MiniBoxTheme.vermilion.opacity(0.14)))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    let created = TickerFloatingWidgetSpec.presetUrgent(offsetIndex: deckStore.widgets.count)
-                    deckStore.addWidget(created)
-                    onLayoutApplied?()
-                } label: {
-                    Label("+ Críticos", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(TickerTheme.urgent)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3.5)
-                        .background(Capsule().fill(TickerTheme.urgent.opacity(0.14)))
-                }
-                .buttonStyle(.plain)
-
-                Menu {
-                    let channels = store.distinctChannels.isEmpty ? ["deploys", "alerts", "agents", "ai-news"] : store.distinctChannels
-                    ForEach(channels, id: \.self) { ch in
-                        Button("#\(ch)") {
-                            let created = TickerFloatingWidgetSpec.presetChannel(ch, offsetIndex: deckStore.widgets.count)
-                            deckStore.addWidget(created)
-                            onLayoutApplied?()
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 9, weight: .bold))
-                        Text("Canal")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .foregroundStyle(TickerTheme.accent)
-                    .padding(.horizontal, 7.5)
-                    .padding(.vertical, 3.5)
-                    .background(Capsule().fill(TickerTheme.accent.opacity(0.14)))
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-            }
-
-            if deckStore.widgets.isEmpty {
-                Text("Crie widgets independentes arrastáveis e redimensionáveis com filtro próprio por canal, tipo ou ações.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(deckStore.widgets) { widget in
-                            HStack(spacing: 5) {
-                                Button {
-                                    deckStore.setVisible(id: widget.id, visible: !widget.isVisible)
-                                    onLayoutApplied?()
-                                } label: {
-                                    HStack(spacing: 4.5) {
-                                        Circle()
-                                            .fill(widget.isVisible ? widget.accentColor : Color.secondary.opacity(0.4))
-                                            .frame(width: 6.5, height: 6.5)
-                                        Text(widget.title)
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                            .foregroundStyle(widget.isVisible ? .primary : .secondary)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .help(widget.isVisible ? "Ocultar \(widget.title)" : "Mostrar \(widget.title)")
-
-                                Button {
-                                    deckStore.removeWidget(id: widget.id)
-                                    onLayoutApplied?()
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 8, weight: .bold))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Remover \(widget.title)")
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(widget.isVisible ? widget.accentColor.opacity(0.14) : MiniBoxTheme.subtleFill))
-                            .overlay(Capsule().strokeBorder(widget.isVisible ? widget.accentColor.opacity(0.4) : MiniBoxTheme.hairline, lineWidth: 0.7))
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .background(shape.fill(MiniBoxTheme.subtleFill.opacity(0.65)))
-        .overlay(shape.strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.7))
-    }
-
-    private func exampleChip(_ prompt: String) -> some View {
-        Button {
-            instructionText = prompt
-            runPlanner()
-        } label: {
-            Text(prompt)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(MiniBoxTheme.subtleFill))
-                .overlay(Capsule().strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.6))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func planPreviewCard(_ plan: TickerHUDLayoutPlan) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(TickerTheme.accent)
-                Text("PREVIEW DO PLANO")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(TickerTheme.accent)
-                Spacer()
-            }
-
-            Text(plan.summary)
-                .font(.system(size: 12, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !plan.changeBadges.isEmpty {
-                HStack(spacing: 5) {
-                    ForEach(plan.changeBadges.prefix(4), id: \.self) { badge in
-                        Text(badge)
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule().fill(TickerTheme.accent.opacity(0.14)))
-                    }
-                }
-            }
-
+    private func planPreviewBanner(_ plan: TickerHUDLayoutPlan) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accentColor)
+                Text(plan.summary)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button("Cancelar") {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        plannedDraft = nil
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.60))
+
                 Button {
                     applyPlan(plan)
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("Aplicar Agora")
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(MiniBoxTheme.signalGreen))
+                    Text("Aplicar")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.06, green: 0.065, blue: 0.08))
+                        .padding(.horizontal, 12)
+                        .frame(height: 26)
+                        .background(Capsule().fill(Color.white.opacity(0.94)))
                 }
                 .buttonStyle(.plain)
-
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        plannedDraft = nil
-                    }
-                } label: {
-                    Text("Descartar")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(MiniBoxTheme.subtleFill))
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
             }
-        }
-        .padding(10)
-        .background(shape.fill(TickerTheme.accent.opacity(0.07)))
-        .overlay(shape.strokeBorder(TickerTheme.accent.opacity(0.32), lineWidth: 0.9))
-    }
 
-    private var presetsGrid: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("PRESETS RÁPIDOS (1 CLIQUE)")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .tracking(0.5)
-                .foregroundStyle(.secondary)
-
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(TickerHUDPreset.allCases) { preset in
-                    presetCard(preset)
+            if !plan.changeBadges.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(plan.changeBadges.prefix(5), id: \.self) { badge in
+                        Text(badge)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(accentColor.opacity(0.16)))
+                    }
                 }
             }
         }
+        .padding(12)
+        .background(shape.fill(accentColor.opacity(0.09)))
+        .overlay(shape.strokeBorder(accentColor.opacity(0.32), lineWidth: 0.8))
     }
 
-    private func presetCard(_ preset: TickerHUDPreset) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let isMatchingCurrent = isPresetActive(preset)
+    // MARK: - Tab 1: Visualizações (5 Views + Visual Wireframes + Clear Cognitive Rationale)
+
+    private var viewsGalleryTab: some View {
+        let columns = [
+            GridItem(.flexible(), spacing: 12),
+            GridItem(.flexible(), spacing: 12)
+        ]
+
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Escolha a visualização para o seu momento")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                Text("Cada modo resolve uma carga cognitiva diferente e lembra sua própria posição e tamanho na tela.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(TickerHUDViewMode.allCases) { mode in
+                    viewModeGalleryCard(mode)
+                }
+            }
+
+            quickTuningFooterBar
+        }
+    }
+
+    private func viewModeGalleryCard(_ mode: TickerHUDViewMode) -> some View {
+        let isActive = (modeStore.viewMode == mode)
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        let modeAccent: Color = {
+            switch mode {
+            case .board: return Color(red: 0.98, green: 0.72, blue: 0.26)
+            case .focus: return MiniBoxTheme.signalGreen
+            case .inboxStack: return accentColor
+            case .strip: return Color(red: 0.32, green: 0.78, blue: 0.98)
+            case .calmPill: return Color.white.opacity(0.75)
+            }
+        }()
 
         return Button {
-            applyPreset(preset)
+            selectMode(mode)
         } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: preset.symbolName)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(preset.accentColor)
-                    Text(preset.displayName)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if isMatchingCurrent {
-                        Circle()
-                            .fill(preset.accentColor)
-                            .frame(width: 6, height: 6)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    TickerViewWireframe(mode: mode, accent: modeAccent, isActive: isActive)
+                        .frame(width: 66, height: 44)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(mode.displayName)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if isActive {
+                                Text("Ativo")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.05, green: 0.06, blue: 0.08))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.white.opacity(0.92)))
+                            }
+                        }
+
+                        Text(mode.cognitiveRole)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(isActive ? modeAccent : .white.opacity(0.72))
+                            .lineLimit(1)
                     }
                 }
 
-                Text(preset.subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                Text(mode.rationale)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.52))
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(9)
+            .padding(13)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(isMatchingCurrent ? preset.accentColor.opacity(0.10) : MiniBoxTheme.subtleFill))
+            .background(
+                shape.fill(
+                    isActive
+                        ? modeAccent.opacity(0.13)
+                        : Color.white.opacity(0.045)
+                )
+            )
             .overlay(
                 shape.strokeBorder(
-                    isMatchingCurrent ? preset.accentColor.opacity(0.42) : MiniBoxTheme.hairline,
-                    lineWidth: isMatchingCurrent ? 1.0 : 0.75
+                    isActive ? modeAccent.opacity(0.58) : Color.white.opacity(0.09),
+                    lineWidth: isActive ? 1.1 : 0.7
                 )
             )
             .contentShape(shape)
@@ -2406,91 +2349,288 @@ public struct TickerHUDAssistantPopover: View {
         .buttonStyle(.plain)
     }
 
-    private var readabilityFooter: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("LEITURA")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 4) {
+    private var quickTuningFooterBar: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                HStack(spacing: 5) {
+                    Text("Leitura")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.58))
                     Button {
                         config.readingScale = max(0.85, config.readingScale - 0.05)
                         onLayoutApplied?()
                     } label: {
                         Text("A−")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.86))
                             .frame(width: 26, height: 24)
-                            .background(RoundedRectangle(cornerRadius: 5.5).fill(MiniBoxTheme.subtleFill))
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
-                    .help("Diminuir escala de leitura dos cards")
 
                     Text("\(Int((config.readingScale * 100).rounded()))%")
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .frame(width: 40)
+                        .foregroundStyle(.white.opacity(0.84))
+                        .frame(width: 38)
 
                     Button {
                         config.readingScale = min(1.35, config.readingScale + 0.05)
                         onLayoutApplied?()
                     } label: {
                         Text("A+")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.86))
                             .frame(width: 26, height: 24)
-                            .background(RoundedRectangle(cornerRadius: 5.5).fill(MiniBoxTheme.subtleFill))
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
-                    .help("Aumentar escala de leitura dos cards")
                 }
 
-                Spacer(minLength: 4)
+                Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 18)
 
-                HStack(spacing: 3) {
-                    ForEach(TickerDensity.allCases) { d in
-                        let selected = config.density == d
+                HStack(spacing: 4) {
+                    Button {
+                        config.inboxCompactCards = false
+                        onLayoutApplied?()
+                    } label: {
+                        Text("Confortável")
+                            .font(.system(size: 10.5, weight: !config.inboxCompactCards ? .semibold : .medium))
+                            .foregroundStyle(!config.inboxCompactCards ? .white : .white.opacity(0.55))
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(Capsule().fill(!config.inboxCompactCards ? Color.white.opacity(0.14) : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        config.inboxCompactCards = true
+                        onLayoutApplied?()
+                    } label: {
+                        Text("Compacto")
+                            .font(.system(size: 10.5, weight: config.inboxCompactCards ? .semibold : .medium))
+                            .foregroundStyle(config.inboxCompactCards ? .white : .white.opacity(0.55))
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(Capsule().fill(config.inboxCompactCards ? Color.white.opacity(0.14) : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 6)
+
+                Toggle("Auto-Hide", isOn: $config.autoHideOnIdle)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.74))
+            }
+
+            HStack(spacing: 10) {
+                Text("Opacidade")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.58))
+                Slider(value: $config.opacity, in: 0.25...1.0)
+                    .controlSize(.small)
+                    .tint(accentColor)
+                Text("\(Int((config.opacity * 100).rounded()))%")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.60))
+                    .frame(width: 36, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(shape.fill(Color.white.opacity(0.04)))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7))
+    }
+
+    // MARK: - Tab 2: Widgets Flutuantes & Filtros do Inbox
+
+    private var widgetsAndFiltersTab: some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        let channels = store.distinctChannels.isEmpty
+            ? ["deploys", "alerts", "agents", "cloud-security"]
+            : store.distinctChannels
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Filtro Global do Ticker")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
+                HStack(spacing: 6) {
+                    ForEach(TickerFocusFilter.allCases) { filter in
+                        let isSelected = (config.focusFilter == filter)
                         Button {
-                            config.density = d
+                            config.focusFilter = filter
                             onLayoutApplied?()
                         } label: {
-                            Text(d.displayName)
-                                .font(.system(size: 10, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(selected ? .white : .secondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3.5)
+                            Text(filter.displayName)
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? Color(red: 0.05, green: 0.06, blue: 0.08) : .white.opacity(0.76))
+                                .padding(.horizontal, 12)
+                                .frame(height: 28)
                                 .background(
-                                    Capsule().fill(selected ? TickerTheme.accent : MiniBoxTheme.subtleFill)
+                                    Capsule().fill(isSelected ? Color.white.opacity(0.92) : Color.white.opacity(0.06))
                                 )
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Color.white.opacity(0.04)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7))
 
-            Toggle(isOn: $config.autoPromoteInteractiveToInbox) {
-                Text("Auto-abrir AI Inbox ao chegar ⚡ ação interativa (em Calm Pill)")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Criar Widget Flutuante Independente")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.90))
+                    Text("Cada widget pode ser arrastado e redimensionado para qualquer monitor com filtro próprio.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+
+                HStack(spacing: 8) {
+                    widgetSpawnButton(title: "+ Só Ações", symbol: "bolt.fill", accent: Color(red: 0.98, green: 0.72, blue: 0.26)) {
+                        deckStore.addWidget(TickerFloatingWidgetSpec.presetActions(offsetIndex: deckStore.widgets.count))
+                        onLayoutApplied?()
+                    }
+                    widgetSpawnButton(title: "+ Só Críticos", symbol: "exclamationmark.triangle.fill", accent: TickerTheme.breaking) {
+                        deckStore.addWidget(TickerFloatingWidgetSpec.presetUrgent(offsetIndex: deckStore.widgets.count))
+                        onLayoutApplied?()
+                    }
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(channels, id: \.self) { ch in
+                            widgetSpawnButton(title: "+ #\(ch)", symbol: "number", accent: accentColor) {
+                                deckStore.addWidget(TickerFloatingWidgetSpec.presetChannel(ch, offsetIndex: deckStore.widgets.count))
+                                onLayoutApplied?()
+                            }
+                        }
+                    }
+                }
             }
-            .toggleStyle(.checkbox)
-            .controlSize(.small)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Color.white.opacity(0.04)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Widgets Ativos (\(deckStore.widgets.count))")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
+
+                if deckStore.widgets.isEmpty {
+                    Text("Nenhum widget flutuante criado ainda — clique em qualquer opção acima para destacar um canal ou fila.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .padding(.vertical, 6)
+                } else {
+                    ForEach(deckStore.widgets) { widget in
+                        activeWidgetRow(widget)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Color.white.opacity(0.04)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(shape.fill(MiniBoxTheme.subtleFill.opacity(0.65)))
-        .overlay(shape.strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.7))
     }
 
-    private func isPresetActive(_ preset: TickerHUDPreset) -> Bool {
-        switch preset {
-        case .aiInbox:
-            return modeStore.viewMode == .inboxStack && !urgencyStore.dndEnabled
-        case .calmFocus:
-            return modeStore.viewMode == .calmPill && !urgencyStore.dndEnabled
-        case .devopsRadar:
-            return modeStore.viewMode == .strip && !urgencyStore.dndEnabled
-        case .meetingSilent:
-            return modeStore.viewMode == .calmPill && urgencyStore.dndEnabled
+    private func activeWidgetRow(_ widget: TickerFloatingWidgetSpec) -> some View {
+        let summaryText = widget.filterSummaryChips.isEmpty
+            ? "Todos os itens"
+            : widget.filterSummaryChips.joined(separator: " · ")
+        let dotColor: Color = widget.isVisible ? widget.accentColor : Color.white.opacity(0.25)
+
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(widget.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(widget.isVisible ? 0.94 : 0.45))
+                Text(summaryText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.46))
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button(widget.isVisible ? "Ocultar" : "Mostrar") {
+                deckStore.setVisible(id: widget.id, visible: !widget.isVisible)
+                onLayoutApplied?()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white.opacity(0.80))
+            .padding(.horizontal, 10)
+            .frame(height: 25)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+
+            Button {
+                deckStore.removeWidget(id: widget.id)
+                onLayoutApplied?()
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .frame(width: 26, height: 25)
+                    .background(Circle().fill(Color.white.opacity(0.06)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.045)))
+    }
+
+    private func widgetSpawnButton(title: String, symbol: String, accent: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background(Capsule().fill(accent.opacity(0.14)))
+            .overlay(Capsule().strokeBorder(accent.opacity(0.36), lineWidth: 0.7))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Tab 3: Urgência, Sons & DND
+
+    private var urgencyTab: some View {
+        TickerQuickUrgencyPopover(
+            config: config,
+            urgencyStore: urgencyStore,
+            embeddedInDirector: true,
+            onClose: nil
+        )
+    }
+
+    // MARK: - Actions
+
+    private func selectMode(_ mode: TickerHUDViewMode) {
+        if let onSelectViewMode {
+            onSelectViewMode(mode)
+        } else {
+            modeStore.viewMode = mode
+            onLayoutApplied?()
         }
     }
 
@@ -2515,11 +2655,6 @@ public struct TickerHUDAssistantPopover: View {
         }
     }
 
-    private func applyPreset(_ preset: TickerHUDPreset) {
-        let plan = preset.layoutPlan
-        applyPlan(plan)
-    }
-
     private func applyPlan(_ plan: TickerHUDLayoutPlan) {
         TickerHUDAssistantEngine.apply(
             plan: plan,
@@ -2529,6 +2664,9 @@ public struct TickerHUDAssistantPopover: View {
             deckStore: deckStore,
             recordUndo: true
         )
+        if let targetMode = plan.viewMode {
+            onSelectViewMode?(targetMode)
+        }
         withAnimation(.easeOut(duration: 0.16)) {
             plannedDraft = nil
             instructionText = ""
@@ -2539,7 +2677,7 @@ public struct TickerHUDAssistantPopover: View {
             title: "HUD Atualizado",
             subtitle: plan.summary,
             symbolName: "sparkles",
-            accent: TickerTheme.accent
+            accent: accentColor
         )
     }
 
@@ -2566,12 +2704,80 @@ public struct TickerHUDAssistantPopover: View {
     }
 }
 
+// MARK: - Miniature Visual Wireframes for Each Ticker View Mode
+
+private struct TickerViewWireframe: View {
+    let mode: TickerHUDViewMode
+    let accent: Color
+    let isActive: Bool
+
+    var body: some View {
+        let frameShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let primaryFill = isActive ? accent.opacity(0.75) : Color.white.opacity(0.36)
+        let subtleFill = Color.white.opacity(isActive ? 0.18 : 0.12)
+
+        ZStack {
+            frameShape
+                .fill(Color.black.opacity(0.38))
+            frameShape
+                .strokeBorder(isActive ? accent.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 0.7)
+
+            switch mode {
+            case .strip:
+                VStack {
+                    Capsule()
+                        .fill(primaryFill)
+                        .frame(width: 52, height: 7)
+                        .padding(.top, 8)
+                    Spacer()
+                }
+            case .inboxStack:
+                VStack(spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 2.5).fill(primaryFill).frame(width: 28, height: 8)
+                    RoundedRectangle(cornerRadius: 2.5).fill(subtleFill).frame(width: 28, height: 8)
+                    RoundedRectangle(cornerRadius: 2.5).fill(subtleFill).frame(width: 28, height: 7)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, 8)
+            case .board:
+                HStack(spacing: 3.5) {
+                    RoundedRectangle(cornerRadius: 2.5).fill(primaryFill).frame(width: 15, height: 26)
+                    RoundedRectangle(cornerRadius: 2.5).fill(subtleFill).frame(width: 15, height: 26)
+                    RoundedRectangle(cornerRadius: 2.5).fill(subtleFill).frame(width: 15, height: 26)
+                }
+            case .focus:
+                VStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 4).fill(primaryFill).frame(width: 38, height: 22)
+                    HStack(spacing: 4) {
+                        Circle().fill(primaryFill).frame(width: 3, height: 3)
+                        Circle().fill(subtleFill).frame(width: 3, height: 3)
+                        Circle().fill(subtleFill).frame(width: 3, height: 3)
+                    }
+                }
+            case .calmPill:
+                VStack {
+                    HStack {
+                        Spacer()
+                        Capsule()
+                            .fill(primaryFill)
+                            .frame(width: 24, height: 7)
+                            .padding(.top, 8)
+                            .padding(.trailing, 8)
+                    }
+                    Spacer()
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Quick Urgency, Sound & DND Popover (Direct from HUD 🔔)
 
 @MainActor
 public struct TickerQuickUrgencyPopover: View {
     @Bindable var config: TickerConfigStore
     @Bindable var urgencyStore: TickerUrgencyStore
+    var embeddedInDirector: Bool
     var onClose: (() -> Void)?
 
     @State private var showNewRuleForm = false
@@ -2584,15 +2790,17 @@ public struct TickerQuickUrgencyPopover: View {
     public init(
         config: TickerConfigStore = .shared,
         urgencyStore: TickerUrgencyStore = .shared,
+        embeddedInDirector: Bool = false,
         onClose: (() -> Void)? = nil
     ) {
         self.config = config
         self.urgencyStore = urgencyStore
+        self.embeddedInDirector = embeddedInDirector
         self.onClose = onClose
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 12) {
             headerBar
             dndCard
 
@@ -2601,21 +2809,30 @@ public struct TickerQuickUrgencyPopover: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            ScrollView(.vertical) {
+            if embeddedInDirector {
                 VStack(spacing: 6) {
                     ForEach(urgencyStore.rules) { rule in
                         ruleRow(rule)
                     }
                 }
+            } else {
+                ScrollView(.vertical) {
+                    VStack(spacing: 6) {
+                        ForEach(urgencyStore.rules) { rule in
+                            ruleRow(rule)
+                        }
+                    }
+                }
+                .frame(maxHeight: 250)
             }
-            .frame(maxHeight: 250)
 
             if !config.mutedChannels.isEmpty {
                 mutedChannelsStrip
             }
         }
-        .padding(14)
-        .frame(width: 452)
+        .padding(embeddedInDirector ? 0 : 14)
+        .frame(width: embeddedInDirector ? nil : 452)
+        .frame(maxWidth: embeddedInDirector ? .infinity : nil, alignment: .leading)
     }
 
     private var headerBar: some View {

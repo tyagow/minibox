@@ -34,7 +34,7 @@ struct TickerTests {
         #expect(app.supportsStandaloneWindow == false)
         #expect(app.defaultHotkey == HotkeyDescriptor(
             keyCode: UInt32(kVK_ANSI_T),
-            carbonModifiers: UInt32(cmdKey | shiftKey)
+            carbonModifiers: UInt32(cmdKey | optionKey | shiftKey)
         ))
         #expect(app.additionalShortcuts.contains(where: { $0.id == TickerMiniApp.quickPostActionID }))
         #expect(app.makeMainView() != nil)

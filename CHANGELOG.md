@@ -3,6 +3,25 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [2.10.0] — 2026-12-11
+
+### Added & Redesigned
+- **5 Purpose-Driven Ticker HUD Views (Every Mode Has a Clear Cognitive Job):**
+  - **`Strip`** — Peripheral horizontal radar while coding/writing without taking vertical space.
+  - **`Inbox`** — Flexible AI-prioritized triage queue with **new inline lens/channel filters (`Tudo` · `Ações` · `Alertas` · `#canais`)**, 1-click **`+ Widget` channel detach**, and **`Compacto / Confortável`** card density toggle.
+  - **`Board` (NEW)** — Wide, resizable 3-column parallel glass board (**`Ações & Decisões`** · **`Alertas & Incidentes`** · **`Feed & Canais`**) so pending decisions are never buried under alert streams.
+  - **`Focus` (NEW)** — Single-card Zen decision deck (`← 1 / N →`) with generous breathing room and auto-advance to eliminate cognitive overload.
+  - **`Pill`** — Quiet ambient counter expanding in 1 click.
+  - Every view persists its own independent screen position and resizable frame (`inboxFrame`, `boardFrame`, `focusFrame`, `pillOrigin`, `customFrame`).
+- **Spacious, Freely Movable & Resizable Obsidian HUD Director Window:**
+  - Replaced the cramped, immovable 472px `Assistente de HUD` / `Urgência` popover with a native, unified-compact, freely movable & resizable **Obsidian Glass Command Studio (`740 × 580pt`, resizable `580×440` → `1120×860`)** that stays open side-by-side while you test Ticker live.
+  - Organized into 3 calm tabs (**`Visualizações`** with miniature visual wireframe previews & rationale for all 5 views, **`Widgets & Filtros`**, and **`Urgência & Sons`**) beneath a clean Quick-Chat-grade Voice + Natural Language command composer.
+- **MiniBox Living Capsule (Per-App HUD) — Smooth 120Hz Dragging & Ergonomic Redesign:**
+  - Fixed the bug where hovering over the small per-app pill immediately expanded it into an un-draggable ribbon with only an invisible 8pt top strip.
+  - Added a dedicated **30pt draggable per-app top header bar** (6-dot grip + centered grabber + clickable active app icon/folder/DND badge + Pin + Collapse), full-surface background drag on both collapsed and expanded states, a **170ms hover-intent delay** so grabbing the pill never morphs under your cursor, and drag-locked hover state across all monitors.
+- **Browser-Safe Ticker Hotkey (`⌥⇧⌘T`):**
+  - Changed Ticker's global toggle hotkey from `⌘⇧T` to **`⌥⇧⌘T`** (`Option + Shift + Command + T`) so it never hijacks Chrome / Arc / Safari "Reopen Closed Tab" (`⌘⇧T`).
+
 ## [2.9.2] — 2026-12-11
 
 ### Fixed

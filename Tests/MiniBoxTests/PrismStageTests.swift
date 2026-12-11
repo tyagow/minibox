@@ -605,7 +605,7 @@ struct PrismStageTests {
         var all: [HotkeyDescriptor] = app.additionalShortcuts.compactMap(\.defaultHotkey)
         if let primary = app.defaultHotkey { all.append(primary) }
         all.append(contentsOf: [.cmdShiftX, .cmdShiftK, .cmdShiftD, MiniAppRegistry.defaultOpenHubHotkey])
-        all.append(HotkeyDescriptor(keyCode: UInt32(kVK_ANSI_T), carbonModifiers: UInt32(cmdKey | shiftKey)))
+        all.append(HotkeyDescriptor(keyCode: UInt32(kVK_ANSI_T), carbonModifiers: UInt32(cmdKey | optionKey | shiftKey)))
         #expect(Set(all).count == all.count, "⌥⇧E must not collide with any MiniBox shortcut")
 
         let menu = try #require(app.menuActions.first(where: { $0.id == PrismMiniApp.spatialStageActionID }))
