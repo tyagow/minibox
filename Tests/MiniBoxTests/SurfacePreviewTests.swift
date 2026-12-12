@@ -1,7 +1,9 @@
 import SwiftUI
 import Testing
+@testable import MiniBoxApp
 @testable import MiniBoxCore
 @testable import PrismTool
+@testable import SnapShotTool
 @testable import TickerTool
 
 /// Draws the real windows to PNG files with invented data: `MINIBOX_PREVIEW_DIR=/tmp/x ./scripts/test.sh --filter SurfacePreview`.
@@ -211,6 +213,114 @@ struct SurfacePreviewTests {
                     try await Self.write(hover, NSSize(width: 900, height: 700), "prism-\(name)-5-mouse")
                 }
                 if label == "2-conversa" { try await Self.write(view, NSSize(width: 560, height: 700), "prism-\(name)-4-estreito") }
+            }
+        }
+    }
+
+    /// Stands for an app that is in the window, with invented data.
+    private final class PreviewApp: MiniApp {
+        let id: String, name = "Exemplo", tagline = "Exemplo", symbolName = "star", accentColor = Color.blue
+        let category = MiniAppCategory.productivity, defaultHotkey: HotkeyDescriptor? = nil, menuActions: [MiniAppMenuAction] = []
+        let page: AnyView
+        init(_ id: String, _ page: some View) { self.id = id; self.page = AnyView(page) }
+        func triggerPrimaryAction() {}
+        func makeMainView() -> AnyView? { page }
+    }
+
+    /// Invented captures: soft shapes that look like windows, in several sizes.
+    private static func captures(in folder: URL, count: Int) throws {
+        for index in 0..<count {
+            let size = [(1440, 900), (900, 1100), (1600, 620), (720, 480)][index % 4]
+            let space = CGColorSpaceCreateDeviceRGB()
+            let context = try #require(CGContext(data: nil, width: size.0, height: size.1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let hue = CGFloat(index) / CGFloat(count)
+            context.setFillColor(NSColor(hue: hue, saturation: 0.35, brightness: 0.32, alpha: 1).cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: size.0, height: size.1))
+            for line in 0..<7 {
+                context.setFillColor(NSColor(hue: hue, saturation: 0.25, brightness: line == 0 ? 0.95 : 0.6, alpha: 1).cgColor)
+                context.fill(CGRect(x: 80, y: size.1 - 120 - line * 60, width: [520, 380, 460, 300, 420, 360, 240][line], height: line == 0 ? 34 : 18))
+            }
+            let image = try #require(context.makeImage())
+            let url = folder.appendingPathComponent("captura-\(index + 1).png")
+            let file = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(file, image, nil)
+            let isWritten = CGImageDestinationFinalize(file)
+            #expect(isWritten)
+            try FileManager.default.setAttributes([.creationDate: Date().addingTimeInterval(-3_700 * Double(index * index + 1))], ofItemAtPath: url.path)
+        }
+    }
+
+    @Test func window() async throws {
+        let suite = "minibox.test.preview.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        // Next to the pictures: other runs on the same Mac empty the shared temporary folder.
+        let output = try #require(ProcessInfo.processInfo.environment["MINIBOX_PREVIEW_DIR"])
+        let folder = URL(fileURLWithPath: output).appendingPathComponent(".\(suite)")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("vazio"), withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try Self.captures(in: folder, count: 9)
+        let reader = TickerReader { _, prompt in
+            prompt.contains("Publicar") ? Self.answer("precisa", "Corrige a perda de rascunhos. Os 212 testes passaram e dá para desfazer em 1 clique.", "espera você",
+                facts: [("Testes", "212/212"), ("Desfazer", "1 clique"), ("Pessoas afetadas", "38")])
+                : prompt.contains("Apagar") ? Self.answer("precisa", "Quer apagar dados antigos e não diz se há cópia.", "espera você", missing: ["se existe cópia"])
+                : Self.answer("saber", "O gasto com IA subiu 40% esta semana.", "gasto mudou")
+        }
+        let config = TickerConfigStore(defaults: defaults), store = TickerStore(storageURL: folder.appendingPathComponent("radar.json"))
+        let radar = TickerHUDController(store: store, config: config, urgency: .init(defaults: defaults), place: .main, defaults: defaults, reader: reader)
+        config.isHUDVisible = false
+        let no = TickerCardAction(id: "no", label: "Esperar")
+        store.post(text: "Gasto com IA da semana", fullContent: "subiu 40%", source: "Gemini")
+        store.post(text: "Apagar a tabela antiga de pedidos?", source: "Codex", interaction: .init(actions: [.init(id: "go", label: "Apagar", style: .destructive), no]))
+        let full = try #require(store.post(text: "Publicar a versão 2.4 agora?", fullContent: "Testes: 212/212", source: "Claude Code",
+                                           interaction: .init(actions: [.init(id: "yes", label: "Publicar", style: .primary), no])))
+        for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 5) }
+
+        let storage = SnapShotStorage(defaults: defaults, customFolder: folder)
+        let nothing = SnapShotStorage(defaults: defaults, customFolder: folder.appendingPathComponent("vazio"))
+        func captures(_ storage: SnapShotStorage, opened: String? = nil, canSee: Bool = true) -> SnapShotPage {
+            SnapShotPage(storage: storage, shortcut: "⌘⇧X", onCapture: {}, onCaptureScreen: {}, onAnnotate: { _ in }, canSeeScreen: { canSee },
+                         selectedID: opened, openedID: opened)
+        }
+        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
+        registry.register(PreviewApp("ticker", TickerSurfaceView(controller: radar, floatingRadar: radar)))
+        registry.register(PreviewApp("prism", MiniBoxTheme.Obsidian.canvas))
+        registry.register(PreviewApp("snapshot", captures(storage)))
+        let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { store.pendingActionItems.count }, problems: { 2 })
+
+        let sizes = [("janela", NSSize(width: 1240, height: 800)), ("minima", MainWindowController.minimum)]
+        for (name, text, density) in [("100", 1.0, MiniBoxVisualDensity.balanced), ("125", 1.25, .balanced), ("144xl", 1.44, .xl)] {
+            let scale = config.displayScale
+            scale.set(readingScale: text, density: density, persist: false)
+            for (label, size) in sizes {
+                for place in MainPlace.allCases {
+                    navigation.open(place)
+                    if place == .radar, label == "janela" { radar.open(full) } else { radar.closeDetail() }
+                    let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}) { Text("Ajustes") }
+                    // The buttons of the window, which a borderless test window does not have.
+                        .overlay(alignment: .topLeading) {
+                            HStack(spacing: 8) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 12) } }
+                                .frame(height: 12).padding(.leading, 13).padding(.top, 13)
+                        }
+                        .environment(\.miniboxScale, scale.metrics).font(scale.metrics.font(.body))
+                    try await Self.write(view, size, "janela-\(name)-\(label)-\(place.rawValue)")
+                }
+            }
+            let page = NSSize(width: 880, height: 640), metrics = scale.metrics
+            try await Self.write(captures(nothing, canSee: false).environment(\.miniboxScale, metrics), page, "capturas-\(name)-vazio")
+            try await Self.write(captures(storage, opened: storage.items[1].id).environment(\.miniboxScale, metrics), page, "capturas-\(name)-aberta")
+
+            let model = CommandPaletteModel()
+            AppSearch.register(registry: registry, navigation: navigation, commands: AppCommands(), captures: storage)
+            defer { for id in ["minibox.shell.actions", "minibox.shell.screenshots"] { MiniBoxCommandSearch.shared.unregisterProvider(id: id) } }
+            let palette = NSSize(width: 620 * text, height: 460 * text)
+            for (label, query) in [("inicio", ""), ("busca", "config"), ("nada", "xyzw")] {
+                model.reset()
+                model.query = query
+                try await Self.write(CommandPaletteView(model: model) { _ in }.environment(\.miniboxScale, metrics), palette, "busca-\(name)-\(label)")
             }
         }
     }

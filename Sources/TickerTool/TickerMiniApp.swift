@@ -29,6 +29,8 @@ public final class TickerMiniApp: MiniApp {
     public let feedPoller: TickerFeedPoller
     public let mcpHandler: TickerMCPHandler
     public let mcpServer: TickerMCPServer
+    /// The app shows where the user connects an AI.
+    public var onOpenConnections: (@MainActor () -> Void)?
 
     public init(
         store: TickerStore = .shared,
@@ -252,22 +254,6 @@ public final class TickerMiniApp: MiniApp {
         hudController.presentQuickPost()
     }
 
-    public func openAIAgentsStudio() {
-        config.activeTab = .agents
-        if NSApp != nil {
-            NSApp.activate(ignoringOtherApps: true)
-            if let hubWindow = NSApp.windows.first(where: { !($0 is NSPanel) }) {
-                hubWindow.makeKeyAndOrderFront(nil)
-            }
-        }
-        ToastHUD.shared.show(
-            title: "IAs conectadas",
-            subtitle: "Conecte uma IA ao Radar",
-            symbolName: "sparkles.rectangle.stack",
-            accent: TickerTheme.accent
-        )
-    }
-
     public func commandSearchResults(for query: String) -> [MiniBoxSearchResult] {
         var results: [MiniBoxSearchResult] = []
 
@@ -310,7 +296,7 @@ public final class TickerMiniApp: MiniApp {
                     badge: "IAs",
                     score: query.isEmpty ? 54 : studioScore + 4
                 ) { [weak self] in
-                    self?.openAIAgentsStudio()
+                    self?.onOpenConnections?()
                 }
             )
         }
@@ -351,7 +337,7 @@ public final class TickerMiniApp: MiniApp {
                             self.hudController.showHUD()
                         }
                         ToastHUD.shared.show(
-                            title: "Headline Copied",
+                            title: "Copiado",
                             subtitle: item.text,
                             symbolName: "doc.on.clipboard.fill",
                             accent: item.priority.accentColor
@@ -393,17 +379,7 @@ public final class TickerMiniApp: MiniApp {
     }
 
     public func makeMainView() -> AnyView? {
-        AnyView(
-            TickerMainView(
-                store: store,
-                config: config,
-                server: mcpServer,
-                feedPoller: feedPoller,
-                hud: hudController,
-                onResetFloatingPosition: { [weak self] in self?.hudController.resetFloatingPosition() },
-                onRestartServer: { [weak self] in self?.restartServer() }
-            )
-        )
+        AnyView(TickerSurfaceView(controller: mainRadar, floatingRadar: hudController))
     }
 
     public func makeSettingsView() -> AnyView? {

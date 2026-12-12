@@ -6,7 +6,6 @@ import Observation
 @Observable
 public final class MiniAppRegistry {
     public static let openHubActionID = "minibox.open-hub"
-    public static let selectToolNotification = Notification.Name("minibox.registry.selectTool")
     public static let defaultOpenHubHotkey = HotkeyDescriptor(
         keyCode: UInt32(kVK_ANSI_M),
         carbonModifiers: UInt32(cmdKey | shiftKey)

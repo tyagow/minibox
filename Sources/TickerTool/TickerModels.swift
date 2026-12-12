@@ -201,16 +201,6 @@ public enum TickerPriority: String, CaseIterable, Identifiable, Codable, Sendabl
     }
 }
 
-public enum TickerTab: String, CaseIterable, Identifiable, Sendable {
-    case board = "Board"
-    case design = "Design"
-    case feeds = "Feeds"
-    case agents = "AI Agents"
-    case mcp = "MCP"
-
-    public var id: String { rawValue }
-}
-
 // MARK: - Standing AI Agent Instructions & MCP Activity
 
 public enum TickerAgentPreset: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -1424,9 +1414,6 @@ public final class TickerConfigStore {
             }
         }
     }
-
-    /// In-memory active tab in `TickerMainView` so Command Palette or deep actions can jump directly to `AI Agents`.
-    public var activeTab: TickerTab = .board
 
     /// In-memory ring buffer of the last 25 MCP / agent hub calls for live visibility in the AI Agents Studio.
     public private(set) var recentMCPActivity: [TickerMCPActivityEntry] = []
