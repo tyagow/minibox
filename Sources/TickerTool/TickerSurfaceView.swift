@@ -46,8 +46,9 @@ private struct TickerSurfaceContent: View {
         GeometryReader { proxy in
             let depth = MiniBoxSurfaceState.depth(width: proxy.size.width, height: proxy.size.height)
             let compact = depth == .whisper
+            let narrow = proxy.size.width < metrics.space(450) + 95 * (metrics.text - 1)
             VStack(spacing: 0) {
-                header(compact: compact, width: proxy.size.width)
+                header(compact: compact, narrow: narrow)
                     .onChange(of: metrics, initial: true) { _, value in
                         if floating && compact { controller.fitWhisper(value) }
                     }
@@ -55,8 +56,8 @@ private struct TickerSurfaceContent: View {
                     if let offer = context.suggestion, proxy.size.height >= 155 {
                         suggestion(offer).padding(.bottom, metrics.space(5))
                     }
-                    if proxy.size.height >= metrics.controlHeight(42) + metrics.controlHeight(28) + 60 {
-                        filterStrip
+                    if floating || narrow, proxy.size.height >= metrics.controlHeight(42) + metrics.controlHeight(28) + 60 {
+                        filterStrip.padding(.bottom, metrics.space(6))
                     }
                     Divider()
                     if controller.commandOpen { commandBar }
@@ -95,7 +96,10 @@ private struct TickerSurfaceContent: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: MiniBoxUnifiedSurfaceBus.stopObserverVoiceNotification)) { note in
             if note.object == nil || (note.object as? NSWindow) === host.window {
-                if !floating && !state.detached { controller.endEditing() }
+                if !floating && !state.detached {
+                    controller.voice.stopListening(commitFinal: false)
+                    controller.decisionVoice.stopListening(commitFinal: false)
+                }
             }
         }
         .onDisappear {
@@ -125,7 +129,7 @@ private struct TickerSurfaceContent: View {
         }
     }
 
-    private func header(compact: Bool, width: CGFloat) -> some View {
+    private func header(compact: Bool, narrow: Bool) -> some View {
         let hidden = controller.outside.count
         let pending = store.foregroundDecisions.count
         let decisionVoice = controller.focusedDecision.map { _ in controller.decisionVoice }
@@ -134,9 +138,11 @@ private struct TickerSurfaceContent: View {
             if floating {
                 DragGripDots(color: .secondary).frame(width: 15, height: 30).overlay(TickerHeaderDragArea())
             }
-            MiniBoxScaleButton(.ticker, store: controller.config.displayScale)
+            if floating || state.paneMode == .split {
+                MiniBoxScaleButton(.ticker, store: controller.config.displayScale)
+            }
             headerActions(compact: compact, hidden: hidden, pending: pending, listening: listening,
-                          decision: decisionVoice != nil, narrow: width < metrics.space(450) + 95 * (metrics.text - 1))
+                          decision: decisionVoice != nil, narrow: narrow)
         }
         .padding(.horizontal, metrics.space(12))
         .frame(height: metrics.controlHeight(42))
@@ -166,10 +172,12 @@ private struct TickerSurfaceContent: View {
                     if let offer = context.suggestion { suggestion(offer) } else { whisper }
                 }
             } else {
-                Label("\(pending)", systemImage: "bolt.fill").monospacedDigit()
-                    .font(metrics.font(.caption))
-                    .foregroundStyle(pending > 0 ? Color.orange : .secondary)
-                    .help("Decisões pendentes")
+                if floating {
+                    Label("\(pending)", systemImage: "bolt.fill").monospacedDigit()
+                        .font(metrics.font(.caption))
+                        .foregroundStyle(pending > 0 ? Color.orange : .secondary)
+                        .help("Decisões pendentes")
+                }
                 if let frozen = controller.frozenItems {
                     let ids = Set(frozen.map(\.id))
                     let count = controller.visibleItems.filter { !ids.contains($0.id) && (!$0.isRead || $0.hasPendingInteraction) }.count
@@ -179,7 +187,11 @@ private struct TickerSurfaceContent: View {
                     }
                 }
             }
-            Spacer(minLength: 0)
+            if !floating && !narrow && !compact {
+                filterStrip
+            } else {
+                Spacer(minLength: 0)
+            }
             if !compact && (selected != nil || controller.showingOutside) {
                 Button(action: controller.closeDetail) { Image(systemName: "chevron.backward.circle") }.help("Voltar à fila")
             }
@@ -191,14 +203,14 @@ private struct TickerSurfaceContent: View {
                 Image(systemName: listening ? "waveform" : "mic")
                     .foregroundStyle(listening ? Color.orange : .primary)
             }.help(!decision ? "Ditar comando" : "Preparar resposta por voz")
-            if floating && bus.isPrismAvailable {
-                Button { bus.dock() } label: { Image(systemName: "sidebar.right") }.help("Consolidar no Prism")
-            } else if !floating {
-                Button { bus.detach() } label: { Image(systemName: "arrow.up.right") }.help("Separar ↗")
+            if floating {
+                if bus.isPrismAvailable {
+                    Button { bus.dock() } label: { Image(systemName: "sidebar.right") }.help("Consolidar no Prism")
+                }
+                Button { controller.hideHUD() } label: {
+                    Image(systemName: "xmark").foregroundStyle(.secondary)
+                }.help("Ocultar painel")
             }
-            Button {
-                if floating { controller.hideHUD() } else { controller.endEditing(); bus.toggle() }
-            } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }.help("Ocultar painel")
         }
         .font(.system(size: metrics.icon(13), weight: .medium))
         .frame(minHeight: metrics.controlHeight(42))
@@ -308,7 +320,7 @@ private struct TickerSurfaceContent: View {
                 Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
             }
         }
-        .font(metrics.font(.caption).weight(.medium)).padding(.horizontal, metrics.space(15)).padding(.bottom, metrics.space(6))
+        .font(metrics.font(.caption).weight(.medium)).padding(.horizontal, metrics.space(15))
     }
 
     private func remove(_ filter: MiniBoxSurfaceFilter) {

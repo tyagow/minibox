@@ -191,7 +191,7 @@ public struct TickerHTTPResponse: Sendable {
 public final class TickerMCPHandler {
     public static let protocolVersion = "2025-03-26"
     public static let serverName = "minibox-mcp-hub"
-    public static let serverVersion = "3.1.0"
+    public static let serverVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "4.0.1"
 
     private var breakingPosts: [String: [Date]] = [:]
     private let store: TickerStore

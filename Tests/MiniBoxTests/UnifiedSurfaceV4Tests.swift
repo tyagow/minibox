@@ -52,8 +52,9 @@ struct UnifiedSurfaceV4Tests {
         try isolated { defaults, store in
             let bus = MiniBoxUnifiedSurfaceBus(defaults: defaults)
             let item = try #require(store.post(text: "Revisar", interaction: decision()))
-            bus.detach()
+            bus.setPaneMode(.tickerOnly)
             bus.state.select(item.id)
+            bus.state.isUserEditing = true
             let session = store.decisions
             let draft = session.draft(for: item)
             draft.stage("Prévia", for: item)
@@ -64,7 +65,10 @@ struct UnifiedSurfaceV4Tests {
             draft.pendingInputActionID = "review"
             draft.focusedField = .form("reason")
             draft.selection = NSRange(location: 1, length: 2)
+            bus.detach()
+            #expect(bus.detached && !bus.expanded && bus.state.isUserEditing)
             bus.dock()
+            #expect(bus.paneMode == .tickerOnly && !bus.detached && bus.state.isUserEditing)
             let docked = session.draft(for: item)
             #expect(docked === draft && docked.inputText == "  👩🏽‍💻 Olá\n  ")
             bus.detach()

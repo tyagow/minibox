@@ -270,11 +270,7 @@ public final class PrismCardSession {
         self.audioFilePath = nil
         self.isSessionPinned = false
         self.showSourcePreview = ingested.hasImage
-        if UserDefaults.standard.object(forKey: Self.windowPinDefaultsKey) == nil {
-            self.isPinned = true
-        } else {
-            self.isPinned = UserDefaults.standard.bool(forKey: Self.windowPinDefaultsKey)
-        }
+        self.isPinned = UserDefaults.standard.bool(forKey: Self.windowPinDefaultsKey)
         if UserDefaults.standard.object(forKey: Self.glassModeDefaultsKey) == nil {
             self.isTranslucent = true
         } else {
@@ -325,11 +321,7 @@ public final class PrismCardSession {
         } else {
             self.isTranslucent = UserDefaults.standard.bool(forKey: Self.glassModeDefaultsKey)
         }
-        if UserDefaults.standard.object(forKey: Self.windowPinDefaultsKey) == nil {
-            self.isPinned = true
-        } else {
-            self.isPinned = UserDefaults.standard.bool(forKey: Self.windowPinDefaultsKey)
-        }
+        self.isPinned = UserDefaults.standard.bool(forKey: Self.windowPinDefaultsKey)
     }
 
     @discardableResult
@@ -1188,7 +1180,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     /// Resolves a session ID if another Prism surface (e.g. Spatial Stage) currently owns the live instance.
     public var onResolveLiveSession: (@MainActor (_ sessionID: UUID) -> PrismCardSession?)?
 
-    private var panel: PrismCardPanel?
+    private var panel: PrismCardWindow?
     private var hostState: PrismCardHostState?
     private var visibilityGeneration: UInt64 = 0
 
@@ -1257,11 +1249,17 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    private func revealChatIfNeeded() {
+        let bus = MiniBoxUnifiedSurfaceBus.shared
+        if bus.paneMode == .tickerOnly, bus.bridge != nil { bus.setPaneMode(.split) }
+    }
+
     public func present(
         ingested: IngestedText,
         initialInstruction: String? = nil,
         forceRefresh: Bool = false
     ) {
+        revealChatIfNeeded()
         if initialInstruction == nil,
            !forceRefresh,
            let cached = PrismSessionStore.shared.findCachedSession(
@@ -1291,6 +1289,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     }
 
     public func presentSavedSession(id: UUID) {
+        revealChatIfNeeded()
         if let adopted = onResolveLiveSession?(id) {
             presentSession(adopted, autoRunInstruction: nil, shouldAutoRun: false)
             return
@@ -1388,6 +1387,10 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
     public func windowDidResize(_ notification: Notification) {
         if let resized = notification.object as? NSWindow {
+            let bus = MiniBoxUnifiedSurfaceBus.shared
+            if resized.frame.width < 640, bus.paneMode == .split, bus.bridge != nil {
+                bus.setPaneMode(.tickerOnly)
+            }
             savePanelFrame(resized)
         }
     }
@@ -1463,6 +1466,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     private func bringPanelToFront(_ window: NSWindow) {
         NSRunningApplication.current.activate(options: [.activateAllWindows])
         NSApp?.activate(ignoringOtherApps: true)
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
     }
@@ -1472,6 +1476,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         // Keep pinned Prism smoothly above regular windows without covering system status menus,
         // and unpinned Prism at normal layer so it behaves like a standard macOS window (never vanishing!).
         window.level = pinned ? .floating : .normal
+        window.collectionBehavior = pinned
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary]
+            : [.fullScreenPrimary, .managed, .participatesInCycle]
     }
 
     // MARK: - Hidden-Ready Toast Binding
@@ -1589,6 +1596,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         startVoiceListening: Bool = false
     ) {
         let trimmedPrompt = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if startVoiceListening || !trimmedPrompt.isEmpty { revealChatIfNeeded() }
         let cleanedTitle: String? = {
             guard let raw = sessionTitle?.replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1773,7 +1781,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
         let initialFrame = resolvedInitialFrame(showSidebar: host.showHistorySidebar)
 
-        let cardPanel = PrismCardPanel(
+        let cardPanel = PrismCardWindow(
             contentRect: initialFrame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -1791,16 +1799,11 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         cardPanel.isOpaque = false
         cardPanel.backgroundColor = .clear
         cardPanel.hasShadow = true
-        // CRITICAL: NSPanel defaults hidesOnDeactivate = true, which hid Prism whenever
-        // you clicked ANY other app — even when pinned! Keep false so Prism stays smoothly on screen.
-        cardPanel.hidesOnDeactivate = false
         cardPanel.isReleasedWhenClosed = false
-        cardPanel.isFloatingPanel = false
         applyPinLevel(to: cardPanel, pinned: newSession.isPinned)
         // CRITICAL: Keep false so dragging over text ALWAYS selects text cleanly!
         // Window dragging is handled explicitly by WindowDragHandleView in the top titlebar.
         cardPanel.isMovableByWindowBackground = false
-        cardPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         cardPanel.minSize = NSSize(width: 560, height: 440)
         cardPanel.delegate = self
         cardPanel.onClearHistorySearchIfFocused = { [weak self] in
@@ -1825,6 +1828,12 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
         let rootView = PrismFloatingCardView(
             hostState: host,
+            onShowSplit: { [weak cardPanel] in
+                guard let cardPanel, cardPanel.frame.width < 640 else { return }
+                var frame = cardPanel.frame
+                frame.size.width = 720
+                cardPanel.setFrame(cardPanel.constrainFrameRect(frame, to: cardPanel.screen), display: true)
+            },
             onTogglePin: { [weak self, weak cardPanel] pinned in
                 self?.applyPinLevel(to: cardPanel, pinned: pinned)
             },
@@ -1894,7 +1903,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             }
         )
 
-        cardPanel.contentView = NSHostingView(rootView: rootView.miniBoxDisplay(.prism))
+        let hosting = NSHostingView(rootView: rootView.miniBoxDisplay(.prism))
+        hosting.sizingOptions = []
+        cardPanel.contentView = hosting
         self.panel = cardPanel
 
         cardPanel.alphaValue = 0
@@ -1911,7 +1922,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class PrismCardPanel: NSPanel {
+private final class PrismCardWindow: NSWindow {
     var onEscape: (() -> Void)?
     var onClearHistorySearchIfFocused: (() -> Bool)?
 
@@ -1984,6 +1995,7 @@ private struct PrismHoverHint: Equatable {
 private struct PrismFloatingCardView: View {
     @Environment(\.miniboxScale) private var metrics
     @Bindable var hostState: PrismCardHostState
+    let onShowSplit: () -> Void
     let onTogglePin: (Bool) -> Void
     let onToggleZoom: () -> Void
     let onToggleSidebar: () -> Void
@@ -2182,16 +2194,46 @@ private struct PrismFloatingCardView: View {
 
     private var historyWidth: CGFloat { min(320, max(210, metrics.space(232) + (metrics.text - 1) * 64)) }
 
+    private let bus = MiniBoxUnifiedSurfaceBus.shared
+    private var tickerOnly: Bool { bus.paneMode == .tickerOnly && bus.bridge != nil }
+
+    private var workspaceHeader: some View {
+        HStack(spacing: 8) {
+            PrismTickerControls()
+            if tickerOnly {
+                Spacer()
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { titleBar }
+                headerOverflowMenu
+            }
+            MiniBoxScaleButton(tickerOnly ? .ticker : .prism)
+            if bus.expanded && bus.bridge != nil {
+                Button { bus.detach() } label: {
+                    Image(systemName: "arrow.up.right").frame(width: 26, height: 28)
+                }.help("Flutuar Ticker em outra janela")
+            }
+            Button {
+                session.isPinned.toggle()
+                onTogglePin(session.isPinned)
+            } label: {
+                Image(systemName: session.isPinned ? "pin.fill" : "pin")
+                    .foregroundStyle(session.isPinned ? prismAccent : Color.primary)
+                    .frame(width: 26, height: 28)
+            }.help(session.isPinned ? "Desafixar janela" : "Fixar acima dos outros apps")
+            Button(action: onHideWindow) {
+                Image(systemName: "eye.slash").frame(width: 28, height: 28)
+            }.help("Esconder janela (⌥⌘E)")
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 13, weight: .medium))
+        .padding(.leading, 88).padding(.trailing, 12)
+        .frame(height: max(44, metrics.controlHeight(38)))
+        .background(WindowDragHandleView())
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: metrics.space(8)) {
-                Color.clear.frame(width: 72, height: 1)
-                MiniBoxScaleButton(.prism)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    titleBar
-                }
-                headerOverflowMenu.padding(.trailing, metrics.space(10))
-            }.frame(height: metrics.controlHeight(38)).background(WindowDragHandleView())
+            workspaceHeader
             Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
 
             HStack(spacing: 0) {
@@ -2241,7 +2283,12 @@ private struct PrismFloatingCardView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .modifier(PrismTickerDrawer(minimumChatWidth: 530 + (hostState.showHistorySidebar ? historyWidth : 0)))
+            .onGeometryChange(for: Bool.self) { [historyWidth] proxy in
+                proxy.size.width >= 320 + historyWidth
+            } action: { fits in
+                if !fits { hostState.showHistorySidebar = false }
+            }
+            .modifier(PrismTickerDrawer(historyWidth: hostState.showHistorySidebar ? historyWidth : 0))
             .animation(.easeInOut(duration: 0.18), value: hostState.showHistorySidebar)
             .task(id: session.workspacePath) {
                 let projects = PrismWorkspaceStore.shared.savedProjects.map(\.path)
@@ -2291,6 +2338,7 @@ private struct PrismFloatingCardView: View {
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
+            .disabled(tickerOnly)
             .frame(width: 0, height: 0)
             .opacity(0.001)
             .accessibilityHidden(true)
@@ -2303,6 +2351,15 @@ private struct PrismFloatingCardView: View {
         }
         .onDisappear {
             if voiceController.state.isListening || voiceController.state == .requestingPermission {
+                voiceController.stopListening(commitFinal: false)
+            }
+        }
+        .onChange(of: bus.paneMode) { _, mode in
+            if mode == .split { onShowSplit() }
+        }
+        .onChange(of: tickerOnly) { _, hidden in
+            if hidden {
+                clearHover()
                 voiceController.stopListening(commitFinal: false)
             }
         }
@@ -2345,7 +2402,7 @@ private struct PrismFloatingCardView: View {
             }
         }
         .overlay {
-            if isDropTargeted {
+            if isDropTargeted && !tickerOnly {
                 ZStack {
                     Color(red: 0.06, green: 0.07, blue: 0.10).opacity(0.88)
                     RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
@@ -2366,7 +2423,7 @@ private struct PrismFloatingCardView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
+            !tickerOnly && handleDroppedProviders(providers)
         }
         .animation(.easeOut(duration: 0.12), value: hoverHint)
         .preferredColorScheme(.dark)
@@ -2481,8 +2538,7 @@ private struct PrismFloatingCardView: View {
     private func scheduleCommandFocus() {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(35))
-            let bus = MiniBoxUnifiedSurfaceBus.shared
-            guard !bus.expanded || !bus.state.isUserEditing else { return }
+            guard !tickerOnly, !bus.expanded || !bus.state.isUserEditing else { return }
             isCommandFocused = true
         }
     }
@@ -2633,23 +2689,16 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
-            // Quiet Brand / Conversation Title
-            HStack(spacing: metrics.space(5)) {
-                Image(systemName: "diamond.fill")
-                    .font(.system(size: metrics.icon(9.5), weight: .bold))
-                    .foregroundStyle(prismAccent.opacity(0.90))
-                Text(
-                    isPureQuickChat
-                        ? (session.turns.isEmpty || session.title == "Quick Chat" ? "Prism" : session.title)
-                        : "Prism"
-                )
-                .font(metrics.font(12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.84))
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if isPureQuickChat && !session.turns.isEmpty && session.title != "Quick Chat" {
+                Text(session.title)
+                    .font(metrics.font(12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.84))
+                    .lineLimit(1)
+                    .frame(maxWidth: 210)
+            } else if bus.bridge == nil {
+                Label("Prism", systemImage: "diamond.fill")
+                    .font(metrics.font(12, weight: .semibold))
             }
-            .padding(.leading, metrics.space(4))
-            .layoutPriority(-1)
 
             if !isPureQuickChat {
                 Button {
@@ -2731,7 +2780,7 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
-            PrismTickerControls()
+            MiniBoxContextButton()
             // Right Visual Shortcut Pills — clear, tactile, 1-click accessible
             HStack(spacing: metrics.space(5)) {
                 if !isPureQuickChat {
@@ -2805,20 +2854,6 @@ private struct PrismFloatingCardView: View {
                     ) {
                         showMemoryPopover.toggle()
                     }
-                }
-
-                // 1-click Pin pill
-                headerActionPill(
-                    id: "header.pin",
-                    symbol: session.isPinned ? "pin.fill" : "pin",
-                    title: session.isPinned ? "Fixado" : nil,
-                    tooltipTitle: session.isPinned ? "Fixado no Topo" : "Fixar no Topo",
-                    tooltipDetail: session.isPinned ? "Sempre visível acima dos apps · protegido do Esc" : "Manter Quick Chat flutuando sobre outros apps",
-                    accent: prismAccent,
-                    isActive: session.isPinned
-                ) {
-                    session.isPinned.toggle()
-                    onTogglePin(session.isPinned)
                 }
 
                 // 1-click Keyboard Shortcuts helper pill
@@ -3094,7 +3129,7 @@ private struct PrismFloatingCardView: View {
                 Button {
                     onHideWindow()
                 } label: {
-                    Label("Esconder Prism (⌥⌘E)", systemImage: "eye.slash")
+                    Label("Esconder janela (⌥⌘E)", systemImage: "eye.slash")
                 }
 
                 Button {
@@ -6731,6 +6766,8 @@ struct PrismShortcutsHelperPopover: View {
     }
 
     private static let localShortcuts: [ShortcutRow] = [
+        ShortcutRow(id: "l.prism", keys: ["⌘\\"], label: "Esconder / mostrar Prism"),
+        ShortcutRow(id: "l.ticker", keys: ["⌘T"], label: "Esconder / mostrar Ticker"),
         ShortcutRow(id: "l.modes", keys: ["⌘1–4"], label: "Rápido / Web / Diagrama / Profundo"),
         ShortcutRow(id: "l.folder", keys: ["⌘O"], label: "Pasta / Projeto (Full Power)"),
         ShortcutRow(id: "l.model", keys: ["⌘M"], label: "Trocar modelo / harness / effort"),

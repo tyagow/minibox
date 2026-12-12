@@ -33,6 +33,10 @@ public struct MiniBoxPrismSnippet: Identifiable, Sendable {
     var contextSnippets: [MiniBoxPrismSnippet] { get }
 }
 
+public enum MiniBoxWorkspacePaneMode: String, Codable, CaseIterable, Sendable {
+    case prismOnly, split, tickerOnly
+}
+
 @MainActor @Observable
 public final class MiniBoxUnifiedSurfaceBus {
     public static let shared = MiniBoxUnifiedSurfaceBus()
@@ -41,6 +45,7 @@ public final class MiniBoxUnifiedSurfaceBus {
     private let defaults: UserDefaults
     public let state: MiniBoxSurfaceState
     public var detached: Bool { state.detached }
+    public var paneMode: MiniBoxWorkspacePaneMode { state.paneMode }
     public var expanded: Bool { state.expanded }
     public private(set) weak var rawBridge: (any MiniBoxTickerSurfaceBridge)?
     private weak var snippetProvider: (any MiniBoxPrismSnippetProvider)?
@@ -83,27 +88,39 @@ public final class MiniBoxUnifiedSurfaceBus {
         }
     }
 
+    public func setPaneMode(_ mode: MiniBoxWorkspacePaneMode, reveal: Bool = false) {
+        guard isPrismAvailable else { return }
+        let docking = detached && mode != .prismOnly
+        if docking {
+            state.detached = false
+            defaults.set(false, forKey: Self.key)
+        }
+        state.paneMode = mode
+        // The HUD consults expanded when transferring a live editor.
+        if docking { bridge?.setDetached(false) }
+        if reveal { revealPrism?() }
+    }
+
+    public func togglePrismVisibility() {
+        guard bridge != nil else { return }
+        setPaneMode(paneMode == .split ? .tickerOnly : .split)
+    }
+
     public func detach() {
         guard !detached else { return }
         state.detached = true
-        state.expanded = false
+        state.paneMode = .prismOnly
         defaults.set(true, forKey: Self.key)
         bridge?.setDetached(true)
     }
 
     public func dock(reveal: Bool = true) {
-        guard isPrismEnabledCheck() else { return }
-        state.detached = false
-        state.expanded = true
-        defaults.set(false, forKey: Self.key)
-        bridge?.setDetached(false)
-        if reveal { revealPrism?() }
+        setPaneMode(state.lastTickerMode, reveal: reveal)
     }
 
     public func toggle() {
         guard bridge != nil else { return }
-        if detached { dock(reveal: false) }
-        else { state.expanded.toggle() }
+        setPaneMode(expanded ? .prismOnly : state.lastTickerMode)
     }
 
     /// Notifies any embedded Local Observer voice controllers hosted inside `window` to immediately stop capture
@@ -157,7 +174,19 @@ public struct MiniBoxSavedFilterView: Identifiable, Codable, Equatable, Sendable
 public final class MiniBoxSurfaceState {
     public enum Depth: Sendable { case whisper, stack, wideSplit }
     public fileprivate(set) var detached: Bool
-    public fileprivate(set) var expanded: Bool
+    private static let paneKey = "minibox.core.paneMode"
+    private static let lastTickerKey = "minibox.core.lastTickerMode"
+    public fileprivate(set) var paneMode: MiniBoxWorkspacePaneMode {
+        didSet {
+            guard oldValue != paneMode else { return }
+            defaults.set(paneMode.rawValue, forKey: Self.paneKey)
+            if expanded { defaults.set(paneMode.rawValue, forKey: Self.lastTickerKey) }
+        }
+    }
+    public var expanded: Bool { paneMode != .prismOnly }
+    fileprivate var lastTickerMode: MiniBoxWorkspacePaneMode {
+        defaults.string(forKey: Self.lastTickerKey) == MiniBoxWorkspacePaneMode.tickerOnly.rawValue ? .tickerOnly : .split
+    }
     public var width: CGFloat
     public var height: CGFloat
     public private(set) var selectedItemID: UUID?
@@ -198,7 +227,8 @@ public final class MiniBoxSurfaceState {
     public init(detached: Bool = false, width: CGFloat = 432, height: CGFloat = 540,
                 defaults: UserDefaults = .standard) {
         self.detached = detached
-        expanded = !detached
+        let saved = defaults.string(forKey: Self.paneKey).flatMap(MiniBoxWorkspacePaneMode.init(rawValue:))
+        paneMode = detached ? .prismOnly : (saved ?? .split)
         self.width = width
         self.height = height
         self.defaults = defaults

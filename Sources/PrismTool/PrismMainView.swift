@@ -89,7 +89,7 @@ public struct PrismMainView: View {
             showsHeaderDivider: true
         ) {
             HStack(spacing: 8) {
-                PrismTickerControls()
+                MiniBoxContextButton()
                 MiniAppActionButton(
                     "Clipboard",
                     symbolName: "doc.on.clipboard",
@@ -152,7 +152,21 @@ public struct PrismMainView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(PrismTickerDrawer(minimumChatWidth: 590))
+            .modifier(PrismTickerDrawer(historyWidth: 0))
+            .safeAreaInset(edge: .top, spacing: 0) {
+                let bus = MiniBoxUnifiedSurfaceBus.shared
+                if bus.bridge != nil {
+                    HStack {
+                        PrismTickerControls()
+                        Spacer()
+                        if bus.paneMode == .tickerOnly { MiniBoxScaleButton(.ticker) }
+                        if bus.expanded {
+                            Button { bus.detach() } label: { Label("Flutuar", systemImage: "arrow.up.right") }
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 6)
+                }
+            }
         }
         .task {
             ptMacVoices = SpeechEngine.availableVoices(matchingLanguagePrefix: "pt")

@@ -946,6 +946,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         appMenu.addItem(withTitle: "Command Palette…", action: #selector(toggleCommandPalette), keyEquivalent: "k").target = self
         appMenu.addItem(withTitle: "Settings…", action: #selector(showSettingsWindow), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide MiniBox", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h").target = NSApp
         appMenu.addItem(withTitle: "Quit MiniBox", action: #selector(quitApp), keyEquivalent: "q").target = self
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)

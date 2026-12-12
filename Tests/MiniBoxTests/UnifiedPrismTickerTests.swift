@@ -61,14 +61,15 @@ struct UnifiedPrismTickerTests {
         #expect(MiniBoxContextVault(defaults: defaults).entries.isEmpty)
     }
 
+    private final class Bridge: MiniBoxTickerSurfaceBridge {
+        var events: [Bool] = []
+        var feedSnapshot = MiniBoxTickerFeedSnapshot(total: 3, pending: 1)
+        func setDetached(_ detached: Bool) { events.append(detached) }
+        func makeRail() -> AnyView { AnyView(EmptyView()) }
+    }
+
     @Test("The Core bridge has a single owner, restores placement and never detaches on collapse")
     func placement() throws {
-        final class Bridge: MiniBoxTickerSurfaceBridge {
-            var events: [Bool] = []
-            var feedSnapshot = MiniBoxTickerFeedSnapshot(total: 3, pending: 1)
-            func setDetached(_ detached: Bool) { events.append(detached) }
-            func makeRail() -> AnyView { AnyView(EmptyView()) }
-        }
         let suite = "minibox.test.dock.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -87,6 +88,34 @@ struct UnifiedPrismTickerTests {
         bus.dock()
         #expect(bus.expanded && !bus.detached && reveals == 1)
         #expect(bridge.events == [false, true, false])
+    }
+
+    @Test("Workspace modes restore both the visible panes and the last Ticker layout")
+    func workspaceModes() throws {
+        let suite = "minibox.test.panes.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bridge = Bridge()
+        let bus = MiniBoxUnifiedSurfaceBus(defaults: defaults)
+        bus.connect(bridge) {}
+        #expect(bus.paneMode == .split)
+        bus.togglePrismVisibility()
+        #expect(bus.paneMode == .tickerOnly && bus.expanded)
+        #expect(MiniBoxUnifiedSurfaceBus(defaults: defaults).paneMode == .tickerOnly)
+        bus.toggle()
+        let restored = MiniBoxUnifiedSurfaceBus(defaults: defaults)
+        restored.connect(bridge) {}
+        #expect(restored.paneMode == .prismOnly && !restored.expanded)
+        restored.toggle()
+        #expect(restored.paneMode == .tickerOnly)
+        restored.togglePrismVisibility()
+        #expect(restored.paneMode == .split)
+        restored.toggle()
+        restored.togglePrismVisibility()
+        #expect(restored.paneMode == .split && restored.expanded)
+        restored.detach()
+        restored.setPaneMode(.tickerOnly)
+        #expect(restored.expanded && !restored.detached && bridge.events.suffix(2) == [true, false])
     }
 
     @Test("Local Qwen, immediate fallback, one refinement per version, and staging without a response")

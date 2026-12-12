@@ -3,6 +3,11 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.0.1] — 2026-12-11
+
+- Switch between **Prism**, **Juntos** and **Ticker** in one native macOS window. Hide chat with ⌘\\, toggle Ticker with ⌘T, or hide and restore the entire window with ⌥⌘E. Your layout and drafts stay in place.
+- Resize both panes without a dimmed overlay. Only pinned windows float across Spaces.
+
 ## [4.0.0] — 2026-12-11
 
 - Move the same decision between Prism and the floating Ticker. The layout follows the available space, preserving drafts, selections and filters. Reopen a card to see what changed.
