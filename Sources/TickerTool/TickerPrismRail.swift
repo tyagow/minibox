@@ -3,7 +3,7 @@ import SwiftUI
 
 extension TickerMiniApp: MiniBoxTickerSurfaceBridge {
     public var feedSnapshot: MiniBoxTickerFeedSnapshot {
-        .init(total: store.activeItems.count, pending: store.foregroundDecisions.count)
+        .init(total: store.activeItems.count, pending: store.pendingActionItems.count)
     }
 
     public func setDetached(_ detached: Bool) {
@@ -16,20 +16,16 @@ extension TickerMiniApp: MiniBoxTickerSurfaceBridge {
 
 extension TickerHUDController {
     var visibleItems: [TickerItem] {
-        if showingOutside { return store.foregroundDecisions }
-        let visible = store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter,
-                                         appContextFocusChannels: config.appContextFocusChannels)
-        let returned = store.foregroundDecisions.filter { store.returns.condition(for: $0)?.trigger != nil }
-        let filtered = MiniBoxSurfaceFilter.apply(state.pinnedFilters, to: visible).filter {
+        if showingOutside { return store.pendingActionItems }
+        let visible = store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter)
+        return MiniBoxSurfaceFilter.apply(state.pinnedFilters, to: visible).filter {
             !state.muteInformational || $0.hasPendingInteraction || $0.priority != .normal || $0.isPinned
         }
-        let ids = Set(returned.map(\.id))
-        return returned + filtered.filter { !ids.contains($0.id) }
     }
 
     var outside: [TickerItem] {
         let visible = Set(visibleItems.map(\.id))
-        return store.foregroundDecisions.filter { !visible.contains($0.id) }
+        return store.pendingActionItems.filter { !visible.contains($0.id) }
     }
 
     func revealOutside() {
@@ -104,7 +100,7 @@ extension TickerHUDController {
 
     var incomingDecision: TickerItem? {
         guard let incomingDecisionID else { return nil }
-        return store.foregroundDecisions.first { $0.id == incomingDecisionID }
+        return store.pendingActionItems.first { $0.id == incomingDecisionID }
     }
 
     func toggleVoice() {
@@ -135,11 +131,9 @@ extension TickerHUDController {
     }
 
     func changeFilters(_ filters: [MiniBoxSurfaceFilter], mute: Bool? = nil) {
-        let before = rule
         closeDetail()
         state.pinnedFilters = filters
         if let mute { state.muteInformational = mute }
-        MiniBoxAppContextStore.shared.suggestSurface(before: before, after: rule)
     }
 
     func pin(_ filter: MiniBoxSurfaceFilter) {
@@ -150,10 +144,10 @@ extension TickerHUDController {
         let text = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // A local zoom is safe during a draft. Keep the selection and all reply state intact.
-        if state.selectedItemID != nil, let plan = TickerHUDAssistantEngine.sizingCommand(text, current: config.readingScale) {
+        if state.selectedItemID != nil, let sizing = TickerHUDCommand.sizing(text, currentScale: config.readingScale) {
             command = ""
             closeCommand()
-            applyCommand(plan)
+            applyCommand(sizing)
             return
         }
         let items = frozenItems ?? visibleItems
@@ -168,11 +162,18 @@ extension TickerHUDController {
         Task { await routeCommand(text, item, generation) }
     }
 
-    public func applyCommand(_ plan: TickerHUDLayoutPlan) {
-        if plan.viewMode != nil { closeDetail() }
-        TickerHUDAssistantEngine.apply(plan: plan, config: config, modeStore: modeStore,
-                                      urgencyStore: .shared, deckStore: deckStore)
-        refreshLayout()
+    /// Applies one command and keeps the previous values for "Desfazer comando".
+    public func applyCommand(_ command: TickerHUDCommand, userInitiated: Bool = true) {
+        commandUndo = .init(config: config, urgency: urgency,
+                            presentation: command.presentation == nil ? nil : presentation)
+        command.applyPreferences(config: config, urgency: urgency)
+        if let target = command.presentation {
+            if userInitiated { closeDetail() }
+            present(target, userInitiated: userInitiated)
+        }
+        if let isVisible = command.isVisible {
+            if isVisible { showHUD(userInitiated: userInitiated) } else { hideHUD() }
+        }
     }
 
     public func prepareReply(_ item: TickerItem, actionID: String, note: String) {
@@ -187,11 +188,12 @@ extension TickerHUDController {
     }
 
     func undoCommand() {
-        guard let snapshot = TickerHUDAssistantUndoStore.shared.lastSnapshot else { return }
-        if modeStore.viewMode != snapshot.viewMode { closeDetail() }
-        TickerHUDAssistantEngine.restore(snapshot: snapshot, config: config, modeStore: modeStore,
-                                         urgencyStore: .shared, deckStore: deckStore)
-        TickerHUDAssistantUndoStore.shared.clear()
-        refreshLayout()
+        guard let undo = commandUndo else { return }
+        commandUndo = nil
+        undo.restore(config: config, urgency: urgency)
+        if let previous = undo.presentation {
+            closeDetail()
+            present(previous)
+        }
     }
 }

@@ -263,7 +263,7 @@ struct MiniBoxSmartFlashRoutingTests {
         var remote = flash("http://100.65.101.108:8001/v1")
         remote.apiKey = "m5-key"
         let store = try defaults([
-            "summary": flash("https://api.openai.com/v1"), "digest": flash("http://127.0.0.1:9000/v1"),
+            "summary": flash("https://api.openai.com/v1"), "audioBrief": flash("http://127.0.0.1:9000/v1"),
             "visual": MiniBoxAIProfile(backend: .openAICompatible, model: "Qwen-small", endpointURL: "http://192.168.1.5:8000/v1"),
             "agent": remote
         ])
@@ -298,7 +298,7 @@ struct MiniBoxSmartFlashRoutingTests {
         config.routing.agent.apiKey = "m5-key"
         #expect(config.applyM5FlashAutoRouting(endpointURL: "http://100.65.101.108:8001/v1", modelID: Self.flashModel))
         let routing = PrismConfigStore(defaults: store).routing
-        for profile in [routing.summary, routing.visual, routing.audioBrief, routing.digest] {
+        for profile in [routing.summary, routing.visual, routing.audioBrief] {
             #expect(profile.effort == .low && profile.model == Self.flashModel && profile.apiKey == "m5-key")
         }
         #expect(routing.agent.effort == .xhigh && routing.agent.backend == .openAICompatible)

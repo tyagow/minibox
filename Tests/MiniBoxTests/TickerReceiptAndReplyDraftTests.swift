@@ -3,8 +3,8 @@ import MiniBoxCore
 import Testing
 import TickerTool
 
-@Suite("Ticker OS Triad Upgrades (Astra Top 5 + Neon Voice & 1-Click Polish)")
-struct TickerOSTriadUpgradesTests {
+@Suite("Ticker Receipts, Heartbeat, Batch Ack & Reply Drafts")
+struct TickerReceiptAndReplyDraftTests {
 
     // MARK: - Helpers
 
@@ -120,75 +120,7 @@ struct TickerOSTriadUpgradesTests {
         )
     }
 
-    // MARK: - 1. Never Drop Pending Decisions Into Noise + Topic Groups
-
-    @Test("TickerAISynthesisStore keeps ALL 5 pending decisions in focusItemIDs & pendingDecisionCount and groups by topic")
-    @MainActor
-    func synthesisNeverDropsPendingDecisionsIntoNoise() throws {
-        let suiteName = "com.tiago.minibox.ticker.synthesis5.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let synthesisStore = TickerAISynthesisStore(defaults: defaults)
-
-        let p1 = makePendingDecisionItem(id: "ix_d1", text: "Approve deploy v2.6.0 to prod", channel: "deploys", priority: .breaking)
-        let p2 = makePendingDecisionItem(id: "ix_d2", text: "Approve migration #44", channel: "deploys", priority: .urgent)
-        let p3 = makePendingDecisionItem(id: "ix_d3", text: "Freeze suspicious account", channel: "security", priority: .breaking)
-        let p4 = makePendingDecisionItem(id: "ix_d4", text: "Rotate API key for billing", channel: "security", priority: .urgent)
-        let p5 = makePendingDecisionItem(id: "ix_d5", text: "Confirm database index rebuild", channel: "database", priority: .normal)
-
-        let noise1 = TickerItem(text: "[CONTAINED] WAF blocked 404 scanner", source: "WAF", channel: "security", priority: .normal, incidentStatus: .blocked)
-        let noise2 = TickerItem(text: "Nightly backup completed", source: "Ops", channel: "infra", priority: .normal)
-
-        let brief = synthesisStore.deterministicBrief(for: [noise1, p1, p2, noise2, p3, p4, p5])
-
-        #expect(brief.pendingDecisionCount == 5)
-        #expect(brief.focusItemIDs.count == 5)
-        for pending in [p1, p2, p3, p4, p5] {
-            #expect(brief.focusItemIDs.contains(pending.id))
-        }
-        #expect(!brief.focusItemIDs.contains(noise1.id))
-        #expect(!brief.focusItemIDs.contains(noise2.id))
-        #expect(brief.headline.contains("5 decisões pendentes"))
-        #expect(brief.groupedNoiseSummary?.contains("2") == true)
-
-        // Decision groups should partition all 5 pending decisions cleanly by normalized channel
-        #expect(brief.decisionGroups.count == 3)
-        let groupedIDs = brief.decisionGroups.flatMap(\.itemIDs)
-        #expect(Set(groupedIDs) == Set([p1.id, p2.id, p3.id, p4.id, p5.id]))
-        let deploysGroup = try #require(brief.decisionGroups.first(where: { $0.title == "#deploys" }))
-        #expect(Set(deploysGroup.itemIDs) == Set([p1.id, p2.id]))
-
-        // Validate AI-suggested groups strictly against real UUIDs and keep ungrouped pending decisions under "Outras decisões"
-        let fakeUUID = UUID().uuidString
-        let aiJSON = """
-        {
-          "headline": "5 decisões abertas em Deploys, Segurança e Banco; 2 registros agrupados.",
-          "human_summary": "Aprovações de deploy e segurança aguardam sua palavra final.",
-          "recommended_action": "Comece pelas aprovações críticas.",
-          "grouped_noise_summary": "2 alertas contidos ou informativos agrupados",
-          "groups": [
-            { "title": "Deploys em Produção", "item_ids": ["\(p1.id.uuidString)", "\(p2.id.uuidString)", "\(fakeUUID)"] },
-            { "title": "Segurança", "item_ids": ["\(p3.id.uuidString)"] },
-            { "title": "Fantasma", "item_ids": ["\(UUID().uuidString)"] }
-          ]
-        }
-        """
-
-        let parsed = try #require(TickerAISynthesisStore.parseAISynthesisJSON(aiJSON, fallback: brief))
-        #expect(parsed.isAIGenerated == true)
-        #expect(parsed.pendingDecisionCount == 5)
-        #expect(parsed.focusItemIDs.count == 5)
-        #expect(parsed.decisionGroups.count == 3) // Deploys em Produção, Segurança, Outras decisões (p4, p5)
-        #expect(parsed.decisionGroups[0].title == "Deploys em Produção")
-        #expect(parsed.decisionGroups[0].itemIDs == [p1.id, p2.id]) // fakeUUID rejected
-        #expect(parsed.decisionGroups[1].title == "Segurança")
-        #expect(parsed.decisionGroups[1].itemIDs == [p3.id])
-        #expect(parsed.decisionGroups[2].title == "Outras decisões")
-        #expect(Set(parsed.decisionGroups[2].itemIDs) == Set([p4.id, p5.id]))
-    }
-
-    // MARK: - 2. Closed-Loop AgentReceipt (Codable + MCP ticker_update + REST PATCH Ownership)
+    // MARK: - 1. Closed-Loop AgentReceipt (Codable + MCP ticker_update + REST PATCH Ownership)
 
     @Test("TickerAgentReceipt round-trips Codable and updates via ticker_update MCP & PATCH /api/items/:id with strict principal ownership")
     @MainActor
@@ -340,7 +272,7 @@ struct TickerOSTriadUpgradesTests {
         #expect(patchInvalid.statusCode == 400)
     }
 
-    // MARK: - 3. Live Agent Presence & ticker_heartbeat
+    // MARK: - 2. Live Agent Presence & ticker_heartbeat
 
     @Test("ticker_heartbeat MCP tool updates broker heartbeat timestamp and respects Bearer auth")
     @MainActor
@@ -397,7 +329,7 @@ struct TickerOSTriadUpgradesTests {
         #expect(h.broker.hasSpecificWaiter(for: "ix_nonexistent") == false)
     }
 
-    // MARK: - 4. Safe Batch read_ack Confirmation
+    // MARK: - 3. Safe Batch read_ack Confirmation
 
     @Test("isSafeBatchAckEligible accepts ONLY clean open read_ack cards and commitBatchAcknowledgements handles mixed sets")
     @MainActor
@@ -582,9 +514,9 @@ struct TickerOSTriadUpgradesTests {
         #expect(h.store.item(interactionID: "ix_approval_1")?.interaction?.status == .pending)
     }
 
-    // MARK: - 5. Voice / Natural-Language draftReply Offline Resolution
+    // MARK: - 4. Voice / Natural-Language draftReply Offline Resolution
 
-    @Test("TickerHUDAssistantEngine.draftReply selects only real existing actionIDs and extracts notes cleanly offline")
+    @Test("TickerReplyDrafter.draftReply selects only real existing actionIDs and extracts notes cleanly offline")
     func draftReplySelectsExistingActionIDsAndExtractsNotes() async throws {
         let approvalItem = TickerItem(
             text: "Approve production deploy v2.6.0?",
@@ -604,7 +536,7 @@ struct TickerOSTriadUpgradesTests {
         )
 
         let rejectDraft = try #require(
-            await TickerHUDAssistantEngine.draftReply(
+            await TickerReplyDrafter.draftReply(
                 for: approvalItem,
                 instruction: "Rejeitar: falta rollback automático no deploy"
             )
@@ -614,7 +546,7 @@ struct TickerOSTriadUpgradesTests {
         #expect(!rejectDraft.confidenceLabel.isEmpty)
 
         let approveDraft = try #require(
-            await TickerHUDAssistantEngine.draftReply(
+            await TickerReplyDrafter.draftReply(
                 for: approvalItem,
                 instruction: "Aprovar, mas monitora latência nos primeiros 5 min"
             )
@@ -623,7 +555,7 @@ struct TickerOSTriadUpgradesTests {
         #expect(approveDraft.note == "mas monitora latência nos primeiros 5 min")
 
         let holdDraft = try #require(
-            await TickerHUDAssistantEngine.draftReply(
+            await TickerReplyDrafter.draftReply(
                 for: approvalItem,
                 instruction: "Adiar para depois do almoço"
             )
@@ -649,7 +581,7 @@ struct TickerOSTriadUpgradesTests {
         )
 
         let changesDraft = try #require(
-            await TickerHUDAssistantEngine.draftReply(
+            await TickerReplyDrafter.draftReply(
                 for: diffItem,
                 instruction: "Pedir ajustes - adicionar teste unitário para batch ack"
             )
@@ -673,146 +605,14 @@ struct TickerOSTriadUpgradesTests {
             )
         )
         let okDraft = try #require(
-            await TickerHUDAssistantEngine.draftReply(for: ackItem, instruction: "ok")
+            await TickerReplyDrafter.draftReply(for: ackItem, instruction: "ok")
         )
         #expect(okDraft.actionID == "ack")
         #expect(okDraft.note.isEmpty)
 
         // Non-interactive item returns nil cleanly
         let plainItem = TickerItem(text: "Plain info item", source: "Bot", channel: "general")
-        let nilDraft = await TickerHUDAssistantEngine.draftReply(for: plainItem, instruction: "aprovar")
+        let nilDraft = await TickerReplyDrafter.draftReply(for: plainItem, instruction: "aprovar")
         #expect(nilDraft == nil)
-    }
-
-    // MARK: - 6. Auto-Hide on Hover (Config Persistence, Widget Codable, Assistant Fallback & Snapshot Undo)
-
-    @Test("TickerConfigStore persists autoHideOnIdle under minibox.ticker.autoHideOnIdle and resets cleanly")
-    @MainActor
-    func configStoreAutoHideOnIdlePersistence() throws {
-        let suiteName = "com.tiago.minibox.ticker.autohide.config.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        #expect(TickerDefaultsKey.autoHideOnIdle == "minibox.ticker.autoHideOnIdle")
-
-        let first = TickerConfigStore(defaults: defaults)
-        #expect(first.autoHideOnIdle == false)
-
-        first.autoHideOnIdle = true
-        #expect(defaults.bool(forKey: "minibox.ticker.autoHideOnIdle") == true)
-
-        let reloaded = TickerConfigStore(defaults: defaults)
-        #expect(reloaded.autoHideOnIdle == true)
-
-        reloaded.resetDefaults()
-        #expect(reloaded.autoHideOnIdle == false)
-        #expect(defaults.bool(forKey: "minibox.ticker.autoHideOnIdle") == false)
-    }
-
-    @Test("TickerFloatingWidgetSpec.autoHideOnIdle round-trips Codable and legacy JSON defaults to false")
-    func floatingWidgetSpecAutoHideCodableAndLegacyDecode() throws {
-        let original = TickerFloatingWidgetSpec(
-            title: "Deploys",
-            channels: ["deploys"],
-            autoHideOnIdle: true
-        )
-        let encoded = try JSONEncoder().encode(original)
-        let decoded = try JSONDecoder().decode(TickerFloatingWidgetSpec.self, from: encoded)
-        #expect(decoded.autoHideOnIdle == true)
-        #expect(decoded.title == "Deploys")
-        #expect(decoded.channels == ["deploys"])
-
-        // Legacy persisted widget JSON without `autoHideOnIdle` key must decode cleanly defaulting to `false`
-        let legacyJSON = """
-        {
-          "id": "\(UUID().uuidString)",
-          "title": "Legacy Widget",
-          "isVisible": true,
-          "channels": ["alerts"],
-          "priorities": ["breaking"],
-          "onlyPendingActions": false,
-          "messageTypes": [],
-          "searchQuery": "",
-          "compactness": "comfortable",
-          "opacity": 0.76,
-          "accentHex": "#3D9EE0",
-          "frame": { "x": 800, "y": 400, "width": 390, "height": 340 }
-        }
-        """
-        let legacyData = try #require(legacyJSON.data(using: .utf8))
-        let legacyDecoded = try JSONDecoder().decode(TickerFloatingWidgetSpec.self, from: legacyData)
-        #expect(legacyDecoded.title == "Legacy Widget")
-        #expect(legacyDecoded.autoHideOnIdle == false)
-
-        // Loose JSON parser accepts snake_case `auto_hide_on_idle`
-        let parsed = try #require(TickerFloatingWidgetSpec.parse(from: [
-            "title": "Hover Pill",
-            "channels": ["agents"],
-            "auto_hide_on_idle": true
-        ]))
-        #expect(parsed.autoHideOnIdle == true)
-    }
-
-    @Test("TickerHUDAssistantEngine parses auto-hide instructions and round-trips autoHideOnIdle via apply + restore & MCP")
-    @MainActor
-    func assistantAutoHideFallbackSnapshotAndMCP() async throws {
-        let enablePlan = TickerHUDAssistantEngine.parseDeterministicFallback(for: "ativa auto hide no hover")
-        #expect(enablePlan.autoHideOnIdle == true)
-        #expect(enablePlan.hasChanges == true)
-
-        let enablePtPlan = TickerHUDAssistantEngine.parseDeterministicFallback(for: "esconder sozinho e mostrar no hover")
-        #expect(enablePtPlan.autoHideOnIdle == true)
-
-        let disablePlan = TickerHUDAssistantEngine.parseDeterministicFallback(for: "desativa auto hide")
-        #expect(disablePlan.autoHideOnIdle == false)
-        #expect(disablePlan.hasChanges == true)
-
-        let pinPlan = TickerHUDAssistantEngine.parseDeterministicFallback(for: "fixar inbox")
-        #expect(pinPlan.autoHideOnIdle == false)
-
-        // Apply + Undo restore round-trip
-        let h = try makeHarness()
-        defer { h.cleanup() }
-        let modeSuite = "com.tiago.minibox.ticker.autohide.mode.\(UUID().uuidString)"
-        let modeDefaults = try #require(UserDefaults(suiteName: modeSuite))
-        defer { modeDefaults.removePersistentDomain(forName: modeSuite) }
-
-        let modeStore = TickerHUDModeStore(defaults: modeDefaults)
-        let urgencyStore = TickerUrgencyStore(defaults: modeDefaults)
-        let deckStore = TickerWidgetDeckStore(defaults: modeDefaults)
-
-        #expect(h.config.autoHideOnIdle == false)
-        let snapshot = TickerHUDAssistantEngine.apply(
-            plan: enablePlan,
-            config: h.config,
-            modeStore: modeStore,
-            urgencyStore: urgencyStore,
-            deckStore: deckStore,
-            recordUndo: false
-        )
-        #expect(snapshot.autoHideOnIdle == false)
-        #expect(h.config.autoHideOnIdle == true)
-
-        TickerHUDAssistantEngine.restore(
-            snapshot: snapshot,
-            config: h.config,
-            modeStore: modeStore,
-            urgencyStore: urgencyStore,
-            deckStore: deckStore
-        )
-        #expect(h.config.autoHideOnIdle == false)
-
-        // MCP `ticker_set_hud_layout` supports `auto_hide_on_idle`
-        let mcpResult = try await callMCPTool(
-            handler: h.handler,
-            id: 99,
-            name: "ticker_set_hud_layout",
-            arguments: ["auto_hide_on_idle": true]
-        )
-        #expect(mcpResult.httpStatus == 200)
-        #expect(mcpResult.isError == false)
-        let mcpJSON = try #require(mcpResult.json)
-        #expect(mcpJSON["auto_hide_on_idle"] as? Bool == true)
-        #expect(h.config.autoHideOnIdle == true)
     }
 }

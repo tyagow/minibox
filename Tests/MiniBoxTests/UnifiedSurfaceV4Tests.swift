@@ -35,7 +35,7 @@ struct UnifiedSurfaceV4Tests {
             #expect(state.depth == .wideSplit)
             let item = try #require(store.post(text: "Original", interaction: decision()))
             let hud = TickerHUDController(store: store, config: .init(defaults: defaults),
-                                          deckStore: .init(defaults: defaults), state: state, defaults: defaults)
+                                          state: state, defaults: defaults)
             hud.open(item)
             let urgent = try #require(store.post(text: "Urgente", priority: .breaking, interaction: decision()))
             state.select(urgent.id)
@@ -102,47 +102,16 @@ struct UnifiedSurfaceV4Tests {
         }
     }
 
-    @Test("Only explicit acceptance persists an app example and undo restores the exact previous profile")
-    func example() throws {
-        try isolated { defaults, _ in
-            let apps = MiniBoxAppContextStore(defaults: defaults, observeWorkspace: false)
-            let before = MiniBoxSurfaceRule(frame: nil, filters: [], mute: false)
-            let after = MiniBoxSurfaceRule(frame: .init(x: -40, y: 60, width: 670, height: 480),
-                                           filters: [.source("Codex")], mute: true)
-            apps.suggestSurface(before: before, after: after)
-            #expect(apps.suggestion == nil)
-            apps.handleAppActivation(bundleIdentifier: "us.zoom.xos", appName: "Zoom", appPath: nil)
-            let old = try #require(apps.activeProfile)
-            apps.suggestSurface(before: before, after: after)
-            #expect(apps.suggestion?.name == "Zoom" && apps.activeProfile == old)
-            apps.acceptSurface()
-            let reloaded = MiniBoxAppContextStore(defaults: defaults, observeWorkspace: false)
-            #expect(reloaded.profiles.first { $0.id == old.id }?.surfaceRule == after)
-            #expect(apps.undoSurface() == before && apps.activeProfile == old)
-            apps.suggestSurface(before: before, after: after)
-            apps.handleAppActivation(bundleIdentifier: "com.apple.dt.xcode", appName: "Xcode", appPath: nil)
-            #expect(apps.suggestion == nil)
-        }
-    }
-
-    @Test("Deck migration retains filter semantics and all hidden decisions stay reachable")
+    @Test("Pinned filters narrow the queue and all hidden decisions stay reachable")
     func filters() throws {
         try isolated { defaults, store in
-            let deck = TickerWidgetDeckStore(defaults: defaults)
-            let spec = deck.addWidget(.init(title: "Plantão", channels: ["ops", "containment"],
-                                            priorities: [.urgent], onlyPendingActions: true, searchQuery: "revisar"))
             let state = MiniBoxSurfaceState(defaults: defaults)
-            let hud = TickerHUDController(store: store, config: .init(defaults: defaults), deckStore: deck, state: state, defaults: defaults)
-            hud.migrateDeck()
-            hud.migrateDeck()
-            #expect(MiniBoxSurfaceState(defaults: defaults).savedFilterViews == [spec.savedView])
+            let hud = TickerHUDController(store: store, config: .init(defaults: defaults), state: state, defaults: defaults)
             let first = try #require(store.post(text: "Revisar", source: "Codex", channel: "ops",
                                                 priority: .urgent, interaction: decision()))
             let other = try #require(store.post(text: "Revisar", source: "Agent", channel: "containment",
                                                 priority: .urgent, interaction: decision()))
-            state.pinnedFilters = spec.savedView.filters
-            #expect(hud.visibleItems == store.activeItems.filter(spec.matches))
-            state.pinnedFilters += [.source("Codex"), .status("Sua decisão")]
+            state.pinnedFilters = [.source("Codex"), .status("Sua decisão")]
             #expect(hud.visibleItems.map(\.id) == [first.id])
             #expect(hud.outside.map(\.id) == [other.id])
             hud.revealOutside()

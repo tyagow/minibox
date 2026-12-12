@@ -6,20 +6,17 @@ import SwiftUI
 public struct TickerSettingsView: View {
     @Bindable private var config: TickerConfigStore
     let server: TickerMCPServer
-    let onLayoutChanged: () -> Void
     let onResetFloatingPosition: () -> Void
     let onRestartServer: () -> Void
 
     public init(
         config: TickerConfigStore = .shared,
         server: TickerMCPServer,
-        onLayoutChanged: @escaping () -> Void,
         onResetFloatingPosition: @escaping () -> Void = {},
         onRestartServer: @escaping () -> Void
     ) {
         self.config = config
         self.server = server
-        self.onLayoutChanged = onLayoutChanged
         self.onResetFloatingPosition = onResetFloatingPosition
         self.onRestartServer = onRestartServer
     }
@@ -39,7 +36,6 @@ public struct TickerSettingsView: View {
                         size: .compact
                     ) {
                         config.resetDefaults()
-                        onLayoutChanged()
                         onRestartServer()
                     }
                 }
@@ -53,112 +49,19 @@ public struct TickerSettingsView: View {
     private var hudAppearanceSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
             MiniAppSectionHeader("Ticker HUD") {
-                if config.hasCustomFrame {
-                    MiniAppActionButton(
-                        "Reset Drag Position",
-                        symbolName: "arrow.uturn.backward",
-                        variant: .ghost,
-                        size: .compact
-                    ) {
-                        onResetFloatingPosition()
-                    }
+                MiniAppActionButton(
+                    "Reset Window Position",
+                    symbolName: "arrow.uturn.backward",
+                    variant: .ghost,
+                    size: .compact
+                ) {
+                    onResetFloatingPosition()
                 }
             }
 
             MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Appearance Theme")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text(config.appearanceTheme.subtitle)
-                                .font(MiniBoxTheme.fontRowSubtitle)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: $config.appearanceTheme) {
-                            ForEach(TickerAppearanceTheme.allCases) { theme in
-                                Text(theme.displayName).tag(theme)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 170)
-                    }
-
-                    hairline
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("HUD Placement")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text("Dock beneath menu bar, above Dock, or drag freely.")
-                                .font(MiniBoxTheme.fontRowSubtitle)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { config.position },
-                            set: { newPos in
-                                config.position = newPos
-                                onLayoutChanged()
-                            }
-                        )) {
-                            ForEach(TickerPosition.allCases) { pos in
-                                Text(pos.displayName).tag(pos)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 245)
-                    }
-
-                    hairline
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Bar Density")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text("Strip height (\(Int(config.density.barHeight)) pt).")
-                                .font(MiniBoxTheme.fontMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { config.density },
-                            set: { newDensity in
-                                config.density = newDensity
-                                onLayoutChanged()
-                            }
-                        )) {
-                            ForEach(TickerDensity.allCases) { d in
-                                Text(d.displayName).tag(d)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 245)
-                    }
-
-                    hairline
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Glass Opacity")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Spacer()
-                            Text("\(Int(config.opacity * 100))%")
-                                .font(MiniBoxTheme.fontMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: $config.opacity, in: 0.25...1.0, step: 0.05)
-                            .tint(TickerTheme.accent)
-                    }
-
-                    hairline
-
-                    Toggle("Automatically show HUD when an AI agent posts a new headline", isOn: $config.autoShowOnIncoming)
-                        .font(MiniBoxTheme.fontRowTitle)
-                }
+                Toggle("Automatically show HUD when an AI agent posts a new headline", isOn: $config.autoShowOnIncoming)
+                    .font(MiniBoxTheme.fontRowTitle)
             }
         }
     }

@@ -221,7 +221,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
 
     public func togglePlayPause() {
         if speechEngine.state == .speaking || speechEngine.state == .paused || speechEngine.state == .synthesizing {
-            // Only pause/resume AudioBrief-owned playback — never interrupt active Stage narration.
+            // Only pause/resume AudioBrief-owned playback — never interrupt another narration.
             if isAudioBriefOwnedPlayback {
                 speechEngine.togglePlayPause()
             }

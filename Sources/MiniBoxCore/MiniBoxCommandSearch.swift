@@ -5,7 +5,6 @@ import SwiftUI
 public enum MiniBoxSearchCategory: String, CaseIterable, Identifiable, Sendable {
     case action = "Actions"
     case prism = "Prism"
-    case digest = "Digest"
     case screenshot = "Screenshots"
     case ticker = "Ticker"
 
@@ -15,7 +14,6 @@ public enum MiniBoxSearchCategory: String, CaseIterable, Identifiable, Sendable 
         switch self {
         case .action: return "bolt.fill"
         case .prism: return "diamond.fill"
-        case .digest: return "tray.full.fill"
         case .screenshot: return "camera.viewfinder"
         case .ticker: return "dot.radiowaves.left.and.right"
         }
@@ -60,7 +58,7 @@ public struct MiniBoxSearchResult: Identifiable {
 
 /// Decoupled search provider registry living in `MiniBoxCore` (Rule R01/R02).
 /// Every mini-app registers a lightweight query closure so the Command Palette searches across
-/// Prism sessions/memories, Digest items, SnapShot captures, Ticker headlines, and actions with zero coupling.
+/// Prism sessions/memories, SnapShot captures, Ticker headlines, and actions with zero coupling.
 @MainActor
 public final class MiniBoxCommandSearch {
     public static let shared = MiniBoxCommandSearch()

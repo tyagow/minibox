@@ -60,7 +60,6 @@ internal struct TickerGenerativeDetailView: View {
     private var consent: TickerInferenceConsent {
         .init(draft: draft, store: store, expectedContext: item.hasPendingInteraction ? context : nil)
     }
-    let onDeferred: () -> Void
     @State private var layerEngine = TickerAILayerEngine.shared
     private enum Layer: String, CaseIterable {
         case summary = "L1 · Resumo"
@@ -379,7 +378,6 @@ internal struct TickerGenerativeDetailView: View {
             form.section = .evidence
         }
         form.fieldsOnly = layer != .blocks
-        form.onDeferred = onDeferred
         return form
     }
 

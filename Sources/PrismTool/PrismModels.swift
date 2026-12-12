@@ -106,24 +106,21 @@ public struct PrismRoutingTable: Codable, Equatable, Sendable {
     public var visual: PrismProfile
     public var agent: PrismProfile
     public var audioBrief: PrismProfile
-    public var digest: PrismProfile
 
     public init(
         summary: PrismProfile = PrismProfile(backend: .splashLocal, model: "auto", effort: .low),
         visual: PrismProfile = PrismProfile(backend: .splashLocal, model: "auto", effort: .low),
         agent: PrismProfile = PrismProfile(backend: .codexCLI, model: "gpt-6-luna", effort: .medium),
-        audioBrief: PrismProfile? = nil,
-        digest: PrismProfile? = nil
+        audioBrief: PrismProfile? = nil
     ) {
         self.summary = summary
         self.visual = visual
         self.agent = agent
         self.audioBrief = audioBrief ?? summary
-        self.digest = digest ?? summary
     }
 
     private enum CodingKeys: String, CodingKey {
-        case summary, visual, agent, audioBrief, digest
+        case summary, visual, agent, audioBrief
     }
 
     public init(from decoder: Decoder) throws {
@@ -135,7 +132,6 @@ public struct PrismRoutingTable: Codable, Equatable, Sendable {
         self.agent = try c.decodeIfPresent(PrismProfile.self, forKey: .agent)
             ?? PrismProfile(backend: .codexCLI, model: "gpt-6-luna", effort: .medium)
         self.audioBrief = try c.decodeIfPresent(PrismProfile.self, forKey: .audioBrief) ?? summary
-        self.digest = try c.decodeIfPresent(PrismProfile.self, forKey: .digest) ?? summary
     }
 
     public mutating func applyToAll(_ profile: PrismProfile) {
@@ -143,7 +139,6 @@ public struct PrismRoutingTable: Codable, Equatable, Sendable {
         visual = profile
         agent = profile
         audioBrief = profile
-        digest = profile
     }
 
     public subscript(tier: PrismTier) -> PrismProfile {
@@ -201,7 +196,7 @@ public final class PrismConfigStore {
         let model = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         var fast = PrismProfile(backend: .openAICompatible, model: model.isEmpty ? "auto" : model, effort: .low, endpointURL: endpoint)
         // Keep credentials already saved for this exact server. Never copy them from another one.
-        if let saved = [routing.summary, routing.visual, routing.agent, routing.audioBrief, routing.digest].first(where: {
+        if let saved = [routing.summary, routing.visual, routing.agent, routing.audioBrief].first(where: {
             $0.backend == .openAICompatible && $0.resolvedEndpointURL == fast.resolvedEndpointURL
         }) {
             fast.apiKey = saved.apiKey
@@ -210,7 +205,7 @@ public final class PrismConfigStore {
         var deep = fast
         deep.effort = .xhigh
         deep.timeoutSeconds = 180
-        routing = PrismRoutingTable(summary: fast, visual: fast, agent: deep, audioBrief: fast, digest: fast)
+        routing = PrismRoutingTable(summary: fast, visual: fast, agent: deep, audioBrief: fast)
         return true
     }
 

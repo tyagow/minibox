@@ -3,131 +3,10 @@ import MiniBoxCore
 import Testing
 import TickerTool
 
-@Suite("Ticker AI Synthesis (Pulso IA), Co-Pilot Pi Handoff & Safe Webhook Callbacks")
-struct TickerAISynthesisAndCallbackTests {
+@Suite("Ticker Quick Chat Handoff & Safe Webhook Callbacks")
+struct TickerCallbackTests {
 
-    // MARK: - 1. Deterministic Brief Focus & Noise Collapse
-
-    @Test("TickerAISynthesisStore.deterministicBrief separates pending 2-way actions from [CONTAINED] and normal noise")
-    @MainActor
-    func deterministicBriefSeparatesFocusFromNoise() throws {
-        let suiteName = "com.tiago.minibox.ticker.synthesis.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let synthesisStore = TickerAISynthesisStore(defaults: defaults)
-        #expect(synthesisStore.isEnabled == true)
-
-        let pendingDecision = TickerItem(
-            text: "[NEEDS DECISION] db_account_card_testing_burst on entity:ec7a05ff7a9212",
-            details: "Approve temporary account freeze?",
-            source: "Active Defense",
-            channel: "security",
-            priority: .breaking,
-            incidentStatus: .detected,
-            interaction: TickerInteractionState(
-                interactionID: "ix_pulse_pending_1",
-                status: .pending,
-                provenance: "Active Defense",
-                actions: [
-                    TickerCardAction(id: "freeze", label: "Congelar Conta", style: .primary),
-                    TickerCardAction(id: "ignore", label: "Ignorar", style: .secondary)
-                ]
-            )
-        )
-
-        let containedWAF1 = TickerItem(
-            text: "[CONTAINED] waf_high_rate_404_scanner blocked automatically",
-            source: "WAF Guard",
-            channel: "security",
-            priority: .urgent,
-            incidentStatus: .blocked
-        )
-
-        let containedWAF2 = TickerItem(
-            text: "[CONTAINED] credential_stuffing_probe auto-blocked at edge",
-            source: "WAF Guard",
-            channel: "security",
-            priority: .normal,
-            incidentStatus: .resolved
-        )
-
-        let normalUpdate = TickerItem(
-            text: "Nightly backup finished cleanly in 42s",
-            source: "Ops Bot",
-            channel: "infra",
-            priority: .normal
-        )
-
-        let brief = synthesisStore.deterministicBrief(for: [
-            containedWAF1,
-            pendingDecision,
-            normalUpdate,
-            containedWAF2
-        ])
-
-        #expect(brief.focusItemIDs == [pendingDecision.id])
-        #expect(brief.isAIGenerated == false)
-        #expect(!brief.headline.isEmpty)
-        #expect(!brief.humanSummary.isEmpty)
-        #expect(!brief.humanSummary.contains("entity:ec7a05ff7a9212"))
-        #expect(brief.recommendedAction != nil)
-        #expect(brief.groupedNoiseSummary != nil)
-        #expect(brief.groupedNoiseSummary?.contains("3") == true)
-        #expect(!brief.contentHash.isEmpty)
-
-        // refreshIfNeeded updates currentBrief deterministically without hitting network in tests
-        synthesisStore.refreshIfNeeded(for: [containedWAF1, pendingDecision, normalUpdate, containedWAF2])
-        #expect(synthesisStore.currentBrief?.contentHash == brief.contentHash)
-        #expect(synthesisStore.currentBrief?.focusItemIDs == [pendingDecision.id])
-    }
-
-    // MARK: - 2. AI Synthesis JSON Parsing (<think> & Markdown Fences)
-
-    @Test("TickerAISynthesisStore.parseAISynthesisJSON strips <think> blocks and markdown fences cleanly onto fallback")
-    func parseAISynthesisJSONStripsThinkAndFences() throws {
-        let focusID = UUID()
-        let fallback = TickerPulseBrief(
-            headline: "1 decisão pendente.",
-            humanSummary: "Resumo determinístico.",
-            recommendedAction: "Ação padrão.",
-            focusItemIDs: [focusID],
-            groupedNoiseSummary: "4 itens agrupados",
-            contentHash: "abc123hash",
-            isAIGenerated: false
-        )
-
-        let rawAIOutput = """
-        <think>
-        Preciso resumir o evento de segurança de forma calma em português, sem IDs técnicos.
-        </think>
-        ```json
-        {
-          "headline": "1 decisão pendente de segurança no DB; 8 eventos de WAF já contidos.",
-          "human_summary": "Uma tentativa de teste de cartão aguarda aprovação para bloqueio preventivo.\\nOs alertas de scanner no WAF já foram barrados automaticamente.",
-          "recommended_action": "Aprove o bloqueio preventivo ou investigue no Pi.",
-          "grouped_noise_summary": "8 alertas de WAF já contidos agrupados"
-        }
-        ```
-        """
-
-        let parsed = try #require(
-            TickerAISynthesisStore.parseAISynthesisJSON(rawAIOutput, fallback: fallback)
-        )
-        #expect(parsed.isAIGenerated == true)
-        #expect(parsed.headline == "1 decisão pendente de segurança no DB; 8 eventos de WAF já contidos.")
-        #expect(parsed.humanSummary.contains("teste de cartão"))
-        #expect(parsed.recommendedAction == "Aprove o bloqueio preventivo ou investigue no Pi.")
-        #expect(parsed.groupedNoiseSummary == "8 alertas de WAF já contidos agrupados")
-        // Must preserve fallback focusItemIDs & contentHash!
-        #expect(parsed.focusItemIDs == [focusID])
-        #expect(parsed.contentHash == "abc123hash")
-
-        // Garbage / non-JSON returns nil cleanly
-        #expect(TickerAISynthesisStore.parseAISynthesisJSON("<think>oops</think> not json", fallback: fallback) == nil)
-    }
-
-    // MARK: - 3. Strict SSRF-Safe Callback URL Validator
+    // MARK: - 1. Strict SSRF-Safe Callback URL Validator
 
     @Test("TickerInteractionState.validatedSafeCallbackURL allows loopback & https Tailscale, rejects external/metadata/insecure URLs")
     func validatedSafeCallbackURLSSRFProtection() {
@@ -151,7 +30,7 @@ struct TickerAISynthesisAndCallbackTests {
         #expect(TickerInteractionState.validatedSafeCallbackURL(nil) == nil)
     }
 
-    // MARK: - 4. Response Broker Callback Dispatch & Live Listeners
+    // MARK: - 2. Response Broker Callback Dispatch & Live Listeners
 
     @Test("TickerResponseBroker.submitResponse triggers injected callbackDispatcher with exact event JSON and interaction ID")
     @MainActor
@@ -237,7 +116,7 @@ struct TickerAISynthesisAndCallbackTests {
         #expect(respObj["input_text"] as? String == "Pode seguir!")
     }
 
-    // MARK: - 5. MCP Handler callback_url Validation & Idempotency Conflict (409)
+    // MARK: - 3. MCP Handler callback_url Validation & Idempotency Conflict (409)
 
     @Test("TickerMCPHandler accepts safe callback_url, rejects unsafe callback_url with 400, and detects idempotency conflict with 409")
     @MainActor
@@ -327,11 +206,10 @@ struct TickerAISynthesisAndCallbackTests {
         #expect(conflictResp.statusCode == 409)
     }
 
-    // MARK: - 6. Co-Pilot Pi Prompt & Resizable Inbox Height Persistence
+    // MARK: - 4. Quick Chat Prompt
 
-    @Test("TickerItem.quickChatInvestigationPrompt includes context cleanly and TickerConfigStore clamps inboxStackHeight")
-    @MainActor
-    func piPromptAndInboxStackHeightPersistence() throws {
+    @Test("TickerItem.quickChatInvestigationPrompt includes context cleanly")
+    func quickChatPromptIncludesContext() {
         let item = TickerItem(
             text: "Approve schema migration v42",
             details: "Adds index on orders(created_at)",
@@ -344,20 +222,6 @@ struct TickerAISynthesisAndCallbackTests {
         #expect(prompt.contains("#database"))
         #expect(prompt.contains("Adds index on orders(created_at)"))
         #expect(prompt.contains("PT-BR"))
-
-        let suiteName = "com.tiago.minibox.ticker.height.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let config = TickerConfigStore(defaults: defaults)
-        config.inboxStackHeight = 120
-        #expect(config.inboxStackHeight == 260)
-
-        config.inboxStackHeight = 999
-        #expect(config.inboxStackHeight == 820)
-
-        config.inboxStackHeight = 610
-        #expect(defaults.double(forKey: TickerDefaultsKey.inboxStackHeight) == 610)
     }
 }
 

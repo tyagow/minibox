@@ -53,7 +53,6 @@ struct TickerContextPicker: View {
 
     private func remove(_ ref: MiniBoxContextReference) {
         draft.references.removeAll { $0.source == ref.source && $0.itemID == ref.itemID }
-        if store.returns.condition(for: item)?.trigger?.itemID == ref.itemID { store.returns.cancel(item.id) }
     }
 
     private var picker: some View {

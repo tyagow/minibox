@@ -432,7 +432,7 @@ public enum MiniBoxPrivateEndpoint {
     ) -> MiniBoxAIProfile? {
         let table = defaults.data(forKey: prismRoutingKey)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let routes = ["summary", "digest", "audioBrief", "visual", "agent"].compactMap { key -> MiniBoxAIProfile? in
+        let routes = ["summary", "audioBrief", "visual", "agent"].compactMap { key -> MiniBoxAIProfile? in
             guard let route = table[key] as? [String: Any],
                   let data = try? JSONSerialization.data(withJSONObject: route) else { return nil }
             return try? JSONDecoder().decode(MiniBoxAIProfile.self, from: data)
@@ -623,7 +623,7 @@ public struct MiniBoxAIChatResult: Sendable {
 // MARK: - Universal MiniBox AI Runner (Pure MiniBoxCore)
 
 /// Shared, zero-dependency Swift 6 AI execution engine usable by EVERY MiniBox mini-app
-/// (Prism, Digest, AudioBrief, Ticker, and future community mini-apps).
+/// (Prism, AudioBrief, Ticker, and future community mini-apps).
 /// Supports all 12 Cloud/Local/CLI backends, 60s `/models` probe caching, 50ms stream throttling,
 /// and transparent Local -> Cloud automatic fallback.
 public actor MiniBoxAIRunner {

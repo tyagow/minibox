@@ -16,9 +16,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
 
     public init() {}
 
-    public func beginCapture(preselectFullScreen: Bool = false, showsCursor: Bool = false,
-                             includeOwnAppWindows: Bool = false) {
-        MiniBoxPrumoEngine.prewarmVision()
+    public func beginCapture(preselectFullScreen: Bool = false, showsCursor: Bool = false) {
         guard !isActive else {
             dismissAll()
             return
@@ -28,9 +26,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let displays = try await ScreenCaptureService.captureAllDisplays(
-                    showsCursor: showsCursor, includeOwnAppWindows: includeOwnAppWindows
-                )
+                let displays = try await ScreenCaptureService.captureAllDisplays(showsCursor: showsCursor)
                 self.presentOverlays(for: displays, preselectFullScreen: preselectFullScreen)
             } catch ScreenCaptureError.permissionDenied {
                 self.isActive = false
@@ -158,16 +154,6 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             )
             if let initialSelection {
                 canvas.selectionRect = initialSelection
-            }
-            if initialSelection == nil {
-                canvas.onPrumo = { [weak self] rule, anchor in
-                    self?.dismissAll()
-                    PrumoWatch.shared.show(rule, anchor: anchor, screen: display.screen)
-                }
-                canvas.onIncludeMiniBox = { [weak self] in
-                    self?.dismissAll()
-                    self?.beginCapture(includeOwnAppWindows: true)
-                }
             }
             canvas.delegate = self
             panel.contentView = canvas

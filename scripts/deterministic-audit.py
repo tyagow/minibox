@@ -187,7 +187,7 @@ def iter_repo_swift_files(subdir: str) -> Iterable[Path]:
 
 
 def tool_prefix_for_module(module_name: str) -> str:
-    # SnapShotTool -> snapshot, PrismTool -> prism, DigestTool -> digest, TickerTool -> ticker
+    # SnapShotTool -> snapshot, PrismTool -> prism, TickerTool -> ticker
     stem = module_name[:-4] if module_name.endswith("Tool") else module_name
     return f"minibox.{stem.lower()}."
 

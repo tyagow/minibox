@@ -56,9 +56,9 @@ struct TickerDynamic2WayUIQualityTests {
             try? FileManager.default.removeItem(at: url)
         }
         let store = TickerStore(storageURL: url, defaults: defaults)
-        let hud = TickerHUDController(store: store, config: .init(defaults: defaults), modeStore: .init(defaults: defaults),
-                                      deckStore: .init(defaults: defaults), bus: .init(defaults: defaults), defaults: defaults)
-        hud.config.displayScale.set(.ticker, readingScale: 1.44, density: .xl, persist: false)
+        let hud = TickerHUDController(store: store, config: .init(defaults: defaults),
+                                      bus: .init(defaults: defaults), defaults: defaults)
+        hud.config.displayScale.set(readingScale: 1.44, density: .xl, persist: false)
         _ = store.post(text: "Sincronização concluída", source: "Codex", channel: "ops")
         _ = store.post(text: "Revisão da fila concluída", source: "Codex", channel: "release")
         _ = store.post(text: "Falha de conexão no ambiente de testes", source: "Antigravity", channel: "ops", priority: .breaking)

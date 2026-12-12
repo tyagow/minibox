@@ -4,7 +4,7 @@ import Testing
 @testable import TickerTool
 
 @MainActor
-struct TickerHUDPresetsAndWakeTests {
+struct TickerHUDWindowTests {
     private final class Bridge: MiniBoxTickerSurfaceBridge {
         let feedSnapshot = MiniBoxTickerFeedSnapshot(total: 0, pending: 0)
         func setDetached(_ detached: Bool) {}
@@ -16,14 +16,18 @@ struct TickerHUDPresetsAndWakeTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
         let hud = TickerHUDController(store: TickerStore(storageURL: url, defaults: defaults), config: .init(defaults: defaults),
-                                      modeStore: .init(defaults: defaults), deckStore: .init(defaults: defaults),
-                                      bus: .init(defaults: defaults), defaults: defaults)
+                                      bus: .init(defaults: defaults), urgency: .init(defaults: defaults), defaults: defaults)
         defer {
             hud.hideHUD()
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: url)
         }
         try test(hud, defaults)
+    }
+
+    /// The one persisted frame: where the window rests when nothing expands it for a while.
+    private func restingFrame(_ defaults: UserDefaults) -> NSRect? {
+        defaults.string(forKey: "minibox.ticker.surfaceFrame").map(NSRectFromString)
     }
 
     @Test func archivePersistsAndBulkTriageKeepsOpenDecisions() throws {
@@ -81,22 +85,62 @@ struct TickerHUDPresetsAndWakeTests {
         }
     }
 
-    @Test func presetsPersist() throws {
+    @Test func theWindowHasTwoStatesAndOnePersistedFrame() throws {
         try isolated { hud, defaults in
             let width = NSApp == nil ? 1440 : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.visibleFrame.width ?? 1440
-            @MainActor func check(_ preset: TickerSurfacePreset, _ size: CGSize, _ depth: MiniBoxSurfaceState.Depth,
-                       _ mode: TickerHUDViewMode) throws {
-                hud.applySurfacePreset(preset, userInitiated: false)
-                let frame = try #require(hud.rule.frame)
-                #expect(frame.size == size)
-                #expect(MiniBoxSurfaceState.depth(width: frame.width, height: frame.height) == depth)
-                #expect(hud.modeStore.viewMode == mode)
-                #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(frame))
-            }
-            try check(.pill, .init(width: 380, height: 54), .whisper, .calmPill)
-            try check(.strip, .init(width: min(920, width * 0.68).rounded(), height: 56), .whisper, .strip)
-            try check(.inbox, .init(width: 460, height: 560), .stack, .inboxStack)
-            try check(.split, .init(width: 900, height: 640), .wideSplit, .focus)
+            #expect(TickerHUDPresentation.allCases == [.bar, .inbox])
+            let before = Set(defaults.dictionaryRepresentation().keys)
+            hud.present(.bar, userInitiated: false)
+            #expect(hud.presentation == .bar)
+            #expect(restingFrame(defaults)?.size == CGSize(width: min(920, width * 0.68).rounded(), height: 56))
+            hud.present(.inbox, userInitiated: false)
+            #expect(hud.presentation == .inbox)
+            #expect(restingFrame(defaults)?.size == CGSize(width: 460, height: 560))
+            #expect(Set(defaults.dictionaryRepresentation().keys).subtracting(before) == ["minibox.ticker.surfaceFrame"])
+            let reopened = TickerHUDController(store: hud.store, config: hud.config, bus: hud.bus,
+                                               urgency: hud.urgency, defaults: defaults)
+            #expect(reopened.presentation == .inbox && reopened.activeDisplayFrame == hud.activeDisplayFrame)
+            hud.resetFloatingPosition()
+            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == nil)
+        }
+    }
+
+    @Test func agentsCannotResizeTheWindowDuringAnEdit() throws {
+        try isolated { hud, defaults in
+            hud.present(.bar)
+            let bar = try #require(restingFrame(defaults))
+            let item = try #require(hud.store.post(text: "Decidir", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
+            hud.open(item)
+            var command = TickerHUDCommand()
+            command.presentation = .inbox
+            hud.applyCommand(command, userInitiated: false)
+            #expect(hud.presentation == .bar && hud.state.selectedItemID == item.id)
+            #expect(restingFrame(defaults) == bar)
+        }
+    }
+
+    @Test func undoRestoresPreferencesAndWindowState() throws {
+        try isolated { hud, _ in
+            hud.present(.bar)
+            let config = hud.config
+            config.focusFilter = .unreadOnly
+            config.mutedChannels = ["ruido"]
+            config.displayScale.set(readingScale: 1.3, density: .compact)
+            var command = TickerHUDCommand()
+            command.presentation = .inbox
+            command.focusFilter = .all
+            command.dndEnabled = true
+            command.muteChannels = ["news"]
+            command.readingScale = 1.8
+            command.density = .xl
+            hud.applyCommand(command)
+            #expect(hud.presentation == .inbox && hud.urgency.dndEnabled)
+            #expect(config.focusFilter == .all && config.mutedChannels == ["ruido", "news"])
+            #expect(config.displayScale.metrics == .init(text: 1.8, density: .xl))
+            hud.undoCommand()
+            #expect(hud.presentation == .bar && !hud.urgency.dndEnabled && hud.commandUndo == nil)
+            #expect(config.focusFilter == .unreadOnly && config.mutedChannels == ["ruido"])
+            #expect(config.displayScale.metrics == .init(text: 1.3, density: .compact))
         }
     }
 
@@ -110,58 +154,55 @@ struct TickerHUDPresetsAndWakeTests {
         #expect(xl.width > split.width && screen.contains(xl) && xl.midY >= screen.midY)
     }
 
-    @Test func maximizeDuringWakePreservesRestingPill() throws {
+    @Test func maximizeDuringWakePreservesRestingBar() throws {
         try isolated { hud, defaults in
-            hud.applySurfacePreset(.pill)
-            let pill = try #require(hud.rule.frame)
+            hud.present(.bar)
+            let bar = try #require(restingFrame(defaults))
             hud.showHUDForIncomingDecision()
             let decision = hud.activeDisplayFrame
             hud.toggleMaximize()
-            #expect(hud.isMaximized && hud.rule.frame == pill)
+            #expect(hud.isMaximized && restingFrame(defaults) == bar)
             hud.toggleMaximize()
             #expect(!hud.isMaximized && hud.activeDisplayFrame == decision)
             hud.toggleMaximize()
             hud.closeDetail()
-            #expect(!hud.isMaximized && hud.activeDisplayFrame == pill && hud.modeStore.viewMode == .calmPill)
-            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(pill))
+            #expect(!hud.isMaximized && hud.activeDisplayFrame == bar && hud.presentation == .bar)
+            #expect(restingFrame(defaults) == bar)
         }
     }
 
-    @Test func toggleRestoresExactPillFrame() throws {
+    @Test func toggleRestoresExactBarFrame() throws {
         try isolated { hud, defaults in
             let bridge = Bridge()
             defer { withExtendedLifetime(bridge) {} }
             hud.bus.connect(bridge) {}
-            hud.applySurfacePreset(.pill)
-            let pill = try #require(hud.rule.frame)
+            hud.present(.bar)
+            let bar = try #require(restingFrame(defaults))
             hud.hideHUD()
             hud.toggleHUD()
-            #expect(hud.config.isHUDVisible && hud.modeStore.viewMode == .calmPill)
-            #expect(hud.rule.frame == pill)
-            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(pill))
+            #expect(hud.config.isHUDVisible && hud.presentation == .bar)
+            #expect(restingFrame(defaults) == bar)
         }
     }
 
-    @Test func newDecisionReplacesStaleSelectionAndRestoresStrip() throws {
+    @Test func newDecisionReplacesStaleSelectionAndRestoresBar() throws {
         try isolated { hud, defaults in
-            hud.applySurfacePreset(.strip)
-            let strip = try #require(hud.rule.frame)
+            hud.present(.bar)
+            let bar = try #require(restingFrame(defaults))
             let old = try #require(hud.store.post(text: "Anterior", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
             hud.open(old)
             let new = try #require(hud.store.post(text: "Nova", interaction: .init(actions: [.init(id: "go", label: "Ir")])))
             hud.showHUDForIncomingDecision(new)
             #expect(hud.state.selectedItemID == new.id && hud.focusedDecision?.id == new.id)
             #expect(hud.activeDisplayFrame.height >= 540)
-            #expect(hud.rule.frame == strip)
-            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(strip))
+            #expect(restingFrame(defaults) == bar)
             let draft = hud.store.decisions.draft(for: new)
             draft.inputText = "Minha resposta"
-            hud.receiveIncoming(old, urgency: .init(defaults: defaults))
+            hud.receiveIncoming(old)
             #expect(hud.state.selectedItemID == new.id && hud.incomingDecision?.id == old.id)
             #expect(draft.inputText == "Minha resposta")
             hud.closeDetail()
-            #expect(hud.rule.frame == strip && hud.modeStore.viewMode == .strip)
-            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(strip))
+            #expect(hud.presentation == .bar && restingFrame(defaults) == bar)
         }
     }
 
@@ -186,11 +227,11 @@ struct TickerHUDPresetsAndWakeTests {
             let bus = hud.bus
             let bridge = Bridge()
             defer { withExtendedLifetime(bridge) {} }
-            hud.applySurfacePreset(.pill)
+            hud.present(.bar)
+            let bar = try #require(restingFrame(defaults))
             hud.hideHUD()
             bus.connect(bridge) {}
-            let urgency = TickerUrgencyStore(defaults: defaults)
-            hud.store.onItemPosted = { [weak hud] item, _ in hud?.receiveIncoming(item, urgency: urgency) }
+            hud.store.onItemPosted = { [weak hud] item, _ in hud?.receiveIncoming(item) }
             let decision = TickerInteractionState(actions: [.init(id: "ok", label: "OK")])
             bus.prismWindowVisible = true
             _ = try #require(hud.store.post(text: "Visível", interaction: decision))
@@ -199,9 +240,8 @@ struct TickerHUDPresetsAndWakeTests {
             let incoming = try #require(hud.store.post(text: "Oculto", interaction: decision))
             #expect(hud.state.selectedItemID == incoming.id)
             #expect(bus.detached && hud.config.isHUDVisible)
-            #expect(hud.modeStore.viewMode == .focus || hud.modeStore.viewMode == .inboxStack)
             #expect(hud.activeDisplayFrame.width >= 460 && hud.activeDisplayFrame.height >= 560)
-            #expect(hud.rule.frame?.size == CGSize(width: 380, height: 54))
+            #expect(restingFrame(defaults) == bar)
             hud.hideHUD()
             bus.dock(reveal: false)
             bus.prismWindowVisible = true

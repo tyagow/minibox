@@ -116,13 +116,13 @@ final class TickerDecisionSession {
         func prepareVoice(_ text: String, for item: TickerItem) {
             let instruction = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !instruction.isEmpty, let actions = item.interaction?.actions,
-                  let fallback = TickerHUDAssistantEngine.deterministicDraftReply(actions: actions, instruction: instruction) else { return }
+                  let fallback = TickerReplyDrafter.deterministicDraftReply(actions: actions, instruction: instruction) else { return }
             prepare(fallback, for: item)
             guard preparedActionID != nil, !TickerInteractionRuntime.isRunningTests else { return }
             let id = UUID()
             refinementID = id
             Task { [weak self] in
-                guard let reply = await TickerHUDAssistantEngine.draftReply(for: item, instruction: instruction),
+                guard let reply = await TickerReplyDrafter.draftReply(for: item, instruction: instruction),
                       let self, refinementID == id else { return }
                 // Never swap the target under a pointer or replace an edit.
                 if reply.actionID == preparedActionID && !reply.note.isEmpty {
@@ -134,9 +134,6 @@ final class TickerDecisionSession {
 
     private var drafts: [UUID: Draft] = [:]
     weak var store: TickerStore?
-    private let returns: TickerReturnConditionEngine
-
-    init(returns: TickerReturnConditionEngine) { self.returns = returns }
 
     func draft(for item: TickerItem) -> Draft {
         let key = Key(item)
@@ -152,7 +149,6 @@ final class TickerDecisionSession {
             return draft
         }
         drafts[item.id]?.supersede()
-        if let trigger = returns.condition(for: item)?.trigger { draft.attach(trigger) }
         drafts[item.id] = draft
         return draft
     }
@@ -170,7 +166,7 @@ final class TickerDecisionSession {
 
     func commit(_ draft: Draft, actionID: String, explicitClick: Bool, store: TickerStore) -> TickerCommitResult? {
         guard !draft.isSuperseded, let id = draft.key.interactionID, let current = store.item(interactionID: id),
-              current.streamID == nil, current.hasPendingInteraction, !current.isExpired(), !store.returns.isWaiting(current),
+              current.streamID == nil, current.hasPendingInteraction, !current.isExpired(),
               draft.key == Key(current), drafts[current.id] === draft,
               let action = current.interaction?.actions.first(where: { $0.id == actionID }) else {
             draft.commitFeedback = "A solicitação mudou ou foi encerrada. Abra novamente para revisar."

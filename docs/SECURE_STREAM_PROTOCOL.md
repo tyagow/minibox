@@ -1,6 +1,6 @@
-# MiniBox Secure Stream Protocol v1 (Closed War Room & Defense Feed)
+# MiniBox Secure Stream Protocol v1 (Closed Defense Feed)
 
-MiniBox **Ticker → War Room** connects engineers' Macs to a **private, authenticated server** over **HTTPS + Server-Sent Events (SSE)** so live cyber-defense alerts, attack telemetry, defense timelines, and threat-intel news stream across the team in real time — while letting each engineer opt into only the channels they want.
+MiniBox **Ticker → Feeds & Streams** connects engineers' Macs to a **private, authenticated server** over **HTTPS + Server-Sent Events (SSE)** so live cyber-defense alerts, attack telemetry, defense timelines, and threat-intel news stream across the team in real time — while letting each engineer opt into only the channels they want.
 
 ---
 

@@ -58,7 +58,7 @@ Avoid stacking heavy opaque cards inside cards. Prefer subtle dividers (`rgba(25
 
 ## 5. Generative UI Rules (Local Qwen / Flash HTML, SVG & Mermaid)
 
-When generating HTML, SVG, or Mermaid inside Prism / Orbit / Ticker:
+When generating HTML, SVG, or Mermaid inside Prism / Ticker:
 - Always inherit `MiniBoxTheme.obsidianCSSVariables` (`--mb-bg`, `--mb-card`, `--mb-fg`, `--mb-muted`, `--mb-primary-bg`, `--mb-primary-fg`, `--mb-destructive-bg`, `--mb-destructive-fg`, `--mb-warning-bg`, `--mb-warning-fg`, `--mb-positive-bg`, `--mb-positive-fg`).
 - Never emit raw neon fills (`#ff0000`, `#00ff00`, `#ffff00`) or light backgrounds (`#ffffff`) with dark-mode text.
 - Keep Mermaid node labels concise (≤ 30 chars/line) and quote labels containing parentheses, brackets, or colons.

@@ -20,28 +20,24 @@ enum AppRegistration {
             }
             hud.routeCommand = { [weak hud, weak prism, weak registry] text, item, generation in
                 guard let hud, registry?.isEnabled("ticker") == true else { return }
-                let route = await MiniBoxCapsuleIntentRouter.route(utterance: text, activePendingItem: item,
-                                                                   appContext: MiniBoxAppContextStore.shared.currentSnapshot)
+                let route = await MiniBoxCapsuleIntentRouter.route(utterance: text, activePendingItem: item)
                 guard registry?.isEnabled("ticker") == true else { return }
                 switch route {
                 // A question always reaches Prism. Only commands that change Ticker need the same item on screen.
-                case let .askPrism(prompt, mode, workspace, preferPi):
+                case let .askPrism(prompt, mode):
                     guard registry?.isEnabled("prism") == true, let prism else {
                         hud.returnCommand(text, reason: "Ative o Prism nos Ajustes do MiniBox")
                         return
                     }
-                    prism.openQuickChat(initialPrompt: prompt, mode: mode, workspacePath: workspace,
-                                        preferPiFullPower: preferPi, autoRun: false)
+                    prism.openQuickChat(initialPrompt: prompt, mode: mode, autoRun: false)
                 case _ where !hud.canApplyCommand(generation):
                     hud.returnCommand(text, reason: "O item aberto mudou. Confira e envie de novo")
-                case let .applyPreset(preset):
-                    hud.applySurfacePreset(preset)
                 case .maximizeHUD:
                     if !hud.isMaximized { hud.toggleMaximize() }
                 case let .switchSplashTier(tier):
                     await switchSplashTier(tier)
-                case let .applyHUDControl(plan, _):
-                    hud.applyCommand(plan)
+                case let .applyHUDControl(command):
+                    hud.applyCommand(command)
                 case let .confirmCardReply(id, _, _, _, actionID, _, _, note):
                     if let item, item.id == id { hud.prepareReply(item, actionID: actionID, note: note) }
                 }

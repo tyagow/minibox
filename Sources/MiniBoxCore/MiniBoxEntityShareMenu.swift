@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Dynamic cross-app "Send To…" menu backed by `MiniBoxHandoff.shared.actions(for:excludingAppID:)`.
 /// Any future mini-app that registers a `MiniBoxEntityAction` in `init()` automatically appears here
-/// across SnapShot, Prism, Digest, Ticker, and all community mini-apps — zero cross-module imports (Rule R01).
+/// across SnapShot, Prism, Ticker, and all community mini-apps — zero cross-module imports (Rule R01).
 @MainActor
 public struct MiniAppEntityShareMenu: View {
     public let entityProvider: @MainActor () -> MiniBoxEntity?

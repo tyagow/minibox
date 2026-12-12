@@ -1,4 +1,3 @@
-import DigestTool
 import MiniBoxCore
 import PrismTool
 import SnapShotTool
@@ -17,7 +16,6 @@ public enum MiniBoxCatalog {
     public static func registerAll(into registry: MiniAppRegistry) {
         registry.register(SnapShotMiniApp())
         registry.register(PrismMiniApp())
-        registry.register(DigestMiniApp())
         registry.register(TickerMiniApp())
     }
 }

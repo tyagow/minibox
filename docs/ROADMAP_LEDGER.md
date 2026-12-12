@@ -6,13 +6,19 @@
 
 ## North Star Vision
 **MiniBox = A Provider-Agnostic Human↔AI Mission Control OS on macOS.**
-- Calm by default, alive on hover, spatial like **Prism Orbit** (floating translucent glass islands — never heavy opaque boxes).
+- Calm by default: three mini-apps (SnapShot, Prism, Ticker), one opaque Obsidian surface, one text scale.
 - **Provider-agnostic 2-way surface:** any AI (Claude Code, Codex, Pi/Qwen local, Gemini, remote laptops over Tailscale Serve, webhooks, scripts) talks to Tiago dynamically and receives decisions, voice/text replies, and closed-loop receipts.
-- **Universal Draggable Hover Widget:** MiniBox itself evolves into the sleek draggable floating widget/dock with **auto-hide + hover expansion** and **per-app configurable profiles** (attach any macOS app to custom HUD layouts, widgets, and `pi` folders).
+- **One window per job:** Prism is the chat; Ticker is one draggable window with two states, Barra and Inbox. No per-app profiles, no hover widget.
 
 ---
 
 ## Release ledger · 2026-12-11 – 2026-12-12
+
+### Unreleased — Release B1, radical simplification
+- [x] **Removed** — 3D/Orbit Stage, Digest, Prumo, per-app profiles, War Room, floating widgets, layout assistant, Pulso IA, wait-for-condition and the older Ticker themes. Entries below describe them as they shipped.
+- [x] **One of each** — One Ticker window frame, two states (Barra, Inbox), one opaque Obsidian surface, one text scale for all windows.
+- [x] **Kept** — Two-way protocol and receipts, charts, private streams (Ticker → Feeds & Streams), archive and undo, smart routing, SnapShot, Prism and AudioBrief.
+- [ ] **B2** — Visual calm pass on Prism and Ticker.
 
 ### `v5.0.1` — Six P0 fixes
 - [x] **Connectivity** — Emit only `NSAllowsArbitraryLoads` and report an App Transport Security block as its own error.

@@ -193,12 +193,6 @@ public struct HotkeyDescriptor: Codable, Equatable, Hashable, Sendable {
         keyCode: UInt32(kVK_ANSI_K),
         carbonModifiers: UInt32(cmdKey | shiftKey)
     )
-
-    /// ⌘⇧D — default shortcut for Digest silent drop.
-    public static let cmdShiftD = HotkeyDescriptor(
-        keyCode: UInt32(kVK_ANSI_D),
-        carbonModifiers: UInt32(cmdKey | shiftKey)
-    )
 }
 
 @MainActor

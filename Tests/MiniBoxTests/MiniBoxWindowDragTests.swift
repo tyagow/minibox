@@ -41,21 +41,4 @@ struct MiniBoxWindowDragTests {
         let locked = MiniBoxWindowDragPolicy(shouldAllowDrag: { false })
         #expect(!locked.allowsDrag(hit: panel.contentView, at: header, in: panel))
     }
-
-    @Test func orbitRefreshKeepsAnotherDisplaysOriginUntilReset() {
-        var overrides = PrismStagePanelOverrides()
-        let origin = CGPoint(x: -1320, y: 160)
-        overrides.origins[.signal] = origin
-        let screen = CGRect(x: 0, y: 0, width: 1512, height: 944)
-        for expanded in [false, true] {
-            let orbit = PrismStageGeometryCalculator.layout(mode: .orbit, visibleFrame: screen,
-                                                          hasContextSatellite: true, isAssistantExpanded: expanded)
-            let slot = orbit.frames[.signal]!
-            let frame = overrides.frame(for: .signal, proposed: slot)
-            #expect(frame.origin == origin)
-            #expect(frame.size == slot.size)
-        }
-        overrides.reset()
-        #expect(overrides.frame(for: .signal, proposed: screen) == screen)
-    }
 }

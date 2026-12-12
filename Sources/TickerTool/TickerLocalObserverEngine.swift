@@ -144,14 +144,14 @@ final class TickerLocalObserverEngine {
         cache[Self.key(item, context: context)] ?? Self.baseline(item)
     }
 
-    func observe(_ item: TickerItem, context: String, refine: Bool, consent: TickerInferenceConsent = .init()) {
+    func observe(_ item: TickerItem, context: String, consent: TickerInferenceConsent = .init()) {
         let key = Self.key(item, context: context)
         if cache[key] == nil {
             if order.count >= 128 { cache.removeValue(forKey: order.removeFirst()) }
             order.append(key)
             cache[key] = Self.baseline(item)
         }
-        guard refine, cache[key]?.refined == false, pending.insert(key).inserted else { return }
+        guard cache[key]?.refined == false, pending.insert(key).inserted else { return }
         // A burst of alerts must not launch one process/request per card.
         if queued.count == 32 { pending.remove(queued.removeFirst().key) }
         queued.append((key, Self.prompt(item, context: context), consent))
@@ -175,7 +175,7 @@ final class TickerLocalObserverEngine {
     static func prepare(_ item: TickerItem, context: String? = nil, consent: TickerInferenceConsent = .init()) {
         guard !TickerInteractionRuntime.isRunningTests else { return }
         shared.observe(item, context: context ?? MiniBoxContextVault.shared.injection(includingSkills: !item.hasPendingInteraction).text,
-                       refine: TickerAISynthesisStore.shared.isEnabled, consent: consent)
+                       consent: consent)
     }
 
     static func prompt(_ item: TickerItem, context: String) -> String {

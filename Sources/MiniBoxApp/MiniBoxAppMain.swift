@@ -194,7 +194,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                 return false
             }
             TickerRemoteStreamManager.shared.pendingInvite = invite
-            TickerConfigStore.shared.activeTab = .warRoom
+            TickerConfigStore.shared.activeTab = .feeds
             self?.showHubWindow()
             NotificationCenter.default.post(name: MiniAppRegistry.selectToolNotification, object: "ticker")
             return true
@@ -276,7 +276,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             button.toolTip = "MiniBox \(release.version.displayTag) available — Click to update"
         } else {
             button.title = showTitle ? " MiniBox" : ""
-            button.toolTip = "MiniBox \(MiniBoxUpdater.shared.currentVersion.displayTag) — Click for SnapShot, Prism, Digest & Ticker"
+            button.toolTip = "MiniBox \(MiniBoxUpdater.shared.currentVersion.displayTag) — Click for SnapShot, Prism & Ticker"
         }
         if showTitle && pendingCount > 0 { button.title += " · \(pendingCount)" }
     }
@@ -358,10 +358,9 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             let pending = ticker.feedSnapshot.pending
             toggle.badge = pending > 0 ? NSMenuItemBadge(count: pending) : nil
             tickerToggleItem = toggle
-            addAction("Pílula", "capsule", to: menu) { hud.applySurfacePreset(.pill) }
-            addAction("Barra", "rectangle.compress.vertical", to: menu) { hud.applySurfacePreset(.strip) }
-            addAction("Inbox", "rectangle.stack", to: menu) { hud.applySurfacePreset(.inbox) }
-            addAction("Split", "rectangle.split.2x1", to: menu) { hud.applySurfacePreset(.split) }
+            for presentation in TickerHUDPresentation.allCases {
+                addAction(presentation.title, presentation.symbolName, to: menu) { hud.present(presentation) }
+            }
             addAction(hud.isMaximized ? "Restaurar" : "Maximizar",
                       hud.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                       to: menu) { hud.toggleMaximize() }
@@ -406,8 +405,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                 let extra = app.additionalShortcuts.first { $0.id == action.id }
                 let shortcut = extra.flatMap { registry.hotkey(for: $0) }
                 switch action.id {
-                case PrismMiniApp.spatialStageActionID:
-                    addAction("Orbit", action.symbolName, shortcut: shortcut, to: menu, perform: action.perform)
                 case PrismMiniApp.audioBriefActionID:
                     addAction("AudioBrief", action.symbolName, shortcut: shortcut, to: menu, perform: action.perform)
                 default:
@@ -472,15 +469,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         hubItem.target = self
         hubItem.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
         menu.addItem(hubItem)
-
-        let profilesItem = NSMenuItem(
-            title: "Per-App Hover Profiles…",
-            action: #selector(showAppHoverProfiles),
-            keyEquivalent: ""
-        )
-        profilesItem.target = self
-        profilesItem.image = NSImage(systemSymbolName: "app.badge.checkmark", accessibilityDescription: nil)
-        menu.addItem(profilesItem)
 
         let shortcutsItem = NSMenuItem(title: "Change Shortcut & Settings…", action: #selector(showSettingsWindow), keyEquivalent: ",")
         shortcutsItem.target = self
@@ -606,28 +594,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                         score: score + 6
                     ) { [weak self] in
                         self?.showHubWindow()
-                    }
-                )
-            }
-
-            if let score = MiniBoxCommandSearch.matchScore(
-                query: query,
-                title: "Configure Per-App Hover Profiles",
-                subtitle: "Customize Ticker HUD, DND, and ⚡ Pi project folders for any macOS app",
-                extra: "hover app profile rules zoom cursor xcode chrome slack dnd workspace"
-            ) {
-                results.append(
-                    MiniBoxSearchResult(
-                        id: "action.shell.app-profiles",
-                        title: "Configure Per-App Hover Profiles",
-                        subtitle: "Customize Ticker HUD, DND, and ⚡ Pi project folders for any macOS app",
-                        category: .action,
-                        symbolName: "app.badge.checkmark",
-                        accent: MiniBoxTheme.vermilion,
-                        badge: "\(MiniBoxAppContextStore.shared.profiles.count) apps",
-                        score: score + 6
-                    ) { [weak self] in
-                        self?.showAppHoverProfiles()
                     }
                 )
             }
@@ -807,8 +773,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             onOpenSettings: { [weak self] in self?.showSettingsWindow() },
             onOpenCommandPalette: { [weak self] in self?.toggleCommandPalette() },
             onOpenChangelog: { [weak self] in self?.showChangelogWindow() },
-            onPopOutTool: { [weak self] app in self?.openStandaloneWindow(for: app) },
-            onResetWidgetPosition: { [weak self] in (self?.registry.app(withID: "ticker") as? TickerMiniApp)?.hudController.resetFloatingPosition() }
+            onPopOutTool: { [weak self] app in self?.openStandaloneWindow(for: app) }
         )
 
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -828,7 +793,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         window.minSize = NSSize(width: 980, height: 640)
         window.center()
         window.setFrameAutosaveName("MiniBoxHubWindowV2")
-        window.contentView = NSHostingView(rootView: view.miniBoxDisplay(.hub).miniBoxWindowDragHandle(headerHeight: 44))
+        window.contentView = NSHostingView(rootView: view.miniBoxDisplay().miniBoxWindowDragHandle(headerHeight: 44))
         MiniBoxWindowDragInstaller.install(on: window)
 
         self.hubWindow = window
@@ -838,11 +803,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
 
     @objc func showSettingsWindow() {
         openSettingsWindow(pane: .shortcuts)
-    }
-
-    @objc func showAppHoverProfiles() {
-        showHubWindow()
-        NotificationCenter.default.post(name: MiniBoxAppContextStore.openProfilesNotification, object: nil)
     }
 
     func openSettingsWindow(pane: SettingsPane) {

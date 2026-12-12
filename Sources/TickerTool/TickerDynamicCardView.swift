@@ -32,8 +32,6 @@ public struct TickerDynamicCardView: View {
     @State private var windowBox = TickerHostWindowBox()
     @State private var livePulseOn = false
     @State private var voiceController = TickerVoiceInputController(onDeviceOnly: true)
-    var onDeferred: (() -> Void)?
-    @State private var showWait = false
     @State private var isCompactBlocks = false
     @State private var showFullContentInline = false
     @State private var copiedFullContent = false
@@ -134,7 +132,7 @@ public struct TickerDynamicCardView: View {
                 }
                 if section == .evidence {
                     ForEach(interaction.blocks.filter(Self.isInteractiveInputBlock)) { field in
-                        widgetBlockView(field, isInteractive: status.isOpen && !store.returns.isWaiting(liveItem),
+                        widgetBlockView(field, isInteractive: status.isOpen,
                                         accent: archetype.accentColor)
                     }
                 } else {
@@ -223,15 +221,11 @@ public struct TickerDynamicCardView: View {
                     }
                 }
             }
-            .onChange(of: voiceController.state) { _, newState in
-                TickerHUDRuntimeState.shared.isVoiceListening = newState.isListening || newState == .requestingPermission
-            }
             .onDisappear {
                 removeHotkeyMonitor()
                 if voiceController.state.isListening || voiceController.state == .requestingPermission {
                     voiceController.stopListening(commitFinal: false)
                 }
-                if section != .evidence { TickerHUDRuntimeState.shared.isVoiceListening = false }
             }
         }
     }
@@ -309,29 +303,25 @@ public struct TickerDynamicCardView: View {
     @ViewBuilder private func response(_ interaction: TickerInteractionState, status: TickerInteractionStatus,
                                        archetype: TickerDecisionArchetype) -> some View {
         if status.isOpen, liveItem.streamID == nil {
-            if store.returns.isWaiting(liveItem) {
-                Button("Cancelar espera") { store.returns.cancel(item.id) }
-            } else {
-                let preparing = draft.preparedActionID != nil
-                let spec = preparing ? nil : effectiveInputSpec(for: interaction)
-                if let spec { quickNoteField(spec, interaction: interaction) }
-                if preparing {
-                    preparedReply(interaction)
-                } else if !interaction.actions.isEmpty {
-                    actionButtonsBar(interaction: interaction)
-                }
-                if !interaction.actions.isEmpty && (section != .response || preparing) {
-                    TickerCardActionFlowLayout(spacing: metrics.space(12), lineSpacing: metrics.space(6)) {
-                        secondaryActions(interaction)
-                    }.font(metrics.font(.caption).weight(.semibold)).foregroundStyle(style.secondaryText)
-                }
-                if spec == nil, let error = voiceController.state.errorMessage {
-                    Text(error).foregroundStyle(.orange)
-                }
-                if voiceController.state.isListening {
-                    Text(voiceController.liveTranscript).font(metrics.font(.callout)).foregroundStyle(.orange)
-                        .lineLimit(embedded ? 2 : nil)
-                }
+            let preparing = draft.preparedActionID != nil
+            let spec = preparing ? nil : effectiveInputSpec(for: interaction)
+            if let spec { quickNoteField(spec, interaction: interaction) }
+            if preparing {
+                preparedReply(interaction)
+            } else if !interaction.actions.isEmpty {
+                actionButtonsBar(interaction: interaction)
+            }
+            if !interaction.actions.isEmpty && (section != .response || preparing) {
+                TickerCardActionFlowLayout(spacing: metrics.space(12), lineSpacing: metrics.space(6)) {
+                    secondaryActions(interaction)
+                }.font(metrics.font(.caption).weight(.semibold)).foregroundStyle(style.secondaryText)
+            }
+            if spec == nil, let error = voiceController.state.errorMessage {
+                Text(error).foregroundStyle(.orange)
+            }
+            if voiceController.state.isListening {
+                Text(voiceController.liveTranscript).font(metrics.font(.callout)).foregroundStyle(.orange)
+                    .lineLimit(embedded ? 2 : nil)
             }
 
             if let feedback = draft.commitFeedback {
@@ -1639,16 +1629,6 @@ public struct TickerDynamicCardView: View {
     // MARK: - Native Action Bar (Spacious Wrapping Layout)
 
     @ViewBuilder private func secondaryActions(_ interaction: TickerInteractionState) -> some View {
-        Button { showWait.toggle() } label: {
-            Label("Aguardar…", systemImage: "clock")
-        }
-        .help("Aguardar uma condição")
-        .popover(isPresented: $showWait) {
-            TickerWaitEditor(store: store, item: liveItem) {
-                showWait = false
-                onDeferred?()
-            }
-        }
         if effectiveInputSpec(for: interaction) == nil || draft.preparedActionID != nil {
             let listening = voiceController.state.isListening
             Button { draft.toggleVoice(for: liveItem, using: voiceController) } label: {
@@ -2072,7 +2052,7 @@ public struct TickerDynamicCardView: View {
     }
 
     private func handleHotkeyEvent(_ event: NSEvent) -> NSEvent? {
-        // Strictly scope card hotkeys to this card's own active key window (NSPanel or regular War Room window),
+        // Strictly scope card hotkeys to this card's own active key window (NSPanel or hub window),
         // without stealing keystrokes while typing in an unrelated NSTextView.
         guard !draft.isSuperseded, let hostWindow = windowBox.window,
               event.window === hostWindow,
@@ -2247,425 +2227,5 @@ struct TickerCardActionFlowLayout: Layout {
             widest = max(widest, x - spacing)
         }
         return CGSize(width: min(widest, limit), height: y + lineHeight)
-    }
-}
-
-// MARK: - Inline Quick Prism AI Panel (Pure MiniBoxCore — Zero PrismTool Import)
-
-@MainActor
-public struct TickerInlinePrismPanel: View {
-    @Environment(\.miniboxScale) private var metrics
-    public let item: TickerItem
-    public var style: TickerVisualStyle
-    public var onHeightChanged: (() -> Void)?
-
-    @State private var isExpanded = true
-    @State private var customQuestion = ""
-    @State private var answerText = ""
-    @State private var statusText = ""
-    @State private var modelBadge = ""
-    @State private var errorMessage: String?
-    @State private var isRunning = false
-    @State private var lastRemeasuredLength = 0
-    @State private var activeTask: Task<Void, Never>?
-
-    private static let quickChips: [String] = [
-        "Qual o risco?",
-        "Resumir em 2 linhas",
-        "O que devo responder?"
-    ]
-
-    public init(
-        item: TickerItem,
-        style: TickerVisualStyle = .system,
-        onHeightChanged: (() -> Void)? = nil
-    ) {
-        self.item = item
-        self.style = style
-        self.onHeightChanged = onHeightChanged
-    }
-
-    public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
-
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
-            headerRow
-
-            if isExpanded {
-                quickChipsRow
-                questionInputRow
-
-                if !statusText.isEmpty && isRunning {
-                    HStack(spacing: metrics.space(6)) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(statusText)
-                            .font(metrics.font(11, weight: .medium))
-                            .foregroundStyle(style.secondaryText)
-                    }
-                }
-
-                if let errorMessage, !errorMessage.isEmpty {
-                    HStack(alignment: .top, spacing: metrics.space(6)) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: metrics.icon(10.5)))
-                        Text(errorMessage)
-                            .font(metrics.font(11))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .foregroundStyle(TickerTheme.breaking)
-                    .padding(metrics.space(9))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                            .fill(TickerTheme.breaking.opacity(0.09))
-                    )
-                }
-
-                if !answerText.isEmpty {
-                    answerSurface
-                }
-            }
-        }
-        .padding(metrics.space(12))
-        .background(shape.fill(style.surface))
-        .overlay(shape.strokeBorder(style.hairline, lineWidth: 0.75))
-        .onChange(of: item.id) { _, _ in
-            cancelAndReset()
-        }
-        .onDisappear {
-            activeTask?.cancel()
-            activeTask = nil
-        }
-    }
-
-    private var headerRow: some View {
-        HStack(spacing: metrics.space(8)) {
-            Button {
-                withAnimation(MiniBoxTheme.hoverAnimation) {
-                    isExpanded.toggle()
-                }
-                onHeightChanged?()
-            } label: {
-                HStack(spacing: metrics.space(6)) {
-                    Image(systemName: "diamond.fill")
-                        .font(.system(size: metrics.icon(10.5), weight: .semibold))
-                        .foregroundStyle(Color(red: 0.46, green: 0.53, blue: 0.92))
-                    Text("Prism Rápido")
-                        .font(metrics.font(12, weight: .semibold))
-                        .foregroundStyle(style.primaryText)
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: metrics.icon(9), weight: .semibold))
-                        .foregroundStyle(style.tertiaryText)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if !modelBadge.isEmpty {
-                Text(modelBadge)
-                    .font(metrics.font(9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(style.secondaryText)
-                    .padding(.horizontal, metrics.space(6))
-                    .padding(.vertical, metrics.space(2))
-                    .background(Capsule().fill(style.surface))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 6)
-
-            Button {
-                openInFullPrism()
-            } label: {
-                HStack(spacing: metrics.space(4)) {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: metrics.icon(10), weight: .semibold))
-                    Text("Abrir no Prism Completo")
-                        .font(metrics.font(10.5, weight: .medium))
-                }
-                .foregroundStyle(TickerTheme.accent)
-                .padding(.horizontal, metrics.space(8))
-                .padding(.vertical, metrics.space(3.5))
-                .background(Capsule().fill(TickerTheme.accent.opacity(0.11)))
-            }
-            .buttonStyle(.plain)
-            .help("Enviar este card completo para o Prism")
-        }
-    }
-
-    private var quickChipsRow: some View {
-        HStack(spacing: metrics.space(6)) {
-            ForEach(Self.quickChips, id: \.self) { chip in
-                Button {
-                    askAI(question: chip)
-                } label: {
-                    HStack(spacing: metrics.space(4)) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: metrics.icon(9), weight: .semibold))
-                        Text(chip)
-                            .font(metrics.font(11, weight: .medium))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .foregroundStyle(style.primaryText)
-                    .padding(.horizontal, metrics.space(9))
-                    .padding(.vertical, metrics.space(5))
-                    .background(Capsule().fill(style.surface))
-                    .overlay(Capsule().strokeBorder(style.hairline, lineWidth: 0.75))
-                }
-                .buttonStyle(.plain)
-                .disabled(isRunning)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var questionInputRow: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-        return HStack(spacing: metrics.space(7)) {
-            TextField("Pergunte ao Prism sobre este alerta…", text: $customQuestion)
-                .textFieldStyle(.plain)
-                .font(metrics.font(11.5))
-                .foregroundStyle(style.primaryText)
-                .padding(.horizontal, metrics.space(9))
-                .padding(.vertical, metrics.space(6))
-                .background(shape.fill(style.surface))
-                .overlay(shape.strokeBorder(style.hairline, lineWidth: 0.75))
-                .onSubmit {
-                    let q = customQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !q.isEmpty else { return }
-                    askAI(question: q)
-                }
-
-            if isRunning {
-                Button {
-                    activeTask?.cancel()
-                    activeTask = nil
-                    isRunning = false
-                    statusText = ""
-                } label: {
-                    HStack(spacing: metrics.space(4)) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: metrics.icon(9)))
-                        Text("Parar")
-                            .font(metrics.font(11, weight: .semibold))
-                    }
-                    .foregroundStyle(TickerTheme.breaking)
-                    .padding(.horizontal, metrics.space(10))
-                    .frame(minHeight: metrics.controlHeight(28))
-                    .background(shape.fill(TickerTheme.breaking.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button {
-                    let q = customQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !q.isEmpty else { return }
-                    askAI(question: q)
-                } label: {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: metrics.icon(10.5), weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
-                        .background(shape.fill(TickerTheme.accent))
-                }
-                .buttonStyle(.plain)
-                .disabled(customQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .opacity(customQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1.0)
-            }
-        }
-    }
-
-    private var answerSurface: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-        return VStack(alignment: .leading, spacing: metrics.space(6)) {
-            HStack {
-                Text("RESPOSTA")
-                    .font(metrics.font(9, weight: .bold))
-                    .tracking(0.55)
-                    .foregroundStyle(style.tertiaryText)
-                Spacer()
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(answerText, forType: .string)
-                    ToastHUD.shared.show(
-                        title: "Resposta Copiada",
-                        subtitle: "Prism Rápido",
-                        symbolName: "doc.on.clipboard.fill",
-                        accent: MiniBoxTheme.signalGreen
-                    )
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: metrics.icon(10)))
-                        .foregroundStyle(style.secondaryText)
-                }
-                .buttonStyle(.plain)
-                .help("Copiar resposta")
-
-                Button {
-                    answerText = ""
-                    modelBadge = ""
-                    errorMessage = nil
-                    onHeightChanged?()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                        .foregroundStyle(style.tertiaryText)
-                }
-                .buttonStyle(.plain)
-                .help("Limpar resposta")
-            }
-
-            markdownRenderedText(answerText)
-                .font(metrics.font(12))
-                .foregroundStyle(style.primaryText)
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(metrics.space(10))
-        .background(shape.fill(style.surface))
-        .overlay(shape.strokeBorder(style.hairline, lineWidth: 0.75))
-    }
-
-    private func markdownRenderedText(_ raw: String) -> Text {
-        if let attributed = try? AttributedString(
-            markdown: raw,
-            options: AttributedString.MarkdownParsingOptions(
-                interpretedSyntax: .inlineOnlyPreservingWhitespace
-            )
-        ) {
-            return Text(attributed)
-        }
-        return Text(raw)
-    }
-
-    private func askAI(question: String) {
-        activeTask?.cancel()
-        isExpanded = true
-        isRunning = true
-        errorMessage = nil
-        answerText = ""
-        statusText = "Consultando Splash Local…"
-        modelBadge = ""
-        lastRemeasuredLength = 0
-        onHeightChanged?()
-
-        let contextPrompt = buildItemContextPrompt(item: item, question: question)
-        let systemPrompt = """
-        Você é o Prism Rápido integrado ao Mission Control do MiniBox Ticker.
-        Responda de forma direta, objetiva e acionável em português (ou no idioma da pergunta), usando Markdown limpo e curto (máx. 6 linhas ou bullets claros) para ajudar o usuário a tomar uma decisão rápida.
-        """
-        let profile = MiniBoxAIProfile(backend: .splashLocal, model: "auto", effort: .low)
-
-        activeTask = Task { @MainActor in
-            do {
-                let result = try await MiniBoxAIRunner.shared.complete(
-                    profile: profile,
-                    systemPrompt: systemPrompt,
-                    userPrompt: contextPrompt,
-                    temperature: 0.25,
-                    disableThinking: true,
-                    allowFallback: false,
-                    onStatus: { status in
-                        Task { @MainActor in
-                            if !status.isEmpty {
-                                statusText = status
-                            }
-                        }
-                    },
-                    onPartial: { partial in
-                        Task { @MainActor in
-                            answerText = partial
-                            if lastRemeasuredLength == 0 || partial.count - lastRemeasuredLength >= 80 {
-                                lastRemeasuredLength = partial.count
-                                onHeightChanged?()
-                            }
-                        }
-                    }
-                )
-                guard !Task.isCancelled else { return }
-                answerText = result.text
-                modelBadge = result.usedFallback
-                    ? "\(result.modelUsed) (fallback)"
-                    : result.modelUsed
-                statusText = ""
-                isRunning = false
-                onHeightChanged?()
-            } catch {
-                guard !Task.isCancelled else { return }
-                if let runnerErr = error as? MiniBoxAIRunnerError, case .cancelled = runnerErr {
-                    isRunning = false
-                    statusText = ""
-                    onHeightChanged?()
-                    return
-                }
-                errorMessage = error.localizedDescription
-                statusText = ""
-                isRunning = false
-                onHeightChanged?()
-            }
-        }
-    }
-
-    private func cancelAndReset() {
-        activeTask?.cancel()
-        activeTask = nil
-        isRunning = false
-        answerText = ""
-        statusText = ""
-        modelBadge = ""
-        errorMessage = nil
-        onHeightChanged?()
-    }
-
-    private func openInFullPrism() {
-        openTickerItemInPiQuickChat(item)
-    }
-
-    private func buildItemContextPrompt(item: TickerItem, question: String?) -> String {
-        var lines: [String] = [
-            "Headline: \(item.text)",
-            "Source: \(item.source) | Channel: #\(item.channel) | Priority: \(item.priority.rawValue)"
-        ]
-        if let details = item.details, !details.isEmpty {
-            lines.append("Details:\n\(details)")
-        }
-        if let interaction = item.interaction {
-            lines.append("Provenance: \(interaction.provenance) | Status: \(interaction.effectiveStatus.rawValue)")
-            if !interaction.blocks.isEmpty {
-                lines.append("Blocks:")
-                for block in interaction.blocks {
-                    switch block {
-                    case .callout(_, _, let title, let body):
-                        lines.append("- Callout \(title ?? ""): \(body)")
-                    case .keyValue(_, let title, let rows):
-                        let pairs = rows.map { "\($0.label)=\($0.value)" }.joined(separator: ", ")
-                        lines.append("- KeyValue \(title ?? ""): \(pairs)")
-                    case .codeDiff(_, let title, _, let snippet):
-                        lines.append("- CodeDiff \(title ?? ""):\n\(snippet.prefix(1200))")
-                    case .progress(_, let label, let value, let detail):
-                        let safeValue = value.isFinite ? min(1.0, max(0.0, value)) : 0.0
-                        let pct = Int((safeValue * 100.0).rounded())
-                        lines.append("- Progress \(label): \(pct)% \(detail ?? "")")
-                    case .checklist(_, let title, let items):
-                        let labels = items.map { "[\($0.checked ? "x" : " ")] \($0.label)" }.joined(separator: "; ")
-                        lines.append("- Checklist \(title ?? ""): \(labels)")
-                    case .choiceGroup(_, let title, let options, _):
-                        let labels = options.map(\.label).joined(separator: " | ")
-                        lines.append("- Choices \(title ?? ""): \(labels)")
-                    case .textInput(_, let label, let placeholder, _, _):
-                        lines.append("- Input \(label ?? placeholder)")
-                    }
-                }
-            }
-            if !interaction.actions.isEmpty {
-                let actionsList = interaction.actions.map { "\($0.label) (\($0.id))" }.joined(separator: ", ")
-                lines.append("Available Actions: \(actionsList)")
-            }
-        }
-        if let question, !question.isEmpty {
-            lines.append("\nPergunta do usuário: \(question)")
-        }
-        return lines.joined(separator: "\n")
     }
 }

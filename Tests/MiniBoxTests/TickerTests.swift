@@ -660,14 +660,11 @@ struct TickerTests {
         #expect(unmuteResp.payload["muted"] as? Bool == false)
         #expect(store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: .all).count == 4)
 
-        // MCP ticker_status includes Studio v2 metadata
-        config.appearanceTheme = .amberTerminal
-        config.displayMode = .calmFade
+        // MCP ticker_status reports the window state and the active filter
         config.focusFilter = .unreadOnly
         let statusResp = try callMCPTool(handler: handler, id: 24, name: "ticker_status", arguments: [:])
         #expect(statusResp.isError == false)
-        #expect(statusResp.payload["theme"] as? String == TickerAppearanceTheme.amberTerminal.rawValue)
-        #expect(statusResp.payload["display_mode"] as? String == TickerDisplayMode.calmFade.rawValue)
+        #expect(statusResp.payload["view_mode"] as? String == TickerHUDPresentation.bar.rawValue)
         #expect(statusResp.payload["focus_filter"] as? String == TickerFocusFilter.unreadOnly.rawValue)
         #expect(statusResp.payload["feed_count"] as? Int == 0)
         let statusChannels = try #require(statusResp.payload["channels"] as? [String])
@@ -744,7 +741,7 @@ struct TickerTests {
         #expect(removeMissing.isError == true)
     }
 
-    @Test("TickerConfigStore persists Studio appearance, typography, layout, muted channels, and custom frame keys")
+    @Test("TickerConfigStore persists accent, font style, focus filter and muted channels")
     @MainActor
     func configStorePersistsStudioAppearanceKeys() throws {
         let suiteName = "com.tiago.minibox.ticker.studio.\(UUID().uuidString)"
@@ -752,35 +749,18 @@ struct TickerTests {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let config = TickerConfigStore(defaults: defaults)
-        config.appearanceTheme = .frostedLight
         config.accentSwatch = .sage
         config.fontStyle = .serif
-        config.fontSize = 14.5
-        config.density = .editorial
-        config.cornerRadius = 18.0
-        config.displayMode = .calmFade
-        config.direction = .leftToRight
         config.focusFilter = .breakingAndPinned
         config.setChannelMuted("status", muted: true)
         config.setChannelMuted("tech-news", muted: true)
-        config.saveCustomFrame(NSRect(x: 120, y: 640, width: 960, height: 44))
 
         // Reload fresh instance from same UserDefaults suite
         let reloaded = TickerConfigStore(defaults: defaults)
-        #expect(reloaded.appearanceTheme == .frostedLight)
         #expect(reloaded.accentSwatch == .sage)
         #expect(reloaded.fontStyle == .serif)
-        #expect(reloaded.fontSize == 14.5)
-        #expect(reloaded.density == .editorial)
-        #expect(reloaded.cornerRadius == 18.0)
-        #expect(reloaded.displayMode == .calmFade)
-        #expect(reloaded.direction == .leftToRight)
         #expect(reloaded.focusFilter == .breakingAndPinned)
         #expect(reloaded.mutedChannels == Set(["status", "tech-news"]))
-        #expect(reloaded.hasCustomFrame == true)
-        #expect(reloaded.customOriginX == 120)
-        #expect(reloaded.customOriginY == 640)
-        #expect(reloaded.customWidth == 960)
     }
 
     @Test("TickerConfigStore persists standing AI agentInstructions and caps recentMCPActivity ring buffer")
@@ -834,9 +814,9 @@ struct TickerTests {
         config.requireAuthToken = false
 
         let extraTool = MiniBoxMCPTool(
-            name: "digest_enqueue_test",
-            ownerAppID: "digest",
-            description: "Queue an article into Digest",
+            name: "notes_enqueue_test",
+            ownerAppID: "notes",
+            description: "Queue an article into Notes",
             inputSchemaJSON: #"{"type":"object","properties":{"text":{"type":"string"}}}"#
         ) { _ in ("ok", false) }
 
@@ -845,14 +825,14 @@ struct TickerTests {
         #expect(claudeMD.contains("Deploys, PR reviews, AI launches"))
         #expect(claudeMD.contains("Dismiss alerts once resolved."))
         #expect(claudeMD.contains("minibox_agent_instructions"))
-        #expect(claudeMD.contains("digest_enqueue_test"))
+        #expect(claudeMD.contains("notes_enqueue_test"))
 
         let universal = TickerInstructionPackBuilder.universalSystemPrompt(config: config, extraMCPTools: [extraTool])
         #expect(universal.contains(config.mcpEndpointURL))
         #expect(universal.contains(config.restEndpointURL))
         #expect(universal.contains(config.instructionsEndpointURL))
         #expect(universal.contains("Deploys, PR reviews, AI launches"))
-        #expect(universal.contains("digest_enqueue_test"))
+        #expect(universal.contains("notes_enqueue_test"))
 
         let curlNoAuth = TickerInstructionPackBuilder.curlUrgentExample(config: config)
         #expect(curlNoAuth.contains(config.restEndpointURL))

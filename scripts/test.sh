@@ -52,7 +52,6 @@ if [[ "$CHANGED_MODE" == "true" && -z "$FILTER" ]]; then
     PATTERNS=()
     echo "$CHANGED_FILES" | grep -qE '^(Sources/PrismTool/|Tests/MiniBoxTests/(Prism|UnifiedPrism|AudioBrief))' && PATTERNS+=("Prism|AudioBrief")
     echo "$CHANGED_FILES" | grep -qE '^(Sources/TickerTool/|Tests/MiniBoxTests/Ticker)' && PATTERNS+=("Ticker")
-    echo "$CHANGED_FILES" | grep -qE '^(Sources/DigestTool/|Tests/MiniBoxTests/Digest)' && PATTERNS+=("Digest")
     echo "$CHANGED_FILES" | grep -qE '^(Sources/SnapShotTool/|Tests/MiniBoxTests/(MiniBoxTests|SnapShot))' && PATTERNS+=("SnapShot|MiniBox")
 
     if [[ ${#PATTERNS[@]} -gt 0 ]]; then

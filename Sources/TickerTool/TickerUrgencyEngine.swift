@@ -201,9 +201,6 @@ public final class TickerUrgencyStore {
         didSet { defaults.set(dndEnabled, forKey: Self.dndKey) }
     }
 
-    /// Lightweight in-memory signal so Calm Radar / HUD can jump Mission Control directly to "Ações".
-    public var pendingWarRoomNeedsActionFilter: Bool = false
-
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -324,16 +321,6 @@ public final class TickerUrgencyStore {
 
     public func resetDefaults() {
         rules = Self.defaultRules
-    }
-
-    public func requestWarRoomNeedsActionFilter() {
-        pendingWarRoomNeedsActionFilter = true
-    }
-
-    public func consumeWarRoomNeedsActionFilter() -> Bool {
-        guard pendingWarRoomNeedsActionFilter else { return false }
-        pendingWarRoomNeedsActionFilter = false
-        return true
     }
 
     public func playSound(_ choice: TickerSoundChoice) {

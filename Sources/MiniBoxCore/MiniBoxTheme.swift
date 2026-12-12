@@ -19,7 +19,6 @@ public enum MiniBoxTheme {
 
     /// Neutral surfaces (adapt cleanly to macOS Light & Dark appearances)
     public static let canvasBackground = Color(nsColor: .windowBackgroundColor)
-    public static let cardSurface = Color(nsColor: .controlBackgroundColor)
     public static let subtleFill = Color.primary.opacity(0.042)
     public static let subtleHover = Color.primary.opacity(0.078)
     public static let subtlePressed = Color.primary.opacity(0.115)

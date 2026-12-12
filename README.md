@@ -24,17 +24,14 @@ Interactive AI Studio with Calm Reading Modes, Vision, Audio Briefs & Memory:
 - **30s Neural Audio Brief (`⌘⇧L`)**: free Microsoft **Edge Neural** voices (`Thalita` PT-BR, `Andrew` EN), **OpenAI TTS**, or **macOS Offline**, auto-saved `.mp3` files + 1-click **Copy MP3**.
 - MCP tools: `prism_open`, `prism_latest`, `audiobrief_speak`.
 
-### 3. Digest (`⌘⇧D`)
-Standalone silent AI reading queue & calm 1-page Executive Briefing:
-- Zero-interruption drop from any app (`⌘⇧D`), background triage (`Act Today` / `Decide` / `FYI`), 1-page Executive Briefing, multi-provider AI + automatic Local → Cloud fallback, `Send To…` (Prism / Audio Brief / Ticker), and MCP tools `digest_enqueue` / `digest_list`.
-
-### 4. Ticker (`⌘⇧T`)
-Live 120Hz Apple-glass scrolling desktop news HUD + **Unified 16-Tool MiniBox MCP Hub**:
-- 5 studio themes, smooth marquee or Calm Fade, freely draggable & resizable, hover pause, 1-click `×` dismiss, RSS/Atom feed subscriptions, and **AI Agents Instructions Studio** (1-click copyable `CLAUDE.md` / Universal Prompt / MCP packs).
+### 3. Ticker (`⌘⇧T`)
+Queue for agent decisions and alerts + **Unified MiniBox MCP Hub**:
+- One window with two states: **Barra** (compact) and **Inbox** (queue and detail). Drag it anywhere and resize it from any edge; the window height selects the state.
+- Two-way cards with receipts, charts, diagrams, archive and undo, RSS/Atom feeds, private HTTPS streams, and **AI Agents Instructions Studio** (1-click copyable `CLAUDE.md` / Universal Prompt / MCP packs).
 - Embedded Streamable HTTP MCP server (`http://127.0.0.1:4789/mcp`) serving all registered mini-app MCP tools + `GET /api/v1/instructions`.
 
 ### Built-In Platform Shell
-- **Global Hub (`⌘⇧M`)** & **Unified Command Palette (`⌘⇧K` anywhere / `⌘K` in Hub)** searching actions, screenshots, Prism sessions, Digest items, and Ticker headlines.
+- **Global Hub (`⌘⇧M`)** & **Unified Command Palette (`⌘⇧K` anywhere / `⌘K` in Hub)** searching actions, screenshots, Prism sessions and Ticker headlines.
 - **Shared AI Engine & Key Vault**: 12 Cloud, Local, and CLI providers + automatic Local → Cloud fallback configured once in **Settings → AI Providers**.
 - **Native Auto-Updater**: checks GitHub Releases automatically (on launch + every 6 hours), shows update banners in Menu Bar & Hub, verifies **SHA-256**, swaps `MiniBox.app` atomically with rollback protection, and relaunches in 1 click.
 
@@ -96,8 +93,7 @@ Sources/
 ├── MiniBoxCore/      # Pure shared SDK: MiniApp, MiniBoxContainer, MiniBoxAI + KeyVault + Fallback, MiniBoxHandoff, MiniBoxMCPRegistry, MiniBoxCommandSearch, MiniBoxUpdater, HotkeyManager, ToastHUD, Permissions
 ├── SnapShotTool/     # Mini-app #1: Flameshot-style capture, annotations, gallery, Ask Prism (⌘I)
 ├── PrismTool/        # Mini-app #2: Calm Reading Modes, AI Card, Vision, Auto-Visual, Audio Brief, History & Memory
-├── DigestTool/       # Mini-app #3: Silent reading queue (⌘⇧D) & 1-page Executive Briefing
-├── TickerTool/       # Mini-app #4: 120Hz news HUD (⌘⇧T), RSS/Atom feeds, AI Agents Studio & Unified MCP Hub
+├── TickerTool/       # Mini-app #3: Agent decisions & alerts (⌘⇧T), RSS/Atom feeds, private streams, AI Agents Studio & Unified MCP Hub
 ├── MiniBoxCatalog/   # Single testable registration catalog for all mini-apps
 └── MiniBoxApp/       # Host shell: Menu Bar, Hub (⌘⇧M), Command Palette (⌘⇧K), Settings & Auto-Update UI
 ```

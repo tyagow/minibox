@@ -36,11 +36,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
-    var onPrumo: (@MainActor (PrumoRule, PrumoAnchor) -> Void)? {
-        didSet { toolbarState.prumoAvailable = onPrumo != nil }
-    }
-    var onIncludeMiniBox: (@MainActor () -> Void)?
-
     private let toolbarState = CaptureToolbarState()
     private var toolbarHostView: NSHostingView<FloatingToolbarView>?
     private var wideToolbarSize = CGSize.zero
@@ -145,22 +140,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onSave = { [weak self] in self?.triggerSave() }
         toolbarState.onPin = { [weak self] in self?.triggerPin() }
         toolbarState.onAskPrism = { [weak self] in self?.triggerAskPrism() }
-        toolbarState.onPrumo = { [weak self] in
-            guard let self, let selection = self.selectionRect, let sealed = self.onPrumo else { return }
-            let display = self.capturedDisplay
-            let scale = display.scaleFactor
-            let pixels = selection.applying(.init(scaleX: scale, y: scale)).integral
-            guard let crop = display.image.cropping(to: pixels) else { return }
-            let selected = pixels.applying(.init(scaleX: 1 / scale, y: 1 / scale))
-            let front = display.windows.first { $0.frame.intersects(selected) }
-            let anchor = front.flatMap { window -> PrumoAnchor? in
-                guard window.frame.contains(selected) else { return nil }
-                return PrumoAnchor(window: window.target, windowSize: window.frame.size,
-                                   rect: selected.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY))
-            }
-            self.toolbarState.prumoDraft = PrumoDraft(crop: crop, scale: scale, anchor: anchor,
-                source: display.image, pixels: pixels, includeMiniBox: display.includesMiniBox ? nil : self.onIncludeMiniBox, onSeal: sealed)
-        }
         toolbarState.onSendToTicker = { [weak self] in
             guard let self, let (image, _) = self.exportSelectionImage() else { return }
             self.toolbarState.tickerDraft = SnapShotTickerDraft(image: image) { [weak self] in

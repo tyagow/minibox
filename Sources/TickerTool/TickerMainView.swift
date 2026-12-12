@@ -17,7 +17,6 @@ public struct TickerMainView: View {
     let server: TickerMCPServer
     let feedPoller: TickerFeedPoller
     let hud: TickerHUDController
-    let onLayoutChanged: () -> Void
     let onResetFloatingPosition: () -> Void
     let onRestartServer: () -> Void
 
@@ -58,8 +57,6 @@ public struct TickerMainView: View {
     }
 
     // Agents tab state
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var previewSplit = false
     @State private var selectedPackKind: AgentPackKind = .claudeMD
 
     // Urgency Rules inline composer state
@@ -117,7 +114,6 @@ public struct TickerMainView: View {
         server: TickerMCPServer,
         feedPoller: TickerFeedPoller,
         hud: TickerHUDController,
-        onLayoutChanged: @escaping () -> Void,
         onResetFloatingPosition: @escaping () -> Void,
         onRestartServer: @escaping () -> Void
     ) {
@@ -128,7 +124,6 @@ public struct TickerMainView: View {
         self.server = server
         self.feedPoller = feedPoller
         self.hud = hud
-        self.onLayoutChanged = onLayoutChanged
         self.onResetFloatingPosition = onResetFloatingPosition
         self.onRestartServer = onRestartServer
     }
@@ -157,6 +152,10 @@ public struct TickerMainView: View {
             }
         }
         return list
+    }
+
+    private var feedAndStreamCount: Int {
+        store.feeds.count + TickerRemoteStreamManager.shared.streams.count
     }
 
     private var hasReadItems: Bool {
@@ -205,7 +204,7 @@ public struct TickerMainView: View {
         } content: {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    TickerPresetBar(controller: hud, inHub: true)
+                    TickerPresentationPicker(controller: hud, inHub: true)
                     Spacer(minLength: 0)
                     MiniAppActionButton("Simular Card 2-Way", symbolName: "bolt.fill",
                                         variant: .secondary, size: .compact) { testTwoWayCard() }
@@ -221,22 +220,12 @@ public struct TickerMainView: View {
                             symbolName: "newspaper",
                             badge: store.activeItems.isEmpty ? nil : "\(store.activeItems.count)"
                         ),
-                        MiniAppTabItem(
-                            .warRoom,
-                            title: "War Room",
-                            symbolName: "shield.lefthalf.filled",
-                            badge: !store.foregroundDecisions.isEmpty
-                                ? "\(store.foregroundDecisions.count)"
-                                : (TickerRemoteStreamManager.shared.connectedStreamCount > 0
-                                    ? "\(TickerRemoteStreamManager.shared.connectedStreamCount)"
-                                    : nil)
-                        ),
                         MiniAppTabItem(.design, title: "Design Studio", symbolName: "paintpalette"),
                         MiniAppTabItem(
                             .feeds,
-                            title: "RSS Feeds",
+                            title: "Feeds & Streams",
                             symbolName: "dot.radiowaves.up.forward",
-                            badge: store.feeds.isEmpty ? nil : "\(store.feeds.count)"
+                            badge: feedAndStreamCount == 0 ? nil : "\(feedAndStreamCount)"
                         ),
                         MiniAppTabItem(
                             .agents,
@@ -263,15 +252,13 @@ public struct TickerMainView: View {
                                 composerSection
                                 channelAndFocusFilterBar
                                 liveQueueSection
-                            case .warRoom:
-                                TickerWarRoomView(store: store, streamManager: .shared)
                             case .design:
                                 liveMiniPreviewSection
-                                themeSection
-                                placementAndGeometrySection
+                                windowSection
                                 typographyAndDisplaySection
                                 motionAndReadingSection
                             case .feeds:
+                                TickerRemoteStreamsSection()
                                 starterPresetsSection
                                 customFeedFormSection
                                 subscribedFeedsSection
@@ -824,15 +811,6 @@ public struct TickerMainView: View {
                     }
 
                     MiniAppIconButton(
-                        symbolName: "text.book.closed",
-                        help: "Send to Digest",
-                        size: 24,
-                        tint: .secondary
-                    ) {
-                        sendItemToDigest(item)
-                    }
-
-                    MiniAppIconButton(
                         symbolName: item.isRead ? "checkmark.circle.fill" : "circle",
                         help: item.isRead ? "Mark as unread" : "Mark as read",
                         size: 24,
@@ -879,261 +857,64 @@ public struct TickerMainView: View {
     // MARK: - Tab 2: Design — Live Mini Preview
 
     private var liveMiniPreviewSection: some View {
-        let scale = config.displayScale.metrics(.ticker)
-        let palette = TickerHUDPalette(theme: config.appearanceTheme, opacity: config.opacity,
-                                       accent: config.accentSwatch.color, colorScheme: colorScheme)
-        let style = palette.visualStyle
+        let scale = config.displayScale.metrics
         let accent = config.accentSwatch.color
+        let palette = TickerHUDPalette(accent: accent)
+        let style = palette.visualStyle
         return VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
-            MiniAppSectionHeader("Live HUD Preview") {
-                Picker("Layout", selection: $previewSplit) {
-                    Text("Inbox").tag(false)
-                    Text("Split").tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 152)
-            }
-            HStack(alignment: .top, spacing: scale.space(12)) {
-                if previewSplit {
-                    VStack(alignment: .leading, spacing: scale.space(10)) {
-                        Label("Fila · 2", systemImage: "tray").foregroundStyle(style.secondaryText)
-                        Text("Deploy Agent\nVersão 2.14.0").fontWeight(.semibold)
-                            .padding(scale.space(8)).background(accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
-                        Text("CI · 42 testes\nTudo passou").foregroundStyle(style.secondaryText)
-                    }.font(scale.font(.caption)).frame(maxWidth: 150, alignment: .leading)
-                    Divider()
+            MiniAppSectionHeader("Live HUD Preview")
+            VStack(alignment: .leading, spacing: scale.space(8)) {
+                Label("Deploy Agent  ·  #teste-local", systemImage: "bolt.fill")
+                    .foregroundStyle(accent).font(scale.font(.caption).weight(.semibold))
+                Text("Liberar a versão 2.14.0?")
+                    .font(scale.font(14, weight: .semibold, design: config.fontStyle.fontDesign))
+                Text("15 min de canário sem erros. Latência p99 de 42 ms.")
+                    .font(scale.font(.callout)).foregroundStyle(style.secondaryText)
+                if let series = Self.demoVisual.series {
+                    TickerVisualChartView(series: series, accent: accent, height: 48, style: style, compact: true)
                 }
-                VStack(alignment: .leading, spacing: scale.space(8)) {
-                    Label("Deploy Agent  ·  #teste-local", systemImage: "bolt.fill")
-                        .foregroundStyle(accent).font(scale.font(.caption).weight(.semibold))
-                    Text("Liberar a versão 2.14.0?")
-                        .font(scale.font(config.fontSize, weight: .semibold, design: config.fontStyle.fontDesign))
-                    Text("15 min de canário sem erros. Latência p99 de 42 ms.")
-                        .font(scale.font(.callout)).foregroundStyle(style.secondaryText)
-                    if let series = Self.demoVisual.series {
-                        TickerVisualChartView(series: series, accent: accent, height: 48, style: style, compact: true)
+                TickerCardActionFlowLayout(spacing: scale.space(8), lineSpacing: scale.space(6)) {
+                    ForEach(Self.demoActions) { action in
+                        Text(action.label).font(scale.font(12.5, weight: .semibold))
+                            .padding(.horizontal, scale.space(10)).frame(minHeight: scale.controlHeight(29))
+                            .background((action.style == .primary ? accent.opacity(0.24) : style.surface),
+                                        in: RoundedRectangle(cornerRadius: scale.corner(8)))
                     }
-                    TickerCardActionFlowLayout(spacing: scale.space(8), lineSpacing: scale.space(6)) {
-                        ForEach(Self.demoActions) { action in
-                            Text(action.label).font(scale.font(12.5, weight: .semibold))
-                                .padding(.horizontal, scale.space(10)).frame(minHeight: scale.controlHeight(29))
-                                .background((action.style == .primary ? accent.opacity(0.24) : style.surface),
-                                            in: RoundedRectangle(cornerRadius: scale.corner(8)))
-                        }
-                    }.accessibilityLabel("Exemplo de ações")
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }.accessibilityLabel("Exemplo de ações")
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(style.primaryText)
             .padding(scale.space(12))
-            .background(palette.cardBackdropTint).background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: config.cornerRadius))
-            .environment(\.colorScheme, palette.preferredColorScheme ?? colorScheme)
+            .background(palette.canvas, in: RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous))
+            .environment(\.colorScheme, .dark)
         }
     }
 
-    // MARK: - Tab 2: Design — Theme
+    // MARK: - Tab 2: Design — Window
 
-    private var themeSection: some View {
+    private var windowSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
-            MiniAppSectionHeader("Theme")
-
-            MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 112, maximum: 180), spacing: 10)],
-                    spacing: 10
+            MiniAppSectionHeader("Window") {
+                MiniAppActionButton(
+                    "Reset Window Position",
+                    symbolName: "arrow.uturn.backward",
+                    variant: .ghost,
+                    size: .compact
                 ) {
-                    ForEach(TickerAppearanceTheme.allCases) { theme in
-                        themeCard(theme)
-                    }
+                    onResetFloatingPosition()
                 }
             }
-        }
-    }
-
-    private func themeCard(_ theme: TickerAppearanceTheme) -> some View {
-        let isSelected = config.appearanceTheme == theme
-        return Button {
-            config.appearanceTheme = theme
-        } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                ZStack {
-                    if theme == .adaptiveSystem {
-                        HStack(spacing: 0) {
-                            Color(red: 0.94, green: 0.95, blue: 0.96)
-                            Color(red: 0.10, green: 0.11, blue: 0.13)
-                        }
-                    } else {
-                        theme.previewBackground
-                    }
-
-                    // Mini HUD bar inside swatch
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(config.accentSwatch.color)
-                            .frame(width: 5, height: 5)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(config.accentSwatch.color.opacity(0.45))
-                            .frame(width: 18, height: 5)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(theme.previewForeground.opacity(0.85))
-                            .frame(height: 4.5)
-                        Spacer(minLength: 2)
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(theme.previewBackground.opacity(0.88))
-                    )
-                    .padding(6)
-                }
-                .frame(height: 38)
-                .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
-                        .strokeBorder(
-                            isSelected ? TickerTheme.accent : MiniBoxTheme.hairline,
-                            lineWidth: isSelected ? 1.6 : 0.8
-                        )
-                )
-
-                HStack(spacing: 4) {
-                    Text(theme.displayName)
-                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .primary : .secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(TickerTheme.accent)
-                    }
-                }
-            }
-            .padding(7)
-            .background(
-                RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM + 2, style: .continuous)
-                    .fill(isSelected ? TickerTheme.accent.opacity(0.08) : MiniBoxTheme.subtleFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM + 2, style: .continuous)
-                    .strokeBorder(isSelected ? TickerTheme.accent.opacity(0.55) : MiniBoxTheme.hairline, lineWidth: 0.8)
-            )
-        }
-        .buttonStyle(.plain)
-        .help(theme.subtitle)
-    }
-
-    // MARK: - Tab 2: Design — Placement & Geometry
-
-    private var placementAndGeometrySection: some View {
-        VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
-            MiniAppSectionHeader("Placement & Geometry") {
-                if config.hasCustomFrame {
-                    MiniAppActionButton(
-                        "Reset Drag Position",
-                        symbolName: "arrow.uturn.backward",
-                        variant: .ghost,
-                        size: .compact
-                    ) {
-                        onResetFloatingPosition()
-                    }
-                }
-            }
-
             MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Placement")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text("Dock beneath menu bar, above Dock, or float freely anywhere.")
-                                .font(MiniBoxTheme.fontRowSubtitle)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { config.position },
-                            set: { newValue in
-                                config.position = newValue
-                                onLayoutChanged()
-                            }
-                        )) {
-                            ForEach(TickerPosition.allCases) { pos in
-                                Text(pos.displayName).tag(pos)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 255)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Text size")
+                            .font(MiniBoxTheme.fontRowTitle)
+                        Text("One scale for all MiniBox windows. Drag the window to move it; drag an edge to resize it.")
+                            .font(MiniBoxTheme.fontRowSubtitle)
+                            .foregroundStyle(.secondary)
                     }
-
-                    if hud.modeStore.viewMode == .strip && (!hud.isVisible || hud.state.depth == .whisper) {
-                        hairline
-
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Bar Density")
-                                    .font(MiniBoxTheme.fontRowTitle)
-                                Text("Height of the desktop strip (\(Int(config.density.barHeight)) pt).")
-                                    .font(MiniBoxTheme.fontMonoCaption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Picker("", selection: Binding(
-                                get: { config.density },
-                                set: { newDensity in
-                                    config.density = newDensity
-                                    onLayoutChanged()
-                                }
-                            )) {
-                                Text("Slim 28pt").tag(TickerDensity.slim)
-                                Text("Compact 34pt").tag(TickerDensity.compact)
-                                Text("Editorial 44pt").tag(TickerDensity.editorial)
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(width: 255)
-                        }
-
-                        hairline
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("Floating Width")
-                                    .font(MiniBoxTheme.fontRowTitle)
-                                Spacer()
-                                Text("\(Int(config.floatingWidthFraction * 100))% of screen")
-                                    .font(MiniBoxTheme.fontMonoCaption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Slider(
-                                value: Binding(
-                                    get: { config.floatingWidthFraction },
-                                    set: { newVal in
-                                        config.floatingWidthFraction = newVal
-                                        onLayoutChanged()
-                                    }
-                                ),
-                                in: 0.35...0.98,
-                                step: 0.01
-                            )
-                            .tint(TickerTheme.accent)
-                        }
-                    }
-
-                    hairline
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Glass Opacity")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Spacer()
-                            Text("\(Int(config.opacity * 100))%")
-                                .font(MiniBoxTheme.fontMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: $config.opacity, in: 0.25...1.0, step: 0.05)
-                            .tint(TickerTheme.accent)
-                    }
+                    Spacer()
+                    MiniBoxScaleButton(store: config.displayScale)
                 }
             }
         }
@@ -1164,21 +945,6 @@ public struct TickerMainView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .frame(width: 255)
-                    }
-
-                    hairline
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Font Size")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Spacer()
-                            Text(String(format: "%.1f pt", config.fontSize))
-                                .font(MiniBoxTheme.fontMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: $config.fontSize, in: 10.5...16.5, step: 0.5)
-                            .tint(TickerTheme.accent)
                     }
                 }
             }
@@ -2272,7 +2038,7 @@ public struct TickerMainView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Waiting for agent tool calls")
                                 .font(MiniBoxTheme.fontRowTitle)
-                            Text("The last 25 calls to \(config.mcpEndpointURL) (Ticker, Prism, Digest, SnapShot, and /api/v1/instructions) appear here live.")
+                            Text("The last 25 calls to \(config.mcpEndpointURL) (Ticker, Prism, SnapShot, and /api/v1/instructions) appear here live.")
                                 .font(MiniBoxTheme.fontRowSubtitle)
                                 .foregroundStyle(.secondary)
                         }
@@ -2343,7 +2109,6 @@ public struct TickerMainView: View {
         switch ownerAppID.lowercased() {
         case "ticker": return TickerTheme.accent
         case "prism": return Color(red: 0.44, green: 0.48, blue: 0.94)
-        case "digest": return MiniBoxTheme.signalGreen
         case "snapshot": return MiniBoxTheme.vermilion
         default: return MiniBoxTheme.signalAmber
         }
@@ -2937,35 +2702,6 @@ public struct TickerMainView: View {
             selectedItemID = items[nextIndex].id
         } else {
             selectedItemID = delta >= 0 ? items.first?.id : items.last?.id
-        }
-    }
-
-    private func sendItemToDigest(_ item: TickerItem) {
-        var parts: [String] = ["[\(item.source) · #\(item.channel)] \(item.text)"]
-        if let details = item.details {
-            parts.append(details)
-        }
-        if let urlStr = item.urlString {
-            parts.append(urlStr)
-        }
-        let payload = TextDigestPayload(
-            text: parts.joined(separator: "\n\n"),
-            sourceName: "Ticker · \(item.source)"
-        )
-        if MiniBoxHandoff.shared.sendTextForDigest(payload) {
-            ToastHUD.shared.show(
-                title: "Sent to Digest",
-                subtitle: item.text,
-                symbolName: "text.book.closed.fill",
-                accent: MiniBoxTheme.signalGreen
-            )
-        } else {
-            ToastHUD.shared.show(
-                title: "Digest Unavailable",
-                subtitle: "Enable the Digest mini-app to queue headlines.",
-                symbolName: "exclamationmark.triangle.fill",
-                accent: MiniBoxTheme.signalAmber
-            )
         }
     }
 

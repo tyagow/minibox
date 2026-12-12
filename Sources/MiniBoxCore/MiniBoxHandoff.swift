@@ -24,16 +24,6 @@ public struct ImageHandoffPayload: Sendable {
     }
 }
 
-public struct TextDigestPayload: Sendable {
-    public let text: String
-    public let sourceName: String
-
-    public init(text: String, sourceName: String) {
-        self.text = text
-        self.sourceName = sourceName
-    }
-}
-
 // MARK: - Universal Shared Entity Model (Composable Cross-Mini-App Bus)
 
 public enum MiniBoxEntityKind: String, CaseIterable, Codable, Equatable, Hashable, Sendable {
@@ -223,14 +213,10 @@ public final class MiniBoxHandoff {
 
     // Direct typed shortcuts
     public var onImageForAnalysis: (@MainActor (ImageHandoffPayload) -> Void)?
-    public var onTextForDigest: (@MainActor (TextDigestPayload) -> Void)?
-    public var onTextForPrism: (@MainActor (MiniBoxEntity) -> Void)?
-    public var onTextForAudioBrief: (@MainActor (MiniBoxEntity) -> Void)?
     public var onBroadcastToTicker: (@MainActor (MiniBoxEntity) -> Void)?
     public var onRequestScreenCapture: (@MainActor () -> Void)?
     public var onOpenQuickChatWithContext: (@MainActor (String, String?, String?) -> Void)?
-    public var onOpenQuickChatVoice: (@MainActor () -> Void)?
-    /// Intercepts global `⌥⇧V` voice trigger when the unified Living Capsule is active; return `true` if handled.
+    /// Intercepts global `⌥⇧V` voice trigger when Ticker is enabled; return `true` if handled.
     public var onTriggerGlobalVoice: (@MainActor () -> Bool)?
 
     // Generic discoverable entity actions (any mini-app can register & discover!)
@@ -241,13 +227,8 @@ public final class MiniBoxHandoff {
     // MARK: - Capability Probes
 
     public var canAnalyzeImages: Bool { onImageForAnalysis != nil }
-    public var canQueueDigest: Bool { onTextForDigest != nil }
-    public var canOpenInPrism: Bool { onTextForPrism != nil }
-    public var canListenAudioBrief: Bool { onTextForAudioBrief != nil }
     public var canBroadcastToTicker: Bool { onBroadcastToTicker != nil }
     public var canCaptureScreen: Bool { onRequestScreenCapture != nil }
-    public var canOpenQuickChatWithContext: Bool { onOpenQuickChatWithContext != nil }
-    public var canOpenQuickChatVoice: Bool { onOpenQuickChatVoice != nil }
 
     // MARK: - Direct Typed Dispatchers
 
@@ -255,27 +236,6 @@ public final class MiniBoxHandoff {
     public func sendImageForAnalysis(_ payload: ImageHandoffPayload) -> Bool {
         guard let handler = onImageForAnalysis else { return false }
         handler(payload)
-        return true
-    }
-
-    @discardableResult
-    public func sendTextForDigest(_ payload: TextDigestPayload) -> Bool {
-        guard let handler = onTextForDigest else { return false }
-        handler(payload)
-        return true
-    }
-
-    @discardableResult
-    public func sendTextForPrism(_ entity: MiniBoxEntity) -> Bool {
-        guard let handler = onTextForPrism else { return false }
-        handler(entity)
-        return true
-    }
-
-    @discardableResult
-    public func sendTextForAudioBrief(_ entity: MiniBoxEntity) -> Bool {
-        guard let handler = onTextForAudioBrief else { return false }
-        handler(entity)
         return true
     }
 
@@ -301,13 +261,6 @@ public final class MiniBoxHandoff {
     ) -> Bool {
         guard let handler = onOpenQuickChatWithContext else { return false }
         handler(prompt, title, workspacePath)
-        return true
-    }
-
-    @discardableResult
-    public func openQuickChatVoice() -> Bool {
-        guard let handler = onOpenQuickChatVoice else { return false }
-        handler()
         return true
     }
 

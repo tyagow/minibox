@@ -25,7 +25,6 @@ public struct PrismMainView: View {
     let onCopyAudioRecord: (AudioBriefRecord) -> Void
     let onToggleAudioPlayback: () -> Void
     let onStopAudioPlayback: () -> Void
-    let onLaunchSpatialStage: () -> Void
 
     @State private var activeTab: PrismHubTab = .sessions
     @State private var sessionQuery: String = ""
@@ -58,8 +57,7 @@ public struct PrismMainView: View {
         onPlayAudioRecord: @escaping (AudioBriefRecord) -> Void = { _ in },
         onCopyAudioRecord: @escaping (AudioBriefRecord) -> Void = { _ in },
         onToggleAudioPlayback: @escaping () -> Void = {},
-        onStopAudioPlayback: @escaping () -> Void = {},
-        onLaunchSpatialStage: @escaping () -> Void = {}
+        onStopAudioPlayback: @escaping () -> Void = {}
     ) {
         self.audioConfig = audioConfig
         self.speechEngine = speechEngine
@@ -71,7 +69,6 @@ public struct PrismMainView: View {
         self.onCopyAudioRecord = onCopyAudioRecord
         self.onToggleAudioPlayback = onToggleAudioPlayback
         self.onStopAudioPlayback = onStopAudioPlayback
-        self.onLaunchSpatialStage = onLaunchSpatialStage
     }
 
     public var body: some View {
@@ -95,16 +92,6 @@ public struct PrismMainView: View {
                 ) {
                     onLaunchFromClipboard()
                 }
-
-                MiniAppActionButton(
-                    "3D Stage",
-                    symbolName: "cube.transparent",
-                    variant: .secondary,
-                    size: .compact
-                ) {
-                    onLaunchSpatialStage()
-                }
-                .help("Prism Spatial Stage — explode clipboard text, a YouTube link, or your latest session into floating 3D glass cards")
 
                 MiniAppActionButton(
                     "Open Card",
@@ -156,7 +143,7 @@ public struct PrismMainView: View {
                     HStack {
                         PrismTickerControls()
                         Spacer()
-                        if bus.paneMode == .tickerOnly { MiniBoxScaleButton(.ticker) }
+                        if bus.paneMode == .tickerOnly { MiniBoxScaleButton() }
                         if bus.expanded {
                             Button { bus.detach() } label: { Label("Flutuar", systemImage: "arrow.up.right") }
                         }

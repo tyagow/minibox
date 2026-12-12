@@ -61,11 +61,6 @@ public enum TickerStreamConnectionState: Equatable, Sendable {
     case authError(String)
     case configError(String)
 
-    public var isConnected: Bool {
-        if case .connected = self { return true }
-        return false
-    }
-
     public var label: String {
         switch self {
         case .disconnected: return "Disconnected"
@@ -745,7 +740,6 @@ public final class TickerRemoteStreamManager {
     private let tokenStore: any TickerTokenStoring
     private let storageURL: URL
     private var activeTasks: [UUID: Task<Void, Never>] = [:]
-    private var drillTask: Task<Void, Never>?
 
     public init(
         store: TickerStore = .shared,
@@ -764,10 +758,6 @@ public final class TickerRemoteStreamManager {
         return appSupport
             .appendingPathComponent("MiniBox", isDirectory: true)
             .appendingPathComponent("ticker-remote-streams.json")
-    }
-
-    public var connectedStreamCount: Int {
-        streams.filter { $0.isEnabled && (connectionStates[$0.id]?.isConnected == true) }.count
     }
 
     public func connectionState(for streamID: UUID) -> TickerStreamConnectionState {
@@ -1175,136 +1165,6 @@ public final class TickerRemoteStreamManager {
             receivedCountByStream[streamID, default: 0] += 1
         }
         return item
-    }
-
-    // MARK: - Safe Local War Room Drill (Demo / Verification without touching production)
-
-    public func runLocalWarRoomDrill() {
-        drillTask?.cancel()
-
-        // Step 1: Threat Intel Advisory (instant)
-        store.post(
-            text: "CVE-2026-4108: Active exploitation reported on edge reverse proxies — patch verified clean on our fleet",
-            details: "Threat-intel feed flagged active scanning from 3 botnet ASNs targeting HTTP/2 header parsing. Automated inventory check confirmed all production edge nodes are already patched.",
-            source: "Threat Intel",
-            channel: "cve-news",
-            category: "Advisory",
-            priority: .normal,
-            incidentStatus: .advisory,
-            visual: TickerVisualPayload(
-                metrics: [
-                    TickerMetricCard(label: "Fleet Patched", value: "100%", delta: "24/24 nodes", tone: .good),
-                    TickerMetricCard(label: "CVSS", value: "8.8", delta: "High", tone: .warning)
-                ],
-                tags: ["CVE-2026-4108", "edge-proxy", "patched"]
-            ),
-            dedupeKey: "drill-cve-2026-4108",
-            symbolName: "newspaper.fill"
-        )
-
-        // Step 2: Live Credential Stuffing / Layer-7 Spike DETECTED
-        let spikeSeries = TickerChartSeries(
-            title: "Blocked Requests / sec (Edge WAF)",
-            unit: "req/s",
-            chartType: .sparkline,
-            points: [
-                TickerChartPoint(label: "-10m", value: 420),
-                TickerChartPoint(label: "-8m", value: 460),
-                TickerChartPoint(label: "-6m", value: 510),
-                TickerChartPoint(label: "-4m", value: 3800),
-                TickerChartPoint(label: "-2m", value: 11400),
-                TickerChartPoint(label: "now", value: 14200)
-            ],
-            threshold: 5000
-        )
-
-        store.post(
-            text: "L7 Credential Stuffing Spike on /api/v1/auth — 14.2k req/s from 312 rotating IPs",
-            details: "Automated WAF telemetry detected a 28× surge in POST /api/v1/auth attempts with distributed residential proxies. Zero successful account takeovers observed; AI Defense Agent is deploying progressive challenge + ASN rate-limit.",
-            source: "SOC Edge WAF",
-            channel: "waf-attacks",
-            category: "L7 Attack",
-            priority: .breaking,
-            incidentStatus: .detected,
-            visual: TickerVisualPayload(
-                metrics: [
-                    TickerMetricCard(label: "Attack Rate", value: "14.2k/s", delta: "+2,740%", tone: .critical),
-                    TickerMetricCard(label: "Origin Health", value: "99.98%", delta: "Protected", tone: .good),
-                    TickerMetricCard(label: "Source IPs", value: "312", delta: "4 ASNs", tone: .warning),
-                    TickerMetricCard(label: "Auth Failures", value: "99.4%", delta: "0 takeovers", tone: .good)
-                ],
-                series: spikeSeries,
-                timeline: [
-                    TickerTimelineEntry(timestamp: "00:00", actor: "Edge WAF", summary: "Anomaly threshold (5k req/s) breached on /api/v1/auth", status: .detected),
-                    TickerTimelineEntry(timestamp: "+18s", actor: "AI Defense Agent", summary: "Clustered 312 IPs across 4 residential proxy ASNs; drafted rule #WAF-884", status: .investigating)
-                ],
-                tags: ["/api/v1/auth", "ASN-14061", "WAF-884", "us-east-1"],
-                diagramMermaid: """
-                flowchart LR
-                  Botnet[312 Rotating Proxies] -->|14.2k req/s| EdgeWAF[Edge WAF Rule #884]
-                  EdgeWAF -->|99.4% Dropped| Sink[Tarpit / 429]
-                  EdgeWAF -->|Clean Traffic| AuthAPI[/api/v1/auth]
-                """
-            ),
-            dedupeKey: "drill-waf-auth-spike",
-            symbolName: "exclamationmark.shield.fill",
-            pinned: true
-        )
-
-        // Step 3: Live progression to MITIGATING → BLOCKED after 4 seconds (demonstrates live dedupe_key updates!)
-        drillTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            guard let self, !Task.isCancelled else { return }
-
-            let mitigatedSeries = TickerChartSeries(
-                title: "Blocked Requests / sec (Edge WAF)",
-                unit: "req/s",
-                chartType: .sparkline,
-                points: [
-                    TickerChartPoint(label: "-10m", value: 420),
-                    TickerChartPoint(label: "-8m", value: 3800),
-                    TickerChartPoint(label: "-6m", value: 14200),
-                    TickerChartPoint(label: "-4m", value: 9100),
-                    TickerChartPoint(label: "-2m", value: 1850),
-                    TickerChartPoint(label: "now", value: 490)
-                ],
-                threshold: 5000
-            )
-
-            self.store.post(
-                text: "L7 Auth Spike CONTAINED — Rule #WAF-884 dropped 99.7% at edge, latency nominal",
-                details: "AI Defense Agent deployed dynamic JA4 fingerprint + ASN rate-limit rule #WAF-884. Origin CPU stayed under 22%, p99 auth latency back to 41ms. Audit log archived.",
-                source: "AI Defense Agent",
-                channel: "ai-defense",
-                category: "Mitigated",
-                priority: .urgent,
-                incidentStatus: .blocked,
-                visual: TickerVisualPayload(
-                    metrics: [
-                        TickerMetricCard(label: "Current Rate", value: "490/s", delta: "-96.5%", tone: .good),
-                        TickerMetricCard(label: "Dropped at Edge", value: "99.7%", delta: "Rule #WAF-884", tone: .good),
-                        TickerMetricCard(label: "Auth p99", value: "41ms", delta: "Nominal", tone: .good),
-                        TickerMetricCard(label: "Takeovers", value: "0", delta: "Verified", tone: .good)
-                    ],
-                    series: mitigatedSeries,
-                    timeline: [
-                        TickerTimelineEntry(timestamp: "00:00", actor: "Edge WAF", summary: "Anomaly threshold (5k req/s) breached on /api/v1/auth", status: .detected),
-                        TickerTimelineEntry(timestamp: "+18s", actor: "AI Defense Agent", summary: "Clustered 312 IPs across 4 ASNs; staged JA4 rule #WAF-884", status: .investigating),
-                        TickerTimelineEntry(timestamp: "+35s", actor: "AI Defense Agent", summary: "Activated edge challenge + rate-limit rule #WAF-884", status: .mitigating),
-                        TickerTimelineEntry(timestamp: "+1m 12s", actor: "SOC Verifier", summary: "Attack volume dropped 96.5%; origin p99 nominal at 41ms", status: .blocked)
-                    ],
-                    tags: ["/api/v1/auth", "JA4-block", "WAF-884", "contained"],
-                    diagramMermaid: """
-                    flowchart LR
-                      Botnet[312 Rotating Proxies] -->|Blocked 99.7%| EdgeWAF[Edge WAF Rule #884]
-                      EdgeWAF -->|Clean Traffic 41ms| AuthAPI[/api/v1/auth]
-                    """
-                ),
-                dedupeKey: "drill-waf-auth-spike",
-                symbolName: "checkmark.shield.fill",
-                pinned: false
-            )
-        }
     }
 
     // MARK: - Decoding Helpers

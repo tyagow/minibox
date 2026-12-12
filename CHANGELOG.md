@@ -3,6 +3,15 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [Unreleased]
+
+- **Three mini-apps** — MiniBox is now SnapShot, Prism and Ticker. Removed the 3D/Orbit Stage, Digest, Prumo, per-app profiles and the War Room tab. Files of the removed apps stay in `~/Library/Application Support/MiniBox/`.
+- **Ticker with two states** — One window: **Barra** (compact) or **Inbox** (queue and detail). The window height selects the state, and MiniBox keeps one position and size. Removed floating widgets, the layout assistant, Pulso IA and “Aguardar…”. Cards that were waiting are back in the queue.
+- **One dark surface** — The five Ticker themes and the opacity slider are replaced by one opaque Obsidian surface.
+- **One text size** — Text size and spacing are the same in the Hub, Prism and Ticker. Your current size is kept.
+- **Private streams** — Connect and manage private servers in Ticker → Feeds & Streams. Invite links open there.
+- **Agents** — `ticker_set_hud_layout` accepts `bar` and `inbox` (older mode names still work) and lists the arguments that had no effect. `digest_enqueue`, `digest_list` and `prism_stage_open` are gone.
+
 ## [5.0.1] - 2026-12-12
 
 - **Private servers over HTTP** — Removed the network setting that made macOS block plain HTTP to private servers such as the M5 Max over Tailscale (error -1022). If macOS blocks a request, Prism now says so instead of reporting the server as offline.

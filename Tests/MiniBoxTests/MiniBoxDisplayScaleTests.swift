@@ -16,74 +16,45 @@ struct MiniBoxDisplayScaleTests {
         }
     }
 
-    @Test("Scopes inherit per field, persist continuous zoom, and preserve independent app baselines")
-    func preferences() throws {
+    @Test("One preference scales every window and survives a restart")
+    func preference() throws {
         let suite = "minibox.scale.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
-        defer {
-            defaults.removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: root)
-        }
-        defaults.set(1.15, forKey: TickerDefaultsKey.readingScale)
+        defer { defaults.removePersistentDomain(forName: suite) }
         let config = TickerConfigStore(defaults: defaults)
         let scale = config.displayScale
-        #expect(config.readingScale == 1.15)
-        scale.set(.global, readingScale: 1.274, density: .spacious, autoScaleWithWindow: true)
-        #expect(scale.metrics(.ticker) == .init(text: 1.15, density: .spacious))
-        #expect(scale.metrics(.prism).text == 1.274)
-        scale.set(.hub, density: .compact)
-        config.readingScale = 1.635
-        scale.applyEverywhere(from: .ticker)
-        #expect(scale.metrics(.hub).density == .spacious)
-        #expect(defaults.double(forKey: TickerDefaultsKey.readingScale) == 1.635)
-        scale.set(.global, readingScale: 1.25)
-        #expect(config.readingScale == 1.25)
+        #expect(scale.metrics == .init())
+        scale.set(readingScale: 1.274, density: .spacious, autoScaleWithWindow: true)
+        #expect(config.readingScale == 1.274)
+        config.readingScale = 1.25
         let reloaded = MiniBoxDisplayScale(defaults: defaults)
-        #expect(reloaded.metrics(.hub) == .init(text: 1.25, density: .spacious))
-        #expect(reloaded.autoScale(.prism))
-        #expect(reloaded.metrics(.prism).space(10) == 10 * 1.18)
-        #expect(reloaded.metrics(.prism).controlHeight(40) > 40)
+        #expect(reloaded.preference == .init(readingScale: 1.25, density: .spacious, autoScaleWithWindow: true))
+        #expect(reloaded.metrics(boost: 1.1) == .init(text: 1.25 * 1.1, density: .spacious))
+        #expect(reloaded.metrics.space(10) == 10 * 1.18)
+        #expect(reloaded.metrics.controlHeight(40) > 40)
+        reloaded.set(autoScaleWithWindow: false)
+        #expect(reloaded.metrics(boost: 1.1) == reloaded.metrics)
+        reloaded.set(readingScale: 1.9, persist: false)
+        #expect(MiniBoxDisplayScale(defaults: defaults).preference.readingScale == 1.25)
         let markdown = PrismAttributedMarkdownBuilder.build(from: "Texto", fontScale: 1.65)
         let font = try #require(markdown.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
         #expect(abs(font.pointSize - 22.275) < 0.01)
+    }
 
-        let state = MiniBoxSurfaceState(defaults: defaults)
-        let hud = TickerHUDController(store: .init(storageURL: root.appendingPathComponent("board.json"), defaults: defaults),
-                                      config: config, deckStore: .init(defaults: defaults), state: state, defaults: defaults)
-        hud.applyProfile(.init(readingScale: 1.8))
-        scale.set(.ticker, density: .compact)
-        state.isUserEditing = true
-        hud.applyProfile(.init(readingScale: 1.5, density: .xl))
-        #expect(scale.metrics(.ticker) == .init(text: 1.8, density: .compact))
-        hud.finishEditing()
-        #expect(scale.metrics(.ticker) == .init(text: 1.5, density: .xl))
-        #expect(MiniBoxDisplayScale(defaults: defaults).metrics(.ticker) == .init(text: 1.25, density: .compact))
-        hud.applyProfile(.init(density: .xl))
-        #expect(config.readingScale == 1.25)
-        config.readingScale = 1.44
-        hud.applyProfile(nil)
-        #expect(scale.metrics(.ticker) == .init(text: 1.44, density: .compact))
-
-        let apps = MiniBoxAppContextStore(defaults: defaults, observeWorkspace: false)
-        apps.handleAppActivation(bundleIdentifier: "test.scale", appName: "Scale", appPath: nil)
-        let before = MiniBoxSurfaceRule(readingScale: 1.44, density: .compact)
-        let after = MiniBoxSurfaceRule(readingScale: 1.65, density: .spacious)
-        scale.set(.ticker, readingScale: 1.65, density: .spacious)
-        apps.suggestSurface(before: before, after: after)
-        apps.acceptSurface()
-        #expect(apps.activeProfile?.surfaceRule == after)
-        scale.applyProfile(after, restoringExample: apps.suggestion)
-        var live = try #require(apps.activeProfile)
-        live.density = .xl
-        live.notes = "Preservar"
-        apps.upsertProfile(live)
-        let restored = apps.undoSurface(current: .init(filters: [.pending], readingScale: 1.65, density: .xl))
-        #expect(restored == .init(filters: [.pending], readingScale: 1.44, density: .xl))
-        #expect(apps.activeProfile?.notes == "Preservar" && apps.activeProfile?.readingScale == nil)
-        #expect(apps.activeProfile?.density == .xl)
-        scale.applyProfile(nil, restoringExample: nil)
-        #expect(scale.metrics(.ticker) == .init(text: 1.44, density: .compact))
+    @Test("The first run carries over the old preferences and leaves them in place for a rollback")
+    func migration() throws {
+        let suite = "minibox.scale.migration.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(1.15, forKey: "minibox.ticker.readingScale")
+        #expect(MiniBoxDisplayScale(defaults: defaults).preference == .init(readingScale: 1.15))
+        let scoped = Data(#"["ticker",{"readingScale":1.6,"density":"compact"},"global",{"readingScale":1.25,"autoScaleWithWindow":true}]"#.utf8)
+        defaults.set(scoped, forKey: "minibox.core.displayScale")
+        let migrated = MiniBoxDisplayScale(defaults: defaults)
+        #expect(migrated.preference == .init(readingScale: 1.25, density: .compact, autoScaleWithWindow: true))
+        migrated.set(readingScale: 1.4)
+        #expect(MiniBoxDisplayScale(defaults: defaults).preference.readingScale == 1.4)
+        #expect(defaults.data(forKey: "minibox.core.displayScale") == scoped)
     }
 
     @Test("Invalid values are bounded and split ratios survive independent resize and reload")
@@ -111,28 +82,5 @@ struct MiniBoxDisplayScaleTests {
         #expect(saved.ratio(.rail) == 0.75 && saved.ratio(.queue) == 0.2)
         #expect(saved.paneWidth(.rail, available: 900, minimum: 360, otherMinimum: 530) == 370)
         #expect(saved.paneWidth(.queue, available: 640, minimum: 230, otherMinimum: 360) == 230)
-    }
-
-    @Test("Temporary zoom in one app does not carry over to another app with an identical saved rule")
-    func temporaryZoomIsolationAcrossApps() throws {
-        let suite = "minibox.scale.temp.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("scale-temp-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-        let config = TickerConfigStore(defaults: defaults)
-        let store = TickerStore(storageURL: tempDir.appendingPathComponent("board.json"), defaults: defaults)
-        let hud = TickerHUDController(store: store, config: config, deckStore: .init(defaults: defaults),
-                                      state: .init(defaults: defaults), defaults: defaults)
-        let sharedRule = MiniBoxSurfaceRule(readingScale: 1.25, density: .spacious)
-        hud.applyProfile(sharedRule, forBundleID: "com.apple.dt.xcode")
-        #expect(config.displayScale.metrics(.ticker) == .init(text: 1.25, density: .spacious))
-        // Unsaved temporary zoom while inside Xcode:
-        config.displayScale.set(.ticker, readingScale: 1.55)
-        #expect(config.displayScale.metrics(.ticker).text == 1.55)
-        // Switch to Terminal, which has the exact same saved rule (1.25): temporary zoom must NOT leak!
-        hud.applyProfile(sharedRule, forBundleID: "com.apple.Terminal")
-        #expect(config.displayScale.metrics(.ticker) == .init(text: 1.25, density: .spacious))
     }
 }

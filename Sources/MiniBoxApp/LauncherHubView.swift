@@ -7,7 +7,6 @@ import TickerTool
 private enum HubDestination: Hashable {
     case tool(String)
     case agentSkills
-    case appHoverProfiles
     case contextVault
     case screenshotsLibrary
 }
@@ -19,11 +18,9 @@ struct LauncherHubView: View {
     let onOpenCommandPalette: () -> Void
     let onOpenChangelog: () -> Void
     let onPopOutTool: (any MiniApp) -> Void
-    var onResetWidgetPosition: () -> Void = {}
 
     @Bindable private var snapShotStorage = SnapShotStorage.shared
     @Bindable private var updater = MiniBoxUpdater.shared
-    @Bindable private var appContextStore = MiniBoxAppContextStore.shared
     @State private var selection: HubDestination = .tool("snapshot")
     @State private var hasScreenPermission = Permissions.hasScreenRecordingPermission
     @State private var hoveredShotID: String?
@@ -55,7 +52,7 @@ struct LauncherHubView: View {
 
                 HStack {
                     CalmRadarStrip(signals: signals)
-                    MiniBoxScaleButton(.hub).padding(.trailing, metrics.space(14))
+                    MiniBoxScaleButton().padding(.trailing, metrics.space(14))
                 }
 
                 Rectangle()
@@ -85,9 +82,6 @@ struct LauncherHubView: View {
             if let appID = note.object as? String {
                 selection = .tool(appID)
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: MiniBoxAppContextStore.openProfilesNotification)) { _ in
-            selection = .appHoverProfiles
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task {
@@ -189,17 +183,6 @@ struct LauncherHubView: View {
                             accentTint: MiniBoxTheme.signalAmber, badge: nil, keycap: nil,
                             isSelected: selection == .agentSkills, isDimmed: false
                         ) { selection = .agentSkills }
-                        SidebarRowButton(
-                            title: "Hover & Apps",
-                            symbol: "macwindow.on.rectangle",
-                            accentTint: MiniBoxTheme.signalAmber,
-                            badge: "\(appContextStore.profiles.count)",
-                            keycap: nil,
-                            isSelected: selection == .appHoverProfiles,
-                            isDimmed: false
-                        ) {
-                            selection = .appHoverProfiles
-                        }
                     }
 
                     // LIBRARY Section
@@ -571,10 +554,6 @@ struct LauncherHubView: View {
             }
         case .contextVault:
             MiniBoxContextPanel()
-        case .appHoverProfiles:
-            MiniBoxAppProfilesView(
-                onResetWidgetPosition: onResetWidgetPosition
-            )
         case .screenshotsLibrary:
             if let snapShot = registry.app(withID: "snapshot") as? SnapShotMiniApp {
                 SnapShotGalleryView(

@@ -184,13 +184,11 @@ public struct MiniBoxSavedFilterView: Identifiable, Codable, Equatable, Sendable
     public let id: UUID
     public let name: String
     public let filters: [MiniBoxSurfaceFilter]
-    public let fromDeck: Bool
 
-    public init(id: UUID = UUID(), name: String, filters: [MiniBoxSurfaceFilter], fromDeck: Bool = false) {
+    public init(id: UUID = UUID(), name: String, filters: [MiniBoxSurfaceFilter]) {
         self.id = id
         self.name = name
         self.filters = filters
-        self.fromDeck = fromDeck
     }
 }
 
@@ -273,10 +271,5 @@ public final class MiniBoxSurfaceState {
     public func select(_ id: UUID?, userInitiated: Bool = false) {
         guard userInitiated || !isUserEditing else { return }
         selectedItemID = id
-    }
-
-    public func mergeDeck(_ views: [MiniBoxSavedFilterView]) {
-        let merged = savedFilterViews.filter { !$0.fromDeck } + views
-        if savedFilterViews != merged { savedFilterViews = merged }
     }
 }

@@ -157,7 +157,7 @@ struct TickerContextSource: Identifiable {
     let evidence: String
 
     init(card: TickerItem) {
-        label = "Parecer de \(card.waitSource)"
+        label = "Parecer de \(card.authenticatedSource ?? card.interaction?.provenance ?? card.authenticatedPrincipalID ?? card.source)"
         evidence = card.contextEvidence
         id = .init(source: "ticker", itemID: card.id, contentHash: MiniBoxContextVault.sha256Hex(label + "\n" + evidence))
     }

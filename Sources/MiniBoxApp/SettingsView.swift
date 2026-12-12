@@ -89,7 +89,7 @@ struct SettingsView: View {
             .background(MiniBoxTheme.canvasBackground)
         }
         .frame(minWidth: 660, minHeight: 520)
-        .environment(\.miniboxScale, MiniBoxDisplayScale.shared.metrics(.hub))
+        .environment(\.miniboxScale, MiniBoxDisplayScale.shared.metrics)
         .animation(MiniBoxTheme.stageTransitionAnimation, value: navigation.selectedPane)
         .onAppear {
             for provider in MiniBoxAIKeyProvider.allCases {
@@ -159,7 +159,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
                     MiniAppSectionHeader("Shared AI Provider Keys")
 
-                    Text("Configure cloud API keys once here (or export them in your shell environment). Every MiniBox mini-app — Prism Card, Visuals, Audio Brief, Digest, and future community apps — automatically shares these credentials alongside local servers (Splash, Ollama, LM Studio) and CLI harnesses (Codex, Claude, Pi).")
+                    Text("Configure cloud API keys once here (or export them in your shell environment). Every MiniBox mini-app — Prism Card, Visuals, Audio Brief, and future community apps — automatically shares these credentials alongside local servers (Splash, Ollama, LM Studio) and CLI harnesses (Codex, Claude, Pi).")
                         .font(MiniBoxTheme.fontRowSubtitle)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -496,7 +496,7 @@ struct SettingsView: View {
     private func systemShortcutSubtitle(for action: MiniAppShortcutAction) -> String {
         switch action.id {
         case MiniBoxCommandSearch.openPaletteActionID:
-            return "Search Prism, Digest, Screenshots, Ticker, and run actions from anywhere."
+            return "Search Prism, Screenshots, Ticker, and run actions from anywhere."
         case MiniAppRegistry.openHubActionID:
             return "Summon or hide the MiniBox Hub from anywhere on macOS."
         default:

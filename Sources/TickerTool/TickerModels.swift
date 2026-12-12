@@ -16,29 +16,11 @@ public enum TickerTheme {
 
 public enum TickerDefaultsKey {
     public static let hudVisible = "minibox.ticker.hudVisible"
-    public static let position = "minibox.ticker.position"
-    public static let speed = "minibox.ticker.speed"
-    public static let opacity = "minibox.ticker.opacity"
-    public static let pauseOnHover = "minibox.ticker.pauseOnHover"
     public static let autoShowOnIncoming = "minibox.ticker.autoShowOnIncoming"
-    public static let appearanceTheme = "minibox.ticker.appearanceTheme"
     public static let accentSwatch = "minibox.ticker.accentSwatch"
     public static let fontStyle = "minibox.ticker.fontStyle"
-    public static let fontSize = "minibox.ticker.fontSize"
-    public static let density = "minibox.ticker.density"
-    public static let cornerRadius = "minibox.ticker.cornerRadius"
-    public static let displayMode = "minibox.ticker.displayMode"
-    public static let direction = "minibox.ticker.direction"
     public static let focusFilter = "minibox.ticker.focusFilter"
-    public static let calmIntervalSeconds = "minibox.ticker.calmIntervalSeconds"
-    public static let floatingWidthFraction = "minibox.ticker.floatingWidthFraction"
-    public static let customOriginX = "minibox.ticker.customOriginX"
-    public static let customOriginY = "minibox.ticker.customOriginY"
-    public static let customWidth = "minibox.ticker.customWidth"
-    public static let hasCustomFrame = "minibox.ticker.hasCustomFrame"
     public static let mutedChannels = "minibox.ticker.mutedChannels"
-    public static let showTimestamps = "minibox.ticker.showTimestamps"
-    public static let showSourceBadges = "minibox.ticker.showSourceBadges"
     public static let mcpEnabled = "minibox.ticker.mcpEnabled"
     public static let mcpPort = "minibox.ticker.mcpPort"
     public static let allowExternalBind = "minibox.ticker.allowExternalBind"
@@ -48,25 +30,8 @@ public enum TickerDefaultsKey {
     public static let principals = "minibox.ticker.principals"
     public static let strictRemoteAuth = "minibox.ticker.strictRemoteAuth"
     public static let autoDismissInspectOnRespond = "minibox.ticker.autoDismissInspectOnRespond"
-    public static let pinnedChannels = "minibox.ticker.pinnedChannels"
     public static let autoPromoteInteractiveToInbox = "minibox.ticker.autoPromoteInteractiveToInbox"
-    public static let detailSize = "minibox.ticker.detailSize"
-    public static let inboxStackWidth = "minibox.ticker.inboxStackWidth"
-    public static let inboxStackHeight = "minibox.ticker.inboxStackHeight"
-    public static let inboxFrame = "minibox.ticker.inboxFrame"
-    public static let boardFrame = "minibox.ticker.boardFrame"
-    public static let focusFrame = "minibox.ticker.focusFrame"
-    public static let inboxCompactCards = "minibox.ticker.inboxCompactCards"
-    public static let boardColumns = "minibox.ticker.boardColumns"
-    public static let boardHideEmptyColumns = "minibox.ticker.boardHideEmptyColumns"
-    public static let boardCompactCards = "minibox.ticker.boardCompactCards"
-    public static let pillOrigin = "minibox.ticker.pillOrigin"
-    public static let aiSynthesisEnabled = "minibox.ticker.aiSynthesisEnabled"
-    public static let readingScale = MiniBoxDisplayScale.legacyKey
-    public static let floatingWidgets = "minibox.ticker.floatingWidgets"
     public static let voiceLanguage = "minibox.ticker.voiceLanguage"
-    public static let autoHideOnIdle = "minibox.ticker.autoHideOnIdle"
-    public static let appContextBaseline = "minibox.ticker.appContextBaseline"
 }
 
 // MARK: - Editorial Markdown Text Helper
@@ -89,64 +54,6 @@ public enum TickerEditorialText {
 }
 
 // MARK: - Studio Visual Themes & Typography
-
-public enum TickerAppearanceTheme: String, CaseIterable, Identifiable, Codable, Sendable {
-    case obsidianGlass = "obsidian_glass"
-    case frostedLight = "frosted_light"
-    case adaptiveSystem = "adaptive_system"
-    case notchRibbon = "notch_ribbon"
-    case amberTerminal = "amber_terminal"
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .obsidianGlass: return "Obsidian Glass"
-        case .frostedLight: return "Frosted Light"
-        case .adaptiveSystem: return "Adaptive macOS"
-        case .notchRibbon: return "Notch Ribbon"
-        case .amberTerminal: return "Amber Studio"
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .obsidianGlass: return "Smoked translucent dark glass that melts into dark desktops."
-        case .frostedLight: return "Crisp Apple light vibrancy with soft ink typography."
-        case .adaptiveSystem: return "Automatically adapts to macOS Light & Dark Mode."
-        case .notchRibbon: return "Matte obsidian edge-to-edge bezel strip."
-        case .amberTerminal: return "Warm low-glare graphite with soft amber parchment text."
-        }
-    }
-
-    public var preferredColorScheme: ColorScheme? {
-        switch self {
-        case .obsidianGlass, .notchRibbon, .amberTerminal: return .dark
-        case .frostedLight: return .light
-        case .adaptiveSystem: return nil
-        }
-    }
-
-    public var previewBackground: Color {
-        switch self {
-        case .obsidianGlass: return Color(red: 0.10, green: 0.11, blue: 0.13)
-        case .frostedLight: return Color(red: 0.94, green: 0.95, blue: 0.96)
-        case .adaptiveSystem: return Color(red: 0.45, green: 0.47, blue: 0.52)
-        case .notchRibbon: return Color(red: 0.04, green: 0.04, blue: 0.05)
-        case .amberTerminal: return Color(red: 0.11, green: 0.10, blue: 0.08)
-        }
-    }
-
-    public var previewForeground: Color {
-        switch self {
-        case .obsidianGlass: return Color(white: 0.93)
-        case .frostedLight: return Color(white: 0.14)
-        case .adaptiveSystem: return Color.white
-        case .notchRibbon: return Color(white: 0.92)
-        case .amberTerminal: return Color(red: 0.95, green: 0.85, blue: 0.66)
-        }
-    }
-}
 
 public enum TickerAccentSwatch: String, CaseIterable, Identifiable, Codable, Sendable {
     case titanium
@@ -202,58 +109,6 @@ public enum TickerFontStyle: String, CaseIterable, Identifiable, Codable, Sendab
         case .sans: return .default
         case .mono: return .monospaced
         case .serif: return .serif
-        }
-    }
-}
-
-public enum TickerDensity: String, CaseIterable, Identifiable, Codable, Sendable {
-    case slim
-    case compact
-    case editorial
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .slim: return "Slim"
-        case .compact: return "Compact"
-        case .editorial: return "Editorial"
-        }
-    }
-
-    public var barHeight: CGFloat {
-        switch self {
-        case .slim: return 28
-        case .compact: return 34
-        case .editorial: return 44
-        }
-    }
-}
-
-public enum TickerDisplayMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case scroll
-    case calmFade
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .scroll: return "Smooth Scroll"
-        case .calmFade: return "Calm Fade"
-        }
-    }
-}
-
-public enum TickerDirection: String, CaseIterable, Identifiable, Codable, Sendable {
-    case rightToLeft = "rtl"
-    case leftToRight = "ltr"
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .rightToLeft: return "Right → Left"
-        case .leftToRight: return "Left → Right"
         }
     }
 }
@@ -345,74 +200,8 @@ public enum TickerPriority: String, CaseIterable, Identifiable, Codable, Sendabl
     }
 }
 
-public enum TickerPosition: String, CaseIterable, Identifiable, Codable, Sendable {
-    case top
-    case bottom
-    case floating
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .top: return "Top Edge"
-        case .bottom: return "Bottom Edge"
-        case .floating: return "Free Float"
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .top: return "rectangle.topthird.inset.filled"
-        case .bottom: return "rectangle.bottomthird.inset.filled"
-        case .floating: return "macwindow"
-        }
-    }
-}
-
-public enum TickerSpeed: String, CaseIterable, Identifiable, Codable, Sendable {
-    case slow
-    case normal
-    case fast
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .slow: return "Calm"
-        case .normal: return "Smooth"
-        case .fast: return "Brisk"
-        }
-    }
-
-    public var shortLabel: String {
-        switch self {
-        case .slow: return "0.7×"
-        case .normal: return "1.0×"
-        case .fast: return "1.5×"
-        }
-    }
-
-    /// Horizontal marquee velocity in points per second.
-    public var pointsPerSecond: Double {
-        switch self {
-        case .slow: return 36
-        case .normal: return 58
-        case .fast: return 92
-        }
-    }
-
-    public var next: TickerSpeed {
-        switch self {
-        case .slow: return .normal
-        case .normal: return .fast
-        case .fast: return .slow
-        }
-    }
-}
-
 public enum TickerTab: String, CaseIterable, Identifiable, Sendable {
     case board = "Board"
-    case warRoom = "War Room"
     case design = "Design"
     case feeds = "Feeds"
     case agents = "AI Agents"
@@ -887,7 +676,7 @@ public enum TickerInstructionPackBuilder {
     }
 }
 
-// MARK: - Secure War Room Incident Status & Safe Native Visuals
+// MARK: - Incident Status & Safe Native Visuals
 
 public enum TickerIncidentStatus: String, CaseIterable, Identifiable, Codable, Sendable {
     case detected
@@ -929,15 +718,6 @@ public enum TickerIncidentStatus: String, CaseIterable, Identifiable, Codable, S
         case .blocked: return Color(red: 0.16, green: 0.78, blue: 0.48)
         case .resolved: return Color(red: 0.48, green: 0.54, blue: 0.62)
         case .advisory: return Color(red: 0.56, green: 0.48, blue: 0.96)
-        }
-    }
-
-    public var isActiveIncident: Bool {
-        switch self {
-        case .detected, .investigating, .mitigating:
-            return true
-        case .blocked, .resolved, .advisory:
-            return false
         }
     }
 
@@ -1526,37 +1306,9 @@ public final class TickerConfigStore {
     public static let shared = TickerConfigStore()
 
     public nonisolated static let defaultPort: Int = 4789
-    public nonisolated static let defaultOpacity: Double = 0.78
-    public nonisolated static let defaultFontSize: Double = 12.5
-    public nonisolated static let defaultCornerRadius: Double = 12.0
-    public nonisolated static let defaultFloatingWidthFraction: Double = 0.66
-    public nonisolated static let defaultCalmIntervalSeconds: Double = 6.0
 
     public var isHUDVisible: Bool {
         didSet { defaults.set(isHUDVisible, forKey: TickerDefaultsKey.hudVisible) }
-    }
-
-    public var position: TickerPosition {
-        didSet { defaults.set(position.rawValue, forKey: TickerDefaultsKey.position) }
-    }
-
-    public var speed: TickerSpeed {
-        didSet { defaults.set(speed.rawValue, forKey: TickerDefaultsKey.speed) }
-    }
-
-    public var opacity: Double {
-        didSet {
-            let clamped = min(max(opacity, 0.25), 1.0)
-            if clamped != opacity {
-                opacity = clamped
-                return
-            }
-            defaults.set(clamped, forKey: TickerDefaultsKey.opacity)
-        }
-    }
-
-    public var appearanceTheme: TickerAppearanceTheme {
-        didSet { defaults.set(appearanceTheme.rawValue, forKey: TickerDefaultsKey.appearanceTheme) }
     }
 
     public var accentSwatch: TickerAccentSwatch {
@@ -1567,181 +1319,13 @@ public final class TickerConfigStore {
         didSet { defaults.set(fontStyle.rawValue, forKey: TickerDefaultsKey.fontStyle) }
     }
 
-    public var fontSize: Double {
-        didSet {
-            let clamped = min(max(fontSize, 10.5), 16.5)
-            if clamped != fontSize {
-                fontSize = clamped
-                return
-            }
-            defaults.set(clamped, forKey: TickerDefaultsKey.fontSize)
-        }
-    }
-
-    public var density: TickerDensity {
-        didSet { defaults.set(density.rawValue, forKey: TickerDefaultsKey.density) }
-    }
-
-    public var cornerRadius: Double {
-        didSet {
-            let clamped = min(max(cornerRadius, 0), 22)
-            if clamped != cornerRadius {
-                cornerRadius = clamped
-                return
-            }
-            defaults.set(clamped, forKey: TickerDefaultsKey.cornerRadius)
-        }
-    }
-
-    public var displayMode: TickerDisplayMode {
-        didSet { defaults.set(displayMode.rawValue, forKey: TickerDefaultsKey.displayMode) }
-    }
-
-    public var direction: TickerDirection {
-        didSet { defaults.set(direction.rawValue, forKey: TickerDefaultsKey.direction) }
-    }
-
     public var focusFilter: TickerFocusFilter {
         didSet { defaults.set(focusFilter.rawValue, forKey: TickerDefaultsKey.focusFilter) }
-    }
-
-    public var calmIntervalSeconds: Double {
-        didSet {
-            let clamped = min(max(calmIntervalSeconds, 3.0), 15.0)
-            if clamped != calmIntervalSeconds {
-                calmIntervalSeconds = clamped
-                return
-            }
-            defaults.set(clamped, forKey: TickerDefaultsKey.calmIntervalSeconds)
-        }
-    }
-
-    public var floatingWidthFraction: Double {
-        didSet {
-            let clamped = min(max(floatingWidthFraction, 0.35), 0.98)
-            if clamped != floatingWidthFraction {
-                floatingWidthFraction = clamped
-                return
-            }
-            defaults.set(clamped, forKey: TickerDefaultsKey.floatingWidthFraction)
-        }
-    }
-
-    public var customOriginX: Double {
-        didSet { defaults.set(customOriginX, forKey: TickerDefaultsKey.customOriginX) }
-    }
-
-    public var customOriginY: Double {
-        didSet { defaults.set(customOriginY, forKey: TickerDefaultsKey.customOriginY) }
-    }
-
-    public var customWidth: Double {
-        didSet { defaults.set(customWidth, forKey: TickerDefaultsKey.customWidth) }
-    }
-
-    public var hasCustomFrame: Bool {
-        didSet { defaults.set(hasCustomFrame, forKey: TickerDefaultsKey.hasCustomFrame) }
-    }
-
-    public var inboxFrame: NSRect? {
-        didSet {
-            if let rect = inboxFrame {
-                defaults.set(
-                    [
-                        "x": Double(rect.origin.x.rounded()),
-                        "y": Double(rect.origin.y.rounded()),
-                        "width": Double(rect.size.width.rounded()),
-                        "height": Double(rect.size.height.rounded())
-                    ],
-                    forKey: TickerDefaultsKey.inboxFrame
-                )
-            } else {
-                defaults.removeObject(forKey: TickerDefaultsKey.inboxFrame)
-            }
-        }
-    }
-
-    public var boardFrame: NSRect? {
-        didSet {
-            if let rect = boardFrame {
-                defaults.set(
-                    [
-                        "x": Double(rect.origin.x.rounded()),
-                        "y": Double(rect.origin.y.rounded()),
-                        "width": Double(rect.size.width.rounded()),
-                        "height": Double(rect.size.height.rounded())
-                    ],
-                    forKey: TickerDefaultsKey.boardFrame
-                )
-            } else {
-                defaults.removeObject(forKey: TickerDefaultsKey.boardFrame)
-            }
-        }
-    }
-
-    public var focusFrame: NSRect? {
-        didSet {
-            if let rect = focusFrame {
-                defaults.set(
-                    [
-                        "x": Double(rect.origin.x.rounded()),
-                        "y": Double(rect.origin.y.rounded()),
-                        "width": Double(rect.size.width.rounded()),
-                        "height": Double(rect.size.height.rounded())
-                    ],
-                    forKey: TickerDefaultsKey.focusFrame
-                )
-            } else {
-                defaults.removeObject(forKey: TickerDefaultsKey.focusFrame)
-            }
-        }
-    }
-
-    public var inboxCompactCards: Bool {
-        didSet { defaults.set(inboxCompactCards, forKey: TickerDefaultsKey.inboxCompactCards) }
-    }
-
-    public var boardColumns: [TickerBoardColumnSpec] {
-        didSet {
-            if let data = try? JSONEncoder().encode(boardColumns) {
-                defaults.set(data, forKey: TickerDefaultsKey.boardColumns)
-            }
-        }
-    }
-
-    public var boardHideEmptyColumns: Bool {
-        didSet { defaults.set(boardHideEmptyColumns, forKey: TickerDefaultsKey.boardHideEmptyColumns) }
-    }
-
-    public var boardCompactCards: Bool {
-        didSet { defaults.set(boardCompactCards, forKey: TickerDefaultsKey.boardCompactCards) }
-    }
-
-    public var pillOrigin: NSPoint? {
-        didSet {
-            if let point = pillOrigin {
-                defaults.set(
-                    [
-                        "x": Double(point.x.rounded()),
-                        "y": Double(point.y.rounded())
-                    ],
-                    forKey: TickerDefaultsKey.pillOrigin
-                )
-            } else {
-                defaults.removeObject(forKey: TickerDefaultsKey.pillOrigin)
-            }
-        }
     }
 
     public var mutedChannels: Set<String> {
         didSet {
             defaults.set(Array(mutedChannels).sorted(), forKey: TickerDefaultsKey.mutedChannels)
-        }
-    }
-
-    public var pinnedChannels: Set<String> {
-        didSet {
-            defaults.set(Array(pinnedChannels).sorted(), forKey: TickerDefaultsKey.pinnedChannels)
         }
     }
 
@@ -1751,60 +1335,14 @@ public final class TickerConfigStore {
         }
     }
 
-    public var detailWidth: Double {
-        didSet { saveDetailSize() }
-    }
-
-    public var detailHeight: Double {
-        didSet { saveDetailSize() }
-    }
-
-    public var inboxStackWidth: Double {
-        didSet {
-            let clamped = min(max(inboxStackWidth, 360), 760)
-            if clamped != inboxStackWidth {
-                inboxStackWidth = clamped
-                return
-            }
-            defaults.set(clamped, forKey: TickerDefaultsKey.inboxStackWidth)
-        }
-    }
-
-    public var inboxStackHeight: Double {
-        didSet {
-            let clamped = min(max(inboxStackHeight, 260), 820)
-            if clamped != inboxStackHeight {
-                inboxStackHeight = clamped
-                return
-            }
-            defaults.set(clamped, forKey: TickerDefaultsKey.inboxStackHeight)
-        }
-    }
-
     public let displayScale: MiniBoxDisplayScale
     public var readingScale: Double {
-        get { displayScale.metrics(.ticker).text }
-        set { displayScale.set(.ticker, readingScale: newValue) }
-    }
-
-    public var showTimestamps: Bool {
-        didSet { defaults.set(showTimestamps, forKey: TickerDefaultsKey.showTimestamps) }
-    }
-
-    public var showSourceBadges: Bool {
-        didSet { defaults.set(showSourceBadges, forKey: TickerDefaultsKey.showSourceBadges) }
-    }
-
-    public var pauseOnHover: Bool {
-        didSet { defaults.set(pauseOnHover, forKey: TickerDefaultsKey.pauseOnHover) }
+        get { displayScale.metrics.text }
+        set { displayScale.set(readingScale: newValue) }
     }
 
     public var autoShowOnIncoming: Bool {
         didSet { defaults.set(autoShowOnIncoming, forKey: TickerDefaultsKey.autoShowOnIncoming) }
-    }
-
-    public var autoHideOnIdle: Bool {
-        didSet { defaults.set(autoHideOnIdle, forKey: TickerDefaultsKey.autoHideOnIdle) }
     }
 
     public var mcpEnabled: Bool {
@@ -1906,185 +1444,27 @@ public final class TickerConfigStore {
             ? defaults.bool(forKey: TickerDefaultsKey.hudVisible)
             : false
 
-        self.position = defaults.string(forKey: TickerDefaultsKey.position)
-            .flatMap(TickerPosition.init(rawValue:)) ?? .top
-
-        self.speed = defaults.string(forKey: TickerDefaultsKey.speed)
-            .flatMap(TickerSpeed.init(rawValue:)) ?? .normal
-
-        if defaults.object(forKey: TickerDefaultsKey.opacity) != nil {
-            let val = defaults.double(forKey: TickerDefaultsKey.opacity)
-            self.opacity = val > 0 ? min(max(val, 0.25), 1.0) : Self.defaultOpacity
-        } else {
-            self.opacity = Self.defaultOpacity
-        }
-
-        self.appearanceTheme = defaults.string(forKey: TickerDefaultsKey.appearanceTheme)
-            .flatMap(TickerAppearanceTheme.init(rawValue:)) ?? .obsidianGlass
-
         self.accentSwatch = defaults.string(forKey: TickerDefaultsKey.accentSwatch)
             .flatMap(TickerAccentSwatch.init(rawValue:)) ?? .titanium
 
         self.fontStyle = defaults.string(forKey: TickerDefaultsKey.fontStyle)
             .flatMap(TickerFontStyle.init(rawValue:)) ?? .sans
 
-        if defaults.object(forKey: TickerDefaultsKey.fontSize) != nil {
-            let sz = defaults.double(forKey: TickerDefaultsKey.fontSize)
-            self.fontSize = sz > 0 ? min(max(sz, 10.5), 16.5) : Self.defaultFontSize
-        } else {
-            self.fontSize = Self.defaultFontSize
-        }
-
-        self.density = defaults.string(forKey: TickerDefaultsKey.density)
-            .flatMap(TickerDensity.init(rawValue:)) ?? .compact
-
-        if defaults.object(forKey: TickerDefaultsKey.cornerRadius) != nil {
-            self.cornerRadius = min(max(defaults.double(forKey: TickerDefaultsKey.cornerRadius), 0), 22)
-        } else {
-            self.cornerRadius = Self.defaultCornerRadius
-        }
-
-        self.displayMode = defaults.string(forKey: TickerDefaultsKey.displayMode)
-            .flatMap(TickerDisplayMode.init(rawValue:)) ?? .scroll
-
-        self.direction = defaults.string(forKey: TickerDefaultsKey.direction)
-            .flatMap(TickerDirection.init(rawValue:)) ?? .rightToLeft
-
         self.focusFilter = defaults.string(forKey: TickerDefaultsKey.focusFilter)
             .flatMap(TickerFocusFilter.init(rawValue:)) ?? .all
 
-        if defaults.object(forKey: TickerDefaultsKey.calmIntervalSeconds) != nil {
-            let v = defaults.double(forKey: TickerDefaultsKey.calmIntervalSeconds)
-            self.calmIntervalSeconds = v > 0 ? min(max(v, 3.0), 15.0) : Self.defaultCalmIntervalSeconds
-        } else {
-            self.calmIntervalSeconds = Self.defaultCalmIntervalSeconds
-        }
-
-        if defaults.object(forKey: TickerDefaultsKey.floatingWidthFraction) != nil {
-            let f = defaults.double(forKey: TickerDefaultsKey.floatingWidthFraction)
-            self.floatingWidthFraction = f > 0 ? min(max(f, 0.35), 0.98) : Self.defaultFloatingWidthFraction
-        } else {
-            self.floatingWidthFraction = Self.defaultFloatingWidthFraction
-        }
-
-        self.customOriginX = defaults.double(forKey: TickerDefaultsKey.customOriginX)
-        self.customOriginY = defaults.double(forKey: TickerDefaultsKey.customOriginY)
-        self.customWidth = defaults.double(forKey: TickerDefaultsKey.customWidth)
-        self.hasCustomFrame = defaults.bool(forKey: TickerDefaultsKey.hasCustomFrame)
-
-        if let rawInbox = defaults.dictionary(forKey: TickerDefaultsKey.inboxFrame),
-           let x = (rawInbox["x"] as? NSNumber)?.doubleValue,
-           let y = (rawInbox["y"] as? NSNumber)?.doubleValue,
-           let w = (rawInbox["width"] as? NSNumber)?.doubleValue,
-           let h = (rawInbox["height"] as? NSNumber)?.doubleValue,
-           w >= 360, h >= 260 {
-            self.inboxFrame = NSRect(
-                x: x,
-                y: y,
-                width: min(max(w, 360), 760),
-                height: min(max(h, 260), 820)
-            )
-        } else {
-            self.inboxFrame = nil
-        }
-
-        if let rawPill = defaults.dictionary(forKey: TickerDefaultsKey.pillOrigin),
-           let x = (rawPill["x"] as? NSNumber)?.doubleValue,
-           let y = (rawPill["y"] as? NSNumber)?.doubleValue {
-            self.pillOrigin = NSPoint(x: x, y: y)
-        } else {
-            self.pillOrigin = nil
-        }
-
-        if let rawBoard = defaults.dictionary(forKey: TickerDefaultsKey.boardFrame),
-           let x = (rawBoard["x"] as? NSNumber)?.doubleValue,
-           let y = (rawBoard["y"] as? NSNumber)?.doubleValue,
-           let w = (rawBoard["width"] as? NSNumber)?.doubleValue,
-           let h = (rawBoard["height"] as? NSNumber)?.doubleValue,
-           w >= 460, h >= 280 {
-            self.boardFrame = NSRect(x: x, y: y, width: w, height: h)
-        } else {
-            self.boardFrame = nil
-        }
-
-        if let rawFocus = defaults.dictionary(forKey: TickerDefaultsKey.focusFrame),
-           let x = (rawFocus["x"] as? NSNumber)?.doubleValue,
-           let y = (rawFocus["y"] as? NSNumber)?.doubleValue,
-           let w = (rawFocus["width"] as? NSNumber)?.doubleValue,
-           let h = (rawFocus["height"] as? NSNumber)?.doubleValue,
-           w >= 380, h >= 260 {
-            self.focusFrame = NSRect(x: x, y: y, width: w, height: h)
-        } else {
-            self.focusFrame = nil
-        }
-
-        self.inboxCompactCards = defaults.bool(forKey: TickerDefaultsKey.inboxCompactCards)
-
-        if let rawCols = defaults.data(forKey: TickerDefaultsKey.boardColumns),
-           let decodedCols = try? JSONDecoder().decode([TickerBoardColumnSpec].self, from: rawCols),
-           !decodedCols.isEmpty {
-            self.boardColumns = decodedCols
-        } else {
-            self.boardColumns = TickerBoardColumnSpec.defaultColumns
-        }
-        self.boardHideEmptyColumns = defaults.bool(forKey: TickerDefaultsKey.boardHideEmptyColumns)
-        self.boardCompactCards = defaults.object(forKey: TickerDefaultsKey.boardCompactCards) == nil
-            ? false
-            : defaults.bool(forKey: TickerDefaultsKey.boardCompactCards)
-
         let savedMuted = defaults.stringArray(forKey: TickerDefaultsKey.mutedChannels) ?? []
         self.mutedChannels = Set(savedMuted.map { TickerItem.normalizeChannel($0) })
-
-        let savedPinned = defaults.stringArray(forKey: TickerDefaultsKey.pinnedChannels) ?? []
-        self.pinnedChannels = Set(savedPinned.map { TickerItem.normalizeChannel($0) })
 
         self.autoPromoteInteractiveToInbox = defaults.object(forKey: TickerDefaultsKey.autoPromoteInteractiveToInbox) != nil
             ? defaults.bool(forKey: TickerDefaultsKey.autoPromoteInteractiveToInbox)
             : true
 
-        if let rawSize = defaults.string(forKey: TickerDefaultsKey.detailSize) {
-            let parts = rawSize.split(separator: "x")
-            if parts.count == 2,
-               let w = Double(parts[0]), w >= 420, w <= 960,
-               let h = Double(parts[1]), h >= 320, h <= 860 {
-                self.detailWidth = w
-                self.detailHeight = h
-            } else {
-                self.detailWidth = 0
-                self.detailHeight = 0
-            }
-        } else {
-            self.detailWidth = 0
-            self.detailHeight = 0
-        }
-
-        let storedInboxWidth = defaults.double(forKey: TickerDefaultsKey.inboxStackWidth)
-        self.inboxStackWidth = storedInboxWidth > 0 ? min(max(storedInboxWidth, 360), 760) : 448
-
-        let storedInboxHeight = defaults.double(forKey: TickerDefaultsKey.inboxStackHeight)
-        self.inboxStackHeight = storedInboxHeight > 0 ? min(max(storedInboxHeight, 260), 820) : 520
-
         self.displayScale = defaults === UserDefaults.standard ? .shared : MiniBoxDisplayScale(defaults: defaults)
-
-        self.showTimestamps = defaults.object(forKey: TickerDefaultsKey.showTimestamps) != nil
-            ? defaults.bool(forKey: TickerDefaultsKey.showTimestamps)
-            : true
-
-        self.showSourceBadges = defaults.object(forKey: TickerDefaultsKey.showSourceBadges) != nil
-            ? defaults.bool(forKey: TickerDefaultsKey.showSourceBadges)
-            : true
-
-        self.pauseOnHover = defaults.object(forKey: TickerDefaultsKey.pauseOnHover) != nil
-            ? defaults.bool(forKey: TickerDefaultsKey.pauseOnHover)
-            : true
 
         self.autoShowOnIncoming = defaults.object(forKey: TickerDefaultsKey.autoShowOnIncoming) != nil
             ? defaults.bool(forKey: TickerDefaultsKey.autoShowOnIncoming)
             : true
-
-        self.autoHideOnIdle = defaults.object(forKey: TickerDefaultsKey.autoHideOnIdle) != nil
-            ? defaults.bool(forKey: TickerDefaultsKey.autoHideOnIdle)
-            : false
 
         self.mcpEnabled = defaults.object(forKey: TickerDefaultsKey.mcpEnabled) != nil
             ? defaults.bool(forKey: TickerDefaultsKey.mcpEnabled)
@@ -2138,26 +1518,6 @@ public final class TickerConfigStore {
         recentMCPActivity.removeAll()
     }
 
-    /// Transient per-app focus channels applied by `MiniBoxAppContextStore` (never persisted across restarts).
-    public var appContextFocusChannels: Set<String> = []
-
-    /// Transient suppression flag set when the active macOS app profile requests `.hidden` HUD (never persisted).
-    public var isHUDSuppressedByAppProfile: Bool = false
-
-    /// Reads persisted per-app HUD/DND baseline data so overrides cleanly recover after quit/relaunch.
-    public func loadAppContextBaselineData() -> Data? {
-        defaults.data(forKey: TickerDefaultsKey.appContextBaseline)
-    }
-
-    /// Persists or clears per-app HUD/DND baseline data in this config store's isolated `UserDefaults`.
-    public func saveAppContextBaselineData(_ data: Data?) {
-        if let data {
-            defaults.set(data, forKey: TickerDefaultsKey.appContextBaseline)
-        } else {
-            defaults.removeObject(forKey: TickerDefaultsKey.appContextBaseline)
-        }
-    }
-
     public func isChannelMuted(_ channel: String) -> Bool {
         mutedChannels.contains(TickerItem.normalizeChannel(channel))
     }
@@ -2177,161 +1537,7 @@ public final class TickerConfigStore {
         setChannelMuted(channel, muted: !isChannelMuted(channel))
     }
 
-    public func isChannelPinned(_ channel: String) -> Bool {
-        pinnedChannels.contains(TickerItem.normalizeChannel(channel))
-    }
-
-    public func setChannelPinned(_ channel: String, pinned: Bool) {
-        let normalized = TickerItem.normalizeChannel(channel)
-        var copy = pinnedChannels
-        if pinned {
-            copy.insert(normalized)
-        } else {
-            copy.remove(normalized)
-        }
-        pinnedChannels = copy
-    }
-
-    public func toggleChannelPinned(_ channel: String) {
-        setChannelPinned(channel, pinned: !isChannelPinned(channel))
-    }
-
-    public var hasCustomDetailSize: Bool {
-        detailWidth >= 420 && detailHeight >= 320
-    }
-
-    public func saveDetailSize(_ size: NSSize) {
-        let w = min(max(Double(size.width.rounded()), 420), 960)
-        let h = min(max(Double(size.height.rounded()), 320), 860)
-        detailWidth = w
-        detailHeight = h
-    }
-
-    public func clearDetailSize() {
-        detailWidth = 0
-        detailHeight = 0
-        defaults.removeObject(forKey: TickerDefaultsKey.detailSize)
-    }
-
-    private func saveDetailSize() {
-        if detailWidth >= 420 && detailHeight >= 320 {
-            defaults.set("\(Int(detailWidth.rounded()))x\(Int(detailHeight.rounded()))", forKey: TickerDefaultsKey.detailSize)
-        } else {
-            defaults.removeObject(forKey: TickerDefaultsKey.detailSize)
-        }
-    }
-
-    public func saveCustomFrame(_ frame: NSRect) {
-        customOriginX = Double(frame.origin.x)
-        customOriginY = Double(frame.origin.y)
-        customWidth = Double(frame.size.width)
-        hasCustomFrame = true
-    }
-
-    public func clearCustomFrame() {
-        hasCustomFrame = false
-    }
-
-    public func saveInboxFrame(_ frame: NSRect) {
-        let clampedW = min(max(frame.size.width.rounded(), 360), 760)
-        let clampedH = min(max(frame.size.height.rounded(), 260), 820)
-        let normalized = NSRect(
-            x: frame.origin.x.rounded(),
-            y: frame.origin.y.rounded(),
-            width: clampedW,
-            height: clampedH
-        )
-        inboxFrame = normalized
-        inboxStackWidth = Double(clampedW)
-        inboxStackHeight = Double(clampedH)
-    }
-
-    public func clearInboxFrame() {
-        inboxFrame = nil
-    }
-
-    public func saveBoardFrame(_ frame: NSRect) {
-        let spec = TickerHUDViewSpec.spec(for: .board)
-        let clampedW = min(max(frame.size.width.rounded(), spec.minSize.width), spec.maxSize.width)
-        let clampedH = min(max(frame.size.height.rounded(), spec.minSize.height), spec.maxSize.height)
-        boardFrame = NSRect(
-            x: frame.origin.x.rounded(),
-            y: frame.origin.y.rounded(),
-            width: clampedW,
-            height: clampedH
-        )
-    }
-
-    public func clearBoardFrame() {
-        boardFrame = nil
-    }
-
-    public func saveFocusFrame(_ frame: NSRect) {
-        let spec = TickerHUDViewSpec.spec(for: .focus)
-        let clampedW = min(max(frame.size.width.rounded(), spec.minSize.width), spec.maxSize.width)
-        let clampedH = min(max(frame.size.height.rounded(), spec.minSize.height), spec.maxSize.height)
-        focusFrame = NSRect(
-            x: frame.origin.x.rounded(),
-            y: frame.origin.y.rounded(),
-            width: clampedW,
-            height: clampedH
-        )
-    }
-
     // MARK: - Dynamic Board Column Mutations
-
-    public func addBoardChannelColumn(_ rawChannel: String) {
-        let stripped = rawChannel.trimmingCharacters(in: .whitespacesAndNewlines)
-            .drop(while: { $0 == "#" })
-        let ch = TickerItem.normalizeChannel(String(stripped))
-        guard !ch.isEmpty else { return }
-        if let idx = boardColumns.firstIndex(where: { $0.filter == .channel(ch) }) {
-            boardColumns[idx].isVisible = true
-            return
-        }
-        boardColumns.append(TickerBoardColumnSpec(filter: .channel(ch), isVisible: true))
-    }
-
-    public func toggleBoardColumnVisibility(id: UUID) {
-        guard let idx = boardColumns.firstIndex(where: { $0.id == id }) else { return }
-        // Never allow hiding the very last visible column
-        let visibleCount = boardColumns.filter(\.isVisible).count
-        if boardColumns[idx].isVisible && visibleCount <= 1 { return }
-        boardColumns[idx].isVisible.toggle()
-    }
-
-    public func removeBoardColumn(id: UUID) {
-        guard boardColumns.count > 1 else { return }
-        boardColumns.removeAll(where: { $0.id == id })
-        if !boardColumns.contains(where: \.isVisible), !boardColumns.isEmpty {
-            boardColumns[0].isVisible = true
-        }
-    }
-
-    public func moveBoardColumn(id: UUID, delta: Int) {
-        guard let idx = boardColumns.firstIndex(where: { $0.id == id }) else { return }
-        let target = idx + delta
-        guard target >= 0 && target < boardColumns.count else { return }
-        let col = boardColumns.remove(at: idx)
-        boardColumns.insert(col, at: target)
-    }
-
-    public func resetBoardColumns() {
-        boardColumns = TickerBoardColumnSpec.defaultColumns
-        boardHideEmptyColumns = false
-    }
-
-    public func clearFocusFrame() {
-        focusFrame = nil
-    }
-
-    public func savePillOrigin(_ origin: NSPoint) {
-        pillOrigin = NSPoint(x: origin.x.rounded(), y: origin.y.rounded())
-    }
-
-    public func clearPillOrigin() {
-        pillOrigin = nil
-    }
 
     public var mcpEndpointURL: String {
         "http://127.0.0.1:\(mcpPort)/mcp"
@@ -2362,35 +1568,13 @@ public final class TickerConfigStore {
     }
 
     public func resetDefaults() {
-        position = .top
-        speed = .normal
-        opacity = Self.defaultOpacity
-        appearanceTheme = .obsidianGlass
         accentSwatch = .titanium
         fontStyle = .sans
-        fontSize = Self.defaultFontSize
-        density = .compact
-        cornerRadius = Self.defaultCornerRadius
-        displayMode = .scroll
-        direction = .rightToLeft
         focusFilter = .all
-        calmIntervalSeconds = Self.defaultCalmIntervalSeconds
-        floatingWidthFraction = Self.defaultFloatingWidthFraction
-        hasCustomFrame = false
-        clearInboxFrame()
-        clearPillOrigin()
         mutedChannels = []
-        pinnedChannels = []
         autoPromoteInteractiveToInbox = true
-        clearDetailSize()
-        inboxStackWidth = 448
-        inboxStackHeight = 520
-        displayScale.replace(.ticker, with: .init())
-        showTimestamps = true
-        showSourceBadges = true
-        pauseOnHover = true
+        displayScale.replace(with: .init())
         autoShowOnIncoming = true
-        autoHideOnIdle = false
         mcpEnabled = true
         mcpPort = Self.defaultPort
         allowExternalBind = false
@@ -2437,9 +1621,6 @@ public struct TickerPostOutcome: Equatable, Sendable {
 public final class TickerStore {
     public static let shared = TickerStore()
     let decisions: TickerDecisionSession
-    let returns: TickerReturnConditionEngine
-    var waitingItems: [TickerItem] { activeItems.filter { returns.isWaiting($0) } }
-    var foregroundDecisions: [TickerItem] { pendingActionItems.filter { !returns.isWaiting($0) } }
 
     public nonisolated static let maxStoredItems = 150
     public nonisolated static let maxTTLMinutes = 43_200 // 30 days cap to prevent TimeInterval/Int overflow
@@ -2454,10 +1635,9 @@ public final class TickerStore {
     }
     @ObservationIgnored var reads: TickerReadDiffEngine?
 
-    private func reconcileBoard(event: TickerItem? = nil, previous: TickerItem? = nil, explicitMessageType: Bool = false) {
+    private func reconcileBoard() {
         decisions.reconcile(items)
         reads?.retainItems(Set(items.lazy.filter { !$0.isExpired() }.map(\.id)))
-        returns.reconcile(items, event: event, previous: previous, explicitMessageType: explicitMessageType, decisions: decisions)
     }
     public private(set) var feeds: [TickerFeedSubscription] = []
     public private(set) var lastPersistenceError: String? = nil
@@ -2482,8 +1662,7 @@ public final class TickerStore {
         defaults: UserDefaults? = nil
     ) {
         self.storageURL = storageURL
-        returns = .init(defaults: defaults ?? (storageURL == Self.defaultStorageURL ? .standard : nil))
-        decisions = TickerDecisionSession(returns: returns)
+        decisions = TickerDecisionSession()
         self.feedsStorageURL = feedsStorageURL ?? storageURL
             .deletingLastPathComponent()
             .appendingPathComponent("ticker-feeds.json", isDirectory: false)
@@ -2508,23 +1687,10 @@ public final class TickerStore {
             }
     }
 
-    /// Items visible on the HUD after applying muted channels, focus filter, and active per-app focus channels.
-    public func visibleItems(
-        mutedChannels: Set<String>,
-        focusFilter: TickerFocusFilter,
-        appContextFocusChannels: Set<String> = []
-    ) -> [TickerItem] {
+    /// Items visible on the HUD after applying muted channels and the focus filter.
+    public func visibleItems(mutedChannels: Set<String>, focusFilter: TickerFocusFilter) -> [TickerItem] {
         activeItems.filter { item in
-            if returns.isWaiting(item) || mutedChannels.contains(item.channel) { return false }
-            if !appContextFocusChannels.isEmpty {
-                let normalized = TickerItem.normalizeChannel(item.channel)
-                let isCriticalBypass = item.hasPendingInteraction
-                    || item.priority == .breaking
-                    || item.isPinned
-                if !isCriticalBypass && !appContextFocusChannels.contains(normalized) {
-                    return false
-                }
-            }
+            if mutedChannels.contains(item.channel) { return false }
             switch focusFilter {
             case .all:
                 return true
@@ -2635,7 +1801,7 @@ public final class TickerStore {
         item.interaction = state
         item.updatedAt = Date()
         items[idx] = item
-        if !save(event: item, previous: previous) {
+        if !save() {
             items[idx] = previous
             return nil
         }
@@ -2752,13 +1918,12 @@ public final class TickerStore {
                 || candidate.isPinned != existing.isPinned
 
             if substantiveChanged {
-                let explicitType = messageType?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 existing = candidate
                 existing.updatedAt = now
                 existing.isRead = false
                 existing.expiresAt = expiresAt ?? existing.expiresAt
                 items[existingIdx] = existing
-                guard save(event: existing, previous: previous, explicitMessageType: explicitType) else {
+                guard save() else {
                     items[existingIdx] = previous
                     return nil
                 }
@@ -2812,7 +1977,7 @@ public final class TickerStore {
         if items.count > Self.maxStoredItems {
             items = Array(items.prefix(Self.maxStoredItems))
         }
-        guard save(event: item) else {
+        guard save() else {
             items = previousItems
             return nil
         }
@@ -2920,12 +2085,9 @@ public final class TickerStore {
             item.interaction?.agentReceipt = receipt
         }
         let previous = items[idx]
-        let substantive = item.text != previous.text || item.details != previous.details ||
-            item.fullContent != previous.fullContent || item.priority != previous.priority ||
-            item.channel != previous.channel || receipt != nil
         item.updatedAt = Date()
         items[idx] = item
-        guard save(event: substantive ? item : nil, previous: previous) else {
+        guard save() else {
             items[idx] = previous
             return nil
         }
@@ -3171,7 +2333,7 @@ public final class TickerStore {
     }
 
     @discardableResult
-    private func save(event: TickerItem? = nil, previous: TickerItem? = nil, explicitMessageType: Bool = false) -> Bool {
+    private func save() -> Bool {
         let fm = FileManager.default
         let dir = storageURL.deletingLastPathComponent()
         do {
@@ -3183,7 +2345,7 @@ public final class TickerStore {
                 : encoder.encode(Board(items: items, archivedItems: archivedItems))
             try data.write(to: storageURL, options: .atomic)
             lastPersistenceError = nil
-            reconcileBoard(event: event, previous: previous, explicitMessageType: explicitMessageType)
+            reconcileBoard()
             MiniBoxCalmRadar.shared.notifyChanged()
             return true
         } catch {

@@ -18,12 +18,6 @@ public struct PrismSettingsView: View {
     @State private var hasAccessibility = Permissions.hasAccessibilityPermission
     @State private var splashModel: String?
 
-    @AppStorage(PrismStagePreferences.layoutModeKey) private var stageLayoutRaw: String = PrismStageLayoutMode.orbit.rawValue
-    @AppStorage(PrismStagePreferences.soundEnabledKey) private var stageSoundEnabled: Bool = true
-    @AppStorage(PrismStagePreferences.showConnectorsKey) private var stageShowConnectors: Bool = true
-    @AppStorage(PrismStagePreferences.autoNarrateKey) private var stageAutoNarrate: Bool = false
-    @AppStorage(PrismStagePreferences.lockedKey) private var stageLocked: Bool = false
-
     public init(
         audioConfig: AudioBriefConfigStore = .shared,
         speechEngine: SpeechEngine = SpeechEngine()
@@ -163,30 +157,6 @@ public struct PrismSettingsView: View {
                     Text("1 hour").tag(60)
                     Text("2 hours").tag(120)
                 }
-            }
-
-            Section("Spatial Stage (3D · ⌥⇧E)") {
-                Picker(
-                    "Default Layout",
-                    selection: Binding(
-                        get: { PrismStageLayoutMode(lenient: stageLayoutRaw) ?? .orbit },
-                        set: { stageLayoutRaw = $0.rawValue }
-                    )
-                ) {
-                    ForEach(PrismStageLayoutMode.allCases) { mode in
-                        Label(mode.longTitle, systemImage: mode.symbolName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                Text((PrismStageLayoutMode(lenient: stageLayoutRaw) ?? .orbit).tagline + " · press 1–4 on the Stage to morph live")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Toggle("Spatial sound effects", isOn: $stageSoundEnabled)
-                Toggle("Luminous connector tethers", isOn: $stageShowConnectors)
-                Toggle("Auto-narrate brief with neural voice", isOn: $stageAutoNarrate)
-                Toggle("Lock Stage (Esc never closes it)", isOn: $stageLocked)
             }
 
             Section("Audio Brief Quick Summary") {

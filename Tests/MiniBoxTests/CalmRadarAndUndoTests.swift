@@ -1,4 +1,3 @@
-import DigestTool
 import Foundation
 import MiniBoxCore
 import PrismTool
@@ -36,8 +35,8 @@ struct CalmRadarAndUndoTests {
             [
                 MiniBoxRadarSignal(
                     id: "sig-urgent",
-                    appID: "digest",
-                    label: "2 Act Today · Digest",
+                    appID: "ticker",
+                    label: "2 decisões · Ticker",
                     symbolName: "flame.fill",
                     accent: .orange,
                     urgency: .urgent
@@ -46,7 +45,7 @@ struct CalmRadarAndUndoTests {
         }
         #expect(radar.revision > beforeRev)
 
-        let filtered = radar.collectSignals(allowedAppIDs: ["digest", "prism"])
+        let filtered = radar.collectSignals(allowedAppIDs: ["ticker", "prism"])
             .filter { $0.id == "sig-urgent" || $0.id == "sig-calm" }
         #expect(filtered.map(\.id) == ["sig-urgent", "sig-calm"])
 
@@ -56,27 +55,13 @@ struct CalmRadarAndUndoTests {
     }
 
     @MainActor
-    @Test("DigestStore.restoreItem and TickerStore.restoreItems cleanly undo deletions and clears")
-    func digestAndTickerUndoRestore() throws {
-        // Digest restore round-trip
+    @Test("TickerStore.restoreItems cleanly undoes a clear")
+    func tickerUndoRestore() throws {
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("minibox-undo-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
-        let digestFile = tmpDir.appendingPathComponent("digest.json")
-        let digestStore = DigestStore(storageURL: digestFile)
-        let enqueued = digestStore.enqueue(rawText: "Approve Q3 rollout plan by 5pm", sourceName: "Slack")
-        #expect(digestStore.items.count == 1)
-
-        digestStore.delete(id: enqueued.id)
-        #expect(digestStore.items.isEmpty)
-
-        digestStore.restoreItem(enqueued)
-        #expect(digestStore.items.count == 1)
-        #expect(digestStore.items.first?.id == enqueued.id)
-
-        // Ticker restoreItems round-trip
         let tickerFile = tmpDir.appendingPathComponent("ticker.json")
         let tickerStore = TickerStore(storageURL: tickerFile)
         let a = try #require(tickerStore.post(text: "Deploy v2.3.0 green", source: "CI", channel: "deploys", priority: .urgent))
@@ -212,61 +197,6 @@ struct CalmRadarAndUndoTests {
         let reloadedStore = PrismSessionStore(rootDirectory: tmpRoot)
         let reloadedHit = try #require(reloadedStore.findCachedSession(sourceText: "Release checklist for Q4 launch"))
         #expect(reloadedHit.id == validRecord.id)
-    }
-
-    @MainActor
-    @Test("PrismStagePlanCache persists and reloads PrismStagePlan cleanly from disk")
-    func prismStagePlanCachePersistence() throws {
-        let tmpDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("minibox-stage-cache-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-
-        let cacheFile = tmpDir.appendingPathComponent("stage-plan-cache.json")
-        let key = PrismContentFingerprint.make(sourceText: "Architecture RFC for cache layer", extraKey: "auto")
-        let plan = PrismStagePlan(
-            needsYou: true,
-            statusLabel: "Needs you · 1 decision",
-            headline: "Approve deterministic cache layer",
-            coreTakeaway: "Content-hashed cache gives 0ms repeat loads across Prism Card and Spatial Stage.",
-            whatYouCanIgnore: "Boilerplate migration notes.",
-            ignoredPercent: 60,
-            suggestedReply: "Approved — ship with 64-entry cap.",
-            spokenBrief: "Approve the deterministic cache layer for instant repeat loads.",
-            cards: [
-                PrismStageInsightCard(
-                    id: "c1",
-                    kind: .decision,
-                    title: "Cache key format",
-                    body: "SHA-256 of normalized text + image + language.",
-                    badge: "0ms",
-                    followUpPrompt: "Explain cache invalidation."
-                )
-            ],
-            quickOptions: [
-                PrismStageQuickOption(
-                    id: "q1",
-                    label: "Diagram flow",
-                    symbolName: "wand.and.stars",
-                    prompt: "Draw the cache lookup flow.",
-                    tier: .visualCanvas
-                )
-            ],
-            isPortuguese: false
-        )
-
-        let cache = PrismStagePlanCache(fileURL: cacheFile)
-        #expect(cache.plan(forKey: key) == nil)
-        cache.store(plan, forKey: key)
-        #expect(cache.plan(forKey: key) == plan)
-
-        let reloaded = PrismStagePlanCache(fileURL: cacheFile)
-        let diskPlan = try #require(reloaded.plan(forKey: key))
-        #expect(diskPlan == plan)
-
-        reloaded.remove(forKey: key)
-        #expect(reloaded.plan(forKey: key) == nil)
-        let afterRemove = PrismStagePlanCache(fileURL: cacheFile)
-        #expect(afterRemove.plan(forKey: key) == nil)
     }
 
     @Test("PrismYouTubeTranscriptCache persists and reloads transcripts cleanly from disk")
@@ -507,6 +437,6 @@ struct CalmRadarAndUndoTests {
 
         #expect(registry.conflictingActionTitle(for: .cmdShiftK, excluding: PrismMiniApp.quickChatActionID) == "Command Palette")
         #expect(registry.conflictingActionTitle(for: PrismMiniApp.quickChatHotkey, excluding: PrismMiniApp.quickChatActionID) == nil)
-        #expect(registry.conflictingActionTitle(for: PrismMiniApp.spatialStageHotkey, excluding: PrismMiniApp.quickChatActionID) == "Spatial Stage (3D) — Selected Text")
+        #expect(registry.conflictingActionTitle(for: PrismMiniApp.voiceChatHotkey, excluding: PrismMiniApp.quickChatActionID) == "Falar com Prism (Voz)")
     }
 }

@@ -202,11 +202,10 @@ public final class TickerMCPHandler {
     private let templateStore: TickerTemplateStore
     private let principalStore: TickerPrincipalStore
     private let urgencyStore: TickerUrgencyStore
-    private let modeStore: TickerHUDModeStore
-    private let deckStore: TickerWidgetDeckStore
     private let surfaceState: MiniBoxSurfaceState
     private let onSetHUDVisible: (@MainActor (Bool) -> Void)?
-    private let onLayoutChanged: (@MainActor () -> Void)?
+    private let onHUDCommand: (@MainActor (TickerHUDCommand) -> Void)?
+    private let hudPresentation: @MainActor () -> TickerHUDPresentation
     private let onIncomingItem: (@MainActor (TickerItem) -> Void)?
 
     public init(
@@ -216,11 +215,10 @@ public final class TickerMCPHandler {
         templateStore: TickerTemplateStore = .shared,
         principalStore: TickerPrincipalStore = .shared,
         urgencyStore: TickerUrgencyStore = .shared,
-        modeStore: TickerHUDModeStore = .shared,
-        deckStore: TickerWidgetDeckStore = .shared,
         surfaceState: MiniBoxSurfaceState = MiniBoxUnifiedSurfaceBus.shared.state,
         onSetHUDVisible: (@MainActor (Bool) -> Void)? = nil,
-        onLayoutChanged: (@MainActor () -> Void)? = nil,
+        onHUDCommand: (@MainActor (TickerHUDCommand) -> Void)? = nil,
+        hudPresentation: @escaping @MainActor () -> TickerHUDPresentation = { .bar },
         onIncomingItem: (@MainActor (TickerItem) -> Void)? = nil
     ) {
         self.store = store
@@ -229,11 +227,10 @@ public final class TickerMCPHandler {
         self.templateStore = templateStore
         self.principalStore = principalStore
         self.urgencyStore = urgencyStore
-        self.modeStore = modeStore
-        self.deckStore = deckStore
         self.surfaceState = surfaceState
         self.onSetHUDVisible = onSetHUDVisible
-        self.onLayoutChanged = onLayoutChanged
+        self.onHUDCommand = onHUDCommand
+        self.hudPresentation = hudPresentation
         self.onIncomingItem = onIncomingItem
         config.addAuthTokenRotationObserver { [weak broker] in
             broker?.closeSSEStreams(forPrincipalID: "legacy")
@@ -1811,85 +1808,33 @@ public final class TickerMCPHandler {
                 return err
             }
 
-            var appliedPlan: TickerHUDLayoutPlan?
-            if let presetRaw = Self.nonEmptyString(arguments["preset"]) {
-                guard let preset = TickerHUDPreset.fromLooseIdentifier(presetRaw) else {
-                    let err = mcpToolResponse(
-                        text: "Error: unknown preset '\(presetRaw)'. Expected one of: ai_inbox, calm_focus, devops_radar, meeting_silent.",
-                        isError: true
-                    )
-                    config.recordMCPActivity(toolName: name, summary: "Unknown preset '\(presetRaw)'", isError: true)
-                    return err
-                }
-                appliedPlan = preset.layoutPlan
-            }
-
-            if let instructionRaw = Self.nonEmptyString(arguments["instruction"]) {
-                let parsedInstruction = TickerHUDAssistantEngine.parseDeterministicFallback(for: instructionRaw, current: config.readingScale)
-                appliedPlan = parsedInstruction
-            }
-
-            if let explicitPlan = TickerHUDLayoutPlan.parse(from: arguments), explicitPlan.hasChanges {
-                if var base = appliedPlan {
-                    if let v = explicitPlan.viewMode { base.viewMode = v }
-                    if let f = explicitPlan.focusFilter { base.focusFilter = f }
-                    if let d = explicitPlan.dndEnabled { base.dndEnabled = d }
-                    if let den = explicitPlan.density { base.density = den }
-                    if let m = explicitPlan.muteChannels { base.muteChannels = m }
-                    if let u = explicitPlan.unmuteChannels { base.unmuteChannels = u }
-                    if let p = explicitPlan.pinChannels { base.pinChannels = p }
-                    if let up = explicitPlan.unpinChannels { base.unpinChannels = up }
-                    if let r = explicitPlan.upsertUrgencyRules { base.upsertUrgencyRules = r }
-                    if let a = explicitPlan.autoPromoteInteractiveToInbox { base.autoPromoteInteractiveToInbox = a }
-                    if let fd = explicitPlan.fontSizeDelta { base.fontSizeDelta = fd }
-                    if let rs = explicitPlan.readingScale { base.readingScale = rs }
-                    if let op = explicitPlan.opacity { base.opacity = op }
-                    if let uw = explicitPlan.upsertWidgets { base.upsertWidgets = uw }
-                    if let rw = explicitPlan.removeWidgetTitles { base.removeWidgetTitles = rw }
-                    if let hw = explicitPlan.hideAllWidgets { base.hideAllWidgets = hw }
-                    if let ah = explicitPlan.autoHideOnIdle { base.autoHideOnIdle = ah }
-                    appliedPlan = base
-                } else {
-                    appliedPlan = explicitPlan
-                }
-            }
-
-            guard let planToApply = appliedPlan, planToApply.hasChanges else {
+            let (command, ignored) = TickerHUDCommand.parse(arguments: arguments, currentScale: config.readingScale)
+            guard command.hasChanges else {
+                let reason = ignored.isEmpty ? "" : " No effect: \(ignored.joined(separator: ", "))."
                 let err = mcpToolResponse(
-                    text: "Error: provide at least one layout parameter ('preset', 'view_mode', 'focus_filter', 'dnd_enabled', 'density', 'mute_channels', 'unmute_channels', 'auto_promote_interactive_to_inbox', 'upsert_urgency_rules', or 'instruction').",
+                    text: "Error: provide at least one valid layout parameter ('view_mode' bar or inbox, 'focus_filter', 'dnd_enabled', 'density', 'reading_scale', 'mute_channels', 'unmute_channels', 'auto_promote_interactive_to_inbox', or 'instruction').\(reason)",
                     isError: true
                 )
                 config.recordMCPActivity(toolName: name, summary: "Empty layout patch", isError: true)
                 return err
             }
+            if let onHUDCommand { onHUDCommand(command) }
+            else { command.applyPreferences(config: config, urgency: urgencyStore) }
 
-            TickerHUDAssistantEngine.apply(
-                plan: planToApply,
-                config: config,
-                modeStore: modeStore,
-                urgencyStore: urgencyStore,
-                deckStore: deckStore,
-                recordUndo: true
-            )
-            onLayoutChanged?()
-
-            response = mcpToolJSONResponse([
+            var payload: [String: Any] = [
                 "ok": true,
-                "summary": planToApply.summary,
-                "view_mode": modeStore.viewMode.rawValue,
+                "summary": command.summary,
+                "view_mode": hudPresentation().rawValue,
                 "focus_filter": config.focusFilter.rawValue,
                 "dnd_enabled": urgencyStore.dndEnabled,
-                "density": config.density.rawValue,
+                "density": config.displayScale.preference.density.rawValue,
                 "reading_scale": config.readingScale,
-                "opacity": config.opacity,
                 "muted_channels": Array(config.mutedChannels).sorted(),
-                "pinned_channels": Array(config.pinnedChannels).sorted(),
-                "auto_promote_interactive_to_inbox": config.autoPromoteInteractiveToInbox,
-                "auto_hide_on_idle": config.autoHideOnIdle,
-                "urgency_rules_count": urgencyStore.rules.count,
-                "visible_widgets_count": deckStore.visibleWidgets.count
-            ])
-            activitySummary = planToApply.summary
+                "auto_promote_interactive_to_inbox": config.autoPromoteInteractiveToInbox
+            ]
+            if !ignored.isEmpty { payload["ignored"] = ignored }
+            response = mcpToolJSONResponse(payload)
+            activitySummary = command.summary
 
         case "ticker_status":
             guard let entries = try? TickerResponseInboxStore(board: store).entries(for: principal) else {
@@ -1900,15 +1845,11 @@ public final class TickerMCPHandler {
                 "service": Self.serverName,
                 "version": Self.serverVersion,
                 "hud_visible": config.isHUDVisible,
-                "view_mode": modeStore.viewMode.rawValue,
+                "view_mode": hudPresentation().rawValue,
                 "dnd_enabled": urgencyStore.dndEnabled,
-                "density": config.density.rawValue,
+                "density": config.displayScale.preference.density.rawValue,
+                "reading_scale": config.readingScale,
                 "auto_promote_interactive_to_inbox": config.autoPromoteInteractiveToInbox,
-                "auto_hide_on_idle": config.autoHideOnIdle,
-                "position": config.position.rawValue,
-                "speed": config.speed.rawValue,
-                "theme": config.appearanceTheme.rawValue,
-                "display_mode": config.displayMode.rawValue,
                 "focus_filter": config.focusFilter.rawValue,
                 "active_items": store.activeItems.count,
                 "pending_interactions": store.pendingActionItems.count,
@@ -2345,7 +2286,6 @@ public final class TickerMCPHandler {
         }
 
         if config.autoShowOnIncoming
-            && !config.isHUDSuppressedByAppProfile
             && urgencyStore.evaluate(outcome.item, mutedChannels: config.mutedChannels).wakeHUD {
             onSetHUDVisible?(true)
         }
@@ -2614,7 +2554,6 @@ public final class TickerMCPHandler {
         }
 
         if config.autoShowOnIncoming
-            && !config.isHUDSuppressedByAppProfile
             && urgencyStore.evaluate(outcome.item, mutedChannels: config.mutedChannels).wakeHUD {
             onSetHUDVisible?(true)
         }
@@ -2894,7 +2833,6 @@ public final class TickerMCPHandler {
             // A follow-up updates the existing interaction without going through store.post.
             store.onItemPosted?(refreshedItem, true)
             if config.autoShowOnIncoming
-                && !config.isHUDSuppressedByAppProfile
                 && urgencyStore.evaluate(refreshedItem, mutedChannels: config.mutedChannels).wakeHUD {
                 onSetHUDVisible?(true)
             }
@@ -3682,7 +3620,7 @@ public final class TickerMCPHandler {
                     "incident_status": [
                         "type": "string",
                         "enum": ["detected", "investigating", "mitigating", "blocked", "resolved", "advisory"],
-                        "description": "Optional War Room incident lifecycle status."
+                        "description": "Optional incident lifecycle status."
                     ],
                     "visual": visualPayloadSchema,
                     "template": [
@@ -4082,15 +4020,10 @@ public final class TickerMCPHandler {
             "inputSchema": [
                 "type": "object",
                 "properties": [
-                    "preset": [
-                        "type": "string",
-                        "enum": ["ai_inbox", "calm_focus", "devops_radar", "meeting_silent"],
-                        "description": "Optional built-in contextual preset to apply."
-                    ],
                     "view_mode": [
                         "type": "string",
-                        "enum": ["strip", "inbox_stack", "calm_pill"],
-                        "description": "Target HUD view mode."
+                        "enum": TickerHUDPresentation.allCases.map(\.rawValue),
+                        "description": "Window state: 'bar' (compact) or 'inbox' (queue and detail)."
                     ],
                     "focus_filter": [
                         "type": "string",
@@ -4103,8 +4036,8 @@ public final class TickerMCPHandler {
                     ],
                     "density": [
                         "type": "string",
-                        "enum": ["slim", "compact", "editorial"],
-                        "description": "HUD density."
+                        "enum": MiniBoxVisualDensity.allCases.map(\.rawValue),
+                        "description": "Spacing for every MiniBox window."
                     ],
                     "mute_channels": [
                         "type": "array",
@@ -4118,37 +4051,15 @@ public final class TickerMCPHandler {
                     ],
                     "auto_promote_interactive_to_inbox": [
                         "type": "boolean",
-                        "description": "Auto-switch Calm Pill to AI Inbox Stack when a 2-way interactive card arrives."
-                    ],
-                    "auto_hide_on_idle": [
-                        "type": "boolean",
-                        "description": "Auto-collapse Spatial Inbox into a sleek draggable pill when idle and expand on hover."
+                        "description": "Open the Inbox when a 2-way card arrives."
                     ],
                     "reading_scale": [
                         "type": "number",
-                        "description": "Reading scale for cards and detail views (0.75 to 2.00, default 1.0)."
-                    ],
-                    "opacity": [
-                        "type": "number",
-                        "description": "Strip backdrop opacity (0.25 to 1.0)."
-                    ],
-                    "upsert_widgets": [
-                        "type": "array",
-                        "description": "Create or update saved filter views using the legacy widget schema (title, channels, priorities, only_pending_actions, message_types, search_query, compactness, opacity, accent_hex).",
-                        "items": ["type": "object"]
-                    ],
-                    "remove_widget_titles": [
-                        "type": "array",
-                        "items": ["type": "string"],
-                        "description": "Remove saved widget filters matching these titles or channel slugs."
-                    ],
-                    "hide_all_widgets": [
-                        "type": "boolean",
-                        "description": "Legacy widget visibility flag. Presets remain available in the unified surface."
+                        "description": "Text size for every MiniBox window (0.75 to 2.00, default 1.0)."
                     ],
                     "instruction": [
                         "type": "string",
-                        "description": "Optional natural-language layout instruction (PT-BR or English)."
+                        "description": "One exact command in PT-BR or English, for example 'abre o inbox' or 'mute #builds'."
                     ]
                 ]
             ]

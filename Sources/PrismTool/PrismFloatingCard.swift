@@ -235,7 +235,7 @@ public final class PrismCardSession {
         if profile.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let targetEndpoint = profile.resolvedEndpointURL
             let routing = PrismConfigStore.shared.routing
-            let candidates = [routing[tier], routing.summary, routing.visual, routing.agent, routing.audioBrief, routing.digest]
+            let candidates = [routing[tier], routing.summary, routing.visual, routing.agent, routing.audioBrief]
             if let matched = candidates.first(where: {
                 $0.backend == profile.backend
                     && $0.resolvedEndpointURL.utf8.elementsEqual(targetEndpoint.utf8)
@@ -260,8 +260,8 @@ public final class PrismCardSession {
         !ingested.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Canonical full-source handoff text used for header Audio Brief and Digest queue.
-    /// Always prefers the complete original selected text so Audio Brief / Digest never summarize a summary,
+    /// Canonical full-source handoff text used for the header Audio Brief.
+    /// Always prefers the complete original selected text so Audio Brief never summarizes a summary,
     /// falling back to `latestMarkdown` only when no source text exists (e.g. screenshot Vision or scratchpad).
     public var fullSourceHandoffText: String {
         let raw = ingested.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1260,10 +1260,6 @@ final class PrismCardHostState {
 @MainActor
 public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     public var onTriggerAudioBrief: (@MainActor (_ text: String, _ source: String, _ sessionID: UUID?) -> Void)?
-    /// Explodes the live card session into Prism Spatial Stage (⌥⇧E) with zero context loss.
-    public var onRequestSpatialStage: (@MainActor (_ session: PrismCardSession) -> Void)?
-    /// Resolves a session ID if another Prism surface (e.g. Spatial Stage) currently owns the live instance.
-    public var onResolveLiveSession: (@MainActor (_ sessionID: UUID) -> PrismCardSession?)?
 
     private var panel: PrismCardWindow?
     private var hostState: PrismCardHostState?
@@ -1377,10 +1373,6 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
     public func presentSavedSession(id: UUID) {
         revealChatIfNeeded()
-        if let adopted = onResolveLiveSession?(id) {
-            presentSession(adopted, autoRunInstruction: nil, shouldAutoRun: false)
-            return
-        }
         if let stashed = hostState?.popStashedDraftSession(id: id) {
             presentSession(stashed, autoRunInstruction: nil, shouldAutoRun: false)
             return
@@ -1410,17 +1402,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     }
 
     public func dismiss() {
-        dismiss(cancelActiveSession: true)
-    }
-
-    /// Closes the card. Pass `cancelActiveSession: false` when handing the live session to another surface
-    /// (e.g. Spatial Stage) so an in-flight turn keeps streaming and persisting.
-    public func dismiss(cancelActiveSession: Bool) {
         hostState?.handleChatKey = nil
         hostState?.activeSession.onTurnCompleted = nil
-        if cancelActiveSession {
-            hostState?.activeSession.cancel()
-        }
+        hostState?.activeSession.cancel()
         guard let currentPanel = panel else {
             hostState = nil
             return
@@ -1444,28 +1428,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         })
     }
 
-    /// Presents an existing live session (handed back from Spatial Stage) without duplicating completed runs.
-    /// If Stage was still composing the very first brief (zero turns yet), Full Card seamlessly starts it.
-    public func presentAdopted(session: PrismCardSession, showVisual: Bool = false) {
-        if showVisual, session.activeVisualArtifact != nil {
-            session.showVisualTab = true
-        }
-        let needsInitialRun = session.turns.isEmpty && !session.isRunning
-            && (session.hasOriginalSourceText || session.ingested.hasImage)
-        presentSession(session, autoRunInstruction: nil, shouldAutoRun: needsInitialRun)
-    }
-
     /// The live session currently shown in the card, if any.
     public var activeSession: PrismCardSession? {
         hostState?.activeSession
-    }
-
-    func handOffToSpatialStage() {
-        guard let host = hostState, let handler = onRequestSpatialStage else { return }
-        let session = host.activeSession
-        session.onTurnCompleted = nil
-        dismiss(cancelActiveSession: false)
-        handler(session)
     }
 
     public func windowDidMove(_ notification: Notification) {
@@ -1613,11 +1578,6 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         var targetCursor = host.historyCursor - 1
         while targetCursor >= 0 {
             let targetID = host.historyStack[targetCursor]
-            if let adopted = onResolveLiveSession?(targetID) {
-                host.setActiveWithoutPushing(adopted, cursor: targetCursor)
-                bindTurnCompletionCallback(to: adopted)
-                return
-            }
             if let stashed = host.popStashedDraftSession(id: targetID) {
                 host.setActiveWithoutPushing(stashed, cursor: targetCursor)
                 bindTurnCompletionCallback(to: stashed)
@@ -1640,11 +1600,6 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         let targetCursor = host.historyCursor + 1
         while targetCursor < host.historyStack.count {
             let targetID = host.historyStack[targetCursor]
-            if let adopted = onResolveLiveSession?(targetID) {
-                host.setActiveWithoutPushing(adopted, cursor: targetCursor)
-                bindTurnCompletionCallback(to: adopted)
-                return
-            }
             if let stashed = host.popStashedDraftSession(id: targetID) {
                 host.setActiveWithoutPushing(stashed, cursor: targetCursor)
                 bindTurnCompletionCallback(to: stashed)
@@ -1666,11 +1621,6 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             return
         }
         guard host.activeSession.sessionID != id else { return }
-        if let adopted = onResolveLiveSession?(id) {
-            host.pushSession(adopted)
-            bindTurnCompletionCallback(to: adopted)
-            return
-        }
         if let stashed = host.popStashedDraftSession(id: id) {
             host.pushSession(stashed)
             bindTurnCompletionCallback(to: stashed)
@@ -1819,10 +1769,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             host.removeSessionIDFromStack(id)
             if deletingActive {
                 if let next = PrismSessionStore.shared.sortedIndex.first {
-                    if let adopted = onResolveLiveSession?(next.id) {
-                        host.pushSession(adopted)
-                        bindTurnCompletionCallback(to: adopted)
-                    } else if let loaded = PrismSessionStore.shared.loadSession(id: next.id) {
+                    if let loaded = PrismSessionStore.shared.loadSession(id: next.id) {
                         let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
                         host.pushSession(restored)
                         bindTurnCompletionCallback(to: restored)
@@ -1942,22 +1889,6 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
                 frame.origin.x = min(frame.minX, visible.maxX - target)
                 panel.setFrame(frame, display: true, animate: true)
             },
-            onOrbit: { [weak self] turn in
-                guard let self, let handler = self.onRequestSpatialStage else { return }
-                // The existing synchronous Stage handoff reads the preferred layout at presentation.
-                let previous = PrismStagePreferences.layoutMode()
-                if previous != .orbit { PrismStagePreferences.setLayoutMode(.orbit) }
-                defer { if previous != .orbit { PrismStagePreferences.setLayoutMode(previous) } }
-                if let turn {
-                    let focused = PrismCardSession(ingested: .init(text: turn.deSlopReport?.formattedMarkdown ?? turn.markdown,
-                        sourceAppName: "Prism", method: "Orbit"))
-                    focused.setProfileOverride(self.activeSession?.profileOverride)
-                    self.hideWindow()
-                    handler(focused)
-                } else {
-                    self.handOffToSpatialStage()
-                }
-            },
             onTogglePin: { [weak self, weak cardPanel] pinned in
                 self?.applyPinLevel(to: cardPanel, pinned: pinned)
             },
@@ -2012,12 +1943,6 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             onLoadNewIngested: { [weak self] ingested in
                 self?.present(ingested: ingested)
             },
-            onOpenSpatialStage: { [weak self] in
-                self?.handOffToSpatialStage()
-            },
-            canOpenSpatialStage: { [weak self] in
-                self?.onRequestSpatialStage != nil
-            },
             onHideWindow: { [weak self] in
                 self?.hideWindow()
             },
@@ -2027,7 +1952,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             }
         )
 
-        let hosting = NSHostingView(rootView: rootView.miniBoxDisplay(.prism))
+        let hosting = NSHostingView(rootView: rootView.miniBoxDisplay())
         hosting.sizingOptions = []
         cardPanel.contentView = hosting
         MiniBoxWindowDragInstaller.install(on: cardPanel)
@@ -2093,7 +2018,7 @@ private final class PrismCardWindow: NSWindow {
 }
 
 enum PrismSlashCommand: String, CaseIterable, Identifiable {
-    case diagrama, tabela, deep, fast, web, orbit, ticker, audio
+    case diagrama, tabela, deep, fast, web, ticker, audio
     var id: String { "/" + rawValue }
     var info: (icon: String, detail: String) {
         switch self {
@@ -2102,7 +2027,6 @@ enum PrismSlashCommand: String, CaseIterable, Identifiable {
         case .deep: ("brain", "Analisar em profundidade com o Deep")
         case .fast: ("bolt", "Usar o Qwen4 Fast local")
         case .web: ("globe", "Pesquisar na web ao vivo")
-        case .orbit: ("circle.dashed", "Abrir o contexto no Orbit 3D")
         case .ticker: ("dot.radiowaves.left.and.right", "Enviar o resumo ao Ticker")
         case .audio: ("waveform", "Ouvir a resposta em português")
         }
@@ -2349,7 +2273,6 @@ private struct PrismFloatingCardView: View {
     @Bindable var hostState: PrismCardHostState
     let onShowSplit: () -> Void
     let onShowStudio: (CGFloat) -> Void
-    let onOrbit: (PrismConversationTurn?) -> Void
     let onTogglePin: (Bool) -> Void
     let onToggleZoom: () -> Void
     let onToggleSidebar: () -> Void
@@ -2363,8 +2286,6 @@ private struct PrismFloatingCardView: View {
     let onTriggerAudioBrief: (_ text: String, _ source: String, _ sessionID: UUID?) -> Void
     let canTriggerAudioBrief: () -> Bool
     let onLoadNewIngested: (IngestedText) -> Void
-    let onOpenSpatialStage: () -> Void
-    let canOpenSpatialStage: () -> Bool
     let onHideWindow: () -> Void
     let onReRunFresh: () -> Void
 
@@ -2551,7 +2472,7 @@ private struct PrismFloatingCardView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = $0 }
                 headerOverflowMenu
             }
-            MiniBoxScaleButton(tickerOnly ? .ticker : .prism)
+            MiniBoxScaleButton()
             if bus.expanded && bus.bridge != nil {
                 Button { bus.detach() } label: {
                     Image(systemName: "arrow.up.right").frame(width: 26, height: 28)
@@ -2662,7 +2583,7 @@ private struct PrismFloatingCardView: View {
                 Divider()
             }
             contentArea
-                .miniBoxPinch(.prism)
+                .miniBoxPinch()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottom) {
                     if !slashMatches.isEmpty {
@@ -3021,7 +2942,6 @@ private struct PrismFloatingCardView: View {
     private var titleBar: some View {
         let isListening = voiceController.state.isListening
         let isRequestingVoice = voiceController.state == .requestingPermission
-        let canStageNow = canOpenSpatialStage() && (session.hasOriginalSourceText || session.ingested.hasImage || !session.latestMarkdown.isEmpty)
 
         let narrow = headerWidth < metrics.space(350)
         return HStack(spacing: metrics.space(narrow ? 3 : 6)) {
@@ -3248,20 +3168,6 @@ private struct PrismFloatingCardView: View {
                     toggleVoiceDictation()
                 }
 
-                // 1-click Orbit Stage shortcut when content exists
-                if canStageNow {
-                    headerActionPill(
-                        id: "header.stage",
-                        symbol: "cube.transparent",
-                        title: "Orbit",
-                        tooltipTitle: "Prism Orbit Stage (⌥⇧E)",
-                        tooltipDetail: "Abrir esta conversa em cards espaciais 3D",
-                        accent: prismAccent
-                    ) {
-                        onOpenSpatialStage()
-                    }
-                }
-
                 // Memory pill when populated or distilling (or in Document mode)
                 if !session.memory.isEmpty || session.isDistillingMemory || !session.turns.isEmpty {
                     let hasMemory = !session.memory.isEmpty
@@ -3286,7 +3192,7 @@ private struct PrismFloatingCardView: View {
                     symbol: "keyboard",
                     title: nil,
                     tooltipTitle: "Atalhos",
-                    tooltipDetail: "Ver todos os atalhos do Quick Chat, Voz e Orbit",
+                    tooltipDetail: "Ver todos os atalhos do Quick Chat e Voz",
                     isActive: showShortcutsPopover
                 ) {
                     showShortcutsPopover.toggle()
@@ -3410,15 +3316,6 @@ private struct PrismFloatingCardView: View {
                 }
                 .disabled(!canTriggerAudioBrief() || audioTextForHandoff.isEmpty)
 
-                if MiniBoxHandoff.shared.canQueueDigest {
-                    Button {
-                        sendToDigest()
-                    } label: {
-                        Label("Send to Digest", systemImage: "tray.and.arrow.down")
-                    }
-                    .disabled(digestTextForHandoff.isEmpty)
-                }
-
                 if MiniBoxHandoff.shared.canBroadcastToTicker {
                     Button {
                         broadcastToTicker()
@@ -3432,7 +3329,7 @@ private struct PrismFloatingCardView: View {
                     Menu {
                         ForEach(shareActions) { action in
                             Button {
-                                let body = digestTextForHandoff
+                                let body = audioTextForHandoff
                                 guard !body.isEmpty else { return }
                                 let entity = MiniBoxEntity.text(
                                     body,
@@ -3452,7 +3349,7 @@ private struct PrismFloatingCardView: View {
                             } label: {
                                 Label(action.title, systemImage: action.symbolName)
                             }
-                            .disabled(digestTextForHandoff.isEmpty)
+                            .disabled(audioTextForHandoff.isEmpty)
                         }
                     } label: {
                         Label("Send To…", systemImage: "arrow.up.right.square")
@@ -3515,15 +3412,6 @@ private struct PrismFloatingCardView: View {
             }
 
             Section("Window") {
-                if isPureQuickChat && canOpenSpatialStage() {
-                    Button {
-                        onOpenSpatialStage()
-                    } label: {
-                        Label("Abrir no Orbit Stage (⌥⇧E)", systemImage: "cube.transparent")
-                    }
-                    .disabled(session.latestMarkdown.isEmpty)
-                }
-
                 if isPureQuickChat {
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -3599,7 +3487,7 @@ private struct PrismFloatingCardView: View {
                 hovering,
                 id: "header.more",
                 title: "Mais Ações",
-                detail: "Audio Brief, Digest, Ticker, Copiar, Contexto e Janela",
+                detail: "Audio Brief, Ticker, Copiar, Contexto e Janela",
                 symbol: "ellipsis.circle",
                 accent: prismAccent,
                 placement: .topTrailing
@@ -3630,10 +3518,6 @@ private struct PrismFloatingCardView: View {
             return session.ingested.sourceAppName
         }
         return "\(session.ingested.sourceAppName) · \(session.ingested.wordCount)w"
-    }
-
-    private var digestTextForHandoff: String {
-        session.fullSourceHandoffText
     }
 
     private var audioTextForHandoff: String {
@@ -3789,22 +3673,6 @@ private struct PrismFloatingCardView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, canTriggerAudioBrief() else { return }
         onTriggerAudioBrief(trimmed, session.ingested.sourceAppName, session.sessionID)
-    }
-
-    private func sendToDigest() {
-        let text = digestTextForHandoff
-        guard !text.isEmpty else { return }
-        let sent = MiniBoxHandoff.shared.sendTextForDigest(
-            TextDigestPayload(text: text, sourceName: session.ingested.sourceAppName)
-        )
-        if sent {
-            ToastHUD.shared.show(
-                title: "Sent to Digest Queue",
-                subtitle: session.ingested.sourceAppName,
-                symbolName: "tray.and.arrow.down.fill",
-                accent: MiniBoxTheme.signalGreen
-            )
-        }
     }
 
     private func broadcastToTicker(_ takeaway: String? = nil) {
@@ -4526,8 +4394,6 @@ private struct PrismFloatingCardView: View {
         return FlowWrapRow(spacing: metrics.space(12)) {
             Button { transform(.diagrama, text: text) } label: { Label("Diagrama", systemImage: "point.3.connected.trianglepath.dotted") }
                 .disabled(session.isRunning)
-            Button { onOrbit(turn) } label: { Label("Orbit", systemImage: "circle.dashed") }
-                .disabled(!canOpenSpatialStage())
             Button { listen(text) } label: { Label("Ouvir", systemImage: "waveform") }
                 .disabled(!canTriggerAudioBrief())
             Button { sendTakeaway(turn) } label: { Label("Ticker", systemImage: "dot.radiowaves.left.and.right") }
@@ -5013,7 +4879,7 @@ private struct PrismFloatingCardView: View {
                 .background(RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous).fill(MiniBoxTheme.signalAmber.opacity(0.14)))
             }
 
-            // Elevated Obsidian Glass Multiline Composer Card
+            // Elevated Multiline Composer Card
             VStack(alignment: .leading, spacing: metrics.space(9)) {
                 if isListening || isRequestingVoice {
                     HStack(spacing: metrics.space(8)) {
@@ -5396,9 +5262,6 @@ private struct PrismFloatingCardView: View {
         case .web:
             if argument.isEmpty { switchChatMode(.web) }
             else { session.run(tier: .quickSummary, instruction: argument, useWebSearch: true, includeVault: true) }
-        case .orbit:
-            if answer != nil || session.hasOriginalSourceText || session.ingested.hasImage { onOrbit(nil) }
-            else { ToastHUD.shared.show(title: "Adicione contexto para abrir o Orbit", symbolName: "circle.dashed", accent: prismAccent) }
         case .ticker, .audio:
             guard let answer else {
                 ToastHUD.shared.show(title: "Ainda não há uma resposta", symbolName: "text.bubble", accent: prismAccent)
@@ -5419,7 +5282,7 @@ private struct PrismFloatingCardView: View {
 
         let parts = rawPrompt.split(maxSplits: 1, whereSeparator: \.isWhitespace)
         if let name = parts.first, let command = PrismSlashCommand.allCases.first(where: { $0.id == name.lowercased() }),
-           parts.count == 1 || ![.ticker, .audio, .orbit].contains(command) {
+           parts.count == 1 || ![.ticker, .audio].contains(command) {
             performSlash(command, argument: parts.count > 1 ? String(parts[1]) : "")
             return
         }
@@ -7110,7 +6973,7 @@ private struct PrismWorkspacePopover: View {
     }
 }
 
-// MARK: - Compact Prism & Stage Shortcuts Helper Popover
+// MARK: - Compact Prism Shortcuts Helper Popover
 
 struct PrismShortcutsHelperPopover: View {
     @Environment(\.miniboxScale) private var metrics
@@ -7132,7 +6995,6 @@ struct PrismShortcutsHelperPopover: View {
             ShortcutRow(id: "g.chat", keys: [resolvedShortcutLabel(for: PrismMiniApp.quickChatActionID, fallback: "⌥⇧Space")], label: "Quick Chat AI"),
             ShortcutRow(id: "g.prism", keys: [resolvedShortcutLabel(for: "prism", fallback: "⌘⇧E")], label: "Resumir seleção"),
             ShortcutRow(id: "g.hide", keys: [resolvedShortcutLabel(for: PrismMiniApp.toggleVisibilityActionID, fallback: "⌥⌘E")], label: "Esconder / Mostrar"),
-            ShortcutRow(id: "g.stage", keys: [resolvedShortcutLabel(for: PrismMiniApp.spatialStageActionID, fallback: "⌥⇧E")], label: "Spatial Stage 3D"),
             ShortcutRow(id: "g.audio", keys: [resolvedShortcutLabel(for: PrismMiniApp.audioBriefActionID, fallback: "⌘⇧L")], label: "Audio Brief"),
             ShortcutRow(id: "g.ticker", keys: [resolvedShortcutLabel(for: PrismMiniApp.sendToTickerActionID, fallback: "⌃⇧T")], label: "Mandar pro Ticker"),
             ShortcutRow(id: "g.palette", keys: [resolvedShortcutLabel(for: MiniBoxCommandSearch.openPaletteActionID, fallback: "⌘⇧K")], label: "Command Palette")
@@ -7148,21 +7010,16 @@ struct PrismShortcutsHelperPopover: View {
         ShortcutRow(id: "l.new", keys: ["⌘N"], label: "Novo Quick Chat"),
         ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar histórico"),
         ShortcutRow(id: "l.esc", keys: ["Esc"], label: "Limpar / Fechar"),
-        ShortcutRow(id: "l.visual", keys: ["V"], label: "Resposta / Visual (Orbit)"),
-        ShortcutRow(id: "l.compare", keys: ["C"], label: "Fixar / desafixar visual (Orbit)"),
-        ShortcutRow(id: "l.reset", keys: ["R"], label: "Realinhar cartões (Orbit)"),
-        ShortcutRow(id: "l.space", keys: ["Space"], label: "Ouvir (Stage)"),
-        ShortcutRow(id: "l.layouts", keys: ["1–4"], label: "Layouts (Stage)"),
         ShortcutRow(id: "l.focus", keys: ["Tab", "⌘C"], label: "Focar / Copiar")
     ]
 
     var body: some View {
         MiniBoxPopoverShell(size: .compact) {
             MiniBoxPopoverHeader(icon: "keyboard", accent: prismAccent, title: "Atalhos",
-                                 subtitle: "Prism e Spatial Stage", badge: "?")
+                                 subtitle: "Global e no Prism", badge: "?")
             section(title: "Global", rows: Self.globalShortcuts)
             Divider()
-            section(title: "No Prism / Stage", rows: Self.localShortcuts)
+            section(title: "No Prism", rows: Self.localShortcuts)
         }
     }
 

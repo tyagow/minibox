@@ -252,7 +252,7 @@ struct AudioBriefTests {
         #expect(reloaded.openAIModel == "tts-1")
     }
 
-    @Test("HUD speed replays the existing script and leaves Stage narration alone")
+    @Test("HUD speed replays the existing script and leaves another narration alone")
     @MainActor
     func hudReplayRespectsPlaybackOwner() throws {
         let suite = "com.tiago.minibox.hud.\(UUID().uuidString)"
@@ -269,11 +269,11 @@ struct AudioBriefTests {
         #expect(engine.activeOwnerID == "audiobrief" && engine.currentText == "Resumo")
         #expect(engine.currentLanguage == "pt-BR" && engine.rate == config.rate)
         #expect(config.history.isEmpty)
-        engine.speak(text: "Stage", language: "en-US", config: config, ownerID: "prism.stage.test")
+        engine.speak(text: "Outra", language: "en-US", config: config, ownerID: "prism.card.test")
         let rate = engine.rate
         controller.cycleSpeed()
         controller.stopPlayback()
-        #expect(engine.activeOwnerID == "prism.stage.test" && engine.currentText == "Stage" && engine.rate == rate)
+        #expect(engine.activeOwnerID == "prism.card.test" && engine.currentText == "Outra" && engine.rate == rate)
     }
 
     @Test("AudioBriefStorage saves MP3 audio data cleanly and attaches path to history record")

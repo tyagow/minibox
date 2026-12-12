@@ -106,7 +106,7 @@ struct PrismTests {
     }
 
     @MainActor
-    @Test("PrismCardSession prefers full original source text over summary for Audio Brief & Digest handoff")
+    @Test("PrismCardSession prefers full original source text over summary for Audio Brief handoff")
     func cardSessionPrefersFullSourceOverSummary() {
         let original = "Full architectural specification with concrete latency numbers, rollout phases, and rollback thresholds."
         let session = PrismCardSession(
@@ -239,7 +239,7 @@ struct PrismTests {
 
     @Test("PrismRoutingTable decodes legacy 3-slot JSON cleanly and applies any provider across all 5 workflows")
     func routingTableSupportsAllProvidersAndLegacyDecode() throws {
-        // Simulate legacy JSON saved before `audioBrief`, `digest`, and `apiKey` existed
+        // Simulate legacy JSON saved before `audioBrief` and `apiKey` existed
         let legacyJSON = """
         {
           "summary": { "backend": "openai", "model": "gpt-4.1-mini", "effort": "low", "endpointURL": "https://api.openai.com/v1", "apiKeyEnvVar": "OPENAI_API_KEY", "customCommand": "", "timeoutSeconds": 90 },
@@ -251,9 +251,8 @@ struct PrismTests {
         #expect(table.summary.backend == .openAI)
         #expect(table.visual.backend == .anthropic)
         #expect(table.agent.backend == .gemini)
-        // Legacy decode defaults audioBrief & digest to summary cleanly
+        // Legacy decode defaults audioBrief to summary cleanly
         #expect(table.audioBrief.backend == .openAI)
-        #expect(table.digest.backend == .openAI)
 
         let openRouterProfile = PrismProfile(backend: .openRouter, model: "anthropic/claude-sonnet-4.5", effort: .low)
         table.applyToAll(openRouterProfile)
@@ -261,7 +260,6 @@ struct PrismTests {
         #expect(table.visual.backend == .openRouter)
         #expect(table.agent.backend == .openRouter)
         #expect(table.audioBrief.backend == .openRouter)
-        #expect(table.digest.backend == .openRouter)
     }
 
     @Test("anthropicMultiTurnMessages converts multimodal PNG and keeps Turn-0 prefix immutable")

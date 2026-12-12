@@ -27,9 +27,6 @@ public final class CaptureToolbarState {
     public var onPin: (@MainActor () -> Void)?
     public var onAskPrism: (@MainActor () -> Void)?
     public var onSendToTicker: (@MainActor () -> Void)?
-    var prumoAvailable = false
-    var onPrumo: (() -> Void)?
-    var prumoDraft: PrumoDraft?
     var tickerDraft: SnapShotTickerDraft?
     public var onCancel: (@MainActor () -> Void)?
 
@@ -120,15 +117,6 @@ struct FloatingToolbarView: View {
                         state.onSendToTicker?()
                     }
 
-                    HUDActionButton(
-                        symbol: "scope",
-                        tooltip: "Prumo · Medir contraste e tamanho",
-                        disabled: !state.prumoAvailable,
-                        tint: MiniBoxTheme.actionToken(for: .positive).foregroundColor
-                    ) {
-                        state.onPrumo?()
-                    }
-
                     MiniAppActionButton(
                         "Copy",
                         symbolName: "doc.on.doc.fill",
@@ -207,9 +195,6 @@ struct FloatingToolbarView: View {
             padding: EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
         )
         .fixedSize()
-        .sheet(item: $state.prumoDraft) { draft in
-            PrumoEditor(draft: draft).miniBoxDisplay(.global)
-        }
         .sheet(item: $state.tickerDraft) { draft in
             SnapShotTickerPreview(draft: draft)
         }

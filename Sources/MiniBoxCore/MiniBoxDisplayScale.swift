@@ -24,10 +24,6 @@ public enum MiniBoxVisualDensity: String, CaseIterable, Codable, Sendable {
     }
 }
 
-public enum MiniBoxScaleScope: String, Codable, CaseIterable, Sendable {
-    case global, ticker, prism, hub
-}
-
 public struct MiniBoxScaleMetrics: Equatable, Sendable {
     public enum Style: CGFloat, Sendable {
         case title = 18, headline = 14, body = 13, callout = 12, caption = 11, micro = 10, mono = 11.5
@@ -74,30 +70,28 @@ public extension EnvironmentValues {
     }
 }
 
+/// The one text size and spacing preference used by the Hub, Prism and Ticker.
 @MainActor @Observable
 public final class MiniBoxDisplayScale {
     public static let shared = MiniBoxDisplayScale()
     public nonisolated static let range = 0.75...2.0
-    public nonisolated static let legacyKey = "minibox.ticker.readingScale"
-    private static let key = "minibox.core.displayScale"
+    private static let key = "minibox.core.globalScale"
     private let defaults: UserDefaults
 
     public struct Preference: Codable, Equatable, Sendable {
-        public var readingScale: Double?
-        public var density: MiniBoxVisualDensity?
-        public var autoScaleWithWindow: Bool?
+        public var readingScale: Double
+        public var density: MiniBoxVisualDensity
+        public var autoScaleWithWindow: Bool
 
-        public init(readingScale: Double? = nil, density: MiniBoxVisualDensity? = nil,
-                    autoScaleWithWindow: Bool? = nil) {
-            self.readingScale = readingScale.map(MiniBoxDisplayScale.clamp)
+        public init(readingScale: Double = 1, density: MiniBoxVisualDensity = .balanced,
+                    autoScaleWithWindow: Bool = false) {
+            self.readingScale = MiniBoxDisplayScale.clamp(readingScale)
             self.density = density
             self.autoScaleWithWindow = autoScaleWithWindow
         }
     }
 
-    private var settings: [MiniBoxScaleScope: Preference]
-    // Active app rules overlay preferences in memory. A profile must never leak into the next launch.
-    private var profile = Preference()
+    public private(set) var preference: Preference
 
     public nonisolated static func clamp(_ value: Double) -> Double {
         value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : 1
@@ -105,91 +99,48 @@ public final class MiniBoxDisplayScale {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.key),
-           let saved = try? JSONDecoder().decode([MiniBoxScaleScope: Preference].self, from: data) {
-            settings = saved
-        } else if let old = defaults.object(forKey: Self.legacyKey) as? Double, old != 1 {
-            settings = [.ticker: Preference(readingScale: old)]
-        } else {
-            settings = [:]
+        preference = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Preference.self, from: $0) }
+            ?? Self.retiredPreference(in: defaults)
+        preference.readingScale = Self.clamp(preference.readingScale)
+    }
+
+    /// Versions before 5.1 kept one preference per window. Carry over the global one, then the window used most.
+    private static func retiredPreference(in defaults: UserDefaults) -> Preference {
+        enum Scope: String, Codable, CaseIterable { case global, prism, ticker, hub }
+        struct Saved: Codable {
+            var readingScale: Double?
+            var density: MiniBoxVisualDensity?
+            var autoScaleWithWindow: Bool?
         }
+        let saved = defaults.data(forKey: "minibox.core.displayScale")
+            .flatMap { try? JSONDecoder().decode([Scope: Saved].self, from: $0) } ?? [:]
+        let ordered = Scope.allCases.compactMap { saved[$0] }
+        return .init(readingScale: ordered.lazy.compactMap(\.readingScale).first
+                        ?? defaults.object(forKey: "minibox.ticker.readingScale") as? Double ?? 1,
+                     density: ordered.lazy.compactMap(\.density).first ?? .balanced,
+                     autoScaleWithWindow: ordered.lazy.compactMap(\.autoScaleWithWindow).first ?? false)
     }
 
-    public func local(_ scope: MiniBoxScaleScope) -> Preference {
-        var value = settings[scope] ?? Preference()
-        if scope == .ticker {
-            value.readingScale = profile.readingScale ?? value.readingScale
-            value.density = profile.density ?? value.density
-        }
-        return value
+    public var metrics: MiniBoxScaleMetrics { metrics(boost: 1) }
+
+    public func metrics(boost: Double) -> MiniBoxScaleMetrics {
+        .init(text: preference.readingScale * (preference.autoScaleWithWindow ? boost : 1), density: preference.density)
     }
 
-    public func metrics(_ scope: MiniBoxScaleScope, boost: Double = 1) -> MiniBoxScaleMetrics {
-        let preference = local(scope)
-        let global = local(.global)
-        let base = preference.readingScale ?? global.readingScale ?? 1
-        return .init(text: base * (autoScale(scope) ? boost : 1),
-                     density: preference.density ?? global.density ?? .balanced)
+    public func set(readingScale: Double? = nil, density: MiniBoxVisualDensity? = nil,
+                    autoScaleWithWindow: Bool? = nil, persist: Bool = true) {
+        replace(with: .init(readingScale: readingScale ?? preference.readingScale,
+                            density: density ?? preference.density,
+                            autoScaleWithWindow: autoScaleWithWindow ?? preference.autoScaleWithWindow), persist: persist)
     }
 
-    public func autoScale(_ scope: MiniBoxScaleScope) -> Bool {
-        local(scope).autoScaleWithWindow ?? local(.global).autoScaleWithWindow ?? false
-    }
-
-    public func set(_ scope: MiniBoxScaleScope, readingScale: Double? = nil,
-                    density: MiniBoxVisualDensity? = nil, autoScaleWithWindow: Bool? = nil,
-                    persist: Bool = true) {
-        var value = local(scope)
-        if let readingScale { value.readingScale = Self.clamp(readingScale) }
-        if let density { value.density = density }
-        if let autoScaleWithWindow { value.autoScaleWithWindow = autoScaleWithWindow }
-        replace(scope, with: value, persist: persist)
-    }
-
-    public func replace(_ scope: MiniBoxScaleScope, with preference: Preference, persist: Bool = true) {
-        var value = preference
-        value.readingScale = value.readingScale.map(Self.clamp)
-        if scope == .ticker {
-            if profile.readingScale != nil {
-                profile.readingScale = value.readingScale ?? metrics(.global).text
-                value.readingScale = settings[scope]?.readingScale
-            }
-            if profile.density != nil {
-                profile.density = value.density ?? metrics(.global).density
-                value.density = settings[scope]?.density
-            }
-        }
-        settings[scope] = value
+    public func replace(with value: Preference, persist: Bool = true) {
+        preference = .init(readingScale: value.readingScale, density: value.density,
+                           autoScaleWithWindow: value.autoScaleWithWindow)
         if persist { save() }
     }
 
-    public func applyEverywhere(from scope: MiniBoxScaleScope) {
-        let current = metrics(scope)
-        settings = [.global: .init(readingScale: current.text, density: current.density,
-                                   autoScaleWithWindow: autoScale(scope))]
-        save()
-    }
-
-    public func applyProfile(_ rule: MiniBoxSurfaceRule?, restoringExample offer: MiniBoxAppContextStore.SurfaceSuggestion?) {
-        // Only roll back fields changed by this example when first entering profile ownership.
-        if let offer, offer.savedID != nil {
-            var base = settings[.ticker] ?? Preference()
-            if profile.readingScale == nil, rule?.readingScale != nil,
-               offer.before.readingScale != offer.after.readingScale, base.readingScale == offer.after.readingScale {
-                base.readingScale = offer.before.readingScale
-            }
-            if profile.density == nil, rule?.density != nil,
-               offer.before.density != offer.after.density, base.density == offer.after.density {
-                base.density = offer.before.density
-            }
-            settings[.ticker] = base
-            save()
-        }
-        profile = .init(readingScale: rule?.readingScale, density: rule?.density)
-    }
-
     public func save() {
-        defaults.set(try? JSONEncoder().encode(settings), forKey: Self.key)
-        defaults.set(settings[.ticker]?.readingScale ?? settings[.global]?.readingScale ?? 1, forKey: Self.legacyKey)
+        defaults.set(try? JSONEncoder().encode(preference), forKey: Self.key)
     }
 }

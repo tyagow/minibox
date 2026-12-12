@@ -2,34 +2,19 @@ import AppKit
 import SwiftUI
 
 public extension View {
-    func miniBoxDisplay(_ scope: MiniBoxScaleScope, store: MiniBoxDisplayScale = .shared,
-                        editing: Bool = false) -> some View {
-        modifier(ScaleSurface(scope: scope, store: store, editing: editing))
+    /// Applies the shared text size and spacing, and handles ⌘+ / ⌘− / ⌘0 and ⌘-scroll in this window.
+    /// A view docked inside another scaled window passes `showsToast: false`, so one change shows one toast.
+    func miniBoxDisplay(store: MiniBoxDisplayScale = .shared, editing: Bool = false,
+                        showsToast: Bool = true) -> some View {
+        modifier(ScaleSurface(store: store, editing: editing, showsToast: showsToast))
     }
 
-    func miniBoxPinch(_ scope: MiniBoxScaleScope, store: MiniBoxDisplayScale = .shared) -> some View {
-        modifier(ScalePinch(scope: scope, store: store))
-    }
-}
-
-private extension MiniBoxDisplayScale {
-    func edit(_ scope: MiniBoxScaleScope, _ change: () -> Void) {
-        let before = local(scope)
-        change()
-        let after = local(scope)
-        guard scope == .ticker, self === MiniBoxDisplayScale.shared,
-              before.readingScale != after.readingScale || before.density != after.density else { return }
-        let apps = MiniBoxAppContextStore.shared
-        var original = MiniBoxSurfaceRule(readingScale: before.readingScale, density: before.density)
-        if let previous = apps.suggestion, previous.savedID == nil, previous.after == original {
-            original = previous.before
-        }
-        apps.suggestSurface(before: original, after: .init(readingScale: after.readingScale, density: after.density))
+    func miniBoxPinch(store: MiniBoxDisplayScale = .shared) -> some View {
+        modifier(ScalePinch(store: store))
     }
 }
 
 private struct ScalePinch: ViewModifier {
-    let scope: MiniBoxScaleScope
     let store: MiniBoxDisplayScale
     @State private var initial: Double?
     @GestureState private var pinching = false
@@ -39,9 +24,9 @@ private struct ScalePinch: ViewModifier {
             .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.005)
                 .updating($pinching) { _, active, _ in active = true }
                 .onChanged { value in
-                    let start = initial ?? store.metrics(scope).text
+                    let start = initial ?? store.metrics.text
                     initial = start
-                    store.edit(scope) { store.set(scope, readingScale: start * value.magnification, persist: false) }
+                    store.set(readingScale: start * value.magnification, persist: false)
                 })
             .onChange(of: pinching) { _, active in
                 if !active, initial != nil {
@@ -53,23 +38,23 @@ private struct ScalePinch: ViewModifier {
 }
 
 private struct ScaleSurface: ViewModifier {
-    let scope: MiniBoxScaleScope
     let store: MiniBoxDisplayScale
     let editing: Bool
+    let showsToast: Bool
     @State private var boost = 1.0
     @State private var toast: String?
     @State private var fade: Task<Void, Never>?
     @State private var scrollCommit: Task<Void, Never>?
 
     func body(content: Content) -> some View {
-        let base = store.metrics(scope)
-        let metrics = store.metrics(scope, boost: boost)
+        let base = store.metrics
+        let metrics = store.metrics(boost: boost)
         content
             .font(metrics.font(.body))
             .environment(\.miniboxScale, metrics)
             .background {
                 GeometryReader { proxy in
-                    ScaleEvents(scope: scope, zoom: zoom)
+                    ScaleEvents(zoom: zoom)
                         .onChange(of: editing ? nil : proxy.size, initial: true) { _, size in
                             guard let size else { return }
                             // Prism focuses its empty composer on launch. Only freeze a real draft.
@@ -89,6 +74,7 @@ private struct ScaleSurface: ViewModifier {
                 }
             }
             .onChange(of: base) { _, value in
+                guard showsToast else { return }
                 fade?.cancel()
                 toast = "\(Int((value.text * 100).rounded()))% · \(value.density.label) · ⌘0"
                 fade = Task {
@@ -100,8 +86,8 @@ private struct ScaleSurface: ViewModifier {
     }
 
     private func zoom(delta: Double?, scrolling: Bool) {
-        let text = delta.map { store.metrics(scope).text + $0 } ?? 1
-        store.edit(scope) { store.set(scope, readingScale: text, persist: !scrolling) }
+        let text = delta.map { store.metrics.text + $0 } ?? 1
+        store.set(readingScale: text, persist: !scrolling)
         scrollCommit?.cancel()
         if scrolling {
             scrollCommit = Task {
@@ -112,17 +98,13 @@ private struct ScaleSurface: ViewModifier {
     }
 }
 
-// Scope events to the owning panel. A docked rail shares its window with Prism,
-// so route keyboard zoom to the last clicked pane and wheel zoom to the pointer.
+// A docked Ticker shares its window with Prism, so only the first region in a window handles an event.
 private struct ScaleEvents: NSViewRepresentable {
-    let scope: MiniBoxScaleScope
     let zoom: (Double?, Bool) -> Void
 
     final class Region: NSView {
-        static weak var active: Region?
         static let regions = NSHashTable<Region>.weakObjects()
         var monitor: Any?
-        var scope: MiniBoxScaleScope = .global
         var zoom: ((Double?, Bool) -> Void)?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -131,23 +113,12 @@ private struct ScaleEvents: NSViewRepresentable {
             guard let window, event.window === window, !isHiddenOrHasHiddenAncestor else { return event }
             let key = event.type == .keyDown
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-            if event.type != .leftMouseDown && flags != .command && !(key && flags == [.command, .shift]) {
-                return event
-            }
-            let point = key ? window.mouseLocationOutsideOfEventStream : event.locationInWindow
-            let underPointer = Self.regions.allObjects.filter {
-                $0.window === window && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.contains($0.convert(point, from: nil))
-            }.first { $0.scope == .ticker }
-            let owner = key && Self.active?.window === window ? Self.active : underPointer
-            guard owner === self || (owner == nil && (scope != .ticker || !Self.regions.allObjects.contains {
-                $0.window === window && $0.scope == .prism
-            })) else { return event }
-            if event.type == .leftMouseDown {
-                if bounds.contains(convert(point, from: nil)) { Self.active = self }
-                return event
-            }
+            guard flags == .command || (key && flags == [.command, .shift]),
+                  Self.regions.allObjects.first(where: {
+                      $0.window === window && !$0.isHiddenOrHasHiddenAncestor
+                  }) === self else { return event }
             if !key {
-                guard flags == .command, event.momentumPhase.isEmpty else { return event }
+                guard event.momentumPhase.isEmpty else { return event }
                 let dy = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.003 : 0.05)
                 if dy != 0 { zoom?(min(0.12, max(-0.12, dy)), true) }
                 return nil
@@ -165,9 +136,8 @@ private struct ScaleEvents: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Region {
         let region = Region()
-        region.scope = scope
         Region.regions.add(region)
-        region.monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel, .leftMouseDown]) { [weak region] event in
+        region.monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak region] event in
             guard let region else { return event }
             return region.handle(event)
         }
@@ -178,19 +148,15 @@ private struct ScaleEvents: NSViewRepresentable {
     static func dismantleNSView(_ view: Region, coordinator: ()) {
         if let monitor = view.monitor { NSEvent.removeMonitor(monitor) }
         Region.regions.remove(view)
-        if Region.active === view { Region.active = nil }
     }
 }
 
 public struct MiniBoxScaleButton: View {
-    private let scope: MiniBoxScaleScope
     private let store: MiniBoxDisplayScale
     @Environment(\.miniboxScale) private var metrics
     @State private var open = false
-    @State private var everywhere = false
 
-    public init(_ scope: MiniBoxScaleScope, store: MiniBoxDisplayScale = .shared) {
-        self.scope = scope
+    public init(store: MiniBoxDisplayScale = .shared) {
         self.store = store
     }
 
@@ -204,27 +170,15 @@ public struct MiniBoxScaleButton: View {
     }
 
     private static let presets = [("Compacto", 90), ("Padrão", 100), ("Leitura", 125), ("Foco", 150), ("Cinema", 180)]
-    private var target: MiniBoxScaleScope { everywhere ? .global : scope }
-    private func setText(_ value: Double) {
-        store.edit(target) { store.set(target, readingScale: value) }
-    }
+    private func setText(_ value: Double) { store.set(readingScale: value) }
 
     private var controls: some View {
-        let value = store.metrics(target)
+        let value = store.metrics
         let percentage = Int((value.text * 100).rounded())
         let accent = Color.indigo
         return MiniBoxPopoverShell(size: .standard) {
             MiniBoxPopoverHeader(icon: "textformat.size", accent: accent, title: "Aparência",
-                                 subtitle: "Tamanho do texto e dos controles", badge: "\(percentage)%")
-            MiniBoxPopoverSection(title: "Aplicar em") {
-                HStack(spacing: value.space(6)) {
-                    MiniBoxPopoverSegment("Só aqui", selected: !everywhere, accent: accent) { everywhere = false }
-                    MiniBoxPopoverSegment("Tudo", selected: everywhere, accent: accent) {
-                        if !everywhere { store.applyEverywhere(from: scope) }
-                        everywhere = true
-                    }
-                }
-            }
+                                 subtitle: "Vale para todo o MiniBox", badge: "\(percentage)%")
             MiniBoxPopoverSection(title: "Tamanho do texto", trailing: {
                 Text("⌘−   ⌘0   ⌘+").font(value.font(.caption)).foregroundStyle(.secondary)
             }) {
@@ -244,7 +198,7 @@ public struct MiniBoxScaleButton: View {
                 }
                 HStack {
                     Button("−") { setText(value.text - 0.05) }
-                    Slider(value: Binding(get: { store.metrics(target).text }, set: setText),
+                    Slider(value: Binding(get: { store.metrics.text }, set: setText),
                            in: MiniBoxDisplayScale.range).accessibilityLabel("Tamanho do texto")
                     Button("+") { setText(value.text + 0.05) }
                 }
@@ -253,7 +207,7 @@ public struct MiniBoxScaleButton: View {
                 HStack(spacing: value.space(6)) {
                     ForEach(MiniBoxVisualDensity.allCases, id: \.self) { density in
                         MiniBoxPopoverSegment(density.label, selected: value.density == density, accent: accent) {
-                            store.edit(target) { store.set(target, density: density) }
+                            store.set(density: density)
                         }
                     }
                 }
@@ -272,19 +226,12 @@ public struct MiniBoxScaleButton: View {
             HStack {
                 Text("Auto-ajustar à janela")
                 Spacer()
-                Toggle("Auto-ajustar à janela", isOn: Binding(get: { store.autoScale(target) },
-                    set: { store.set(target, autoScaleWithWindow: $0) })).toggleStyle(.switch).labelsHidden()
+                Toggle("Auto-ajustar à janela", isOn: Binding(get: { store.preference.autoScaleWithWindow },
+                    set: { store.set(autoScaleWithWindow: $0) })).toggleStyle(.switch).labelsHidden()
             }
             MiniBoxPopoverFooter {
-                Button("Restaurar padrão") {
-                    store.edit(target) {
-                        store.replace(target, with: .init(readingScale: 1, density: .balanced, autoScaleWithWindow: false))
-                    }
-                }
+                Button("Restaurar padrão") { store.replace(with: .init()) }
                 Spacer(minLength: 0)
-                if !everywhere {
-                    Button("Usar padrão global") { store.replace(scope, with: .init()) }
-                }
             }.buttonStyle(.plain)
         }
         .tint(accent)

@@ -307,7 +307,6 @@ public final class TickerAILayerEngine {
         }
 
         guard !TickerInteractionRuntime.isRunningTests else { return }
-        guard TickerAISynthesisStore.shared.isEnabled else { return }
         guard !refiningHashes.contains(hash) else { return }
 
         if refinementQueue.count >= 16 {

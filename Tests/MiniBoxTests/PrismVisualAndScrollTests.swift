@@ -6,13 +6,13 @@ import Testing
 import WebKit
 
 @MainActor
-struct PrismStageAndScrollTests {
+struct PrismVisualAndScrollTests {
     @Test func slashCommandsOnlyMatchLeadingPrefixes() {
         #expect(PrismSlashCommand.matches("/") == PrismSlashCommand.allCases)
         #expect(PrismSlashCommand.matches("/dia") == [.diagrama])
         #expect(PrismSlashCommand.matches("/deep") == [.deep])
         #expect(PrismSlashCommand.matches("/tab") == [.tabela])
-        #expect(PrismSlashCommand.matches("/orb") == [.orbit])
+        #expect(PrismSlashCommand.matches("/orb").isEmpty)
         #expect(PrismSlashCommand.matches("texto /dia").isEmpty)
         #expect(PrismSlashCommand.matches("/web assunto").isEmpty)
     }
@@ -182,70 +182,20 @@ struct PrismStageAndScrollTests {
         #expect(text.blocks.map(\.code) == ["    let x = 1  ", "\tpass\n", "  a"])
     }
 
-    @Test func orbitRendersVisualAtBothSizes() async throws {
+    @Test func visualCanvasFillsItsFrameAndZooms() async throws {
         _ = NSApplication.shared
-        let turn = PrismConversationTurn(stored: PrismStoredTurn(
-            prompt: "Show", markdown: "<svg viewBox='0 0 80 40'><circle r='20'/></svg>", tier: .quickSummary
-        ))
-        let session = PrismCardSession(ingested: IngestedText(text: "Sample", sourceAppName: "Tests", method: "Selection"))
-        session.turns = [turn]
-        let model = PrismStageModel(session: session, speechEngine: SpeechEngine(), layoutMode: .orbit,
-                                    soundEnabled: false, showConnectors: false, autoNarrate: false,
-                                    isLocked: false, reduceMotion: true)
-        model.assistantTurnIDs = [turn.id]
-        model.assistantCursor = 0
-        model.assistantView = .preferred(for: turn)
-        #expect(model.assistantView == .visual)
-        #expect(PrismStageModel.AssistantView.preferred(for: .init(prompt: "Diagram", tier: .visualCanvas)) == .visual)
-        let host = NSHostingView(rootView: PrismStageAssistantDrawer(model: model))
+        let artifact = PrismVisualArtifact.svg("<svg viewBox='0 0 80 40'><circle r='20'/></svg>")
+        let host = NSHostingView(rootView: PrismVisualCanvasView(artifact: artifact))
         host.sizingOptions = []
         host.frame = CGRect(x: 0, y: 0, width: 480, height: 232)
         host.layoutSubtreeIfNeeded()
         let canvas = try #require(find(WKWebView.self, in: host))
-        #expect(canvas.frame.height > 100 && canvas.frame.height < 180)
-        host.frame.size = CGSize(width: 708, height: 572)
-        host.layoutSubtreeIfNeeded()
-        #expect(canvas.frame.height > 460)
-        let display = CGRect(x: -1200, y: 0, width: 1200, height: 800)
-        let dock = CGRect(x: -1000, y: 20, width: 580, height: 340)
-        let theater = PrismStageMetrics.visualDockFrame(dock, in: display, theater: true, manualSize: nil, moved: true)
-        #expect(theater.origin == dock.origin && display.contains(theater) && theater.width >= 680)
+        #expect(canvas.frame.width > 400 && canvas.frame.height > 100)
         let html = PrismVisualCanvasView.wrappedHTML(for: .mermaid("graph LR; A-->B"))
         #expect(html.contains("#161a24") && html.contains("#7c8cff"))
         for _ in 0..<150 where canvas.isLoading { try await Task.sleep(for: .milliseconds(20)) }
         let zoom = try await canvas.evaluateJavaScript("[window.prismZoom(1.25), window.prismZoom(0)]", contentWorld: .defaultClient)
         #expect(zoom as? [Double] == [1.25, 1])
-
-        let previous = PrismConversationTurn(prompt: "First", markdown: turn.markdown, isRunning: false, tier: .visualCanvas)
-        session.turns.insert(previous, at: 0)
-        model.assistantTurnIDs = [previous.id, turn.id]
-        model.assistantCursor = 1
-        model.pinnedVisualID = previous.id
-        host.layoutSubtreeIfNeeded()
-        let pair = all(WKWebView.self, in: host)
-        try #require(pair.count == 2)
-        #expect(pair.allSatisfy { $0.frame.width > 280 && $0.frame.width < 350 })
-        for _ in 0..<150 where pair.contains(where: { $0.isLoading }) { try await Task.sleep(for: .milliseconds(20)) }
-        let firstZoom = try await pair[0].evaluateJavaScript("window.prismZoom(1.25)", contentWorld: .defaultClient)
-        let secondZoom = try await pair[1].evaluateJavaScript("window.prismZoom(1)", contentWorld: .defaultClient)
-        #expect(firstZoom as? Double == 1.25 && secondZoom as? Double == 1)
-        host.frame.size.width = 480
-        host.layoutSubtreeIfNeeded()
-        #expect(pair.allSatisfy { $0.frame.width > 400 })
-
-        model.phase = .ready
-        model.plan = PrismStageParser.parse(from: "Summary", fallbackSource: "Sample")
-        model.plan?.cards = [
-            .init(id: "a", kind: .fact, title: "Build", body: "Green", followUpPrompt: ""),
-            .init(id: "b", kind: .risk, title: "Release", body: "Delayed", followUpPrompt: ""),
-            .init(id: "c", kind: .fact, title: "Excluded", body: "Other", followUpPrompt: "")
-        ]
-        model.selectedCardIDs = ["b", "a"]
-        let prompt = try #require(model.selectionPrompt(for: .visualize))
-        #expect(prompt.contains("[a] fact · Build\nGreen") && prompt.contains("[b] risk · Release\nDelayed"))
-        #expect(prompt.contains("Tests · Selection") && !prompt.contains("Excluded"))
-        session.turns.append(.init(prompt: "Busy", tier: .quickSummary))
-        #expect(model.selectionPrompt(for: .compare) == nil)
     }
 
     private func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {

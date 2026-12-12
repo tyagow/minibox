@@ -22,14 +22,6 @@ enum CommandPaletteIntentExpander {
 
     private static let phraseRules: [IntentRule] = [
         IntentRule(
-            triggers: ["war room", "warroom", "sala de guerra"],
-            expansions: ["war room", "ticker"]
-        ),
-        IntentRule(
-            triggers: ["ler depois", "read later"],
-            expansions: ["digest", "queue", "drop"]
-        ),
-        IntentRule(
             triggers: ["print screen", "captura de tela", "tirar print"],
             expansions: ["capture", "screenshot", "snapshot"]
         ),
@@ -61,16 +53,12 @@ enum CommandPaletteIntentExpander {
             expansions: ["quick chat", "prism", "research"]
         ),
         IntentRule(
-            triggers: ["resumo", "resumir", "explicar", "explica", "entender", "analisar", "analise", "visao", "diagrama", "espacial", "3d", "ultimo", "reabrir", "explain", "summarize", "summary", "analyze"],
-            expansions: ["prism", "summarize", "analyze", "spatial", "reopen"]
+            triggers: ["resumo", "resumir", "explicar", "explica", "entender", "analisar", "analise", "visao", "diagrama", "ultimo", "reabrir", "explain", "summarize", "summary", "analyze"],
+            expansions: ["prism", "summarize", "analyze", "reopen"]
         ),
         IntentRule(
-            triggers: ["fila", "briefing", "executivo", "pauta", "triagem", "guardar", "salvar", "inbox", "queue", "digest", "triage"],
-            expansions: ["digest", "queue", "briefing", "drop"]
-        ),
-        IntentRule(
-            triggers: ["noticias", "noticia", "alerta", "alertas", "urgente", "breaking", "hud", "barra", "letreiro", "feed", "rss", "news", "alert", "ticker", "agentes", "mcp", "incidente", "incidentes", "guerra"],
-            expansions: ["ticker", "hud", "breaking", "war room", "agents", "mcp"]
+            triggers: ["noticias", "noticia", "alerta", "alertas", "urgente", "breaking", "hud", "barra", "letreiro", "feed", "rss", "news", "alert", "ticker", "agentes", "mcp", "incidente", "incidentes"],
+            expansions: ["ticker", "hud", "breaking", "agents", "mcp"]
         ),
         IntentRule(
             triggers: ["config", "configuracoes", "preferencias", "atalhos", "atalho", "chave", "api", "atualizar", "novidades", "inicio", "home"],
@@ -97,7 +85,7 @@ enum CommandPaletteIntentExpander {
             candidates.append((norm, penalty))
         }
 
-        // 1. Phrase-level matches (e.g. "war room", "ler depois")
+        // 1. Phrase-level matches (e.g. "print screen", "ler texto")
         for rule in phraseRules {
             let matched = rule.triggers.contains { trigger in
                 normalized == trigger
@@ -462,7 +450,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
             return
         }
 
-        let scale = max(1, MiniBoxDisplayScale.shared.metrics(.hub).text)
+        let scale = max(1, MiniBoxDisplayScale.shared.metrics.text)
         let size = NSSize(width: min(visible.width - 24, Self.panelSize.width * scale),
                           height: min(visible.height - 24, Self.panelSize.height * scale))
         let x = round(visible.midX - size.width / 2)
@@ -541,7 +529,7 @@ struct CommandPaletteView: View {
     let onDismiss: () -> Void
 
     @FocusState private var isSearchFocused: Bool
-    private var metrics: MiniBoxScaleMetrics { MiniBoxDisplayScale.shared.metrics(.hub) }
+    private var metrics: MiniBoxScaleMetrics { MiniBoxDisplayScale.shared.metrics }
 
     var body: some View {
         VStack(spacing: 0) {

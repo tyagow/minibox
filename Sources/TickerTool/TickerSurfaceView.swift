@@ -8,42 +8,35 @@ struct TickerSurfaceView: View {
 
     var body: some View {
         TickerSurfaceContent(controller: controller, floating: floating)
-            .miniBoxPinch(.ticker, store: controller.config.displayScale)
-            .miniBoxDisplay(.ticker, store: controller.config.displayScale, editing: controller.state.isUserEditing)
+            .miniBoxPinch(store: controller.config.displayScale)
+            .miniBoxDisplay(store: controller.config.displayScale, editing: controller.state.isUserEditing,
+                            showsToast: floating)
     }
 }
 
-struct TickerPresetBar: View {
+/// Switches the window between its two states.
+struct TickerPresentationPicker: View {
     let controller: TickerHUDController
     var inHub = false
     var iconsOnly = false
 
-    private var active: TickerSurfacePreset? {
-        guard !inHub || controller.isVisible else { return nil }
-        switch controller.state.depth {
-        case .whisper: return controller.state.width <= 400 ? .pill : .strip
-        case .stack: return .inbox
-        case .wideSplit: return .split
-        }
-    }
-
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(TickerSurfacePreset.allCases) { preset in
-                let selected = active == preset
+            ForEach(TickerHUDPresentation.allCases) { presentation in
+                let selected = controller.isVisible && TickerHUDPresentation(height: controller.state.height) == presentation
                 Button {
-                    controller.applySurfacePreset(preset)
+                    controller.present(presentation)
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: preset.symbol)
-                        if !iconsOnly { Text(inHub && preset == .split ? "Split 2-Way" : preset.title) }
+                        Image(systemName: presentation.symbolName)
+                        if !iconsOnly { Text(presentation.title) }
                     }
                     .padding(.horizontal, inHub ? 10 : (iconsOnly ? 5 : 7)).frame(height: 24)
                     .background(.primary.opacity(selected ? 0.16 : 0), in: Capsule())
                     .contentShape(Capsule())
                 }
-                .help(preset.title)
-                .accessibilityLabel(preset.title)
+                .help(presentation.title)
+                .accessibilityLabel(presentation.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -58,14 +51,8 @@ private struct TickerSurfaceContent: View {
     @Environment(\.miniboxScale) private var metrics
     @Bindable var controller: TickerHUDController
     let floating: Bool
-    @Environment(\.colorScheme) private var scheme
-    private var palette: TickerHUDPalette {
-        let config = controller.config
-        return .init(theme: config.appearanceTheme, opacity: config.opacity,
-                     accent: config.accentSwatch.color, colorScheme: scheme)
-    }
+    private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
     private var bus: MiniBoxUnifiedSurfaceBus { controller.bus }
-    private let context = MiniBoxAppContextStore.shared
     private let engine = TickerAILayerEngine.shared
     private var state: MiniBoxSurfaceState { controller.state }
     private var store: TickerStore { controller.store }
@@ -74,14 +61,12 @@ private struct TickerSurfaceContent: View {
     private var lead: TickerItem? { selected ?? items.first(where: \.hasPendingInteraction) ?? items.first }
     @State private var preview = false
     @State private var hovering = false
-    @State private var showApp = false
     @State private var hoveredItem: UUID?
     @State private var hoveredGroup: String?
     @State private var showArchive = false
     @State private var restoreFailed = false
     @State private var collapsedGroups: Set<String> = []
     @State private var showViews = false
-    @State private var showWaiting = false
     @State private var dropTarget = false
     @State private var viewName = ""
     @State private var dragFilter: MiniBoxSurfaceFilter?
@@ -96,7 +81,7 @@ private struct TickerSurfaceContent: View {
             VStack(spacing: 0) {
                 header(compact: compact, narrow: narrow)
                     .onChange(of: metrics, initial: true) { _, value in
-                        if floating && compact { controller.fitWhisper(value) }
+                        if floating && compact { controller.fitBar(value) }
                     }
                 if !compact {
                     if let item = controller.incomingDecision {
@@ -109,24 +94,18 @@ private struct TickerSurfaceContent: View {
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background(.orange, in: Capsule()).padding(.bottom, 6)
                     }
-                    if let offer = context.suggestion, proxy.size.height >= 155 {
-                        suggestion(offer).padding(.bottom, metrics.space(5))
-                    }
                     Rectangle().fill(palette.divider).frame(height: 0.75)
                     if controller.commandOpen { commandBar }
                     content(split: depth == .wideSplit, width: proxy.size.width)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .center : .top)
-            .background(compact ? palette.backdropTint : palette.cardBackdropTint)
-            .background(.ultraThinMaterial)
+            .background(palette.canvas)
             .clipShape(RoundedRectangle(cornerRadius: floating ? (compact ? 23 : 17) : 0, style: .continuous))
             .overlay {
                 if floating {
                     RoundedRectangle(cornerRadius: compact ? 23 : 17, style: .continuous)
-                        .strokeBorder(LinearGradient(colors: [palette.topSpecularHighlight, palette.divider, palette.divider],
-                                                      startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.12)),
-                                      lineWidth: 0.75).allowsHitTesting(false)
+                        .strokeBorder(palette.divider, lineWidth: 0.75).allowsHitTesting(false)
                     handles
                 }
             }
@@ -161,7 +140,7 @@ private struct TickerSurfaceContent: View {
             endPreview()
             if !floating && !state.detached { controller.endEditing() }
         }
-        .environment(\.colorScheme, palette.preferredColorScheme ?? scheme)
+        .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .font(metrics.font(12, weight: .medium))
     }
@@ -176,8 +155,7 @@ private struct TickerSurfaceContent: View {
         ForEach([TickerResizeHandleKind.leading, .trailing, .top, .bottom, .bottomLeading, .bottomTrailing], id: \.self) { edge in
             let side = edge == .leading || edge == .trailing
             let horizontal = edge == .bottom || edge == .top
-            TickerSurfaceResizeHandle(handle: edge, spec: TickerHUDController.spec,
-                                      onBegin: controller.beginGesture, onEnd: controller.finishGesture)
+            TickerSurfaceResizeHandle(handle: edge, onBegin: controller.beginGesture, onEnd: controller.finishGesture)
                 .frame(width: horizontal ? nil : (side ? 6 : 15), height: side ? nil : (horizontal ? 6 : 15))
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: horizontal ? (edge == .top ? .top : .bottom) : (edge == .leading || edge == .bottomLeading ? .bottomLeading : .bottomTrailing))
@@ -186,7 +164,7 @@ private struct TickerSurfaceContent: View {
 
     private func header(compact: Bool, narrow: Bool) -> some View {
         let hidden = controller.outside.count
-        let pending = store.foregroundDecisions.count
+        let pending = store.pendingActionItems.count
         let decisionVoice = controller.focusedDecision.map { _ in controller.decisionVoice }
         let listening = (decisionVoice ?? controller.voice).state.isListening
         return HStack(spacing: compact ? metrics.space(7) : 7) {
@@ -194,19 +172,10 @@ private struct TickerSurfaceContent: View {
                 MiniBoxWindowDragGrip()
             }
             if floating || state.paneMode == .split {
-                MiniBoxScaleButton(.ticker, store: controller.config.displayScale)
+                MiniBoxScaleButton(store: controller.config.displayScale)
             }
             if floating && !compact {
-                ViewThatFits(in: .horizontal) {
-                    if !narrow { TickerPresetBar(controller: controller) }
-                    TickerPresetBar(controller: controller, iconsOnly: true)
-                    Menu {
-                        ForEach(TickerSurfacePreset.allCases) { preset in
-                            Button(preset.title, systemImage: preset.symbol) { controller.applySurfacePreset(preset) }
-                        }
-                    } label: { Image(systemName: "rectangle.stack") }
-                    .menuStyle(.borderlessButton).fixedSize()
-                }
+                TickerPresentationPicker(controller: controller, iconsOnly: narrow)
             }
             headerActions(compact: compact, hidden: hidden, pending: pending, listening: listening,
                           decision: decisionVoice != nil, narrow: narrow)
@@ -219,21 +188,6 @@ private struct TickerSurfaceContent: View {
 
     private func headerActions(compact: Bool, hidden: Int, pending: Int, listening: Bool, decision: Bool, narrow: Bool) -> some View {
         HStack(spacing: narrow ? 7 : metrics.space(9)) {
-            Button { showApp.toggle() } label: {
-                HStack(spacing: metrics.space(4)) {
-                    Image(systemName: context.activeProfile?.symbolName ?? "app.dashed")
-                        .foregroundStyle(.mint)
-                    if !compact && !narrow && hidden == 0 {
-                        ViewThatFits(in: .horizontal) {
-                            Text(context.lastExternalAppName.isEmpty ? "MiniBox" : context.lastExternalAppName)
-                                .fixedSize()
-                            Color.clear.frame(width: 0, height: 0)
-                        }
-                    }
-                }
-            }
-            .help("Perfil do app ativo")
-            .popover(isPresented: $showApp) { appRule }
             if compact && controller.archiveNoticeCount > 0 {
                 ViewThatFits(in: .horizontal) {
                     undoPill.fixedSize()
@@ -246,7 +200,7 @@ private struct TickerSurfaceContent: View {
                     .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(5)).background(.orange, in: Capsule())
             } else if compact {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    if let offer = context.suggestion { suggestion(offer) } else { whisper }
+                    whisper
                 }
             } else {
                 if floating {
@@ -271,7 +225,7 @@ private struct TickerSurfaceContent: View {
                 } label: {
                     Image(systemName: state.muteInformational ? "bell.slash.fill" : "bell")
                 }.help("Silenciar informativos")
-                if TickerHUDAssistantUndoStore.shared.canUndo {
+                if controller.commandUndo != nil {
                     Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
                 }
             }
@@ -283,14 +237,14 @@ private struct TickerSurfaceContent: View {
                 Button(action: controller.closeDetail) { Image(systemName: "chevron.backward.circle") }.help("Voltar à fila")
             }
             if floating && compact {
-                Button { controller.applySurfacePreset(.inbox) } label: {
+                Button { controller.present(.inbox) } label: {
                     Label("Inbox", systemImage: "rectangle.stack")
                         .font(.system(size: 11, weight: .semibold)).fixedSize()
                         .padding(.horizontal, 8).frame(height: 25)
                         .background(.primary.opacity(0.12), in: Capsule())
                 }.help("Abrir Inbox")
             }
-            if compact && TickerHUDAssistantUndoStore.shared.canUndo {
+            if compact && controller.commandUndo != nil {
                 Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
             }
             Button { controller.openCommand() } label: { Image(systemName: "command") }.help("Comando rápido")
@@ -402,35 +356,9 @@ private struct TickerSurfaceContent: View {
                 }
                 .font(.system(size: 11, weight: .medium)).lineLimit(1)
                 .padding(.horizontal, 10).frame(height: 28)
-                .background(.regularMaterial, in: Capsule())
+                .background(palette.card, in: Capsule())
                 .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
             }.help("Desfazer arquivamento (⌘Z)").padding(.vertical, 4)
-        }
-    }
-
-    private var waitingDrawer: some View {
-        MiniBoxPopoverShell(size: .compact) {
-            MiniBoxPopoverHeader(icon: "clock", accent: .mint, title: "Em espera",
-                                 subtitle: "Retorno por condição", badge: "\(store.waitingItems.count)")
-            ForEach(store.waitingItems) { item in
-                MiniBoxPopoverCard {
-                    VStack(alignment: .leading, spacing: metrics.space(8)) {
-                        Text("\(item.source) · \(item.text)").font(metrics.font(.headline)).lineLimit(2)
-                        if let matcher = store.returns.condition(for: item)?.matcher {
-                            Text("\(matcher.sourceContains) · \(matcher.kind.rawValue)").foregroundStyle(.secondary)
-                        }
-                        MiniBoxPopoverFooter {
-                            Button("Trazer de volta") {
-                                store.returns.cancel(item.id)
-                                showWaiting = false
-                                controller.open(item)
-                            }.foregroundStyle(.mint)
-                            Spacer(minLength: 0)
-                            Button("Cancelar espera") { store.returns.cancel(item.id) }
-                        }.buttonStyle(.plain)
-                    }.padding(metrics.space(12))
-                }
-            }
         }
     }
 
@@ -448,8 +376,7 @@ private struct TickerSurfaceContent: View {
 
     private var filterStrip: some View {
         let config = controller.config
-        let queue = store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter,
-                                       appContextFocusChannels: config.appContextFocusChannels).filter {
+        let queue = store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter).filter {
             !state.muteInformational || $0.hasPendingInteraction || $0.priority != .normal || $0.isPinned
         }
         let pending = queue.filter(\.hasPendingInteraction).count
@@ -482,10 +409,6 @@ private struct TickerSurfaceContent: View {
                                 if abs(drag.translation.height) > 20 { remove(filter) }
                             })
                         }
-                    }
-                    if !store.waitingItems.isEmpty {
-                        Button("Em espera (\(store.waitingItems.count))") { showWaiting.toggle() }
-                            .popover(isPresented: $showWaiting) { waitingDrawer }
                     }
                     ForEach(extras, id: \.self) { filter in
                         quickFilter(filter.label, [filter], color: pinned == [filter] ? .mint : palette.primaryText)
@@ -532,56 +455,12 @@ private struct TickerSurfaceContent: View {
                         Button(view.name) { controller.changeFilters(view.filters); showViews = false }
                         Spacer()
                         Button {
-                            if view.fromDeck { controller.deckStore.removeWidget(id: view.id) }
-                            else { state.savedFilterViews.removeAll { $0.id == view.id } }
+                            state.savedFilterViews.removeAll { $0.id == view.id }
                         } label: { Image(systemName: "trash") }
                     }
                 }
             }
         }
-    }
-
-    private var appRule: some View {
-        MiniBoxPopoverShell(size: .compact) {
-            MiniBoxPopoverHeader(icon: "macwindow", accent: .mint,
-                                 title: context.lastExternalAppName.isEmpty ? "MiniBox" : context.lastExternalAppName,
-                                 subtitle: "Configuração do Ticker neste app")
-            if let rule = context.activeProfile?.surfaceRule {
-                if let frame = rule.frame { Text("\(Int(frame.width)) × \(Int(frame.height)) · \(Int(frame.minX)), \(Int(frame.minY))") }
-                if let filters = rule.filters {
-                    Text(filters.isEmpty ? "Sem filtros" : filters.map(\.label).joined(separator: " · "))
-                }
-                if let mute = rule.mute {
-                    Text(mute ? "Informativos silenciados" : "Informativos ativos").foregroundStyle(.secondary)
-                }
-                if let text = rule.readingScale { Text("Texto · \(Int((text * 100).rounded()))%") }
-                if let density = rule.density { Text("Espaçamento · \(density.label)") }
-                Button("Limpar regra") { context.clearSurfaceRule(); showApp = false }
-            } else { Text("Sem regra salva").foregroundStyle(.secondary) }
-            Button("Usar configuração atual") {
-                context.suggestSurface(before: context.activeProfile?.surfaceRule ?? .init(),
-                                       after: controller.rule)
-                context.acceptSurface()
-                showApp = false
-            }.disabled(context.lastExternalBundleID.isEmpty)
-            if !context.autoSwitchTickerLayout {
-                Text("A regra só vale com a troca automática por app ligada").foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func suggestion(_ offer: MiniBoxAppContextStore.SurfaceSuggestion) -> some View {
-        HStack(spacing: metrics.space(9)) {
-            let asks = offer.savedID == nil && context.autoSwitchTickerLayout
-            Text(asks ? "Manter assim no \(offer.name)?" : offer.savedID == nil ? "Ticker alterado" : "Salvo para \(offer.name)")
-                .lineLimit(1)
-            if asks { Button("Sim") { context.acceptSurface() }.foregroundStyle(.mint) }
-            Button("Desfazer") {
-                controller.undoExample()
-            }.foregroundStyle(.secondary)
-        }
-        .font(metrics.font(.caption))
-        .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(34)).background(.regularMaterial, in: Capsule())
     }
 
     private var commandBar: some View {
@@ -609,7 +488,7 @@ private struct TickerSurfaceContent: View {
                     feed.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }
                 }
                 .frame(width: split ? queueWidth : nil)
-                .background(split ? palette.subtleSurface.opacity(0.48) : .clear)
+                .background(split ? palette.card : .clear)
             }
             if split {
                 MiniBoxSplitDivider(state: state, split: .queue, available: available, minimum: queueMin, otherMinimum: detailMin)
@@ -718,7 +597,7 @@ private struct TickerSurfaceContent: View {
             HStack(alignment: .top, spacing: 4) {
                 Button { controller.open(item) } label: {
                     Text(engine.cleanLayer1Title(for: item))
-                        .font(metrics.font(max(13, controller.config.fontSize), weight: active || pending ? .semibold : .medium,
+                        .font(metrics.font(14, weight: active || pending ? .semibold : .medium,
                                            design: controller.config.fontStyle.fontDesign))
                         .foregroundStyle(palette.primaryText.opacity(active || pending ? 1 : 0.84))
                         .lineLimit(2).multilineTextAlignment(.leading)
@@ -751,10 +630,6 @@ private struct TickerSurfaceContent: View {
                 }
             }
             .font(metrics.font(.caption)).foregroundStyle(palette.secondaryText.opacity(0.83)).lineLimit(1)
-            if let source = store.returns.condition(for: item)?.triggerSource {
-                Label("Agora dá para decidir · \(source) respondeu", systemImage: "checkmark.circle")
-                    .font(metrics.font(.caption).bold()).foregroundStyle(.mint)
-            }
         }
         .padding(.leading, metrics.space(13))
         .overlay(alignment: .leading) {
@@ -816,7 +691,7 @@ private struct TickerSurfaceContent: View {
                 }
             } else {
                 Text(title)
-                    .font(metrics.font(max(20, controller.config.fontSize + 6), weight: .bold, design: controller.config.fontStyle.fontDesign))
+                    .font(metrics.font(20, weight: .bold, design: controller.config.fontStyle.fontDesign))
                     .foregroundStyle(palette.primaryText.opacity(0.96))
                     .lineSpacing(metrics.space(2))
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -828,25 +703,11 @@ private struct TickerSurfaceContent: View {
                 VStack(alignment: .leading, spacing: metrics.space(14)) {
                     prompt
                     if !controller.detailChanges.isEmpty { changes(item) }
-                    if decision {
-                        if let condition = store.returns.condition(for: item), let source = condition.triggerSource {
-                            VStack(alignment: .leading, spacing: metrics.space(5)) {
-                                Label("Agora dá para decidir · \(source) respondeu", systemImage: "checkmark.circle.fill")
-                                    .font(metrics.font(.callout).bold()).foregroundStyle(.mint)
-                                if let trigger = connected.sources.first(where: { $0.id.itemID == condition.trigger?.itemID }) {
-                                    Text(trigger.evidence)
-                                        .lineLimit(3).textSelection(.enabled)
-                                }
-                            }.padding(metrics.space(10)).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: metrics.corner(10)))
-                        }
-                    }
                     TickerGenerativeDetailView(item: item, style: palette.visualStyle, accent: .mint,
                                                onHeightChanged: nil, store: store,
                                                onActionCommitted: { _, _ in controller.didRespond(to: item.id) },
                                                sideBySide: width >= 740 * max(1, metrics.text), draft: draft,
-                                               context: decision ? connected.text : MiniBoxContextVault.shared.injection.text,
-                                               onDeferred: { controller.closeCommand(); controller.closeDetail() })
+                                               context: decision ? connected.text : MiniBoxContextVault.shared.injection.text)
                 }
                 .padding(inset).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -856,9 +717,7 @@ private struct TickerSurfaceContent: View {
                 replyDock(item)
                     .padding(.horizontal, inset).padding(.vertical, metrics.space(13))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.subtleSurface)
-                    .background(palette.cardBackdropTint.opacity(0.82))
-                    .background(.ultraThinMaterial)
+                    .background(palette.card)
                     .overlay(alignment: .top) { Rectangle().fill(palette.divider).frame(height: 0.75) }
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
@@ -879,7 +738,6 @@ private struct TickerSurfaceContent: View {
                                          onActionCommitted: { _, _ in controller.didRespond(to: item.id) })
         card.embedded = true
         card.section = .response
-        card.onDeferred = { controller.closeCommand(); controller.closeDetail() }
         return card
     }
 
