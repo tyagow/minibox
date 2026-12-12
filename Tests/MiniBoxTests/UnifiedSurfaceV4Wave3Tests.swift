@@ -320,6 +320,59 @@ struct UnifiedSurfaceV4Wave3Tests {
         }
     }
 
+    @Test("A question sent while an item is open reaches Prism, and an undeliverable one comes back")
+    func commandWithOpenItem() async throws {
+        try await isolated { store, defaults, item in
+            let hud = TickerHUDController(store: store, config: .init(defaults: defaults), deckStore: .init(defaults: defaults),
+                                          state: MiniBoxSurfaceState(defaults: defaults), defaults: defaults)
+            hud.open(item)
+            hud.openCommand()
+            hud.command = "Por que isso falhou?"
+            hud.sendCommand()
+            #expect(hud.command == "Por que isso falhou?" && hud.commandOpen)
+
+            let (sent, continuation) = AsyncStream<(String, UUID?, Bool)>.makeStream()
+            hud.routeCommand = { [weak hud] text, item, generation in
+                continuation.yield((text, item?.id, hud?.canApplyCommand(generation) == true))
+                continuation.finish()
+            }
+            hud.sendCommand()
+            #expect(hud.command.isEmpty && hud.state.isUserEditing && hud.state.selectedItemID == item.id)
+            var received: [(String, UUID?, Bool)] = []
+            for await value in sent { received.append(value) }
+            #expect(received.count == 1 && received.first?.0 == "Por que isso falhou?")
+            #expect(received.first?.1 == item.id && received.first?.2 == true)
+        }
+    }
+
+    @Test("With automatic switching off, an app profile never changes the Ticker layout, filters or channels")
+    func profileWithAutoSwitchOff() async throws {
+        try await isolated { store, defaults, _ in
+            let config = TickerConfigStore(defaults: defaults)
+            let mode = TickerHUDModeStore(defaults: defaults)
+            let app = TickerMiniApp(store: store, config: config, startServerAutomatically: false)
+            let hud = app.hudController
+            let original = hud.rule
+            let originalMode = mode.viewMode
+            config.isHUDVisible = true
+            var profile = MiniBoxAppProfile(bundleIdentifier: "com.google.Chrome", appName: "Chrome", tickerBehavior: .hidden,
+                                             focusChannels: ["qa"])
+            profile.surfaceRule = .init(frame: .init(x: 10, y: 20, width: 510, height: 300), filters: [.pending], mute: true)
+            @MainActor func activate(autoSwitch: Bool) {
+                app.applyAppContextSnapshot(.init(bundleIdentifier: "com.google.Chrome", appName: "Chrome", appPath: nil,
+                    profile: profile, isContextEngineEnabled: true, autoSwitchTickerLayout: autoSwitch),
+                    urgencyStore: TickerUrgencyStore(defaults: defaults), modeStore: mode)
+            }
+            activate(autoSwitch: false)
+            #expect(hud.rule == original && !hud.hasProfileFrame && mode.viewMode == originalMode)
+            #expect(config.appContextFocusChannels.isEmpty && config.isHUDVisible && !app.isHUDSuppressedByAppProfile)
+            activate(autoSwitch: true)
+            #expect(hud.rule == profile.surfaceRule && config.appContextFocusChannels == ["qa"] && !config.isHUDVisible)
+            activate(autoSwitch: false)
+            #expect(hud.rule == original && config.appContextFocusChannels.isEmpty && config.isHUDVisible)
+        }
+    }
+
     @Test("A whole app transition waits for the editor and restores the docked baseline")
     func profileTransition() async throws {
         try await isolated { store, defaults, item in

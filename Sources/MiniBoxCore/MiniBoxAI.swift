@@ -452,7 +452,9 @@ public enum MiniBoxPrivateEndpoint {
         MiniBoxAIProfile(backend: .splashLocal, model: "auto", effort: profile.effort, timeoutSeconds: profile.timeoutSeconds)
     }
 
-    public static func fallbackMessage(from profile: MiniBoxAIProfile, to local: MiniBoxAIProfile) async -> String {
+    public static func fallbackMessage(
+        from profile: MiniBoxAIProfile, to local: MiniBoxAIProfile, after failure: MiniBoxAIRunnerError?
+    ) async -> String {
         let url = URL(string: profile.resolvedEndpointURL)
         let host = (url?.host ?? "HTTP") + (url?.port.map { ":\($0)" } ?? "")
         let source = profile.model.localizedCaseInsensitiveContains("flash") ? "M5 Max" : host
@@ -461,7 +463,9 @@ public enum MiniBoxPrivateEndpoint {
            await MiniBoxSplashTierManager.shared.preferredResidentEndpoint() == MiniBoxSplashTier.deep.endpointURL {
             model = "Qwen3.8"
         }
-        return "\(source) indisponível → usando M4 \(model) local"
+        // An ATS block is a MiniBox packaging fault. Never report it as an offline server.
+        let state = if case .blockedByATS? = failure { "bloqueado pelo macOS (ATS -1022)" } else { "indisponível" }
+        return "\(source) \(state) → usando M4 \(model) local"
     }
 
     /// Cloud candidate after both private servers failed. Respects the user's global fallback switch.
@@ -547,6 +551,7 @@ public enum MiniBoxContextBudget {
 public enum MiniBoxAIRunnerError: Error, LocalizedError, Sendable {
     case executableNotFound(String)
     case serverUnreachable(String)
+    case blockedByATS(String)
     case missingAPIKey(String)
     case httpError(Int, String)
     case processFailed(Int32, String)
@@ -559,6 +564,8 @@ public enum MiniBoxAIRunnerError: Error, LocalizedError, Sendable {
             return "Harness CLI '\(bin)' not found on PATH."
         case .serverUnreachable(let url):
             return "Could not reach AI endpoint at \(url)."
+        case .blockedByATS(let host):
+            return "macOS blocked the HTTP connection to \(host) (App Transport Security, -1022). The server was not contacted."
         case .missingAPIKey(let provider):
             return "No API key configured for \(provider). Add it in MiniBox Settings → AI Providers or set its environment variable."
         case .httpError(let code, let body):
@@ -575,7 +582,7 @@ public enum MiniBoxAIRunnerError: Error, LocalizedError, Sendable {
     /// True when the error indicates the primary endpoint/provider is offline or unconfigured and a fallback should be tried.
     public var shouldTriggerFallback: Bool {
         switch self {
-        case .serverUnreachable, .executableNotFound:
+        case .serverUnreachable, .blockedByATS, .executableNotFound:
             return true
         case .httpError(let code, _):
             return code >= 500 || code == 429 || code == 0
@@ -800,7 +807,7 @@ public actor MiniBoxAIRunner {
                 ?? (MiniBoxPrivateEndpoint.isRemote(profile) ? MiniBoxPrivateEndpoint.localSplash(replacing: profile) : nil)
             // Private-only callers have no other recovery, so any server failure moves them to this Mac.
             if allowFallback, let local, isOffline || !allowCloudFallback {
-                let reason = await MiniBoxPrivateEndpoint.fallbackMessage(from: profile, to: local)
+                let reason = await MiniBoxPrivateEndpoint.fallbackMessage(from: profile, to: local, after: runnerError)
                 onStatus?(reason)
                 do {
                     return try await executeOnce(
@@ -1112,7 +1119,8 @@ public actor MiniBoxAIRunner {
             (bytes, response) = try await session.bytes(for: request)
         } catch {
             invalidateModelCache(for: base)
-            throw MiniBoxAIRunnerError.serverUnreachable(base)
+            let blocked = (error as? URLError)?.code == .appTransportSecurityRequiresSecureConnection
+            throw blocked ? MiniBoxAIRunnerError.blockedByATS(base) : .serverUnreachable(base)
         }
 
         guard let http = response as? HTTPURLResponse else {

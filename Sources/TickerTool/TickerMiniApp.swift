@@ -308,7 +308,9 @@ public final class TickerMiniApp: MiniApp {
         reconcileManualDivergence(urgencyStore: urgencyStore, modeStore: modeStore)
 
         // 0. Live per-app focus channels (transient, never persisted)
-        let newFocusChannels = Set(activeProfile?.focusChannels ?? [])
+        // Layout, filters and channels follow the app only when the user turned automatic switching on.
+        let layoutProfile = snapshot.autoSwitchTickerLayout ? activeProfile : nil
+        let newFocusChannels = Set(layoutProfile?.focusChannels ?? [])
         var layoutDirty = false
         if config.appContextFocusChannels != newFocusChannels {
             config.appContextFocusChannels = newFocusChannels
@@ -328,13 +330,11 @@ public final class TickerMiniApp: MiniApp {
             restoreDNDIfUnmodified(urgencyStore: urgencyStore)
         }
 
-        let preserveFrame = hudController.hasProfileFrame || activeProfile?.surfaceRule?.frame != nil
-        hudController.applyProfile(activeProfile?.surfaceRule, forBundleID: activeProfile?.bundleIdentifier)
+        let preserveFrame = hudController.hasProfileFrame || layoutProfile?.surfaceRule?.frame != nil
+        hudController.applyProfile(layoutProfile?.surfaceRule, forBundleID: layoutProfile?.bundleIdentifier)
 
         // 2. Per-app Ticker HUD mode / auto-hide / visibility override (only when user explicitly opts in)
-        let behavior: MiniBoxAppTickerBehavior = snapshot.autoSwitchTickerLayout
-            ? (activeProfile?.tickerBehavior ?? .keep)
-            : .keep
+        let behavior = layoutProfile?.tickerBehavior ?? .keep
         config.isHUDSuppressedByAppProfile = (behavior == .hidden)
 
         if behavior != .keep {

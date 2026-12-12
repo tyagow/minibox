@@ -84,7 +84,7 @@ struct MiniBoxAppProfilesView: View {
             Spacer(minLength: 0)
             Menu {
                 Toggle("Automação por app", isOn: $contextStore.isContextEngineEnabled)
-                Toggle("Mudar layout do Ticker no ⌘Tab", isOn: $contextStore.autoSwitchTickerLayout)
+                Toggle("Mudar layout e filtros do Ticker no ⌘Tab", isOn: $contextStore.autoSwitchTickerLayout)
                 Divider()
                 if !contextStore.lastExternalAppName.isEmpty {
                     Button("Editar app ativo · \(contextStore.lastExternalAppName)") {
@@ -425,7 +425,7 @@ struct MiniBoxAppProfilesView: View {
     private func effectivePreview(_ profile: MiniBoxAppHoverProfile) -> some View {
         let effective = contextStore.isContextEngineEnabled && profile.isEnabled ? profile : nil
         let layout = contextStore.autoSwitchTickerLayout ? effective?.tickerBehavior ?? .keep : .keep
-        let channels = (effective?.focusChannels ?? []).map { "#\($0)" }.joined(separator: "  ")
+        let channels = (contextStore.autoSwitchTickerLayout ? effective?.focusChannels ?? [] : []).map { "#\($0)" }.joined(separator: "  ")
         let prompt = effective?.quickPromptHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return MiniAppSurface(padding: 12, elevated: true) {
             VStack(alignment: .leading, spacing: metrics.space(6)) {

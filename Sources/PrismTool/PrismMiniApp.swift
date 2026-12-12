@@ -67,6 +67,7 @@ public final class PrismMiniApp: MiniApp {
     private var pendingAudioSessionID: UUID?
     private var audioRecordSessionMap: [UUID: UUID] = [:]
     private var launchToken: UInt64 = 0
+    private var selectionCapture: Task<Void, Never>?
 
     public private(set) var lastHandledImage: IngestedText?
     public private(set) var lastHandledImageInstruction: String?
@@ -754,82 +755,28 @@ public final class PrismMiniApp: MiniApp {
         )
     }
 
-    /// Matches an incoming Quick Chat handoff's `title` / `prompt` against saved projects and recent
-    /// folders by project name or directory basename before falling back to the primary saved project.
-    private static func resolveQuickChatWorkspace(
-        explicitPath: String?,
-        title: String?,
-        prompt: String
-    ) -> String? {
-        if let explicitPath, let valid = PrismWorkspaceStore.validateDirectory(explicitPath) {
-            return valid.path
-        }
-
-        let store = PrismWorkspaceStore.shared
-        let haystack = "\(title ?? "")\n\(prompt)"
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-
-        var bestMatch: (path: String, score: Int)?
-
-        for project in store.savedProjects {
-            guard PrismWorkspaceStore.validateDirectory(project.path) != nil else { continue }
-            let basename = URL(fileURLWithPath: project.path).lastPathComponent
-            let candidates = [project.name, basename]
-            for raw in candidates {
-                let needle = raw
-                    .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard needle.count >= 3, haystack.contains(needle) else { continue }
-                let score = needle.count + 10 // Prefer saved projects over recents
-                if bestMatch == nil || score > bestMatch!.score {
-                    bestMatch = (project.path, score)
-                }
-            }
-        }
-
-        for folder in store.recentFolders {
-            guard PrismWorkspaceStore.validateDirectory(folder) != nil else { continue }
-            let basename = URL(fileURLWithPath: folder).lastPathComponent
-            let needle = basename
-                .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard needle.count >= 3, haystack.contains(needle) else { continue }
-            let score = needle.count
-            if bestMatch == nil || score > bestMatch!.score {
-                bestMatch = (folder, score)
-            }
-        }
-
-        if let bestMatch {
-            return bestMatch.path
-        }
-
-        return store.savedProjects.first?.path ?? store.recentFolders.first
-    }
-
+    /// `⌘⇧E`: opens the selected text. Without a selection it opens an empty chat and never sends the clipboard.
+    /// Presses during a capture are ignored.
     public func analyzeSelectedText() {
-        Task { @MainActor [weak self] in
+        guard selectionCapture == nil else { return }
+        selectionCapture = Task { @MainActor [weak self] in
+            let selected = await SelectedTextIngestor.captureSelectedText()
             guard let self else { return }
-            if let selected = await SelectedTextIngestor.captureSelectedText() {
+            self.selectionCapture = nil
+            if let selected {
                 self.presentSmartIngested(selected)
-            } else if let clip = self.captureClipboardTextOrFile() {
+                return
+            }
+            self.launchToken &+= 1
+            if self.stageController.isPresented { self.stageController.dismiss(animated: false) }
+            self.cardController.newChat()
+            if !AXIsProcessTrusted() {
                 ToastHUD.shared.show(
-                    title: "Using Clipboard",
-                    subtitle: "No text selection detected — grant Accessibility for direct selection",
-                    symbolName: "diamond.fill",
-                    accent: MiniBoxTheme.vermilion
+                    title: "Sem acesso ao texto selecionado",
+                    subtitle: "Ative o MiniBox em Ajustes › Privacidade › Acessibilidade",
+                    symbolName: "hand.raised",
+                    accent: MiniBoxTheme.signalAmber
                 )
-                self.presentSmartIngested(clip)
-            } else {
-                ToastHUD.shared.show(
-                    title: "No Text Selected",
-                    subtitle: "Selecione texto (⌘⇧E) ou abra o Quick Chat direto",
-                    symbolName: "text.cursor",
-                    accent: MiniBoxTheme.signalAmber,
-                    actionTitle: "Quick Chat"
-                ) { [weak self] in
-                    self?.openQuickChat()
-                }
             }
         }
     }

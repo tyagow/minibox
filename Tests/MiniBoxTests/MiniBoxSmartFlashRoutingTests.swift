@@ -316,6 +316,39 @@ struct MiniBoxSmartFlashRoutingTests {
         }
     }
 
+    private final class ATSBlockedServer: URLProtocol, @unchecked Sendable {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            client?.urlProtocol(self, didFailWithError: URLError(.appTransportSecurityRequiresSecureConnection))
+        }
+    }
+
+    @Test("An ATS block names macOS and never reports the M5 as offline")
+    func prismReportsATSBlock() async throws {
+        let m4 = try await MockInferenceServer(answer: "Resposta local")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ATSBlockedServer.self]
+        func runner(local url: String) -> PrismHarnessRunner {
+            let local = splash(url)
+            return PrismHarnessRunner(remoteSession: URLSession(configuration: configuration), localSplash: { _ in local })
+        }
+        let m5 = flash("http://100.64.0.42:8001/v1")
+        let result = try await runner(local: m4.baseURL).run(
+            tier: .quickSummary, profile: m5, selectedText: "Teste", allowFallback: false
+        )
+        #expect(result.fallbackReason == "M5 Max bloqueado pelo macOS (ATS -1022) → usando M4 Qwen4 local")
+        do {
+            _ = try await runner(local: Self.refusedURL).run(
+                tier: .quickSummary, profile: m5, selectedText: "Teste", allowFallback: false
+            )
+            Issue.record("Expected the request to fail")
+        } catch PrismRunnerError.blockedByATS(let host) {
+            #expect(host == "100.64.0.42:8001")
+        }
+    }
+
     @Test("Prism moves from an offline or failing M5 to local Splash, including when cloud fallback is blocked",
           arguments: [(true, true), (false, true), (true, false), (false, false)])
     func prismFallsBackToLocal(reachable: Bool, allowFallback: Bool) async throws {

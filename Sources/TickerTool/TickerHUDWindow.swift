@@ -183,8 +183,15 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     let decisionVoice = TickerVoiceInputController(onDeviceOnly: true)
     var selectionGeneration: UInt64 = 0
 
-    public func canApplyCommand(_ generation: UInt64) -> Bool {
-        generation == selectionGeneration && !state.isUserEditing
+    /// True until the user moves to another item or command. An item that was already open does not block its own command.
+    public func canApplyCommand(_ generation: UInt64) -> Bool { generation == selectionGeneration }
+
+    /// Gives an undeliverable command back to the user instead of losing it.
+    public func returnCommand(_ text: String, reason: String) {
+        if command.isEmpty { command = text }
+        openCommand()
+        ToastHUD.shared.show(title: "Comando não enviado", subtitle: reason,
+                             symbolName: "exclamationmark.triangle", accent: MiniBoxTheme.signalAmber)
     }
     let reads: TickerReadDiffEngine
     var command = ""
@@ -851,44 +858,6 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 }
 
-// One monitor per visible surface, scoped to its host even when docked alongside Prism.
-@MainActor @Observable
-final class TickerTimeScrub {
-    private(set) var isTimeScrubbing = false
-    @ObservationIgnored private var monitor: Any?
-
-    static func allowsSpace(firstResponder: NSResponder?) -> Bool {
-        !(firstResponder is NSTextView || firstResponder is NSTextField || firstResponder is NSTextInputClient)
-            && (firstResponder as? NSControl)?.currentEditor() == nil
-    }
-
-    func start(host: TickerHostWindowBox, hasHistory: @escaping @MainActor () -> Bool) {
-        stop()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self, weak host] event in
-            guard let self, event.keyCode == 49, let window = host?.window,
-                  event.window === window, window.isKeyWindow else { return event }
-            let allowed = Self.allowsSpace(firstResponder: window.firstResponder)
-            if event.type == .keyUp || !allowed {
-                let consumed = self.isTimeScrubbing && allowed
-                self.reset()
-                return consumed ? nil : event
-            }
-            guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                  !event.isARepeat || self.isTimeScrubbing, hasHistory() else { return event }
-            self.isTimeScrubbing = true
-            return nil
-        }
-    }
-
-    func reset() { isTimeScrubbing = false }
-
-    func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        reset()
-    }
-}
-
 // MARK: - Non-Activating Borderless Panels
 
 
@@ -1270,73 +1239,6 @@ internal func openTickerItemInPiQuickChat(_ item: TickerItem) {
             accent: TickerTheme.urgent
         )
     }
-}
-
-/// Scans `item.details`, `item.text`, and structured card blocks for an existing local directory
-/// (or file path whose parent directory exists) so `⚡ Pi` attaches straight to the right repo/folder.
-private func extractLocalWorkspaceDirectory(from item: TickerItem) -> String? {
-    var candidatesText: [String] = []
-    if let details = item.details, !details.isEmpty {
-        candidatesText.append(details)
-    }
-    candidatesText.append(item.text)
-    if let blocks = item.interaction?.blocks {
-        for block in blocks {
-            switch block {
-            case .callout(_, _, let title, let body):
-                if let title { candidatesText.append(title) }
-                candidatesText.append(body)
-            case .keyValue(_, let title, let rows):
-                if let title { candidatesText.append(title) }
-                for row in rows {
-                    candidatesText.append(row.value)
-                }
-            case .codeDiff(_, let title, _, let snippet):
-                if let title { candidatesText.append(title) }
-                candidatesText.append(String(snippet.prefix(400)))
-            case .progress(_, let label, _, let detail):
-                candidatesText.append(label)
-                if let detail { candidatesText.append(detail) }
-            case .checklist, .choiceGroup, .textInput:
-                break
-            }
-        }
-    }
-
-    let combined = candidatesText.joined(separator: "\n")
-    guard let regex = try? NSRegularExpression(
-        pattern: #"(?:~|/(?:Users|Volumes|opt|tmp|var|Applications))/[A-Za-z0-9._/\-+]+"#,
-        options: []
-    ) else {
-        return nil
-    }
-
-    let nsRange = NSRange(combined.startIndex..<combined.endIndex, in: combined)
-    let matches = regex.matches(in: combined, options: [], range: nsRange)
-    let fm = FileManager.default
-
-    for match in matches {
-        guard let range = Range(match.range, in: combined) else { continue }
-        var rawPath = String(combined[range])
-        while let last = rawPath.last, ".,;:!?)]}\"'`".contains(last) {
-            rawPath.removeLast()
-        }
-        guard !rawPath.isEmpty else { continue }
-        let expanded = (rawPath as NSString).expandingTildeInPath
-        let url = URL(fileURLWithPath: expanded).standardizedFileURL
-        var isDir: ObjCBool = false
-        if fm.fileExists(atPath: url.path, isDirectory: &isDir) {
-            if isDir.boolValue {
-                return url.path
-            }
-            let parent = url.deletingLastPathComponent()
-            var parentIsDir: ObjCBool = false
-            if fm.fileExists(atPath: parent.path, isDirectory: &parentIsDir), parentIsDir.boolValue {
-                return parent.path
-            }
-        }
-    }
-    return nil
 }
 
 /// Captures the hosting `NSWindow` weakly so non-activating floating panels can focus inline inputs

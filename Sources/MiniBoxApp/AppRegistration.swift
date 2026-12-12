@@ -22,8 +22,18 @@ enum AppRegistration {
                 guard let hud, registry?.isEnabled("ticker") == true else { return }
                 let route = await MiniBoxCapsuleIntentRouter.route(utterance: text, activePendingItem: item,
                                                                    appContext: MiniBoxAppContextStore.shared.currentSnapshot)
-                guard hud.canApplyCommand(generation), registry?.isEnabled("ticker") == true else { return }
+                guard registry?.isEnabled("ticker") == true else { return }
                 switch route {
+                // A question always reaches Prism. Only commands that change Ticker need the same item on screen.
+                case let .askPrism(prompt, mode, workspace, preferPi):
+                    guard registry?.isEnabled("prism") == true, let prism else {
+                        hud.returnCommand(text, reason: "Ative o Prism nos Ajustes do MiniBox")
+                        return
+                    }
+                    prism.openQuickChat(initialPrompt: prompt, mode: mode, workspacePath: workspace,
+                                        preferPiFullPower: preferPi, autoRun: false)
+                case _ where !hud.canApplyCommand(generation):
+                    hud.returnCommand(text, reason: "O item aberto mudou. Confira e envie de novo")
                 case let .applyPreset(preset):
                     hud.applySurfacePreset(preset)
                 case .maximizeHUD:
@@ -34,10 +44,6 @@ enum AppRegistration {
                     hud.applyCommand(plan)
                 case let .confirmCardReply(id, _, _, _, actionID, _, _, note):
                     if let item, item.id == id { hud.prepareReply(item, actionID: actionID, note: note) }
-                case let .askPrism(prompt, mode, workspace, preferPi):
-                    guard registry?.isEnabled("prism") == true else { return }
-                    prism?.openQuickChat(initialPrompt: prompt, mode: mode, workspacePath: workspace,
-                                         preferPiFullPower: preferPi, autoRun: false)
                 }
             }
             MiniBoxUnifiedSurfaceBus.shared.connect(

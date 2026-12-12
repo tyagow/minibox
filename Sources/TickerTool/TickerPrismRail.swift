@@ -158,13 +158,14 @@ extension TickerHUDController {
         }
         let items = frozenItems ?? visibleItems
         let item = items.first { $0.id == state.selectedItemID } ?? items.first(where: \.hasPendingInteraction)
+        guard let routeCommand else {
+            returnCommand(text, reason: "O Prism ainda não está conectado ao Ticker")
+            return
+        }
         command = ""
         closeCommand()
         let generation = selectionGeneration
-        Task {
-            guard canApplyCommand(generation) else { return }
-            await routeCommand?(text, item, generation)
-        }
+        Task { await routeCommand(text, item, generation) }
     }
 
     public func applyCommand(_ plan: TickerHUDLayoutPlan) {

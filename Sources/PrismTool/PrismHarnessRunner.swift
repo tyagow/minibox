@@ -811,8 +811,9 @@ public actor PrismHarnessRunner {
                 try Task.checkCancellation()
                 if error.code == .cancelled { throw CancellationError() }
                 let host = connection.host
-                let detail = error.code == .appTransportSecurityRequiresSecureConnection ? "ATS" : error.localizedDescription
-                failure = .serverUnreachable("\(host) (\(detail), \(error.errorCode))")
+                failure = error.code == .appTransportSecurityRequiresSecureConnection
+                    ? .blockedByATS(host)
+                    : .serverUnreachable("\(host) (\(error.localizedDescription), \(error.errorCode))")
                 // The attempt must release its inference reservation before ensureTier can switch.
                 if !triedStart, current.backend == .splashLocal, current.model == "auto",
                    error.code == .cannotConnectToHost,
@@ -838,7 +839,7 @@ public actor PrismHarnessRunner {
             if reason == nil, failure.shouldTriggerFallback, MiniBoxPrivateEndpoint.isRemote(profile) {
                 remoteFailure = failure
                 current = localSplash(profile)
-                let message = await MiniBoxPrivateEndpoint.fallbackMessage(from: profile, to: current)
+                let message = await MiniBoxPrivateEndpoint.fallbackMessage(from: profile, to: current, after: failure)
                 onStatus?(message)
                 reason = message
                 continue
@@ -856,10 +857,11 @@ public actor PrismHarnessRunner {
             }
             guard let fallback else { throw remoteFailure ?? failure }
             let cause: String
-            switch remoteFailure ?? failure {
+            let primary = remoteFailure ?? failure
+            switch primary {
             case .serverUnreachable(let detail): cause = detail
             case .httpError(let code, _): cause = "\(Self.host(profile.resolvedEndpointURL)) (HTTP \(code))"
-            default: cause = failure.localizedDescription
+            default: cause = primary.localizedDescription
             }
             let message = "\(cause)\(localFailed ? " · M4 local indisponível" : "") → \(fallback.backend.shortName) · \(fallback.model)"
             onStatus?(message)

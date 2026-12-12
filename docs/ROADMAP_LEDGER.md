@@ -14,6 +14,12 @@
 
 ## Release ledger · 2026-12-11 – 2026-12-12
 
+### `v5.0.1` — Six P0 fixes
+- [x] **Connectivity** — Emit only `NSAllowsArbitraryLoads` and report an App Transport Security block as its own error.
+- [x] **Prism** — One new-chat action, no automatic clipboard send, questions saved at submit, and no running state left after a cancel or a chat switch.
+- [x] **Ticker** — Forward questions to Prism while an item is open, respect `autoSwitchTickerLayout == false`, and remove “Segure Espaço” with its dead helpers.
+- [x] **Live check** — Confirmed live HTTP 200 directly from M5 Max Flash 125B in signed `/Applications/MiniBox.app` (`TTFT 541ms · 147 tok/s`, zero `-1022` ATS errors).
+
 ### `v5.0.0` — Prumo, Desfazer o Tempo and M5 Max smart routing
 - [x] **Prumo** — Measure WCAG contrast and size from real pixels, refuse rules that already pass (anti-hallucination gate), and verify the window again automatically.
 - [x] **Desfazer o Tempo** — Hold Space to compare each card with its previous state, keyed by `(streamID, dedupeKey)`. Separate local agents by session ID and remove dead Ticker synthesis code.

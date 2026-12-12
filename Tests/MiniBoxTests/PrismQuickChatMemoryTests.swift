@@ -24,8 +24,51 @@ struct PrismQuickChatMemoryTests {
             from: Data(source[start.lowerBound..<end.upperBound].utf8), format: nil
         )
         let ats = try #require((plist as? [String: Any])?["NSAppTransportSecurity"] as? [String: Bool])
-        #expect(ats["NSAllowsLocalNetworking"] == true)
         #expect(ats["NSAllowsArbitraryLoads"] == true)
+        // With this key present macOS ignores NSAllowsArbitraryLoads and blocks Tailscale HTTP with -1022.
+        #expect(ats["NSAllowsLocalNetworking"] == nil)
+    }
+
+    @Test("A replaced, cancelled or abandoned request never stays running and never loses its question")
+    @MainActor
+    func interruptedRuns() throws {
+        func chat() -> PrismCardSession {
+            PrismCardSession(ingested: IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat"))
+        }
+        func storedPrompts(_ session: PrismCardSession) -> [String?] {
+            PrismSessionStore.shared.loadSession(id: session.sessionID)?.record.turns.map(\.prompt) ?? []
+        }
+        // No await before each cancel, so no request leaves this test.
+        let session = chat()
+        session.run(instruction: "Primeira")
+        #expect(session.isRunning && storedPrompts(session) == ["Primeira"])
+        session.run(instruction: "Segunda")
+        #expect(session.turns.map(\.isRunning) == [false, true])
+        #expect(session.turns[0].isInterrupted && session.turns[0].prompt == "Primeira")
+        session.turns[1].markdown = "Resposta parcial"
+        session.cancel()
+        #expect(!session.isRunning && session.turns[1].isInterrupted)
+        #expect(session.turns[1].error == nil && session.turns[1].markdown == "Resposta parcial")
+        #expect(storedPrompts(session) == ["Primeira", "Segunda"])
+
+        let abandoned = chat()
+        let host = PrismCardHostState(initialSession: abandoned)
+        abandoned.run(instruction: "Antes do primeiro token")
+        host.pushSession(chat())
+        #expect(!abandoned.isRunning && !host.activeSession.isRunning)
+        let record = try #require(PrismSessionStore.shared.loadSession(id: abandoned.sessionID)?.record)
+        let restored = PrismCardSession(record: record, imagePNGData: nil)
+        #expect(restored.turns.map(\.prompt) == ["Antes do primeiro token"])
+        #expect(restored.turns.allSatisfy { $0.isInterrupted && !$0.isRunning })
+    }
+
+    @Test("An empty chat is never saved, even with a folder attached")
+    @MainActor
+    func emptyChatStaysOffDisk() {
+        let session = PrismCardSession(ingested: IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat"))
+        session.setWorkspacePath(FileManager.default.temporaryDirectory.path, autoEnableFullPower: false)
+        #expect(session.workspacePath != nil && !session.persistToStore())
+        #expect(PrismSessionStore.shared.loadSession(id: session.sessionID) == nil)
     }
 
     private final class FlashServer: URLProtocol, @unchecked Sendable {

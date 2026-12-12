@@ -78,6 +78,21 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.tier = tier
     }
 
+    static let interruptedLabel = "Interrompido"
+
+    /// True when the request stopped before its answer finished. The question and any partial answer stay.
+    public var isInterrupted: Bool { error == Self.interruptedLabel || metrics == Self.interruptedLabel }
+
+    /// Ends a running turn. Without an answer it becomes retryable, and a partial answer stays readable.
+    mutating func interrupt() {
+        guard isRunning else { return }
+        finishThinking()
+        status = ""
+        isRunning = false
+        if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { error = Self.interruptedLabel }
+        else { metrics = Self.interruptedLabel }
+    }
+
     public init(stored: PrismStoredTurn) {
         self.id = stored.id
         self.prompt = stored.prompt
@@ -341,9 +356,15 @@ public final class PrismCardSession {
 
     @discardableResult
     public func persistToStore() -> Bool {
-        let completedTurns = turns.filter { !$0.isRunning }
+        // A running turn is stored as interrupted, so its question survives a session switch or a quit.
+        let storedTurns = turns.map { turn in
+            var stored = turn
+            stored.interrupt()
+            return stored
+        }
         let hasText = !ingested.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard hasText || ingested.hasImage || !completedTurns.isEmpty || !memory.isEmpty || systemContext != nil || audioFilePath != nil || workspacePath != nil else {
+        // A folder or a system context alone is only setup. An empty chat never reaches the history.
+        guard hasText || ingested.hasImage || !storedTurns.isEmpty || !memory.isEmpty || audioFilePath != nil else {
             return false
         }
 
@@ -358,10 +379,10 @@ public final class PrismCardSession {
             || title == "Quick Chat"
             || title.hasPrefix("Prism Note ·")
             || title.hasPrefix("Vision Capture ·")
-        if let firstAnswerTurn = completedTurns.first(where: { $0.error == nil && !$0.markdown.isEmpty }) {
+        if let firstAnswerTurn = turns.first(where: { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }) {
             let answerMarkdown = firstAnswerTurn.deSlopReport?.formattedMarkdown ?? firstAnswerTurn.markdown
             if !hasDerivedAnswerTitle || isDefaultTitle {
-                let firstQuestion = (completedTurns.first?.prompt ?? completedTurns.first?.displayPrompt ?? "")
+                let firstQuestion = (storedTurns.first?.prompt ?? storedTurns.first?.displayPrompt ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !hasText && !ingested.hasImage && !firstQuestion.isEmpty {
                     title = PrismSessionRecord.deriveTitle(
@@ -387,7 +408,7 @@ public final class PrismCardSession {
                 memory.updatedAt = Date()
             }
         } else if title == "New Scratchpad" || title == "Quick Chat" {
-            let fallbackPrompt = completedTurns.first?.prompt ?? completedTurns.first?.displayPrompt ?? ""
+            let fallbackPrompt = storedTurns.first?.prompt ?? storedTurns.first?.displayPrompt ?? ""
             if hasText || !fallbackPrompt.isEmpty || ingested.hasImage {
                 title = PrismSessionRecord.deriveTitle(
                     sourceText: hasText ? ingested.text : fallbackPrompt,
@@ -407,7 +428,7 @@ public final class PrismCardSession {
             imageFileName: ingested.hasImage ? "\(sessionID.uuidString).png" : nil,
             imagePixelWidth: ingested.imagePixelSize.map { Double($0.width) },
             imagePixelHeight: ingested.imagePixelSize.map { Double($0.height) },
-            turns: completedTurns.map { $0.toStoredTurn() },
+            turns: storedTurns.map { $0.toStoredTurn() },
             memory: memory,
             systemContext: systemContext,
             audioFilePath: audioFilePath,
@@ -558,7 +579,7 @@ public final class PrismCardSession {
         executionProfile: PrismProfile? = nil,
         openDiagram: Bool = false
     ) {
-        activeTask?.cancel()
+        interruptActiveRun()
         let effectiveTier = tier ?? chatMode.routingTier
         selectedTier = effectiveTier
         if executionProfile == nil, useWebSearch && effectiveTier == .quickSummary {
@@ -604,6 +625,7 @@ public final class PrismCardSession {
         splashRecovery = nil
         turns.append(newTurn)
         showVisualTab = false
+        persistToStore()
 
         let sourceText = ingested.text
         let imagePNGData = ingested.imagePNGData
@@ -1064,25 +1086,25 @@ public final class PrismCardSession {
             tier: turn.tier,
             instruction: turn.prompt,
             displayPrompt: turn.displayPrompt,
-            useWebSearch: !turn.webSources.isEmpty
+            useWebSearch: !turn.webSources.isEmpty || (turn.isInterrupted && chatMode == .web)
         )
     }
 
     public func cancel() {
-        let hadPartialContent = turns.contains { $0.isRunning && !$0.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        activeTask?.cancel()
-        activeTask = nil
         distillTask?.cancel()
         distillTask = nil
         isDistillingMemory = false
-        for i in turns.indices where turns[i].isRunning {
-            turns[i].finishThinking()
-            turns[i].isRunning = false
-            turns[i].status = ""
-        }
-        if hadPartialContent {
-            persistToStore()
-        }
+        if interruptActiveRun() { persistToStore() }
+    }
+
+    /// The only place that cancels a request. It settles the turn in the same step, so no spinner can stay behind.
+    @discardableResult
+    private func interruptActiveRun() -> Bool {
+        activeTask?.cancel()
+        activeTask = nil
+        guard isRunning else { return false }
+        for i in turns.indices { turns[i].interrupt() }
+        return true
     }
 
     private func updateTurn(id: UUID, _ mutate: (inout PrismConversationTurn) -> Void) {
@@ -1332,7 +1354,8 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
                systemContextID: nil
            ),
            let loaded = PrismSessionStore.shared.loadSession(id: cached.id),
-           loaded.record.turns.contains(where: { $0.error == nil && !$0.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+           loaded.record.turns.contains(where: { $0.error == nil && $0.metrics != PrismConversationTurn.interruptedLabel
+               && !$0.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
             let restored = PrismCardSession(record: loaded.record, imagePNGData: loaded.imagePNGData)
             restored.loadedFromCache = true
             presentSession(restored, autoRunInstruction: nil, shouldAutoRun: false)
@@ -1778,16 +1801,18 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         }
     }
 
-    func startNewScratchSession() {
-        let scratch = PrismCardSession(
-            ingested: IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat")
-        )
-        presentSession(scratch, autoRunInstruction: nil, shouldAutoRun: false)
-        hostState?.commandFocusTrigger &+= 1
+    /// The one new-chat action behind `+ Novo`, `⌘N`, the history rail and `⌘⇧E` without a selection.
+    /// It reuses an untouched empty chat and keeps an unsent draft in its own session.
+    func newChat() {
+        revealChatIfNeeded()
+        let hasDraft = hostState?.activeSession.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        presentQuickChat(forceNew: hasDraft)
     }
 
     func deleteSession(id: UUID) {
         let deletedSnapshot = PrismSessionStore.shared.loadSession(id: id)
+        // Stop the request first. A later cancel would save the deleted session again.
+        if hostState?.activeSession.sessionID == id { hostState?.activeSession.cancel() }
         PrismSessionStore.shared.deleteSession(id: id)
         if let host = hostState {
             let deletingActive = (host.activeSession.sessionID == id)
@@ -1802,10 +1827,10 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
                         host.pushSession(restored)
                         bindTurnCompletionCallback(to: restored)
                     } else {
-                        startNewScratchSession()
+                        newChat()
                     }
                 } else {
-                    startNewScratchSession()
+                    newChat()
                 }
             }
         }
@@ -1966,8 +1991,8 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             onOpenSession: { [weak self] id in
                 self?.openSession(id: id)
             },
-            onNewScratchSession: { [weak self] in
-                self?.startNewScratchSession()
+            onNewChat: { [weak self] in
+                self?.newChat()
             },
             onNewQuickChatInWorkspace: { [weak self] path in
                 self?.presentQuickChat(workspacePath: path, forceNew: true)
@@ -2331,7 +2356,7 @@ private struct PrismFloatingCardView: View {
     let onGoBack: () -> Void
     let onGoForward: () -> Void
     let onOpenSession: (UUID) -> Void
-    let onNewScratchSession: () -> Void
+    let onNewChat: () -> Void
     let onNewQuickChatInWorkspace: (String) -> Void
     let onDeleteSession: (UUID) -> Void
     let onToggleHistoryPin: (UUID) -> Void
@@ -2666,7 +2691,7 @@ private struct PrismFloatingCardView: View {
                         filter: $historyFilter,
                         isSearchFocused: $isHistorySearchFocused,
                         onOpenSession: onOpenSession,
-                        onNewSession: onNewScratchSession,
+                        onNewSession: onNewChat,
                         onTogglePin: onToggleHistoryPin,
                         onDeleteSession: onDeleteSession
                     )
@@ -2692,16 +2717,19 @@ private struct PrismFloatingCardView: View {
         }
         .background(cardBackdrop.ignoresSafeArea())
         .background {
+            // Outside the disabled group: ⌘N also brings the chat back when only Ticker is visible.
+            Button("", action: onNewChat)
+                .keyboardShortcut("n", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0.001)
+                .accessibilityHidden(true)
+        }
+        .background {
             Group {
                 Button("") {
                     focusHistorySearch()
                 }
                 .keyboardShortcut("f", modifiers: .command)
-
-                Button("") {
-                    onNewScratchSession()
-                }
-                .keyboardShortcut("n", modifiers: .command)
 
                 Button("") {
                     switchChatMode(.fast)
@@ -2758,7 +2786,7 @@ private struct PrismFloatingCardView: View {
             }
         }
         .onChange(of: hostState.commandFocusTrigger) { _, _ in
-            scheduleCommandFocus()
+            scheduleCommandFocus(explicit: true)
         }
         .onChange(of: hostState.voiceStartTrigger) { _, _ in
             startVoiceDictation()
@@ -2933,10 +2961,12 @@ private struct PrismFloatingCardView: View {
         session.turns.isEmpty && isPureQuickChat
     }
 
-    private func scheduleCommandFocus() {
+    /// `explicit` means the user asked for the chat, so an item left open in Ticker does not keep the cursor.
+    private func scheduleCommandFocus(explicit: Bool = false) {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(35))
-            guard !showModelSwitcherPopover, !tickerOnly, !bus.expanded || !bus.state.isUserEditing else { return }
+            guard !showModelSwitcherPopover, !tickerOnly,
+                  explicit || !bus.expanded || !bus.state.isUserEditing else { return }
             isCommandFocused = true
         }
     }
@@ -2974,13 +3004,6 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    private static var liveQuickChatShortcutLabel: String {
-        MiniAppRegistry.persistedHotkeyDisplayString(
-            forActionID: PrismMiniApp.quickChatActionID,
-            defaultHotkey: PrismMiniApp.quickChatHotkey
-        ) ?? "—"
-    }
-
     private func focusHistorySearch() {
         if !hostState.showHistorySidebar {
             onToggleSidebar()
@@ -3002,7 +3025,18 @@ private struct PrismFloatingCardView: View {
 
         let narrow = headerWidth < metrics.space(350)
         return HStack(spacing: metrics.space(narrow ? 3 : 6)) {
-            // Left Visual Controls: Histórico + Back/Forward + Novo Chat
+            headerActionPill(
+                id: "header.newchat",
+                symbol: "plus",
+                title: "Novo",
+                alwaysShowsTitle: true,
+                tooltipTitle: "Nova Conversa (⌘N)",
+                tooltipDetail: "Abrir um chat limpo preservando o atual no histórico",
+                placement: .topLeading,
+                action: onNewChat
+            )
+
+            // Left Visual Controls: Histórico + Back/Forward
             headerActionPill(
                 id: "header.history",
                 symbol: "sidebar.left",
@@ -3073,19 +3107,6 @@ private struct PrismFloatingCardView: View {
                     RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                         .strokeBorder(Color.white.opacity(0.095), lineWidth: 0.7)
                 )
-            }
-
-            if isPureQuickChat {
-                headerActionPill(
-                    id: "header.newchat",
-                    symbol: "plus",
-                    title: "Novo",
-                    tooltipTitle: "Nova Conversa (⌘N)",
-                    tooltipDetail: "Abrir um Quick Chat limpo preservando o atual no histórico",
-                    placement: .topLeading
-                ) {
-                    onNewScratchSession()
-                }
             }
 
             if !narrow && isPureQuickChat && !session.turns.isEmpty && session.title != "Quick Chat" {
@@ -3306,6 +3327,7 @@ private struct PrismFloatingCardView: View {
         id: String,
         symbol: String,
         title: String? = nil,
+        alwaysShowsTitle: Bool = false,
         tooltipTitle: String,
         tooltipDetail: String,
         accent: Color = prismAccent,
@@ -3314,7 +3336,7 @@ private struct PrismFloatingCardView: View {
         placement: PrismHoverPlacement = .topTrailing,
         action: @escaping () -> Void
     ) -> some View {
-        let showTitle = headerWidth >= metrics.space(550) && metrics.text < 1.6
+        let showTitle = alwaysShowsTitle || headerWidth >= metrics.space(550) && metrics.text < 1.6
         let isHovered = hoveredControlID == id && !disabled
         let fill: Color = {
             if isActive { return accent.opacity(isHovered ? 0.34 : 0.22) }
@@ -3585,49 +3607,6 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    private func headerIconButton(
-        id: String,
-        symbol: String,
-        tint: Color = .white.opacity(0.80),
-        label: String,
-        detail: String,
-        accent: Color = prismAccent,
-        isActive: Bool = false,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isHovered = hoveredControlID == id && !disabled
-        let fillOpacity: Double = isHovered ? 0.34 : (isActive ? 0.24 : 0.0)
-        let borderOpacity: Double = isHovered ? 0.62 : (isActive ? 0.48 : 0.0)
-        return Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: metrics.icon(12), weight: .medium))
-                .foregroundStyle(disabled ? .white.opacity(0.24) : (isHovered || isActive ? .white : tint))
-                .frame(width: metrics.controlHeight(27), height: metrics.controlHeight(26))
-                .background(
-                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
-                        .fill(fillOpacity > 0 ? accent.opacity(fillOpacity) : Color.clear)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
-                        .strokeBorder(borderOpacity > 0 ? accent.opacity(borderOpacity) : Color.clear, lineWidth: 0.75)
-                )
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .onHover { hovering in
-            setHover(
-                hovering,
-                id: id,
-                title: label,
-                detail: detail,
-                symbol: symbol,
-                accent: accent,
-                placement: .topTrailing
-            )
-        }
-    }
-
     private func tabPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
@@ -3665,26 +3644,6 @@ private struct PrismFloatingCardView: View {
         let latest = session.latestMarkdown.trimmingCharacters(in: .whitespacesAndNewlines)
         if !latest.isEmpty { return latest }
         return session.fullSourceHandoffText
-    }
-
-    private var headerAudioScopeDetail: String {
-        if session.hasOriginalSourceText {
-            return "Full source text (\(session.ingested.wordCount)w)"
-        }
-        if !session.latestMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "Latest reply (no source text)"
-        }
-        return "Select text first"
-    }
-
-    private var headerDigestScopeDetail: String {
-        if session.hasOriginalSourceText {
-            return "Full source text (\(session.ingested.wordCount)w) → Queue"
-        }
-        if !session.latestMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "Latest reply → Queue"
-        }
-        return "Select text first"
     }
 
     private var chipContextScopeSummary: String {
@@ -4210,44 +4169,46 @@ private struct PrismFloatingCardView: View {
                                         emptyProjectPill(name: proj.name, path: proj.path)
                                     }
 
-                                    Button {
-                                        if let clip = SelectedTextIngestor.captureClipboardText() {
-                                            if PrismYouTubeTranscriptFetcher.extractVideoID(from: clip.text) != nil {
-                                                loadDroppedTextOrYouTube(clip.text)
+                                    if SelectedTextIngestor.clipboardHasText {
+                                        Button {
+                                            if let clip = SelectedTextIngestor.captureClipboardText() {
+                                                if PrismYouTubeTranscriptFetcher.extractVideoID(from: clip.text) != nil {
+                                                    loadDroppedTextOrYouTube(clip.text)
+                                                } else {
+                                                    session.updateIngestedSource(clip)
+                                                    scratchInputText = clip.text
+                                                    ToastHUD.shared.show(
+                                                        title: "Clipboard anexado",
+                                                        subtitle: "\(clip.wordCount) palavras prontas para perguntar",
+                                                        symbolName: "doc.on.clipboard",
+                                                        accent: prismAccent
+                                                    )
+                                                    scheduleCommandFocus()
+                                                }
                                             } else {
-                                                session.updateIngestedSource(clip)
-                                                scratchInputText = clip.text
                                                 ToastHUD.shared.show(
-                                                    title: "Clipboard anexado",
-                                                    subtitle: "\(clip.wordCount) palavras prontas para perguntar",
+                                                    title: "Clipboard vazio",
+                                                    subtitle: "Copie um texto ou link do YouTube antes",
                                                     symbolName: "doc.on.clipboard",
-                                                    accent: prismAccent
+                                                    accent: MiniBoxTheme.signalAmber
                                                 )
-                                                scheduleCommandFocus()
                                             }
-                                        } else {
-                                            ToastHUD.shared.show(
-                                                title: "Clipboard vazio",
-                                                subtitle: "Copie um texto ou link do YouTube antes",
-                                                symbolName: "doc.on.clipboard",
-                                                accent: MiniBoxTheme.signalAmber
-                                            )
+                                        } label: {
+                                            HStack(spacing: metrics.space(5)) {
+                                                Image(systemName: "doc.on.clipboard")
+                                                    .font(.system(size: metrics.icon(10), weight: .semibold))
+                                                    .foregroundStyle(.white.opacity(0.55))
+                                                Text("Usar clipboard")
+                                                    .font(metrics.font(11.5, weight: .medium))
+                                            }
+                                            .foregroundStyle(.white.opacity(0.74))
+                                            .padding(.horizontal, metrics.space(11))
+                                            .padding(.vertical, metrics.space(6))
+                                            .background(Capsule().fill(Color.white.opacity(0.055)))
+                                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
                                         }
-                                    } label: {
-                                        HStack(spacing: metrics.space(5)) {
-                                            Image(systemName: "doc.on.clipboard")
-                                                .font(.system(size: metrics.icon(10), weight: .semibold))
-                                                .foregroundStyle(.white.opacity(0.55))
-                                            Text("Clipboard")
-                                                .font(metrics.font(11.5, weight: .medium))
-                                        }
-                                        .foregroundStyle(.white.opacity(0.74))
-                                        .padding(.horizontal, metrics.space(11))
-                                        .padding(.vertical, metrics.space(6))
-                                        .background(Capsule().fill(Color.white.opacity(0.055)))
-                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
 
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -4419,7 +4380,7 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
-            if let error = turn.error {
+            if let error = turn.error, !turn.isInterrupted {
                 VStack(alignment: .leading, spacing: metrics.space(8)) {
                     Label("Harness Error", systemImage: "exclamationmark.triangle.fill")
                         .font(metrics.font(12, weight: .semibold))
@@ -4518,7 +4479,13 @@ private struct PrismFloatingCardView: View {
                         transformBar(turn, isLatest: isLatest).opacity(isTurnHovered ? 1 : 0.61)
                             .animation(.easeOut(duration: 0.14), value: isTurnHovered)
                     }
-                    if let timing = turn.metrics ?? turn.speedLabel {
+                    if turn.isInterrupted {
+                        Button { session.retryTurn(turn) } label: {
+                            Label("Interrompido · Tentar de novo", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(.plain).font(metrics.font(11.5, weight: .medium)).foregroundStyle(.white.opacity(0.82))
+                        .disabled(session.isRunning)
+                    } else if let timing = turn.metrics ?? turn.speedLabel {
                         Text(timing).font(metrics.font(10, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.43)).textSelection(.enabled)
                     }

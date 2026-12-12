@@ -3,6 +3,15 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [5.0.1] - 2026-12-12
+
+- **Private servers over HTTP** — Removed the network setting that made macOS block plain HTTP to private servers such as the M5 Max over Tailscale (error -1022). If macOS blocks a request, Prism now says so instead of reporting the server as offline.
+- **New chat in Prism** — `+ Novo` is always the first button. It does the same as `⌘N`: open a clean chat and place the cursor in it. `⌘⇧E` without a selection also opens an empty chat and never sends the clipboard. Empty chats are no longer saved to the history.
+- **Interrupted answers** — Prism saves each question when you send it. If you cancel, send another question or switch chats, the answer shows “Interrompido · Tentar de novo” instead of a spinner that never stops.
+- **Questions from Ticker** — A question typed with an item open now reaches Prism. If a command cannot be delivered, Ticker puts the text back in the field.
+- **Automatic layout off means off** — With automatic switching off, changing apps no longer moves or resizes Ticker or changes its filters and channels.
+- **Removed** — “Segure Espaço” (Desfazer o Tempo) and unused helper code. Ticker still shows what changed since you last opened an alert.
+
 ## [5.0.0] - 2026-12-12
 
 - **Prumo** — Measure WCAG contrast or element size from the pixels of a SnapShot selection. Prumo only accepts a rule that fails right now, so an agent cannot claim a fix for a problem that was never there. It then measures the window again by itself and reports when the rule passes.

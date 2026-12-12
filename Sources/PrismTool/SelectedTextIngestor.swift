@@ -60,6 +60,9 @@ public enum SelectedTextIngestor {
         return nil
     }
 
+    /// Checks the clipboard type only. The text is read after the user asks for it.
+    static var clipboardHasText: Bool { NSPasteboard.general.availableType(from: [.string]) != nil }
+
     public static func captureClipboardText() -> IngestedText? {
         guard let str = NSPasteboard.general.string(forType: .string),
               !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

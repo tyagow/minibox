@@ -1,51 +1,24 @@
-import AppKit
+import Foundation
 import Testing
 @testable import TickerTool
 
 @MainActor
 struct TickerTimeDiffAndSessionTests {
-    @Test func streamHistorySurvivesReplacementAndRestart() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("board.json")
+    @Test func readDiffFollowsTheLogicalAlertAcrossReplacementAndRestart() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let stream = UUID()
-        let board = TickerStore(storageURL: url)
-        let first = try #require(board.post(text: "Service", details: "Stable", priority: .urgent,
-                                            incidentStatus: .mitigating, streamID: stream, dedupeKey: "stream:\(stream.uuidString):db"))
-        #expect(board.dismiss(id: first.id))
-        let reopened = TickerStore(storageURL: url)
-        let next = try #require(reopened.post(text: "Service", details: "Stable", priority: .normal,
-                                              incidentStatus: .advisory, streamID: stream, dedupeKey: "db"))
-        #expect(first.id != next.id)
-        let seal = try #require(reopened.seal(for: next))
-        #expect(seal.previousSnapshot?.payloadFingerprint.incident == .mitigating)
-        #expect(seal.difference == .changed([.status, .priority]))
-        let unrelated = try #require(reopened.post(text: "Other", streamID: UUID(), dedupeKey: "db"))
-        #expect(reopened.seal(for: unrelated)?.difference == .initial)
-        #expect(reopened.dismiss(id: next.id))
-        let replay = try #require(reopened.post(text: "Service", details: "Stable", incidentStatus: .advisory,
-                                                streamID: stream, dedupeKey: "db"))
-        #expect(replay.id != next.id)
-        #expect(reopened.seal(for: replay)?.difference == .unchanged)
-        let edited = try #require(reopened.post(text: "Ready", details: "OK", fullContent: "Log",
-            visual: .init(metrics: [.init(label: "Errors", value: "0")]), streamID: stream, dedupeKey: "db"))
-        #expect(edited.id == replay.id)
-        #expect(reopened.seal(for: edited)?.difference == .changed([.text, .details, .fullContent, .metrics]))
-    }
+        let first = TickerItem(text: "Service", details: "Down", priority: .urgent, streamID: stream,
+                               dedupeKey: "stream:\(stream.uuidString):db")
+        #expect(TickerReadDiffEngine(defaults: defaults).open(first).isEmpty)
 
-    @Test func recoveredSpikeExpiresAfterEightHours() {
-        typealias Seal = TickerReadDiffEngine.Seal
-        let start = Date()
-        let normal = TickerItem(text: "Healthy", dedupeKey: "api")
-        let initial = Seal(normal, after: nil, now: start)
-        let spike = Seal(.init(text: "Down", priority: .breaking, dedupeKey: "api"),
-                         after: initial, now: start.addingTimeInterval(10))
-        let recovered = Seal(normal, after: spike, now: start.addingTimeInterval(20))
-        #expect(recovered.worstIntermediateSnapshot(at: start.addingTimeInterval(20))?.payloadFingerprint.priority == .breaking)
-        let repeatEvent = Seal(normal, after: recovered, now: start.addingTimeInterval(30))
-        #expect(repeatEvent.difference == .unchanged)
-        #expect(repeatEvent.worstIntermediateSnapshot(at: start.addingTimeInterval(8 * 3600))?.payloadFingerprint.text == "Down")
-        #expect(repeatEvent.worstIntermediateSnapshot(at: start.addingTimeInterval(8 * 3600 + 11)) == nil)
+        let reopened = TickerReadDiffEngine(defaults: defaults)
+        let next = TickerItem(text: "Service", details: "Stable", streamID: stream, dedupeKey: "db")
+        #expect(first.id != next.id && TickerReadDiffEngine.logicalKey(for: first) == TickerReadDiffEngine.logicalKey(for: next))
+        #expect(Set(reopened.open(next).map(\.label)) == ["Prioridade", "Detalhes"])
+        #expect(reopened.open(next).isEmpty)
+        #expect(reopened.open(TickerItem(text: "Other", streamID: UUID(), dedupeKey: "db")).isEmpty)
     }
 
     @Test func localRepliesBelongToThePostingSession() async throws {
@@ -90,18 +63,5 @@ struct TickerTimeDiffAndSessionTests {
             #expect(board.items.first?.interaction?.agentReceipt == nil)
             #expect(try ack(header: session) == 200)
         }
-    }
-
-    @Test func spaceNeverInterceptsTextEditing() {
-        let editor = NSTextView()
-        editor.isEditable = true
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 80),
-                              styleMask: .titled, backing: .buffered, defer: true)
-        window.contentView = editor
-        #expect(window.makeFirstResponder(editor))
-        #expect(!TickerTimeScrub.allowsSpace(firstResponder: window.firstResponder))
-        #expect(!TickerTimeScrub.allowsSpace(firstResponder: NSTextField()))
-        #expect(TickerTimeScrub.allowsSpace(firstResponder: NSView()))
     }
 }
