@@ -183,8 +183,9 @@ struct CenterTests {
         #expect(model.canPick(0) == nil)
         #expect(model.canPick(3) == 3)
         let places = model.layout
-        var picked = false
-        idea.yield(MiniBoxCenterAction(id: "idea.1", title: "Resumir o erro", detail: "", key: "1", symbol: "sparkles", color: .mint) { picked = true })
+        @MainActor final class Flag { var value = false }
+        let picked = Flag()
+        idea.yield(MiniBoxCenterAction(id: "idea.1", title: "Resumir o erro", detail: "", key: "1", symbol: "sparkles", color: .mint) { picked.value = true })
         idea.finish()
         for _ in 0..<200 where model.gone.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         #expect(model.gone == [1, 2])
@@ -194,8 +195,8 @@ struct CenterTests {
         #expect(model.isOpen)
         center.pick(0)
         #expect(!model.isOpen)
-        for _ in 0..<200 where !picked { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(picked)
+        for _ in 0..<200 where !picked.value { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(picked.value)
     }
 
     @Test("Center pictures", .enabled(if: ProcessInfo.processInfo.environment["MINIBOX_PREVIEW_DIR"] != nil))

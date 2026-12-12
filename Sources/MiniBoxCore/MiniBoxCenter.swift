@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 
 /// One thing the center can start. Each also has its own global shortcut, so the center teaches the shortcuts.
-public struct MiniBoxCenterAction: Identifiable {
+public struct MiniBoxCenterAction: Identifiable, Sendable {
     public let id: String
     let title: String
     let detail: String
@@ -14,7 +14,7 @@ public struct MiniBoxCenterAction: Identifiable {
     let badge: Int
     /// A place that is kept for an idea the private AI still writes.
     var isWaiting = false
-    let perform: @MainActor () -> Void
+    let perform: @MainActor @Sendable () -> Void
 
     static func waiting(_ index: Int) -> Self {
         var place = Self(id: "idea.\(index + 1)", title: "", detail: "", key: "\0", symbol: "sparkle", color: .mint) {}
@@ -23,7 +23,7 @@ public struct MiniBoxCenterAction: Identifiable {
     }
 
     public init(id: String, title: String, detail: String, key: Character, symbol: String, color: Color,
-                shortcut: String = "", badge: Int = 0, perform: @escaping @MainActor () -> Void) {
+                shortcut: String = "", badge: Int = 0, perform: @escaping @MainActor @Sendable () -> Void) {
         self.id = id
         self.title = title
         self.detail = detail
