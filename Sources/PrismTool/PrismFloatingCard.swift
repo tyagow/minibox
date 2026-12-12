@@ -195,6 +195,9 @@ public final class PrismCardSession {
 
     public let sessionID: UUID
     public let createdAt: Date
+    /// An anonymous conversation lives only in memory. It never reaches the history, the search, the memory or another app.
+    public let isEphemeral: Bool
+    static let ephemeralTitle = "Conversa anônima"
     public var title: String
     public var ingested: IngestedText
     public var selectedTier: PrismTier = .quickSummary
@@ -205,7 +208,6 @@ public final class PrismCardSession {
     public var commandText: String = ""
     var studioID: PrismChatArtifact.ID?
     private var lastStreamedVisual: PrismChatArtifact.ID?
-    private var pendingDiagram: UUID?
 
     public var turns: [PrismConversationTurn] = []
     fileprivate var splashRecovery: String?
@@ -296,12 +298,15 @@ public final class PrismCardSession {
     private var hasDerivedAnswerTitle: Bool = false
     private var lastAutoDistilledTurnCount: Int = 0
 
-    public init(ingested: IngestedText) {
+    public init(ingested: IngestedText, isEphemeral: Bool = false) {
+        self.isEphemeral = isEphemeral
         self.sessionID = UUID()
         self.createdAt = Date()
         self.ingested = ingested
         let hasContent = !ingested.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || ingested.hasImage
-        if hasContent {
+        if isEphemeral {
+            self.title = Self.ephemeralTitle
+        } else if hasContent {
             self.title = PrismSessionRecord.deriveTitle(
                 sourceText: ingested.text,
                 firstMarkdown: "",
@@ -330,6 +335,7 @@ public final class PrismCardSession {
     }
 
     public init(record: PrismSessionRecord, imagePNGData: Data?) {
+        self.isEphemeral = false
         self.sessionID = record.id
         self.createdAt = record.createdAt
         self.title = record.title
@@ -371,6 +377,7 @@ public final class PrismCardSession {
 
     @discardableResult
     public func persistToStore() -> Bool {
+        guard !isEphemeral else { return false }
         // A running turn is stored as interrupted, so its question survives a session switch or a quit.
         let storedTurns = turns.map { turn in
             var stored = turn
@@ -462,7 +469,7 @@ public final class PrismCardSession {
 
     public func updateIngestedSource(_ newIngested: IngestedText) {
         ingested = newIngested
-        if !hasDerivedAnswerTitle {
+        if !hasDerivedAnswerTitle, !isEphemeral {
             title = PrismSessionRecord.deriveTitle(
                 sourceText: newIngested.text,
                 firstMarkdown: "",
@@ -477,7 +484,7 @@ public final class PrismCardSession {
         let cleaned = newTitle
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return }
+        guard !cleaned.isEmpty, !isEphemeral else { return }
         title = cleaned
         hasDerivedAnswerTitle = true
     }
@@ -592,8 +599,7 @@ public final class PrismCardSession {
         displayPrompt: String? = nil,
         useWebSearch: Bool = false,
         includeVault: Bool = false,
-        executionProfile: PrismProfile? = nil,
-        openDiagram: Bool = false
+        executionProfile: PrismProfile? = nil
     ) {
         interruptActiveRun()
         let effectiveTier = tier ?? chatMode.routingTier
@@ -637,7 +643,6 @@ public final class PrismCardSession {
             tier: effectiveTier
         )
         let turnID = newTurn.id
-        pendingDiagram = openDiagram ? turnID : nil
         splashRecovery = nil
         turns.append(newTurn)
         persistToStore()
@@ -975,7 +980,7 @@ public final class PrismCardSession {
     }
 
     private func distillMemory(silent: Bool, autoDistillTurnCount: Int?) {
-        guard !isDistillingMemory else { return }
+        guard !isDistillingMemory, !isEphemeral else { return }
         let completedTurns: [(question: String, answer: String)] = turns.compactMap { turn in
             guard !turn.isRunning, turn.error == nil, !turn.markdown.isEmpty else { return nil }
             let q = turn.displayPrompt ?? turn.prompt ?? "Analyze content"
@@ -1090,7 +1095,7 @@ public final class PrismCardSession {
 
     public func applySystemContext(_ context: PrismSystemContext?) {
         systemContext = context
-        if let context,
+        if let context, !isEphemeral,
            !PrismSystemContext.builtInPresets.contains(where: { $0.id == context.id }) {
             PrismSessionStore.shared.rememberSystemContext(context)
         }
@@ -1133,12 +1138,11 @@ public final class PrismCardSession {
     private func updateTurn(id: UUID, _ mutate: (inout PrismConversationTurn) -> Void) {
         guard let idx = turns.firstIndex(where: { $0.id == id }) else { return }
         mutate(&turns[idx])
-        guard turns[idx].error == nil, studioID != nil || pendingDiagram == id else { return }
+        guard turns[idx].error == nil, studioID != nil else { return }
         let segments = turns[idx].segments
         guard let index = segments.lastIndex(where: { if case .visual = $0 { true } else { false } }) else { return }
         let latest = PrismChatArtifact.ID(turn: id, index: index)
         if latest != lastStreamedVisual {
-            pendingDiagram = nil
             lastStreamedVisual = latest
             studioID = latest
         }
@@ -1178,12 +1182,23 @@ final class PrismCardHostState {
     var stashedDraftSessions: [UUID: PrismCardSession] = [:]
     private var stashedDraftOrder: [UUID] = []
     private static let maxStashedDrafts = 12
+    /// The one anonymous conversation. This is its only reference, so it ends with the window or with `endEphemeral`.
+    private(set) var ephemeral: PrismCardSession?
 
     init(initialSession: PrismCardSession) {
         self.activeSession = initialSession
+        ephemeral = initialSession.isEphemeral ? initialSession : nil
+    }
+
+    /// Forgets the anonymous conversation and stops its request. There is no undo.
+    func endEphemeral() {
+        ephemeral?.onTurnCompleted = nil
+        ephemeral?.cancel()
+        ephemeral = nil
     }
 
     private func stashActiveSessionIfDraft() {
+        guard !activeSession.isEphemeral else { return }
         let id = activeSession.sessionID
         let hasUnsentDraft = !activeSession.commandText
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1217,6 +1232,10 @@ final class PrismCardHostState {
         stashedDraftSessions.removeValue(forKey: session.sessionID)
         stashedDraftOrder.removeAll(where: { $0 == session.sessionID })
         session.isPinned = previousPin
+        if session.isEphemeral, ephemeral !== session {
+            endEphemeral()
+            ephemeral = session
+        }
         activeSession = session
     }
 
@@ -1546,6 +1565,11 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             return
         }
         guard host.activeSession.sessionID != id else { return }
+        if let ephemeral = host.ephemeral, ephemeral.sessionID == id {
+            host.pushSession(ephemeral)
+            bindTurnCompletionCallback(to: ephemeral)
+            return
+        }
         if let stashed = host.popStashedDraftSession(id: id) {
             host.pushSession(stashed)
             bindTurnCompletionCallback(to: stashed)
@@ -1588,6 +1612,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
            let existingPanel = panel,
            let host = hostState,
            host.activeSession.turns.isEmpty,
+           !host.activeSession.isEphemeral,
            !host.activeSession.hasOriginalSourceText,
            !host.activeSession.ingested.hasImage {
             let hasUnsentDraft = !host.activeSession.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1682,6 +1707,24 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         revealChatIfNeeded()
         let hasDraft = hostState?.activeSession.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         presentQuickChat(forceNew: hasDraft)
+    }
+
+    /// Opens the anonymous conversation, or starts one.
+    public func openEphemeral() {
+        revealChatIfNeeded()
+        let session = hostState?.ephemeral ?? PrismCardSession(
+            ingested: IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat"), isEphemeral: true
+        )
+        if hostState?.activeSession !== session {
+            presentSession(session, autoRunInstruction: nil, shouldAutoRun: false)
+        }
+        hostState?.commandFocusTrigger &+= 1
+    }
+
+    func endEphemeral() {
+        let wasActive = hostState?.activeSession.isEphemeral == true
+        hostState?.endEphemeral()
+        if wasActive { presentQuickChat(forceNew: true) }
     }
 
     func deleteSession(id: UUID) {
@@ -1792,7 +1835,8 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
                 return
             }
             // Never accidentally dismiss a pinned Prism window on Esc; only close when unpinned.
-            guard host.activeSession.isPinned == false else { return }
+            // Closing also ends an anonymous conversation, which has no copy. One stray key must not do that.
+            guard host.activeSession.isPinned == false, host.ephemeral?.turns.isEmpty ?? true else { return }
             self.dismiss()
         }
 
@@ -1840,6 +1884,12 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             },
             onNewChat: { [weak self] in
                 self?.newChat()
+            },
+            onOpenEphemeral: { [weak self] in
+                self?.openEphemeral()
+            },
+            onEndEphemeral: { [weak self] in
+                self?.endEphemeral()
             },
             onNewQuickChatInWorkspace: { [weak self] path in
                 self?.presentQuickChat(workspacePath: path, forceNew: true)
@@ -2158,8 +2208,8 @@ private struct PrismFollowUp: Identifiable {
             """),
         PrismFollowUp(title: "Lista de tarefas", tier: .quickSummary,
                       prompt: "Extraia as tarefas concretas, os responsáveis (se houver) e as perguntas em aberto como uma lista de verificação curta."),
-        PrismFollowUp(title: "Comparar em um cartão", tier: .visualCanvas,
-                      prompt: "Create a clean, scannable self-contained HTML comparison card with the options, trade-offs and key points of the content above, in the SAME language as the content."),
+        PrismFollowUp(title: "Comparar em uma tabela", tier: .quickSummary,
+                      prompt: "Compare as opções acima em uma tabela Markdown com critérios claros. Termine com a melhor escolha em uma frase."),
         PrismFollowUp(title: "Aprofundar", tier: .agentAction,
                       prompt: "Aprofunde a conversa acima: custos escondidos, casos extremos, números concretos e a recomendação prática mais clara."),
         PrismFollowUp(title: "Traduzir PT ↔ EN", tier: .quickSummary,
@@ -2184,6 +2234,8 @@ struct PrismFloatingCardView: View {
     var onToggleSidebar: () -> Void = {}
     var onOpenSession: (UUID) -> Void = { _ in }
     var onNewChat: () -> Void = {}
+    var onOpenEphemeral: () -> Void = {}
+    var onEndEphemeral: () -> Void = {}
     var onNewQuickChatInWorkspace: (String) -> Void = { _ in }
     var onDeleteSession: (UUID) -> Void = { _ in }
     var onToggleHistoryPin: (UUID) -> Void = { _ in }
@@ -2248,6 +2300,8 @@ struct PrismFloatingCardView: View {
             session.isPinned.toggle()
             onTogglePin(session.isPinned)
         }]
+        tools.append(.init(id: "ephemeral", symbol: "theatermasks", title: "Conversa anônima", hint: "⌘⇧N",
+                           color: PrismChatMode.web.color, isOn: hostState.ephemeral != nil, action: onOpenEphemeral))
         if bus.bridge != nil {
             tools.append(.init(id: "ticker", symbol: "dot.radiowaves.left.and.right", title: "Ticker ao lado", hint: "⌘T",
                                color: PrismChatMode.deep.color, isOn: bus.expanded) { bus.toggle() })
@@ -2260,7 +2314,7 @@ struct PrismFloatingCardView: View {
         let modes = PrismChatMode.allCases.map { mode in
             MiniBoxDockItem(id: "mode." + mode.rawValue, symbol: mode.symbolName, title: mode.title, hint: mode.shortcutHint,
                           color: mode.color, isOn: session.chatMode == mode, isExclusive: true, isSuggested: suggested == mode) {
-                switchChatMode(mode)
+                if mode != .visual || !drawNow() { switchChatMode(mode) }
             }
         }
         let folder = session.workspaceDisplayName
@@ -2281,12 +2335,14 @@ struct PrismFloatingCardView: View {
             MiniBoxDockItem(id: "clipboard", symbol: "doc.on.clipboard", title: "Usar o texto copiado", action: useClipboard),
             MiniBoxDockItem(id: "file", symbol: "paperclip", title: "Abrir arquivo", action: openDocumentFromCard)
         ]
-        if MiniBoxHandoff.shared.canCaptureScreen {
+        // A capture is saved in the gallery.
+        if MiniBoxHandoff.shared.canCaptureScreen, !session.isEphemeral {
             sources.append(.init(id: "capture", symbol: "camera.viewfinder", title: "Capturar a tela") {
                 MiniBoxHandoff.shared.requestScreenCapture()
             })
         }
-        return [modes, knowledge, sources]
+        // Memory is kept on disk, so an anonymous conversation has none.
+        return [modes, session.isEphemeral ? knowledge.filter { $0.id != "memory" } : knowledge, sources]
     }
 
     private var dock: some View {
@@ -2302,7 +2358,7 @@ struct PrismFloatingCardView: View {
 
     @ViewBuilder private var title: some View {
         let generic = session.turns.isEmpty && isPureQuickChat || ["Quick Chat", "New Scratchpad"].contains(session.title)
-        let text = Text(generic ? "Prism" : session.title).font(metrics.font(.callout).weight(.semibold))
+        let text = Text(generic && !session.isEphemeral ? "Prism" : session.title).font(metrics.font(.callout).weight(.semibold))
         if isPureQuickChat {
             text.foregroundStyle(.white.opacity(0.84)).lineLimit(1)
         } else {
@@ -2419,10 +2475,19 @@ struct PrismFloatingCardView: View {
         if PrismYouTubeTranscriptFetcher.extractVideoID(from: clip.text) != nil {
             loadDroppedTextOrYouTube(clip.text)
         } else {
-            session.updateIngestedSource(clip)
-            session.showSourcePreview = true
-            scheduleCommandFocus()
+            load(clip, into: session)
         }
+    }
+
+    /// New content opens its own conversation. An anonymous one keeps it inside, so nothing is saved.
+    private func open(_ ingested: IngestedText, from origin: PrismCardSession) {
+        if origin.isEphemeral { load(ingested, into: origin) } else { onLoadNewIngested(ingested) }
+    }
+
+    private func load(_ ingested: IngestedText, into target: PrismCardSession) {
+        target.updateIngestedSource(ingested)
+        target.showSourcePreview = true
+        scheduleCommandFocus()
     }
 
     // MARK: - Layout
@@ -2451,6 +2516,10 @@ struct PrismFloatingCardView: View {
             }
         }
         .animation(.easeOut(duration: 0.16), value: showModelSwitcherPopover)
+        .environment(\.prismAsk) { question in
+            session.run(tier: .quickSummary, instruction: question, includeVault: true,
+                        executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier))
+        }
         .background {
             hidden(Button("") { hostState.showModelSwitcherPopover.toggle() }
                 .keyboardShortcut("m", modifiers: .command).disabled(tickerOnly))
@@ -2507,6 +2576,25 @@ struct PrismFloatingCardView: View {
         }
     }
 
+    private var ephemeralNote: some View {
+        let profile = session.resolvedExecutionProfile(for: session.chatMode.routingTier)
+        return HStack(spacing: metrics.space(8)) {
+            Image(systemName: "theatermasks.fill").foregroundStyle(PrismChatMode.web.color)
+            Text(MiniBoxPrivateEndpoint.isPrivate(profile)
+                 ? "Some ao fechar a janela. Nada sai da sua rede."
+                 : "Some ao fechar a janela. O texto vai para \(profile.badgeLabel).")
+                .foregroundStyle(.white.opacity(0.78)).lineLimit(2)
+            Spacer(minLength: 4)
+            if !session.turns.isEmpty {
+                Button(action: onEndEphemeral) {
+                    Label("Apagar agora", systemImage: "trash").padding(.horizontal, metrics.space(10))
+                        .frame(height: metrics.controlHeight(28)).background(.white.opacity(0.08), in: Capsule()).contentShape(Capsule())
+                }.buttonStyle(.plain)
+            }
+        }
+        .font(metrics.font(.callout)).padding(.horizontal, metrics.space(18)).padding(.bottom, metrics.space(6))
+    }
+
     private var chatColumn: some View {
         VStack(spacing: 0) {
             if session.showSourcePreview {
@@ -2517,6 +2605,7 @@ struct PrismFloatingCardView: View {
                 .miniBoxPinch()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottom) { if !slashMatches.isEmpty { slashMenu } }
+            if session.isEphemeral { ephemeralNote.frame(maxWidth: 808) }
             commandBar.frame(maxWidth: 808)
             // An empty conversation is only the field, in the middle of the window.
             if isEmptyQuickChat { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -2576,6 +2665,7 @@ struct PrismFloatingCardView: View {
             // Outside the disabled group: ⌘N also brings the chat back when only Ticker is visible.
             hidden(Group {
                 Button("", action: onNewChat).keyboardShortcut("n", modifiers: .command)
+                Button("", action: onOpenEphemeral).keyboardShortcut("n", modifiers: [.command, .shift])
                 if bus.bridge != nil {
                     Button("") { bus.toggle() }.keyboardShortcut("t", modifiers: .command)
                     Button("") { bus.togglePrismVisibility() }.keyboardShortcut("\\", modifiers: .command)
@@ -2587,7 +2677,7 @@ struct PrismFloatingCardView: View {
                 Button("", action: focusHistorySearch).keyboardShortcut("f", modifiers: .command)
                 Button("") { switchChatMode(.fast) }.keyboardShortcut("1", modifiers: .command)
                 Button("") { switchChatMode(.web) }.keyboardShortcut("2", modifiers: .command)
-                Button("") { switchChatMode(.visual) }.keyboardShortcut("3", modifiers: .command)
+                Button("") { if !drawNow() { switchChatMode(.visual) } }.keyboardShortcut("3", modifiers: .command)
                 Button("") { switchChatMode(.deep) }.keyboardShortcut("4", modifiers: .command)
                 Button("") { panel = panel == .folder ? nil : .folder }.keyboardShortcut("o", modifiers: .command)
             }.disabled(tickerOnly))
@@ -2665,6 +2755,22 @@ struct PrismFloatingCardView: View {
                   explicit || !bus.expanded || !bus.state.isUserEditing else { return }
             isCommandFocused = true
         }
+    }
+
+    /// Draws what is already here: the text in the field, the last answer, or the attached text.
+    /// Returns false when there is nothing yet, and then the mode waits for a question.
+    private func drawNow() -> Bool {
+        let draft = session.commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let answer = session.turns.last { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }
+        guard !session.isRunning, !draft.isEmpty || answer != nil || !isPureQuickChat else { return false }
+        session.commandText = ""
+        if draft.isEmpty {
+            let text = answer.map { $0.deSlopReport?.formattedMarkdown ?? $0.markdown }
+            transform(.diagrama, text: text ?? "Use o texto fornecido.")
+        } else {
+            transform(.diagrama, text: draft, prompt: "Diagrama: " + draft)
+        }
+        return true
     }
 
     private func switchChatMode(_ mode: PrismChatMode) {
@@ -2767,7 +2873,7 @@ struct PrismFloatingCardView: View {
         do {
             let ingested = try PrismDocumentLoader.loadIngestedText(from: url)
             guard !ingested.text.isEmpty else { return }
-            onLoadNewIngested(ingested)
+            open(ingested, from: session)
         } catch {
             ToastHUD.shared.show(
                 title: "Não consegui ler o arquivo",
@@ -2788,17 +2894,13 @@ struct PrismFloatingCardView: View {
                 symbolName: "play.rectangle.fill",
                 accent: Color(red: 0.92, green: 0.24, blue: 0.22)
             )
+            let origin = session
             Task { @MainActor in
                 do {
-                    let transcript = try await PrismYouTubeTranscriptFetcher.fetchTranscript(for: videoID)
+                    let transcript = try await PrismYouTubeTranscriptFetcher.fetchTranscript(for: videoID, isSaved: !origin.isEphemeral)
                     let sourceLabel = transcript.author.map { "YouTube · \($0)" } ?? "YouTube"
-                    onLoadNewIngested(
-                        IngestedText(
-                            text: transcript.formattedForPrism,
-                            sourceAppName: sourceLabel,
-                            method: "YouTube Transcript"
-                        )
-                    )
+                    open(IngestedText(text: transcript.formattedForPrism, sourceAppName: sourceLabel, method: "YouTube Transcript"),
+                         from: origin)
                 } catch {
                     ToastHUD.shared.show(
                         title: "Vídeo sem transcrição",
@@ -2809,13 +2911,16 @@ struct PrismFloatingCardView: View {
                 }
             }
         } else {
-            onLoadNewIngested(IngestedText(text: trimmed, sourceAppName: "Texto solto", method: "Drag & Drop"))
+            open(IngestedText(text: trimmed, sourceAppName: "Texto solto", method: "Drag & Drop"), from: session)
         }
     }
 
+    /// Listening saves an audio file, so an anonymous conversation does not offer it.
+    private var canListen: Bool { canTriggerAudioBrief() && !session.isEphemeral }
+
     private func triggerAudioBrief(text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, canTriggerAudioBrief() else { return }
+        guard !trimmed.isEmpty, canListen else { return }
         onTriggerAudioBrief(trimmed, session.ingested.sourceAppName, session.sessionID)
     }
 
@@ -3055,7 +3160,7 @@ struct PrismFloatingCardView: View {
         let actions = [
             MiniBoxDockItem(id: id + ".copy", symbol: "doc.on.doc", title: "Copiar") { copyText(text, title: "Resposta copiada") },
             MiniBoxDockItem(id: id + ".listen", symbol: "speaker.wave.2", title: "Ouvir", color: PrismChatMode.web.color,
-                          isDisabled: !canTriggerAudioBrief()) { listen(text) },
+                          isDisabled: !canListen) { listen(text) },
             MiniBoxDockItem(id: id + ".diagram", symbol: "wand.and.stars", title: "Ver em diagrama", color: PrismChatMode.visual.color,
                           isDisabled: session.isRunning) { transform(.diagrama, text: text) }
         ]
@@ -3109,6 +3214,7 @@ struct PrismFloatingCardView: View {
     private var commandPlaceholder: String {
         if voiceController.state.isListening { return "Pode falar…" }
         if let mode = PrismChatMode.allCases.first(where: { "mode." + $0.rawValue == hostState.hoveredTool }) { return mode.promise }
+        if session.isEphemeral, session.turns.isEmpty { return "Pergunte. Nada desta conversa fica salvo neste Mac." }
         guard session.chatMode == .fast else { return session.chatMode.promise }
         if let folder = session.workspaceDisplayName { return "Pergunte sobre \(folder)…" }
         return isPureQuickChat ? PrismChatMode.fast.promise : "Pergunte sobre o texto…"
@@ -3379,12 +3485,11 @@ struct PrismFloatingCardView: View {
     private func transform(_ command: PrismSlashCommand, text: String, prompt: String? = nil) {
         let diagram = command == .diagrama
         let instruction = diagram
-            ? "Explique em um diagrama Mermaid claro. Responda com um título e um bloco fechado de código mermaid."
+            ? "Mostre o conteúdo abaixo em um diagrama Mermaid claro, no mesmo idioma."
             : "Organize as informações em uma tabela Markdown com cabeçalho, separador e critérios claros."
         session.run(tier: diagram ? .visualCanvas : .quickSummary, instruction: instruction + "\n\n" + text,
                     displayPrompt: prompt ?? (diagram ? "Criar diagrama" : "Organizar em tabela"), includeVault: true,
-                    executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier),
-                    openDiagram: diagram)
+                    executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier))
     }
 
     private func performSlash(_ command: PrismSlashCommand, argument: String) {

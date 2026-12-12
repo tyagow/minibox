@@ -372,6 +372,17 @@ public struct PrismParsedCommand: Equatable, Sendable {
 }
 
 public enum PrismPromptBuilder {
+    /// The AI describes, the app draws. Only the kinds that MiniBoxDiagram reads are offered.
+    private static let diagramRules = """
+    Rules:
+        - Answer with ONE fenced ```mermaid block. MiniBox draws it. Never write HTML, SVG, CSS, colors or styles.
+        - Choose the kind that fits: `flowchart TD` (process, architecture, decision), `sequenceDiagram` (who talks to whom), `timeline` (dates), `mindmap` (topics), `pie` (shares of a total).
+        - Use 4 to 12 steps. Each label has at most 8 words, in the SAME language as the user. Put every label in double quotes, e.g. A["Pagamento (PIX)"].
+        - Use {"question?"} for a decision and name each way out, e.g. B -->|"Sim"| C.
+        - To compare options, answer with a Markdown table instead.
+        - Before the block write one sentence with the main point. Nothing after it.
+    """
+
     public static func systemPrompt(
         for tier: PrismTier,
         hasUserInstruction: Bool = false,
@@ -419,13 +430,9 @@ public enum PrismPromptBuilder {
                 """
             case .visualCanvas:
                 chatPrompt = """
-                You are Prism Visual Studio inside MiniBox. Your job is to turn the user's request (and any prior conversation turns) into a clean, immediately renderable visual artifact.
+                You are Prism Visual Studio inside MiniBox. Your job is to turn the user's request (and any prior conversation turns) into one diagram that explains it at a glance.
                 \(identityLine)
-                Rules:
-                - Prefer a single fenced ```mermaid code block for flowcharts, architecture, sequences, state machines, or timelines.
-                - In Mermaid, ALWAYS wrap node labels containing parentheses, colons, brackets, or punctuation in double quotes, e.g. A["Client (macOS)"]. Avoid HTML tags in Mermaid labels.
-                - If the user asks for a comparison card, dashboard, chart, timeline card, or custom visual layout, output a single self-contained ```html code block (dark macOS aesthetic, clean system-ui typography, inline CSS/SVG, zero external JS required).
-                - Optionally include a 1–2 line caption above the fenced block. Keep output crisp and syntactically valid.\(webGroundingNote)
+                \(diagramRules)\(webGroundingNote)
                 """
             case .agentAction:
                 chatPrompt = """
@@ -498,13 +505,9 @@ public enum PrismPromptBuilder {
 
         case .visualCanvas:
             basePrompt = """
-            You are Prism Visual Studio inside MiniBox. Your job is to turn the user's \(hasImage ? "screenshot, context," : "selected text") and request into a clean, immediately renderable visual artifact.
+            You are Prism Visual Studio inside MiniBox. Your job is to turn the user's \(hasImage ? "screenshot, context," : "selected text") and request into one diagram that explains it at a glance.
             \(identityLine)
-            Rules:
-            - Prefer a single fenced ```mermaid code block for flowcharts, architecture, sequences, state machines, or timelines.
-            - In Mermaid, ALWAYS wrap node labels containing parentheses, colons, brackets, or punctuation in double quotes, e.g. A["Client (macOS)"]. Avoid HTML tags in Mermaid labels.
-            - If the user asks for a comparison card, dashboard, chart, timeline card, or custom visual layout, output a single self-contained ```html code block (dark macOS aesthetic, clean system-ui typography, inline CSS/SVG, zero external JS required).
-            - Optionally include a 1–2 line caption above the fenced block. Keep output crisp and syntactically valid.
+            \(diagramRules)
             """
 
         case .agentAction:
@@ -512,7 +515,7 @@ public enum PrismPromptBuilder {
             You are a focused AI agent invoked by MiniBox Prism on \(hasImage ? "a screenshot" : "selected text") from the user's screen.
             \(identityLine)
             Execute the user's requested action concisely and accurately in the user's language.\(hasNativeTools ? " Use available MCP tools when genuinely needed." : "")
-            Return clean Markdown with the result (and if a diagram or visual helps, include a fenced ```mermaid or ```html block).
+            Return clean Markdown with the result (and if a diagram helps, include one fenced ```mermaid block).
             """
         }
 
@@ -1651,7 +1654,8 @@ public actor PrismHarnessRunner {
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
         let bin = try resolveExecutable("claude")
-        var args = ["-p", "--append-system-prompt", system]
+        // Prism keeps its own history. Codex and Pi already run without saving a session.
+        var args = ["-p", "--no-session-persistence", "--append-system-prompt", system]
         if !profile.model.isEmpty && profile.model != "default" && profile.model != "auto" {
             args.append(contentsOf: ["--model", profile.model])
         }

@@ -5,7 +5,10 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
-- **“Conectar IA” has a name** — The button in Ticker that copies the instruction for another AI now shows its name. In a narrow window it stays an icon with the name on hover. The instruction now asks the AI to keep using Ticker for the whole conversation.
+- **Diagrams drawn by MiniBox** — The AI only describes the diagram in Mermaid, a standard language, and MiniBox draws it with native views. No web page, no download. One click changes the same data between flow, step by step, columns, timeline and bars, without a new request. “Percorrer” walks through it with the arrow keys, and one click asks about a step. The drawing grows while the answer arrives.
+- **Diagram in one click** — With a text in the field or an answer on screen, the Diagram icon draws at once. Before, it only changed the mode and waited for another message, and the model could answer with a full HTML page.
+- **Anonymous conversation** — The mask icon (`⌘⇧N`) opens a conversation that is never saved: no history, no search, no memory, no title. It is gone when you close the window or click “Apagar agora”. The window says if the text stays in your network or goes to a cloud model.
+- **“Conectar IA”** — The icon in the open Ticker window, the button in an empty list and the menu bar copy the instruction for another AI. The instruction now asks the AI to keep using Ticker for the whole conversation. The thin bar has no such button.
 - **Right address on screen** — The MCP setup message showed the port as 4.789 on a Mac in Portuguese. The saved address was always correct.
 
 ## [5.1.1] - 2026-12-12

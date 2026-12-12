@@ -3,6 +3,18 @@ import MiniBoxCore
 import SwiftUI
 import WebKit
 
+private struct PrismAskKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Sends a question to the open conversation.
+    var prismAsk: (@MainActor (String) -> Void)? {
+        get { self[PrismAskKey.self] }
+        set { self[PrismAskKey.self] = newValue }
+    }
+}
+
 struct PrismInlineVisual: View {
     let artifact: PrismVisualArtifact
     let isRunning: Bool
@@ -11,10 +23,21 @@ struct PrismInlineVisual: View {
     var onStudio: (() -> Void)?
     var inStudio = false
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.prismAsk) private var onAsk
     @State private var expanded = false
     @State private var pendingError: String?
 
     var body: some View {
+        if case .mermaid(let source) = artifact, let diagram = MiniBoxDiagram(mermaid: source) {
+            let drawing = MiniBoxDiagramView(diagram, source: source, accent: PrismChatMode.visual.color, onOpen: onStudio, onAsk: onAsk)
+            if inStudio { ScrollView { drawing.padding(metrics.space(4)) } } else { drawing.padding(.vertical, metrics.space(6)) }
+        } else {
+            page
+        }
+    }
+
+    /// Kinds of Mermaid that the app does not draw yet, and pages the user asked for.
+    private var page: some View {
         PrismVisualCanvasView(
             artifact: artifact,
             isHealing: isHealing && artifact.kind == .mermaid,

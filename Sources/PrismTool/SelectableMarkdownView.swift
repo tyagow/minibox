@@ -76,7 +76,9 @@ enum PrismRichMarkdownParser {
                 flushProse()
                 switch fence.language?.lowercased() {
                 case "mermaid" where isRunning && !fence.closed:
-                    result.append(.pendingMermaid)
+                    // The finished lines are drawn while the next one is still arriving.
+                    let ready = fence.code.split(whereSeparator: \.isNewline).dropLast().joined(separator: "\n")
+                    result.append(MiniBoxDiagram(mermaid: ready) == nil ? .pendingMermaid : .visual(.mermaid(ready)))
                 case "mermaid":
                     result.append(.visual(.mermaid(fence.code)))
                 case "html" where fence.closed || !isRunning:
@@ -168,7 +170,7 @@ struct PrismRichMarkdownView: View {
                 case .pendingMermaid:
                     HStack(spacing: metrics.space(9)) {
                         ProgressView().controlSize(.small)
-                        Text("Desenhando diagrama Mermaid…").font(metrics.font(.callout))
+                        Text("Desenhando…").font(metrics.font(.callout))
                     }
                     .foregroundStyle(.white.opacity(0.78))
                     .frame(maxWidth: .infinity, minHeight: metrics.space(72))

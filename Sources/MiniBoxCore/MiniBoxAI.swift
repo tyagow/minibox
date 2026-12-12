@@ -424,7 +424,7 @@ public enum MiniBoxPrivateEndpoint {
         return isPrivateHost(host)
     }
 
-    static func isPrivate(_ profile: MiniBoxAIProfile) -> Bool {
+    public static func isPrivate(_ profile: MiniBoxAIProfile) -> Bool {
         profile.backend.usesHTTP && !profile.backend.requiresAPIKey && isPrivate(profile.resolvedEndpointURL)
     }
 

@@ -204,7 +204,7 @@ public enum PrismYouTubeTranscriptFetcher {
     }
 
     /// Fetches title, metadata, and timestamped transcript for a YouTube video (disk cache first, then native HTTP, then `yt-dlp` fallback if installed).
-    public static func fetchTranscript(for videoID: String) async throws -> PrismYouTubeTranscript {
+    public static func fetchTranscript(for videoID: String, isSaved: Bool = true) async throws -> PrismYouTubeTranscript {
         guard isValidVideoID(videoID) else { throw PrismYouTubeError.invalidURL }
 
         if let cached = await PrismYouTubeTranscriptCache.shared.transcript(for: videoID) {
@@ -221,7 +221,7 @@ public enum PrismYouTubeTranscriptFetcher {
                 throw nativeError
             }
         }
-        await PrismYouTubeTranscriptCache.shared.store(fetched)
+        if isSaved { await PrismYouTubeTranscriptCache.shared.store(fetched) }
         return fetched
     }
 

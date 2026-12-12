@@ -34,6 +34,39 @@ struct SurfacePreviewTests {
         return #"{"veredito":"\#(verdict)","frase":"\#(sentence)","motivo":"\#(reason)","falta":[\#(gaps)],"fatos":[\#(list)],"trecho":"\#(quote)"}"#
     }
 
+    @Test func diagrams() async throws {
+        let sources: [(String, String, CGFloat)] = [
+            ("fluxo", MiniBoxDiagramTests.login, 760),
+            ("conversa", """
+            sequenceDiagram
+              participant V as Você
+              participant A as Claude Code
+              participant S as Servidor
+              A->>V: Posso publicar a versão 2.4?
+              V-->>A: Sim, publicar
+              A->>S: Envia a versão
+              alt Testes passam
+                S-->>A: No ar
+                A-->>V: Publicado, 212 testes
+              else
+                S-->>A: Volta para a 2.3
+              end
+            """, 560),
+            ("tempo", "timeline\n title Obra da casa\n Janeiro : Projeto aprovado : Licença\n Março : Fundação\n Junho : Telhado : Instalação elétrica", 420),
+            ("temas", "mindmap\n  root((Casa))\n    Água\n      Poço\n      Caixa de 5 mil litros\n    Energia\n      Solar\n    Acesso", 620),
+            ("partes", "pie title Gasto do mês\n \"Casa\" : 60\n \"Transporte\" : 25\n \"Lazer\" : 15", 300)
+        ]
+        for (name, source, height) in sources {
+            let diagram = try #require(MiniBoxDiagram(mermaid: source))
+            for lens in MiniBoxDiagramLens.all(for: diagram) {
+                let view = MiniBoxDiagramView(diagram, source: source, accent: PrismChatMode.visual.color, lens: lens, onAsk: { _ in })
+                    .padding(20).frame(maxHeight: .infinity, alignment: .top).background(Color(red: 0.07, green: 0.08, blue: 0.11))
+                    .environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1.25))
+                try await Self.write(view, NSSize(width: 720, height: height), "desenho-\(name)-\(lens.rawValue)")
+            }
+        }
+    }
+
     @Test func ticker() async throws {
         let readings: [(String, String)] = [
             ("Publicar a versão", Self.answer("precisa", "Corrige a perda de rascunhos. Os 212 testes passaram e dá para desfazer em 1 clique.", "espera você",
@@ -128,13 +161,17 @@ struct SurfacePreviewTests {
         let report = PrismCardSession(ingested: IngestedText(text: "Relatório longo da migração do banco.", sourceAppName: "Safari", method: "Teste"))
         report.title = "Migração do banco"
         report.turns = [PrismConversationTurn(prompt: nil, markdown: brief.formattedMarkdown, calmBrief: brief, isRunning: false, tier: .quickSummary)]
+        let secret = PrismCardSession(ingested: chat, isEphemeral: true)
+        secret.turns = [PrismConversationTurn(prompt: "Diagrama: como funciona a entrada no app",
+                                              markdown: "Quem já tem conta só digita a senha.\n\n```mermaid\n\(MiniBoxDiagramTests.login)\n```",
+                                              isRunning: false, tier: .visualCanvas)]
         for (name, text, density) in [("125", 1.25, MiniBoxVisualDensity.balanced), ("144xl", 1.44, .xl)] {
             let suite = "minibox.test.preview.\(UUID())"
             let defaults = try #require(UserDefaults(suiteName: suite))
             defer { defaults.removePersistentDomain(forName: suite) }
             let scale = MiniBoxDisplayScale(defaults: defaults)
             scale.set(readingScale: text, density: density, persist: false)
-            for (label, session) in [("1-vazio", empty), ("2-conversa", talk), ("3-resumo", report)] {
+            for (label, session) in [("1-vazio", empty), ("2-conversa", talk), ("3-resumo", report), ("6-anonima", secret)] {
                 let view = PrismFloatingCardView(hostState: PrismCardHostState(initialSession: session)).environment(\.miniboxScale, scale.metrics)
                 try await Self.write(view, NSSize(width: 900, height: 700), "prism-\(name)-\(label)")
                 if label == "1-vazio" {
