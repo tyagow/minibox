@@ -62,3 +62,24 @@ When generating HTML, SVG, or Mermaid inside Prism / Ticker:
 - Always inherit `MiniBoxTheme.obsidianCSSVariables` (`--mb-bg`, `--mb-card`, `--mb-fg`, `--mb-muted`, `--mb-primary-bg`, `--mb-primary-fg`, `--mb-destructive-bg`, `--mb-destructive-fg`, `--mb-warning-bg`, `--mb-warning-fg`, `--mb-positive-bg`, `--mb-positive-fg`).
 - Never emit raw neon fills (`#ff0000`, `#00ff00`, `#ffff00`) or light backgrounds (`#ffffff`) with dark-mode text.
 - Keep Mermaid node labels concise (≤ 30 chars/line) and quote labels containing parentheses, brackets, or colons.
+
+---
+
+## 6. Interaction Rules (every screen)
+
+**Names.** The suite is MiniBox. Inside it, **Veto** has two sides: **Radar** (AIs call you, `dot.radiowaves.left.and.right`, `#FF8A64`) and **Chat** (you ask, `bubble.left.fill`, `#BBAAFF`). SnapShot is blue, `#74CBE8`. Interface text is plain Brazilian Portuguese: no Ticker, Prism, HUD, MCP, routing, harness, L1/L2.
+
+1. **Tools are visible icons** with hover, motion and a name. Frequent action = icon. Never hide one in a `…` menu. Exception: the thin Radar bar stays clean, without text buttons.
+2. **One bar above the content, at most.** One thing in one place. A new element says what it replaces.
+3. **Few clicks, large targets.** 28 pt or more, 30 pt is better. No step needs a precise drag. Everything works from the keyboard.
+4. **Windows move from every point of the header**, also when the press starts on a button, and have large visible corners to resize (`MiniBoxWindowDragKit`).
+5. **Motion is relative and continuous.** Elements move from where they are, with springs, and answer to the pointer. Never jump to an absolute place. Respect Reduce Motion.
+6. **The place decides the form.** A floating element takes the shape that fits its place on the screen.
+7. **Nothing waits for the AI.** Standard content appears at once. AI content fills a kept place, so no target moves under the pointer.
+8. **A finished thing leaves.** An answered card confirms, leaves with motion and stays one click away.
+9. **One field.** A screen has one place to write. The app decides who answers.
+10. **The AI gives data, MiniBox draws.** Diagrams come as Mermaid and are drawn with native views, never as a web page.
+11. **Show the state in words.** “Gemini respondeu há 2 min”, not a colored dot alone. A problem has a button that solves it beside it.
+12. **Private stays private.** Screen text and Radar messages go only to the user's own models.
+
+**Before you say it is done:** run it in the installed app, look at a picture of it at 1.0×, 1.25× and 1.44×, and quote what you measured.
