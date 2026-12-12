@@ -49,7 +49,8 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         if isActive {
             dismissAll()
         }
-        guard let screen = NSScreen.main ?? NSScreen.screens.first,
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens.first,
               let displayID = screen.displayID else {
             return
         }
@@ -167,17 +168,24 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             }
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        // The panel takes the keyboard without making MiniBox the active app. An active MiniBox sends the user to the
+        // desktop of its other windows, and the app below loses its place in front.
         if let targetPanel {
             targetPanel.makeKeyAndOrderFront(nil)
-            if let content = targetPanel.contentView {
-                targetPanel.makeFirstResponder(content)
-            }
+            targetPanel.makeFirstResponder(targetPanel.contentView)
         }
         NSCursor.crosshair.set()
     }
 
     // MARK: - CaptureCanvasDelegate
+
+    /// The keyboard follows the pointer to another monitor until one of them has a selection.
+    public func canvasDidReceivePointer(_ canvas: CaptureCanvasView) {
+        guard let window = canvas.window, !window.isKeyWindow, !canvases.contains(where: { $0.selectionRect != nil }) else { return }
+        window.makeKey()
+        window.makeFirstResponder(canvas)
+        NSCursor.crosshair.set()
+    }
 
     public func canvasDidActivateSelection(_ canvas: CaptureCanvasView) {
         for other in canvases where other !== canvas {
@@ -225,7 +233,6 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         onCaptureCompleted?(image)
         dismissAll()
 
-        NSApp.activate(ignoringOtherApps: true)
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.png]
         savePanel.canCreateDirectories = true
@@ -233,6 +240,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         savePanel.nameFieldStringValue = ScreenCaptureService.defaultFilename()
         savePanel.title = "Save Annotated Screenshot"
 
+        savePanel.showHere()
         if savePanel.runModal() == .OK, let url = savePanel.url {
             do {
                 try ScreenCaptureService.savePNG(image, to: url)

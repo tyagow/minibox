@@ -384,7 +384,6 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         positionPanelOnActiveScreen(panel)
         installKeyMonitor()
 
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
 
