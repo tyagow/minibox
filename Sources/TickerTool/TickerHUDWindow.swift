@@ -306,8 +306,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     public func windowWillClose(_ notification: Notification) {
         guard let panel = notification.object as? NSWindow, panel === hudPanel else { return }
+        // The panel has no close button, so macOS closes it only when MiniBox quits or updates.
+        // Keep the user's choice, so the window comes back at the next launch.
+        let comesBack = config.isHUDVisible && !wokeItself
         hudPanel = nil
         hideHUD()
+        config.isHUDVisible = comesBack
     }
 
     func endEditing() {

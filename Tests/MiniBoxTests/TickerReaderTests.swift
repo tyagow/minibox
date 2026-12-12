@@ -54,7 +54,7 @@ struct TickerReaderTests {
     @Test("A failed reading gets one quiet second attempt, and only one")
     func retry() async throws {
         let calls = Counter()
-        let reader = TickerReader(retryDelay: .milliseconds(20)) { _, prompt in
+        let reader = TickerReader(retryDelay: .milliseconds(600)) { _, prompt in
             await calls.add()
             return prompt.contains("NUNCA") ? nil : await calls.value == 1 ? nil : Self.answer("saber", "Agora sim")
         }
@@ -66,7 +66,7 @@ struct TickerReaderTests {
         let lost = TickerItem(text: "NUNCA responde")
         reader.read(lost)
         for _ in 0..<250 where await calls.value < 4 { try await Task.sleep(for: .milliseconds(20)) }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(900))
         let total = await calls.value
         #expect(total == 4 && reader.hasFailed(lost))
     }
@@ -173,6 +173,20 @@ struct TickerReaderTests {
                 phase: nil, multiTurn: true, needsContext: true)
             #expect((guidance["next"] as? [String: Any])?["tool"] as? String == "ticker_reply")
             #expect((guidance["guidance"] as? String)?.hasPrefix("Nothing was approved") == true)
+        }
+    }
+
+    @Test("A late verdict takes noise out of the bar")
+    func lateVerdict() async throws {
+        try await isolated({ _, _ in
+            try? await Task.sleep(for: .milliseconds(400))
+            return Self.answer("ruido")
+        }) { hud, reader in
+            let item = try #require(hud.store.post(text: "Heartbeat ok", priority: .breaking))
+            await hud.receiveIncoming(item, patience: 0.05)?.value
+            #expect(hud.incomingDecision?.id == item.id)
+            _ = await reader.waitForReading(item, seconds: 5)
+            #expect(hud.incomingDecision == nil)
         }
     }
 

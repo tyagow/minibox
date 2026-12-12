@@ -417,7 +417,7 @@ public final class TickerMiniApp: MiniApp {
 extension TickerHUDController {
     /// Questions reach the user at once. Everything else waits for the private reading, and noise stays silent.
     @discardableResult
-    func receiveIncoming(_ item: TickerItem, patience: Double = 6) -> Task<Void, Never>? {
+    func receiveIncoming(_ item: TickerItem, patience: Double = 20) -> Task<Void, Never>? {
         reader.read(item)
         guard !(item.hasPendingInteraction && item.streamID == nil) else {
             alert(item, config.autoPromoteInteractiveToInbox ? true : nil)

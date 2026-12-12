@@ -100,7 +100,11 @@ extension TickerHUDController {
 
     var incomingDecision: TickerItem? {
         guard let incomingDecisionID else { return nil }
-        return store.activeItems.first { $0.id == incomingDecisionID && ($0.hasPendingInteraction || !$0.isRead) }
+        // A verdict that arrives after the alert wins: noise leaves the bar by itself.
+        return store.activeItems.first {
+            $0.id == incomingDecisionID && ($0.hasPendingInteraction || !$0.isRead)
+                && reader.placement($0) != .filtered
+        }
     }
 
     func toggleVoice() {
