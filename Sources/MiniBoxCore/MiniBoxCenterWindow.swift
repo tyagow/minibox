@@ -140,8 +140,8 @@ public final class MiniBoxCenterController: NSObject {
     public func toggleAtPointer() {
         if model.isOpen { return close() }
         // Ask first: the app in front still owns the keyboard and its selection.
-        let subject = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
-        open(atPointer: subject, ideas: ideas?())
+        let front = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : $0.localizedName }
+        open(atPointer: front ?? "", ideas: ideas?())
     }
 
     func open(atPointer subject: String? = nil, ideas: AsyncStream<MiniBoxCenterAction>? = nil) {

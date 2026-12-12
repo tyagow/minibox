@@ -1,5 +1,6 @@
 import AppKit
 import MiniBoxCore
+import OSLog
 import PrismTool
 import ScreenCaptureKit
 import SwiftUI
@@ -15,6 +16,7 @@ struct CenterGlance: Sendable {
     var screen = ""
 
     static let count = 3
+    static let log = Logger(subsystem: "com.tiago.minibox", category: "center")
     private static let keepsSecrets = ["com.1password", "com.agilebits", "com.apple.keychainaccess", "com.apple.passwords", "com.bitwarden"]
 
     static let instructions = """
@@ -51,11 +53,20 @@ struct CenterGlance: Sendable {
 
     // MARK: Reading the screen
 
+    /// The app the user works in. When a window of MiniBox is in front, the one right behind it.
     @MainActor
-    static func read() async -> CenterGlance? {
-        guard let front = NSWorkspace.shared.frontmostApplication,
-              front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              !keepsSecrets.contains(where: { (front.bundleIdentifier ?? "").lowercased().hasPrefix($0) }) else { return nil }
+    static func subject() -> NSRunningApplication? {
+        let own = ProcessInfo.processInfo.processIdentifier
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != own { return front }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let pid = windows.lazy.filter { $0[kCGWindowLayer as String] as? Int == 0 }
+            .compactMap { $0[kCGWindowOwnerPID as String] as? pid_t }.first { $0 != own }
+        return pid.flatMap(NSRunningApplication.init(processIdentifier:))
+    }
+
+    @MainActor
+    static func read(_ front: NSRunningApplication?) async -> CenterGlance? {
+        guard let front, !keepsSecrets.contains(where: { (front.bundleIdentifier ?? "").lowercased().hasPrefix($0) }) else { return nil }
         let pid = front.processIdentifier, pointer = NSEvent.mouseLocation
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         var glance = CenterGlance(app: front.localizedName ?? "")
@@ -110,7 +121,7 @@ struct CenterGlance: Sendable {
     }
 
     /// The text nearest the pointer wins when there is too much, then the reading order comes back.
-    private nonisolated static func text(_ image: CGImage, near pointer: CGPoint, limit: Int = 2_600) -> String {
+    private nonisolated static func text(_ image: CGImage, near pointer: CGPoint, limit: Int = 1_600) -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.recognitionLanguages = ["pt-BR", "en-US"]
@@ -133,10 +144,16 @@ extension MiniBoxCatalog {
     public static func screenIdeas(in registry: MiniAppRegistry) -> AsyncStream<MiniBoxCenterAction>? {
         guard registry.isEnabled("prism"), let chat = registry.app(withID: "prism") as? PrismMiniApp,
               let server = MiniBoxPrivateEndpoint.preferredFlashProfile() else { return nil }
+        // Before the center opens: after that, its own window has the keyboard.
+        let front = CenterGlance.subject()
         return AsyncStream { stream in
             let task = Task {
                 defer { stream.finish() }
-                guard let glance = await CenterGlance.read(), glance.isUseful, !Task.isCancelled else { return }
+                let start = ContinuousClock.now
+                let read = await CenterGlance.read(front)
+                // Sizes only. What is on the screen never goes into a log.
+                CenterGlance.log.info("read \(read?.selection.count ?? -1) marked, \(read?.screen.count ?? -1) on screen, \(start.duration(to: .now).description, privacy: .public)")
+                guard let glance = read, glance.isUseful, !Task.isCancelled else { return }
                 var profile = server
                 profile.effort = .off
                 profile.timeoutSeconds = 12
@@ -144,11 +161,8 @@ extension MiniBoxCatalog {
                 let asking = Task {
                     let result = try? await MiniBoxAIRunner.shared.complete(
                         profile: profile, systemPrompt: CenterGlance.instructions, userPrompt: glance.evidence, temperature: 0.2,
-                        enableThinking: false, allowCloudFallback: false, privateFallback: MiniBoxPrivateEndpoint.localSplash(replacing: profile)
-                    ) { text in
-                        answer.yield((text, false))
-                        return true
-                    }
+                        enableThinking: false, allowCloudFallback: false, privateFallback: MiniBoxPrivateEndpoint.localSplash(replacing: profile),
+                        onPartial: { answer.yield(($0, false)) })
                     if let result { answer.yield((result.text, true)) }
                     answer.finish()
                 }
@@ -158,6 +172,7 @@ extension MiniBoxCatalog {
                     if Task.isCancelled { return }
                     for idea in CenterGlance.ideas(text, isComplete: isComplete).dropFirst(shown) {
                         shown += 1
+                        CenterGlance.log.info("idea \(shown) after \(start.duration(to: .now).description, privacy: .public)")
                         stream.yield(MiniBoxCenterAction(
                             id: "idea.\(shown)", title: idea.title, detail: glance.selection.isEmpty ? "Com o que está em \(glance.app)" : "Com o texto marcado",
                             key: Character("\(shown)"), symbol: idea.draws ? "point.3.connected.trianglepath.dotted" : "sparkles",
