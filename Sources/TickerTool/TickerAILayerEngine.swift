@@ -37,6 +37,104 @@ public enum TickerBlueprintArchetype: String, Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Context-Adaptive Decision Archetype & Layer 1.5 Smart Highlights (0ms Deterministic)
+
+public enum TickerDecisionArchetype: String, Codable, Equatable, CaseIterable, Sendable {
+    case deployRelease = "deploy_release"
+    case securityIncident = "security_incident"
+    case codeReview = "code_review"
+    case planChoice = "plan_choice"
+    case quickQuestion = "quick_question"
+    case statusUpdate = "status_update"
+
+    public var badgeLabel: String {
+        switch self {
+        case .deployRelease: return "Deploy / Release"
+        case .securityIncident: return "Incidente · Segurança"
+        case .codeReview: return "Revisão de Código"
+        case .planChoice: return "Escolha de Plano"
+        case .quickQuestion: return "Pergunta do Agente"
+        case .statusUpdate: return "Status · Ops"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .deployRelease: return "shippingbox.fill"
+        case .securityIncident: return "shield.lefthalf.filled"
+        case .codeReview: return "chevron.left.forwardslash.chevron.right"
+        case .planChoice: return "signpost.right.and.left.fill"
+        case .quickQuestion: return "questionmark.bubble.fill"
+        case .statusUpdate: return "waveform.path.ecg"
+        }
+    }
+
+    public var accentColor: Color {
+        switch self {
+        case .deployRelease: return MiniBoxTheme.signalAmber
+        case .securityIncident: return TickerTheme.breaking
+        case .codeReview: return Color(red: 0.42, green: 0.62, blue: 0.96)
+        case .planChoice: return Color(red: 0.56, green: 0.48, blue: 0.94)
+        case .quickQuestion: return Color(red: 0.20, green: 0.78, blue: 0.72)
+        case .statusUpdate: return TickerTheme.accent
+        }
+    }
+
+    public var observerQuickPrompts: [String] {
+        switch self {
+        case .deployRelease:
+            return ["Quais os riscos do deploy?", "Como reverter se falhar?", "Sugerir resposta"]
+        case .securityIncident:
+            return ["Qual o risco real agora?", "Resumir em 1 linha", "Sugerir resposta"]
+        case .codeReview:
+            return ["Há risco de regressão?", "Resumir o que mudou", "Sugerir resposta"]
+        case .planChoice:
+            return ["Quais os prós e contras?", "Resumir em 1 linha", "Sugerir resposta"]
+        case .quickQuestion:
+            return ["Quais os riscos?", "Resumir em 1 linha", "Sugerir resposta"]
+        case .statusUpdate:
+            return ["Algo fora do normal?", "Resumir em 1 linha", "Preciso agir agora?"]
+        }
+    }
+
+    public nonisolated static func classify(for item: TickerItem) -> TickerDecisionArchetype {
+        TickerAILayerEngine.classifyDecisionArchetype(for: item)
+    }
+}
+
+public struct TickerDecisionHighlight: Identifiable, Codable, Equatable, Sendable {
+    public enum Tone: String, Codable, Equatable, Sendable {
+        case neutral
+        case accent
+        case warning
+        case positive
+        case critical
+
+        public var color: Color {
+            switch self {
+            case .neutral: return Color(white: 0.72)
+            case .accent: return TickerTheme.accent
+            case .warning: return MiniBoxTheme.signalAmber
+            case .positive: return MiniBoxTheme.signalGreen
+            case .critical: return TickerTheme.breaking
+            }
+        }
+    }
+
+    public var id: String { "\(label):\(value)" }
+    public let label: String
+    public let value: String
+    public let symbolName: String
+    public let tone: Tone
+
+    public init(label: String, value: String, symbolName: String, tone: Tone = .neutral) {
+        self.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.symbolName = symbolName
+        self.tone = tone
+    }
+}
+
 public struct TickerBlueprintFact: Identifiable, Codable, Equatable, Sendable {
     public var id: String { "\(label):\(value)" }
     public let label: String
@@ -473,6 +571,461 @@ public final class TickerAILayerEngine {
             return .statusDigest
         }
         return .generalDump
+    }
+
+    /// Pure 0ms deterministic classifier for context-adaptive 2-Way Decision UI & Layer-2 Detail chrome.
+    public nonisolated static func classifyDecisionArchetype(for item: TickerItem) -> TickerDecisionArchetype {
+        let template = item.interaction?.templateID?.lowercased() ?? ""
+        let category = item.category?.lowercased() ?? ""
+        let channel = item.channel.lowercased()
+        let blocks = item.interaction?.blocks ?? []
+        let primaryHay = "\(category) \(channel) \(item.source) \(item.text) \(item.details ?? "")".lowercased()
+        let fullPreview = String((item.fullContent ?? "").prefix(4_000)).lowercased()
+
+        // 1. Explicit template declarations win when present
+        if !template.isEmpty {
+            if containsAny(template, ["deploy", "release", "rollout", "publish", "migration", "prod", "canary"]) {
+                return .deployRelease
+            }
+            if containsAny(template, ["security", "incident", "waf", "breach", "soc", "containment", "threat"]) {
+                return .securityIncident
+            }
+            if containsAny(template, ["code", "diff", "pr", "review", "patch", "commit"]) {
+                return .codeReview
+            }
+            if containsAny(template, ["plan", "choice", "decision", "rfc", "spec", "roadmap", "proposal", "architecture"]) {
+                return .planChoice
+            }
+            if containsAny(template, ["question", "ask", "clarify", "confirm"]) {
+                return .quickQuestion
+            }
+            if containsAny(template, ["status", "digest", "health", "ops", "report"]) {
+                return .statusUpdate
+            }
+        }
+
+        // 2. Security & Active Defense signals
+        let securitySignals = [
+            "waf", "breach", "cloudtrail", "db_audit", "db audit", "containment",
+            "intrusion", "cve-", "attack", "ataque", "security", "segurança",
+            "incidente", "ddos", "exfil", "oauth_application_modified",
+            "untrusted_oauth", "attacker_ip", "malware", "ransomware", "app-security", "cloud-security", "waf-attacks"
+        ]
+        if item.incidentStatus != nil || containsAny(primaryHay, securitySignals) {
+            return .securityIncident
+        }
+
+        let deploySignals = [
+            "deploy", "release", "rollout", "cutover", "rollback", "produção", "production",
+            "migration", "migração", "canary", "hotfix", "publicar", "publish", "ci/cd", "pipeline"
+        ]
+        let codeSignals = [
+            "pr #", "pull request", "code review", "revisão de código", "git diff",
+            "diff --git", "merge request", "revisar diff", "patch ", "commit "
+        ]
+        let planSignals = [
+            "plano", "plan ", "roadmap", "arquitetura", "architecture", "proposta", "proposal",
+            "estratégia", "strategy", "trade-off", "tradeoff", "rfc", "escolha de", "opções"
+        ]
+
+        // 3. Structural block signals (code_diff, choice_group, checklist)
+        let hasCodeDiffBlock = blocks.contains { block in
+            if case .codeDiff = block { return true }
+            return false
+        }
+        let hasChoiceBlock = blocks.contains { block in
+            if case .choiceGroup = block { return true }
+            return false
+        }
+        let hasChecklistBlock = blocks.contains { block in
+            if case .checklist = block { return true }
+            return false
+        }
+
+        if hasCodeDiffBlock && !containsAny("\(category) \(channel)", ["deploy", "release", "rollout"]) {
+            return .codeReview
+        }
+
+        // 4. Primary text/channel/category signals
+        if containsAny(primaryHay, codeSignals) || fullPreview.contains("diff --git") || fullPreview.contains("\n@@ -") {
+            return .codeReview
+        }
+        if containsAny(primaryHay, deploySignals) {
+            return .deployRelease
+        }
+        if hasChoiceBlock || containsAny(primaryHay, planSignals) {
+            return .planChoice
+        }
+        if hasChecklistBlock {
+            return containsAny(fullPreview, deploySignals) ? .deployRelease : .planChoice
+        }
+
+        // 5. Full content fallback signals for rich 2-way cards
+        if item.hasPendingInteraction {
+            if containsAny(fullPreview, deploySignals) { return .deployRelease }
+            if containsAny(fullPreview, planSignals) && fullPreview.contains("## ") { return .planChoice }
+            return .quickQuestion
+        }
+
+        if item.interaction != nil && item.text.contains("?") {
+            return .quickQuestion
+        }
+
+        if containsAny(primaryHay, ["digest", "live ops", "health", "saudável", "status", "uptime", "ecs", "metrics", "métricas"]) {
+            return .statusUpdate
+        }
+
+        return item.interaction != nil ? .quickQuestion : .statusUpdate
+    }
+
+    /// Context-aware 1-click Local Qwen Observer chips adapted to the detected archetype & 2-way state.
+    public nonisolated static func observerQuickPrompts(for item: TickerItem) -> [String] {
+        let archetype = classifyDecisionArchetype(for: item)
+        let base = archetype.observerQuickPrompts
+        if item.hasPendingInteraction {
+            return base
+        }
+        return base.map { $0 == "Sugerir resposta" ? "O que fazer agora?" : $0 }
+    }
+
+    /// Counts added (`+`) and removed (`-`) lines in a unified diff snippet (ignoring `+++`/`---` headers).
+    public nonisolated static func diffLineCounts(in snippet: String) -> (added: Int, removed: Int) {
+        var added = 0
+        var removed = 0
+        for line in snippet.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("+") && !line.hasPrefix("+++") {
+                added += 1
+            } else if line.hasPrefix("-") && !line.hasPrefix("---") {
+                removed += 1
+            }
+        }
+        return (added, removed)
+    }
+
+    /// Smart Decision Summary Strip (Layer 1.5): pure 0ms extraction of up to `maxCount` (default 3)
+    /// crisp, noise-free high-signal facts/metrics from structured blocks, visuals, details, and fullContent.
+    public nonisolated static func extractDecisionHighlights(
+        for item: TickerItem,
+        maxCount: Int = 3
+    ) -> [TickerDecisionHighlight] {
+        let cap = max(0, min(maxCount, 6))
+        guard cap > 0 else { return [] }
+
+        var highlights: [TickerDecisionHighlight] = []
+        var seenLabels = Set<String>()
+
+        func appendHighlight(label: String, value: String, symbol: String, tone: TickerDecisionHighlight.Tone) {
+            guard highlights.count < cap else { return }
+            let cleanLabel = sanitizeHighlightText(label, maxLength: 22)
+            let cleanValue = sanitizeHighlightText(value, maxLength: 42)
+            guard !cleanLabel.isEmpty, !cleanValue.isEmpty else { return }
+            guard !isSensitiveFactKey(cleanLabel) else { return }
+            let key = cleanLabel.lowercased()
+            guard seenLabels.insert(key).inserted else { return }
+            highlights.append(
+                TickerDecisionHighlight(
+                    label: cleanLabel,
+                    value: cleanValue,
+                    symbolName: symbol,
+                    tone: tone
+                )
+            )
+        }
+
+        let blocks = item.interaction?.blocks ?? []
+
+        // 1. Critical / warning callouts surface risk immediately
+        for block in blocks {
+            if case .callout(_, let tone, let title, let body) = block,
+               tone == .critical || tone == .warning {
+                let firstLine = body.components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .first(where: { !$0.isEmpty }) ?? body
+                let label = (title?.isEmpty == false) ? title! : (tone == .critical ? "Risco crítico" : "Atenção")
+                appendHighlight(
+                    label: label,
+                    value: firstLine,
+                    symbol: tone == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill",
+                    tone: tone == .critical ? .critical : .warning
+                )
+            }
+        }
+
+        // 2. Aggregated code diff stats from code_diff blocks
+        var diffBlockCount = 0
+        var totalAdded = 0
+        var totalRemoved = 0
+        for block in blocks {
+            if case .codeDiff(_, _, _, let snippet) = block {
+                diffBlockCount += 1
+                let counts = diffLineCounts(in: snippet)
+                totalAdded += counts.added
+                totalRemoved += counts.removed
+            }
+        }
+        if diffBlockCount > 0 {
+            let diffSummary: String
+            if totalAdded > 0 || totalRemoved > 0 {
+                let prefix = diffBlockCount > 1 ? "\(diffBlockCount) arquivos · " : ""
+                diffSummary = "\(prefix)+\(totalAdded) / -\(totalRemoved)"
+            } else {
+                diffSummary = diffBlockCount == 1 ? "1 trecho" : "\(diffBlockCount) trechos"
+            }
+            appendHighlight(
+                label: "Diff",
+                value: diffSummary,
+                symbol: "plus.forwardslash.minus",
+                tone: .accent
+            )
+        }
+
+        // 3. Checklist completion summary
+        var totalChecklistItems = 0
+        var checkedChecklistItems = 0
+        for block in blocks {
+            if case .checklist(_, _, let items) = block {
+                totalChecklistItems += items.count
+                checkedChecklistItems += items.filter(\.checked).count
+            }
+        }
+        if totalChecklistItems > 0 {
+            let allDone = checkedChecklistItems == totalChecklistItems
+            appendHighlight(
+                label: "Checklist",
+                value: "\(checkedChecklistItems)/\(totalChecklistItems) marcados",
+                symbol: allDone ? "checkmark.circle.fill" : "checklist",
+                tone: allDone ? .positive : .neutral
+            )
+        }
+
+        // 4. Choice group count
+        for block in blocks {
+            if case .choiceGroup(_, let title, let options, _) = block, !options.isEmpty {
+                let label = (title?.isEmpty == false) ? title! : "Opções"
+                appendHighlight(
+                    label: label,
+                    value: "\(options.count) \(options.count == 1 ? "escolha" : "escolhas")",
+                    symbol: "list.bullet.circle",
+                    tone: .accent
+                )
+            }
+        }
+
+        // 5. Progress blocks
+        for block in blocks {
+            if case .progress(_, let label, let value, _) = block {
+                let clamped = value.isFinite ? min(1.0, max(0.0, value)) : 0.0
+                let pct = Int((clamped * 100.0).rounded())
+                appendHighlight(
+                    label: label,
+                    value: "\(pct)%",
+                    symbol: clamped >= 1.0 ? "checkmark.seal.fill" : "chart.bar.fill",
+                    tone: clamped >= 1.0 ? .positive : .accent
+                )
+            }
+        }
+
+        // 6. Key-value block rows (sanitized & non-sensitive)
+        for block in blocks {
+            if case .keyValue(_, _, let rows) = block {
+                for row in rows {
+                    guard highlights.count < cap else { break }
+                    guard !isSensitiveFactKey(row.label) else { continue }
+                    let val = row.badge.map { "\(row.value) (\($0))" } ?? row.value
+                    appendHighlight(label: row.label, value: val, symbol: "slider.horizontal.3", tone: .neutral)
+                }
+            }
+        }
+
+        // 7. Visual payload KPI metrics
+        if let visual = item.visual {
+            for metric in visual.metrics {
+                guard highlights.count < cap else { break }
+                let val = metric.delta.map { "\(metric.value) \($0)" } ?? metric.value
+                appendHighlight(label: metric.label, value: val, symbol: "chart.xyaxis.line", tone: .accent)
+            }
+        }
+
+        // 8. High-signal human-meaningful entities (IPv4, PR, CVE — never opaque inc_/case_/entity: IDs)
+        let entities = extractEntitiesNonisolated(from: item)
+        if let ip = entities.first(where: looksLikeIPv4Nonisolated) {
+            appendHighlight(label: "IP Origem", value: ip, symbol: "network", tone: .warning)
+        }
+        if let pr = entities.first(where: { $0.contains("#") }) {
+            appendHighlight(label: "Pull Request", value: pr, symbol: "arrow.triangle.pull", tone: .accent)
+        }
+        if let cve = entities.first(where: { $0.hasPrefix("CVE-") }) {
+            appendHighlight(label: "CVE", value: cve, symbol: "shield.slash.fill", tone: .critical)
+        }
+
+        // 9. Structured `Key: Value` pairs from details (excluding noisy rule slugs & opaque IDs)
+        if let details = item.details {
+            let segments = details
+                .components(separatedBy: CharacterSet(charactersIn: "·|\n"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            for seg in segments where seg.contains(":") {
+                guard highlights.count < cap else { break }
+                let parts = seg.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                guard parts.count == 2, parts[0].count <= 24, !parts[0].lowercased().contains("http") else { continue }
+                let lowerKey = parts[0].lowercased()
+                if lowerKey == "rule" || lowerKey == "regra" || lowerKey == "entity" || lowerKey == "id" { continue }
+                guard !isSensitiveFactKey(lowerKey) else { continue }
+                let label = translateFactLabelNonisolated(parts[0])
+                let upperVal = parts[1].uppercased()
+                let tone: TickerDecisionHighlight.Tone
+                if lowerKey == "severity" || lowerKey == "severidade" {
+                    tone = (upperVal.contains("HIGH") || upperVal.contains("CRIT")) ? .critical : .warning
+                } else {
+                    tone = .neutral
+                }
+                appendHighlight(label: label, value: parts[1], symbol: "info.circle", tone: tone)
+            }
+        }
+
+        // 10. Unified diff file count & line count from fullContent when no code_diff block was provided
+        if let fullContent = item.fullContent, !fullContent.isEmpty {
+            if diffBlockCount == 0, let regex = diffFileHeader {
+                let range = NSRange(fullContent.startIndex..<fullContent.endIndex, in: fullContent)
+                let fileMatches = regex.matches(in: fullContent, options: [], range: range)
+                if !fileMatches.isEmpty {
+                    let count = fileMatches.count
+                    appendHighlight(
+                        label: "Arquivos",
+                        value: "\(count) \(count == 1 ? "alterado" : "alterados")",
+                        symbol: "doc.badge.gearshape",
+                        tone: .accent
+                    )
+                }
+                let counts = diffLineCounts(in: String(fullContent.prefix(8_000)))
+                if counts.added > 0 || counts.removed > 0 {
+                    appendHighlight(
+                        label: "Diff",
+                        value: "+\(counts.added) / -\(counts.removed)",
+                        symbol: "plus.forwardslash.minus",
+                        tone: .accent
+                    )
+                }
+            }
+            if highlights.count < cap {
+                let lineCount = fullContent.components(separatedBy: .newlines).count
+                if lineCount >= 4 {
+                    appendHighlight(
+                        label: "Evidência",
+                        value: "\(lineCount) linhas",
+                        symbol: "doc.plaintext",
+                        tone: .neutral
+                    )
+                }
+            }
+        }
+
+        // 11. Decision / thread cue if space remains
+        if let interaction = item.interaction {
+            if interaction.multiTurn && !interaction.threadMessages.isEmpty {
+                let turns = interaction.threadMessages.count
+                appendHighlight(
+                    label: "Conversa",
+                    value: "\(turns) \(turns == 1 ? "turno" : "turnos")",
+                    symbol: "bubble.left.and.bubble.right",
+                    tone: .neutral
+                )
+            }
+            if item.hasPendingInteraction && !interaction.actions.isEmpty {
+                let count = interaction.actions.count
+                appendHighlight(
+                    label: "Decisão",
+                    value: "\(count) \(count == 1 ? "ação" : "ações")",
+                    symbol: "bolt.fill",
+                    tone: .accent
+                )
+            }
+        }
+
+        return Array(highlights.prefix(cap))
+    }
+
+    private nonisolated static let opaqueIDToken = try? NSRegularExpression(pattern: #"\b(?:inc|case|evt|req|ix)_[A-Za-z0-9_-]{4,}\b"#)
+    private nonisolated static let entityToken = try? NSRegularExpression(pattern: #"\bentity:[A-Za-z0-9_-]{4,}\b"#)
+    private nonisolated static let uuidToken = try? NSRegularExpression(pattern: #"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#)
+    private nonisolated static let diffFileHeader = try? NSRegularExpression(pattern: #"(?m)^\+\+\+ b/([^\s]+)"#)
+    private nonisolated static let nonisolatedEntityPatterns = [
+        #"\b(?:\d{1,3}\.){3}\d{1,3}\b"#,
+        #"\b[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+#\d+\b"#,
+        #"\bCVE-\d{4}-\d{4,}\b"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+    private nonisolated static let sensitiveFactKeyTerms = [
+        "secret", "token", "password", "senha", "api_key", "apikey",
+        "authorization", "credential", "private_key", "cookie"
+    ]
+
+    private nonisolated static func containsAny(_ text: String, _ needles: [String]) -> Bool {
+        needles.contains { text.contains($0) }
+    }
+
+    private nonisolated static func isSensitiveFactKey(_ key: String) -> Bool {
+        let lower = key.lowercased()
+        return sensitiveFactKeyTerms.contains { lower.contains($0) }
+    }
+
+    private nonisolated static func looksLikeIPv4Nonisolated(_ token: String) -> Bool {
+        let parts = token.split(separator: ".")
+        guard parts.count == 4 else { return false }
+        return parts.allSatisfy { Int($0).map { $0 >= 0 && $0 <= 255 } ?? false }
+    }
+
+    private nonisolated static func extractEntitiesNonisolated(from item: TickerItem) -> [String] {
+        let combined = [item.text, item.details ?? "", String((item.fullContent ?? "").prefix(2_000))].joined(separator: " ")
+        var found: [String] = []
+        var seen = Set<String>()
+        let range = NSRange(combined.startIndex..<combined.endIndex, in: combined)
+        for regex in nonisolatedEntityPatterns {
+            for match in regex.matches(in: combined, options: [], range: range) {
+                guard let r = Range(match.range, in: combined) else { continue }
+                let token = String(combined[r])
+                if seen.insert(token).inserted {
+                    found.append(token)
+                }
+            }
+        }
+        return Array(found.prefix(8))
+    }
+
+    private nonisolated static func translateFactLabelNonisolated(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "source": return "Sensor"
+        case "rule": return "Regra"
+        case "severity": return "Severidade"
+        case "case state": return "Estado"
+        case "events": return "Eventos"
+        case "origin impact": return "Impacto"
+        case "investigation verdict": return "Veredito"
+        case "environment", "env": return "Ambiente"
+        default: return raw
+        }
+    }
+
+    /// Strips opaque IDs (`inc_...`, `entity:...`, UUIDs), markdown tokens, secrets, and bounds length cleanly.
+    public nonisolated static func sanitizeHighlightText(_ raw: String, maxLength: Int) -> String {
+        var s = redactLikelySecrets(raw)
+        s = replaceRegex(in: s, regex: alertPrefix, with: "")
+        s = replaceRegex(in: s, regex: opaqueID, with: "")
+        s = replaceRegex(in: s, regex: opaqueIDToken, with: "")
+        s = replaceRegex(in: s, regex: entityToken, with: "")
+        s = replaceRegex(in: s, regex: uuidToken, with: "")
+        s = humanizeSnakeCaseTokens(in: s)
+        s = s
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .replacingOccurrences(of: "()", with: "")
+            .replacingOccurrences(of: "  ", with: " ")
+        let collapsed = s
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ·|-:;,"))
+        guard collapsed.count > maxLength else { return collapsed }
+        guard maxLength > 1 else { return String(collapsed.prefix(maxLength)) }
+        return String(collapsed.prefix(maxLength - 1)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
     private nonisolated static let alertPrefix = try? NSRegularExpression(pattern: #"(?i)\[(?:NEEDS[\s_-]+DECISION|BREACH|INVESTIGATING|CONTAINED|MITIGATING|BLOCKED|DETECTED|RESOLVED|ADVISORY|ALERT|BREAKING|INFO|WARN|WARNING)\]\s*"#)

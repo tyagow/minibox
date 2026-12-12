@@ -26,12 +26,26 @@ internal struct TickerGenerativeDetailView: View {
     @State private var layerEngine = TickerAILayerEngine.shared
     @State private var isCompactMode = false
     @State private var showRawDump = false
+    @State private var showEvidenceDrawer = false
+    @State private var copiedEvidence = false
     @State private var expandedSectionIDs: Set<String> = []
     @State private var didSeedSections = false
     @State private var hostWindowBox = TickerHostWindowBox()
 
     private var blueprint: TickerDynamicBlueprint {
         layerEngine.blueprint(for: item)
+    }
+
+    private var decisionArchetype: TickerDecisionArchetype {
+        TickerDecisionArchetype.classify(for: item)
+    }
+
+    private var effectiveAccent: Color {
+        item.priority == .breaking ? TickerTheme.breaking : decisionArchetype.accentColor
+    }
+
+    private var decisionHighlights: [TickerDecisionHighlight] {
+        TickerAILayerEngine.extractDecisionHighlights(for: item, maxCount: 3)
     }
 
     private var contentHash: String {
@@ -52,22 +66,25 @@ internal struct TickerGenerativeDetailView: View {
 
     var body: some View {
         let bp = blueprint
+        let archetype = decisionArchetype
+        let activeAccent = effectiveAccent
+        let highlights = decisionHighlights
 
         VStack(alignment: .leading, spacing: metrics.space(11)) {
-            // Top Generative Layer Bar: Archetype + Cache/AI status + Enxuto/Completo + Raw toggle
+            // Top Generative Layer Bar: Context-Adaptive Archetype + Cache/AI status + Enxuto/Completo + Raw toggle
             TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
                 HStack(spacing: metrics.space(4.5)) {
-                    Image(systemName: bp.archetype.symbolName)
+                    Image(systemName: archetype.symbolName)
                         .font(.system(size: metrics.icon(10), weight: .semibold))
-                        .foregroundStyle(accent)
-                    Text(bp.archetype.badgeLabel)
+                        .foregroundStyle(activeAccent)
+                    Text(archetype.badgeLabel)
                         .font(metrics.font(10, weight: .semibold))
                         .foregroundStyle(style.primaryText)
                 }
-                .padding(.horizontal, metrics.space(8))
+                .padding(.horizontal, metrics.space(8.5))
                 .padding(.vertical, metrics.space(3.5))
-                .background(Capsule().fill(accent.opacity(0.14)))
-                .overlay(Capsule().strokeBorder(accent.opacity(0.32), lineWidth: 0.7))
+                .background(Capsule().fill(activeAccent.opacity(0.14)))
+                .overlay(Capsule().strokeBorder(activeAccent.opacity(0.34), lineWidth: 0.7))
 
                 if isRefining {
                     HStack(spacing: metrics.space(4)) {
@@ -104,11 +121,11 @@ internal struct TickerGenerativeDetailView: View {
                         Text(isCompactMode ? "Completo" : "Enxuto")
                             .font(metrics.font(10, weight: .semibold))
                     }
-                    .foregroundStyle(isCompactMode ? accent : style.secondaryText)
+                    .foregroundStyle(isCompactMode ? activeAccent : style.secondaryText)
                     .padding(.horizontal, metrics.space(8))
                     .padding(.vertical, metrics.space(3.5))
-                    .background(Capsule().fill(isCompactMode ? accent.opacity(0.16) : style.surface))
-                    .overlay(Capsule().strokeBorder(isCompactMode ? accent.opacity(0.38) : style.hairline, lineWidth: 0.7))
+                    .background(Capsule().fill(isCompactMode ? activeAccent.opacity(0.16) : style.surface))
+                    .overlay(Capsule().strokeBorder(isCompactMode ? activeAccent.opacity(0.38) : Color.white.opacity(0.11), lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
                 .help(isCompactMode ? "Expandir todas as seções e evidências" : "Reduzir para resumo mínimo de 1 frase")
@@ -122,11 +139,11 @@ internal struct TickerGenerativeDetailView: View {
                     } label: {
                         Text(showRawDump ? "UI Dinâmica" : "Bruto")
                             .font(metrics.font(9.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(showRawDump ? accent : style.tertiaryText)
+                            .foregroundStyle(showRawDump ? activeAccent : style.tertiaryText)
                             .padding(.horizontal, metrics.space(7))
                             .padding(.vertical, metrics.space(3.5))
                             .background(Capsule().fill(style.surface))
-                            .overlay(Capsule().strokeBorder(style.hairline, lineWidth: 0.65))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                     }
                     .buttonStyle(.plain)
                     .help("Alternar entre visualização dinâmica e texto bruto original")
@@ -138,26 +155,36 @@ internal struct TickerGenerativeDetailView: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: metrics.icon(9.5), weight: .semibold))
                         .foregroundStyle(style.tertiaryText)
-                        .frame(width: 22, height: 22)
+                        .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
                         .background(Circle().fill(style.surface))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                 }
                 .buttonStyle(.plain)
                 .help("Recompilar visão dinâmica com Qwen local")
             }
 
-            // Executive Summary Card (ALWAYS concise — Layer 2 calm anchor)
-            VStack(alignment: .leading, spacing: metrics.space(5)) {
+            // 2-Second Takeaway + Layer 1.5 Smart Decision Summary Strip
+            VStack(alignment: .leading, spacing: metrics.space(7)) {
+                if !bp.humanTakeaway.isEmpty && bp.humanTakeaway != bp.executiveSummary {
+                    HStack(spacing: metrics.space(6)) {
+                        Circle()
+                            .fill(activeAccent)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(bp.humanTakeaway)
+                            .font(metrics.font(11, weight: .semibold))
+                            .foregroundStyle(activeAccent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
                 Text(bp.executiveSummary)
                     .font(metrics.font(12.5, weight: .medium))
                     .foregroundStyle(style.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
 
-                if isCompactMode {
-                    Text(bp.humanTakeaway)
-                        .font(metrics.font(11))
-                        .foregroundStyle(style.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                if !highlights.isEmpty {
+                    decisionHighlightsStrip(highlights)
                 }
             }
             .padding(metrics.space(11))
@@ -168,7 +195,7 @@ internal struct TickerGenerativeDetailView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
-                    .strokeBorder(style.hairline, lineWidth: 0.7)
+                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75)
             )
 
             if item.interaction != nil {
@@ -176,7 +203,11 @@ internal struct TickerGenerativeDetailView: View {
                                         : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(12)))
                 layout {
                     responseCard.frame(maxWidth: .infinity)
-                    inlineCoPilotPanel(suggestedQuestions: bp.suggestedQuestions).frame(maxWidth: .infinity)
+                    inlineCoPilotPanel(
+                        suggestedQuestions: bp.suggestedQuestions,
+                        isAIRefined: bp.isAIRefined,
+                        activeAccent: activeAccent
+                    ).frame(maxWidth: .infinity)
                 }
             }
 
@@ -189,20 +220,29 @@ internal struct TickerGenerativeDetailView: View {
                         keyFactsGrid(bp.keyFacts)
                     }
 
-                    // Collapsible Sections compiled from `fullContent` / `details`
-                    if !bp.sections.isEmpty {
+                    // Collapsible Full Evidence Drawer (collapsed by default when clean takeaway/blocks exist)
+                    if let fullContent = item.fullContent, !fullContent.isEmpty {
+                        collapsibleEvidenceDrawer(
+                            fullContent: fullContent,
+                            sections: bp.sections,
+                            activeAccent: activeAccent
+                        )
+                    } else if !bp.sections.isEmpty {
                         VStack(alignment: .leading, spacing: metrics.space(7)) {
                             ForEach(bp.sections) { section in
-                                collapsibleSectionCard(section)
+                                collapsibleSectionCard(section, activeAccent: activeAccent)
                             }
                         }
                     }
                 }
-
             }
 
             if item.interaction == nil {
-                inlineCoPilotPanel(suggestedQuestions: bp.suggestedQuestions)
+                inlineCoPilotPanel(
+                    suggestedQuestions: bp.suggestedQuestions,
+                    isAIRefined: bp.isAIRefined,
+                    activeAccent: activeAccent
+                )
             }
         }
         .task(id: TickerLocalObserverEngine.key(item, context: context)) {
@@ -210,6 +250,7 @@ internal struct TickerGenerativeDetailView: View {
         }
         .onChange(of: contentHash) { _, _ in
             didSeedSections = false
+            showEvidenceDrawer = false
             seedExpandedSectionsIfNeeded()
             layerEngine.refineBlueprintIfNeeded(for: item)
             draft.observerQuestion = ""
@@ -236,6 +277,7 @@ internal struct TickerGenerativeDetailView: View {
         .onChange(of: item.id) { _, _ in
             didSeedSections = false
             showRawDump = false
+            showEvidenceDrawer = false
             seedExpandedSectionsIfNeeded()
             layerEngine.refineBlueprintIfNeeded(for: item)
         }
@@ -247,11 +289,145 @@ internal struct TickerGenerativeDetailView: View {
         expandedSectionIDs = Set(blueprint.sections.filter(\.defaultExpanded).map(\.id))
     }
 
+    private func decisionHighlightsStrip(_ highlights: [TickerDecisionHighlight]) -> some View {
+        TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
+            ForEach(highlights) { highlight in
+                let toneColor = highlight.tone == .neutral ? style.secondaryText : highlight.tone.color
+                HStack(spacing: metrics.space(5)) {
+                    Image(systemName: highlight.symbolName)
+                        .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                        .foregroundStyle(toneColor)
+                    Text(highlight.label.uppercased())
+                        .font(metrics.font(8.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(style.tertiaryText)
+                    Text(highlight.value)
+                        .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(style.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, metrics.space(8.5))
+                .padding(.vertical, metrics.space(4.5))
+                .background(
+                    RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+                        .fill(highlight.tone == .neutral ? Color.black.opacity(0.16) : highlight.tone.color.opacity(0.09))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+                        .strokeBorder(
+                            highlight.tone == .neutral ? Color.white.opacity(0.11) : highlight.tone.color.opacity(0.28),
+                            lineWidth: 0.7
+                        )
+                )
+            }
+        }
+    }
+
+    private func collapsibleEvidenceDrawer(
+        fullContent: String,
+        sections: [TickerBlueprintSection],
+        activeAccent: Color
+    ) -> some View {
+        let lineCount = max(1, fullContent.components(separatedBy: .newlines).count)
+        let lineLabel = lineCount == 1 ? "1 linha" : "\(lineCount) linhas"
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: metrics.space(7)) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showEvidenceDrawer.toggle()
+                        onHeightChanged?()
+                    }
+                } label: {
+                    HStack(spacing: metrics.space(6.5)) {
+                        Image(systemName: showEvidenceDrawer ? "doc.text.fill" : "doc.plaintext")
+                            .font(.system(size: metrics.icon(10.5), weight: .semibold))
+                            .foregroundStyle(activeAccent)
+                        Text("Evidência completa · \(lineLabel)")
+                            .font(metrics.font(11.5, weight: .semibold))
+                            .foregroundStyle(style.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if sections.count > 1 {
+                            Text("\(sections.count) seções")
+                                .font(metrics.font(9.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(style.tertiaryText)
+                                .padding(.horizontal, metrics.space(6))
+                                .padding(.vertical, metrics.space(1.5))
+                                .background(Capsule().fill(Color.white.opacity(0.06)))
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: showEvidenceDrawer ? "chevron.up" : "chevron.down")
+                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                            .foregroundStyle(style.tertiaryText)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    NSPasteboard.general.clearContents()
+                    copiedEvidence = NSPasteboard.general.setString(fullContent, forType: .string)
+                } label: {
+                    HStack(spacing: metrics.space(3.5)) {
+                        Image(systemName: copiedEvidence ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: metrics.icon(9), weight: .semibold))
+                        Text(copiedEvidence ? "Copiado" : "Copiar")
+                            .font(metrics.font(9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(copiedEvidence ? MiniBoxTheme.signalGreen : style.secondaryText)
+                    .padding(.horizontal, metrics.space(7.5))
+                    .padding(.vertical, metrics.space(3))
+                    .background(Capsule().fill(Color.white.opacity(0.07)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
+                }
+                .buttonStyle(.plain)
+                .help("Copiar evidência completa")
+                .task(id: copiedEvidence) {
+                    guard copiedEvidence else { return }
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    if !Task.isCancelled { copiedEvidence = false }
+                }
+            }
+            .padding(.horizontal, metrics.space(10.5))
+            .padding(.vertical, metrics.space(8))
+
+            if showEvidenceDrawer {
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 0.75)
+
+                if !sections.isEmpty {
+                    VStack(alignment: .leading, spacing: metrics.space(7)) {
+                        ForEach(sections) { section in
+                            collapsibleSectionCard(section, activeAccent: activeAccent)
+                        }
+                    }
+                    .padding(metrics.space(9))
+                } else {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        Text(fullContent)
+                            .font(metrics.font(11.5, design: .monospaced))
+                            .foregroundStyle(style.primaryText.opacity(0.92))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .padding(metrics.space(10))
+                    }
+                    .frame(maxHeight: 260)
+                    .background(Color.black.opacity(0.20))
+                }
+            }
+        }
+        .background(shape.fill(style.surface))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(showEvidenceDrawer ? activeAccent.opacity(0.32) : Color.white.opacity(0.11), lineWidth: 0.75))
+    }
+
     private func keyFactsGrid(_ facts: [TickerBlueprintFact]) -> some View {
         LazyVGrid(
             columns: [GridItem(.adaptive(minimum: 130 * metrics.text), spacing: metrics.space(7))],
             alignment: .leading,
-            spacing: 7
+            spacing: metrics.space(7)
         ) {
             ForEach(facts) { fact in
                 VStack(alignment: .leading, spacing: metrics.space(2)) {
@@ -260,7 +436,8 @@ internal struct TickerGenerativeDetailView: View {
                         .foregroundStyle(style.tertiaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(fact.value)
-                        .font(metrics.font(11.5, weight: .semibold))
+                        .font(metrics.font(11.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(style.primaryText)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -270,17 +447,17 @@ internal struct TickerGenerativeDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                        .fill(style.surface)
+                        .fill(Color.black.opacity(0.14))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                        .strokeBorder(style.hairline, lineWidth: 0.65)
+                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65)
                 )
             }
         }
     }
 
-    private func collapsibleSectionCard(_ section: TickerBlueprintSection) -> some View {
+    private func collapsibleSectionCard(_ section: TickerBlueprintSection, activeAccent: Color) -> some View {
         let isExpanded = expandedSectionIDs.contains(section.id)
         return VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -296,7 +473,7 @@ internal struct TickerGenerativeDetailView: View {
                 HStack(spacing: metrics.space(7)) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: metrics.icon(9.5), weight: .bold))
-                        .foregroundStyle(accent)
+                        .foregroundStyle(activeAccent)
                         .frame(width: metrics.icon(12))
                     VStack(alignment: .leading, spacing: metrics.space(1.5)) {
                         Text(section.title)
@@ -320,7 +497,7 @@ internal struct TickerGenerativeDetailView: View {
 
             if isExpanded {
                 Rectangle()
-                    .fill(style.hairline)
+                    .fill(Color.white.opacity(0.08))
                     .frame(height: 0.75)
                     .padding(.horizontal, metrics.space(10))
 
@@ -336,11 +513,11 @@ internal struct TickerGenerativeDetailView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-                .fill(style.surface)
+                .fill(Color.black.opacity(0.14))
         )
         .overlay(
             RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-                .strokeBorder(style.hairline, lineWidth: 0.65)
+                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65)
         )
     }
 
@@ -396,60 +573,106 @@ internal struct TickerGenerativeDetailView: View {
         onHeightChanged?()
     }
 
-    private func inlineCoPilotPanel(suggestedQuestions: [String]) -> some View {
-        let questions = (draft.references.isEmpty ? [] : ["Onde eles discordam?"]) + suggestedQuestions
+    private func inlineCoPilotPanel(
+        suggestedQuestions: [String],
+        isAIRefined: Bool,
+        activeAccent: Color
+    ) -> some View {
+        let archetypePills = TickerAILayerEngine.observerQuickPrompts(for: item)
+        let preferredPills = (isAIRefined && !suggestedQuestions.isEmpty) ? suggestedQuestions : archetypePills
+        let contextLead = draft.references.isEmpty ? [] : ["Onde eles discordam?"]
+        let quickPills = Array((contextLead + preferredPills).prefix(3))
         let brief = observer.brief(for: item, context: context)
         let busy = observer.pending.contains(TickerLocalObserverEngine.key(item, context: context))
         return VStack(alignment: .leading, spacing: metrics.space(9)) {
             TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
-                Label("Observador local", systemImage: "sparkles").font(metrics.font(.headline))
+                Label("Observador local", systemImage: "sparkles")
+                    .font(metrics.font(.headline))
+                    .foregroundStyle(style.primaryText)
                 if busy { ProgressView().controlSize(.mini) }
-                Text(brief.refined ? "Qwen" : "Prévia").font(metrics.font(.caption)).foregroundStyle(style.secondaryText)
+                Text(brief.refined ? "Qwen local" : "Prévia local")
+                    .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(brief.refined ? MiniBoxTheme.signalGreen : style.secondaryText)
+                    .padding(.horizontal, metrics.space(6.5))
+                    .padding(.vertical, metrics.space(2))
+                    .background(Capsule().fill(brief.refined ? MiniBoxTheme.signalGreen.opacity(0.12) : Color.white.opacity(0.06)))
                 Button {
                     openTickerItemInPiQuickChat(item)
                 } label: {
                     Label("Prism · Pi", systemImage: "bolt.fill")
+                        .font(metrics.font(10, weight: .semibold))
+                        .foregroundStyle(style.secondaryText)
+                        .padding(.horizontal, metrics.space(7))
+                        .padding(.vertical, metrics.space(2.5))
+                        .background(Capsule().fill(Color.white.opacity(0.06)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                 }.buttonStyle(.plain).help("Abrir no Prism com o cartão e o contexto ativo, sem enviar")
             }
             Text(brief.intent).font(metrics.font(.body).weight(.medium)).textSelection(.enabled)
             if let risk = brief.risk {
-                Label(risk, systemImage: "exclamationmark.circle")
-                    .foregroundStyle(style.secondaryText).font(metrics.font(.callout))
+                HStack(alignment: .top, spacing: metrics.space(6)) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: metrics.icon(10.5), weight: .semibold))
+                        .foregroundStyle(MiniBoxTheme.signalAmber)
+                        .padding(.top, metrics.space(1.5))
+                    Text(risk)
+                        .font(metrics.font(.callout))
+                        .foregroundStyle(style.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             VStack(alignment: .leading, spacing: metrics.space(6)) {
-                Text("Resposta sugerida").font(metrics.font(.caption).weight(.semibold)).foregroundStyle(style.secondaryText)
-                Text(brief.draft).font(metrics.font(.callout)).textSelection(.enabled)
+                Text("Resposta sugerida")
+                    .font(metrics.font(.caption).weight(.semibold))
+                    .foregroundStyle(style.secondaryText)
+                Text(brief.draft)
+                    .font(metrics.font(.callout))
+                    .textSelection(.enabled)
                 if item.hasPendingInteraction {
                     Button { stage(brief.draft) } label: {
                         Label("Usar como resposta 2-way", systemImage: "square.and.pencil")
-                            .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(accent)
+                            .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(activeAccent)
                             .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(6))
-                            .background(accent.opacity(0.13), in: Capsule())
-                            .overlay(Capsule().strokeBorder(accent.opacity(0.34), lineWidth: 0.75))
-                    }.buttonStyle(.plain)
+                            .background(activeAccent.opacity(0.13), in: Capsule())
+                            .overlay(Capsule().strokeBorder(activeAccent.opacity(0.36), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Preenche o rascunho para sua revisão — nunca envia automaticamente")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(metrics.space(9))
-            .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: metrics.corner(8)))
+            .background(activeAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous).strokeBorder(activeAccent.opacity(0.24), lineWidth: 0.7))
+
             if !item.hasPendingInteraction { MiniBoxContextBar(draft: $draft.observerQuestion) }
 
             if !coPilotTurns.isEmpty {
                 VStack(alignment: .leading, spacing: metrics.space(6)) {
                     ForEach(coPilotTurns.suffix(6)) { turn in
+                        let isHuman = turn.role == .human
                         HStack(alignment: .top, spacing: metrics.space(6)) {
-                            if turn.role == .human { Spacer(minLength: 20) }
-                            Text(turn.text)
-                                .font(metrics.font(11.5))
-                                .foregroundStyle(style.primaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                                .padding(.horizontal, metrics.space(9))
-                                .padding(.vertical, metrics.space(6))
-                                .background(
-                                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                                        .fill(turn.role == .human ? accent.opacity(0.16) : style.surface)
-                                )
-                            if turn.role == .agent { Spacer(minLength: 20) }
+                            if isHuman { Spacer(minLength: 20) }
+                            VStack(alignment: isHuman ? .trailing : .leading, spacing: metrics.space(2)) {
+                                Text(isHuman ? "Você" : "Qwen local")
+                                    .font(metrics.font(9, weight: .bold))
+                                    .foregroundStyle(isHuman ? activeAccent : style.tertiaryText)
+                                Text(turn.text)
+                                    .font(metrics.font(11.5))
+                                    .foregroundStyle(style.primaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.horizontal, metrics.space(9))
+                            .padding(.vertical, metrics.space(6))
+                            .background(
+                                RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous)
+                                    .fill(isHuman ? activeAccent.opacity(0.14) : Color.black.opacity(0.18))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous)
+                                    .strokeBorder(isHuman ? activeAccent.opacity(0.30) : Color.white.opacity(0.11), lineWidth: 0.65)
+                            )
+                            if !isHuman { Spacer(minLength: 20) }
                         }
                     }
                 }
@@ -461,23 +684,32 @@ internal struct TickerGenerativeDetailView: View {
                         Button("Usar como resposta 2-way") { stage(last.text) }
                     }
                 }.controlSize(.small)
-            } else if !questions.isEmpty {
-                TickerCardActionFlowLayout(spacing: metrics.space(5), lineSpacing: metrics.space(5)) {
-                    ForEach(questions, id: \.self) { q in
+            }
+
+            // One-click context-aware Local Qwen Observer quick-ask pills (strictly local, never auto-submits)
+            if !quickPills.isEmpty {
+                TickerCardActionFlowLayout(spacing: metrics.space(5.5), lineSpacing: metrics.space(5.5)) {
+                    ForEach(quickPills, id: \.self) { q in
                         Button {
                             layerEngine.askCoPilot(about: item, question: q, context: context, consent: consent)
                         } label: {
-                            Text(q)
-                                .font(metrics.font(10.5, weight: .medium))
-                                .foregroundStyle(style.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, metrics.space(8.5))
-                                .padding(.vertical, metrics.space(4))
-                                .background(Capsule().fill(style.surface))
-                                .overlay(Capsule().strokeBorder(style.hairline, lineWidth: 0.65))
+                            HStack(spacing: metrics.space(4)) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: metrics.icon(8.5), weight: .semibold))
+                                    .foregroundStyle(activeAccent)
+                                Text(q)
+                                    .font(metrics.font(10.5, weight: .medium))
+                                    .foregroundStyle(style.secondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, metrics.space(8.5))
+                            .padding(.vertical, metrics.space(4.5))
+                            .background(Capsule().fill(Color.white.opacity(0.05)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                         }
                         .buttonStyle(.plain)
                         .disabled(isCoPilotBusy)
+                        .help("Perguntar ao Qwen local (nunca envia resposta ao agente)")
                     }
                 }
             }
@@ -507,7 +739,7 @@ internal struct TickerGenerativeDetailView: View {
                     } label: {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: metrics.icon(16)))
-                            .foregroundStyle(draft.observerQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? style.tertiaryText : accent)
+                            .foregroundStyle(draft.observerQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? style.tertiaryText : activeAccent)
                     }
                     .buttonStyle(.plain)
                     .disabled(draft.observerQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -515,14 +747,14 @@ internal struct TickerGenerativeDetailView: View {
             }
             .padding(.horizontal, metrics.space(10))
             .padding(.vertical, metrics.space(6.5))
-            .background(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).fill(Color.black.opacity(0.20)))
-            .overlay(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).strokeBorder(style.hairline, lineWidth: 0.7))
+            .background(RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous).fill(Color.black.opacity(0.22)))
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous).strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7))
         }
         .foregroundStyle(style.primaryText)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(metrics.space(10))
-        .background(RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous).fill(style.surface.opacity(0.75)))
-        .overlay(RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous).strokeBorder(style.hairline, lineWidth: 0.7))
+        .padding(metrics.space(11))
+        .background(RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous).fill(style.surface.opacity(0.85)))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous).strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
     }
 
     private func submitCoPilotQuestion() {

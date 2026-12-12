@@ -55,10 +55,16 @@ public final class MiniBoxUnifiedSurfaceBus {
     private var isBridgeEnabledCheck: () -> Bool = { true }
     private var isPrismEnabledCheck: () -> Bool = { true }
     private var revealPrism: (() -> Void)?
+    private var priorDockedPaneMode: MiniBoxWorkspacePaneMode?
 
     public var bridge: (any MiniBoxTickerSurfaceBridge)? {
         guard isBridgeEnabledCheck() else { return nil }
         return rawBridge
+    }
+
+    public var prismWindowVisible = false
+    public var isPrismTickerVisible: Bool {
+        prismWindowVisible && !detached && expanded && isPrismAvailable && bridge != nil
     }
 
     public var isPrismAvailable: Bool {
@@ -90,6 +96,7 @@ public final class MiniBoxUnifiedSurfaceBus {
 
     public func setPaneMode(_ mode: MiniBoxWorkspacePaneMode, reveal: Bool = false) {
         guard isPrismAvailable else { return }
+        priorDockedPaneMode = nil
         let docking = detached && mode != .prismOnly
         if docking {
             state.detached = false
@@ -106,12 +113,29 @@ public final class MiniBoxUnifiedSurfaceBus {
         setPaneMode(paneMode == .split ? .tickerOnly : .split)
     }
 
-    public func detach() {
+    public func detach(reveal: Bool = true) {
+        priorDockedPaneMode = nil
         guard !detached else { return }
         state.detached = true
         state.paneMode = .prismOnly
         defaults.set(true, forKey: Self.key)
-        bridge?.setDetached(true)
+        if reveal { bridge?.setDetached(true) }
+    }
+
+    public func detachForAutoWake() {
+        guard !detached else { return }
+        let prior = paneMode
+        detach(reveal: false)
+        if prior != .prismOnly { priorDockedPaneMode = prior }
+    }
+
+    public func restoreDockedModeIfNeeded() {
+        guard let priorDockedPaneMode else { return }
+        self.priorDockedPaneMode = nil
+        // The HUD is already closing. Calling the bridge here would hide it twice.
+        state.detached = false
+        defaults.set(false, forKey: Self.key)
+        state.paneMode = priorDockedPaneMode
     }
 
     public func dock(reveal: Bool = true) {

@@ -73,7 +73,7 @@ public final class TickerMiniApp: MiniApp {
                 hud.refreshLayout()
             },
             onIncomingItem: { item in
-                guard !hud.state.isUserEditing, !TickerUrgencyStore.shared.dndEnabled,
+                guard !item.hasPendingInteraction, !hud.state.isUserEditing, !TickerUrgencyStore.shared.dndEnabled,
                       !config.isChannelMuted(item.channel),
                       item.priority == .breaking else {
                     return
@@ -97,33 +97,8 @@ public final class TickerMiniApp: MiniApp {
             ).promoteToFocus
         }
 
-        store.onItemPosted = { [weak self] item, _ in
-            guard let self else { return }
-            guard !self.hudController.state.isUserEditing,
-                  !self.hudController.state.muteInformational || item.hasPendingInteraction || item.priority != .normal else { return }
-            TickerLocalObserverEngine.prepare(item)
-            let decision = TickerUrgencyStore.shared.evaluate(
-                item,
-                mutedChannels: self.config.mutedChannels
-            )
-            if decision.sound != .none {
-                TickerUrgencyStore.shared.playSound(decision.sound)
-            }
-            if item.hasPendingInteraction
-                && self.config.autoPromoteInteractiveToInbox
-                && !TickerUrgencyStore.shared.dndEnabled
-                && !self.isHUDSuppressedByAppProfile
-                && !self.config.isChannelMuted(item.channel)
-                && TickerHUDModeStore.shared.viewMode == .calmPill {
-                TickerHUDModeStore.shared.viewMode = .inboxStack
-                self.hudController.refreshLayout()
-            }
-            if decision.wakeHUD
-                && self.config.autoShowOnIncoming
-                && !self.isHUDSuppressedByAppProfile
-                && NSApp != nil {
-                self.hudController.showHUD()
-            }
+        store.onItemPosted = { [weak hud] item, _ in
+            hud?.receiveIncoming(item)
         }
 
         MiniBoxHandoff.shared.onBroadcastToTicker = { [weak self] entity in
@@ -164,19 +139,8 @@ public final class TickerMiniApp: MiniApp {
                         accent: MiniBoxTheme.vermilion,
                         urgency: .urgent
                     ) { [weak self] in
-                        guard let self else { return }
-                        self.config.activeTab = .warRoom
-                        TickerUrgencyStore.shared.requestWarRoomNeedsActionFilter()
-                        NotificationCenter.default.post(
-                            name: MiniAppRegistry.selectToolNotification,
-                            object: self.id
-                        )
-                        if NSApp != nil {
-                            NSApp.activate(ignoringOtherApps: true)
-                            if let hubWindow = NSApp.windows.first(where: { !($0 is NSPanel) }) {
-                                hubWindow.makeKeyAndOrderFront(nil)
-                            }
-                        }
+                        guard let self, let firstPending = self.store.foregroundDecisions.first else { return }
+                        self.hudController.showHUDForIncomingDecision(firstPending, userInitiated: true)
                     }
                 )
             }
@@ -784,7 +748,7 @@ public final class TickerMiniApp: MiniApp {
                 config: config,
                 server: mcpServer,
                 feedPoller: feedPoller,
-                onToggleHUD: { [weak self] in self?.hudController.toggleHUD() },
+                hud: hudController,
                 onLayoutChanged: { [weak self] in self?.hudController.refreshLayout() },
                 onResetFloatingPosition: { [weak self] in self?.hudController.resetFloatingPosition() },
                 onRestartServer: { [weak self] in self?.restartServer() }
@@ -802,5 +766,21 @@ public final class TickerMiniApp: MiniApp {
                 onRestartServer: { [weak self] in self?.restartServer() }
             )
         )
+    }
+}
+
+extension TickerHUDController {
+    func receiveIncoming(_ item: TickerItem, urgency: TickerUrgencyStore = .shared) {
+        guard !state.muteInformational || item.hasPendingInteraction || item.priority != .normal else { return }
+        let decision = urgency.evaluate(item, mutedChannels: config.mutedChannels)
+        if !state.isUserEditing {
+            TickerLocalObserverEngine.prepare(item)
+            if decision.sound != .none { urgency.playSound(decision.sound) }
+        }
+        let interactive = item.hasPendingInteraction && item.streamID == nil && config.autoPromoteInteractiveToInbox
+        guard (interactive || decision.wakeHUD), config.autoShowOnIncoming,
+              !config.isHUDSuppressedByAppProfile, !urgency.dndEnabled, !config.isChannelMuted(item.channel),
+              interactive || !state.isUserEditing || !isVisible else { return }
+        showHUDForIncomingDecision(interactive ? item : nil)
     }
 }

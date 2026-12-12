@@ -84,6 +84,7 @@ public struct TickerHUDViewSpec: Sendable, Equatable {
 public enum TickerResizeHandleKind: Sendable, Hashable {
     case leading
     case trailing
+    case top
     case bottom
     case bottomLeading
     case bottomTrailing
@@ -165,13 +166,16 @@ public enum TickerSurfaceGeometry {
                     newWidth = proposedW
                 }
 
-            case .bottom:
+            case .top, .bottom:
                 break
             }
         }
 
         if spec.allowsVerticalResize {
             switch handle {
+            case .top:
+                let limit = min(allowedMaxH, visible.maxY - margin - startFrame.minY)
+                newHeight = max(spec.minSize.height, min(startFrame.height + delta.height, limit))
             case .bottom, .bottomLeading, .bottomTrailing:
                 // AppKit Y increases upward, so dragging downward (delta.height < 0) grows height while anchoring top edge (maxY).
                 let growth = -delta.height
@@ -373,7 +377,7 @@ internal final class TickerSurfaceResizeNSView: NSView {
         switch handle {
         case .leading, .trailing:
             return .resizeLeftRight
-        case .bottom:
+        case .top, .bottom:
             return .resizeUpDown
         case .bottomTrailing:
             if #available(macOS 15.0, *) {

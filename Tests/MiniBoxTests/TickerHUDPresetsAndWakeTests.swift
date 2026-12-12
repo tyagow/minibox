@@ -1,0 +1,130 @@
+import SwiftUI
+import Testing
+@testable import MiniBoxCore
+@testable import TickerTool
+
+@MainActor
+struct TickerHUDPresetsAndWakeTests {
+    private final class Bridge: MiniBoxTickerSurfaceBridge {
+        let feedSnapshot = MiniBoxTickerFeedSnapshot(total: 0, pending: 0)
+        func setDetached(_ detached: Bool) {}
+        func makeRail() -> AnyView { AnyView(EmptyView()) }
+    }
+
+    private func isolated(_ test: (TickerHUDController, UserDefaults) throws -> Void) throws {
+        let suite = "minibox.test.presets.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        let hud = TickerHUDController(store: TickerStore(storageURL: url, defaults: defaults), config: .init(defaults: defaults),
+                                      modeStore: .init(defaults: defaults), deckStore: .init(defaults: defaults),
+                                      bus: .init(defaults: defaults), defaults: defaults)
+        defer {
+            hud.hideHUD()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        }
+        try test(hud, defaults)
+    }
+
+    @Test func presetsPersist() throws {
+        try isolated { hud, defaults in
+            let width = NSApp == nil ? 1440 : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.visibleFrame.width ?? 1440
+            @MainActor func check(_ preset: TickerSurfacePreset, _ size: CGSize, _ depth: MiniBoxSurfaceState.Depth,
+                       _ mode: TickerHUDViewMode) throws {
+                hud.applySurfacePreset(preset, userInitiated: false)
+                let frame = try #require(hud.rule.frame)
+                #expect(frame.size == size)
+                #expect(MiniBoxSurfaceState.depth(width: frame.width, height: frame.height) == depth)
+                #expect(hud.modeStore.viewMode == mode)
+                #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(frame))
+            }
+            try check(.pill, .init(width: 380, height: 54), .whisper, .calmPill)
+            try check(.strip, .init(width: min(920, width * 0.68).rounded(), height: 56), .whisper, .strip)
+            try check(.inbox, .init(width: 460, height: 560), .stack, .inboxStack)
+            try check(.split, .init(width: 900, height: 640), .wideSplit, .focus)
+        }
+    }
+
+    @Test func toggleRestoresExactPillFrame() throws {
+        try isolated { hud, defaults in
+            let bridge = Bridge()
+            defer { withExtendedLifetime(bridge) {} }
+            hud.bus.connect(bridge) {}
+            hud.applySurfacePreset(.pill)
+            let pill = try #require(hud.rule.frame)
+            hud.hideHUD()
+            hud.toggleHUD()
+            #expect(hud.config.isHUDVisible && hud.modeStore.viewMode == .calmPill)
+            #expect(hud.rule.frame == pill)
+            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(pill))
+        }
+    }
+
+    @Test func newDecisionReplacesStaleSelectionAndRestoresStrip() throws {
+        try isolated { hud, defaults in
+            hud.applySurfacePreset(.strip)
+            let strip = try #require(hud.rule.frame)
+            let old = try #require(hud.store.post(text: "Anterior", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
+            hud.open(old)
+            let new = try #require(hud.store.post(text: "Nova", interaction: .init(actions: [.init(id: "go", label: "Ir")])))
+            hud.showHUDForIncomingDecision(new)
+            #expect(hud.state.selectedItemID == new.id && hud.focusedDecision?.id == new.id)
+            #expect(hud.activeDisplayFrame.height >= 540)
+            #expect(hud.rule.frame == strip)
+            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(strip))
+            let draft = hud.store.decisions.draft(for: new)
+            draft.inputText = "Minha resposta"
+            hud.receiveIncoming(old, urgency: .init(defaults: defaults))
+            #expect(hud.state.selectedItemID == new.id && hud.incomingDecision?.id == old.id)
+            #expect(draft.inputText == "Minha resposta")
+            hud.closeDetail()
+            #expect(hud.rule.frame == strip && hud.modeStore.viewMode == .strip)
+            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(strip))
+        }
+    }
+
+    @Test func closingAutoWakeRestoresDockWithoutRevealingPrism() throws {
+        try isolated { hud, defaults in
+            let bridge = Bridge()
+            defer { withExtendedLifetime(bridge) {} }
+            var reveals = 0
+            hud.bus.connect(bridge) { reveals += 1 }
+            hud.bus.setPaneMode(.tickerOnly)
+            hud.showHUDForIncomingDecision()
+            #expect(hud.bus.detached && hud.config.isHUDVisible)
+            hud.hideHUD()
+            #expect(!hud.bus.detached && hud.bus.paneMode == .tickerOnly)
+            #expect(MiniBoxUnifiedSurfaceBus(defaults: defaults).paneMode == .tickerOnly)
+            #expect(reveals == 0)
+        }
+    }
+
+    @Test func decisionWakesOnlyWithoutVisibleRail() throws {
+        try isolated { hud, defaults in
+            let bus = hud.bus
+            let bridge = Bridge()
+            defer { withExtendedLifetime(bridge) {} }
+            hud.applySurfacePreset(.pill)
+            hud.hideHUD()
+            bus.connect(bridge) {}
+            let urgency = TickerUrgencyStore(defaults: defaults)
+            hud.store.onItemPosted = { [weak hud] item, _ in hud?.receiveIncoming(item, urgency: urgency) }
+            let decision = TickerInteractionState(actions: [.init(id: "ok", label: "OK")])
+            bus.prismWindowVisible = true
+            _ = try #require(hud.store.post(text: "Visível", interaction: decision))
+            #expect(bus.isPrismTickerVisible && !bus.detached && !hud.config.isHUDVisible)
+            bus.prismWindowVisible = false
+            let incoming = try #require(hud.store.post(text: "Oculto", interaction: decision))
+            #expect(hud.state.selectedItemID == incoming.id)
+            #expect(bus.detached && hud.config.isHUDVisible && hud.modeStore.viewMode == .inboxStack)
+            #expect(hud.activeDisplayFrame.size == CGSize(width: 460, height: 560))
+            #expect(hud.rule.frame?.size == CGSize(width: 380, height: 54))
+            hud.hideHUD()
+            bus.dock(reveal: false)
+            bus.prismWindowVisible = true
+            bus.setPaneMode(.prismOnly)
+            _ = try #require(hud.store.post(text: "Só Prism", interaction: decision))
+            #expect(bus.detached && hud.config.isHUDVisible)
+        }
+    }
+}

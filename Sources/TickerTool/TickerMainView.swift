@@ -11,7 +11,7 @@ public struct TickerMainView: View {
     @Bindable private var principalStore: TickerPrincipalStore
     let server: TickerMCPServer
     let feedPoller: TickerFeedPoller
-    let onToggleHUD: () -> Void
+    let hud: TickerHUDController
     let onLayoutChanged: () -> Void
     let onResetFloatingPosition: () -> Void
     let onRestartServer: () -> Void
@@ -109,7 +109,7 @@ public struct TickerMainView: View {
         principalStore: TickerPrincipalStore = .shared,
         server: TickerMCPServer,
         feedPoller: TickerFeedPoller,
-        onToggleHUD: @escaping () -> Void,
+        hud: TickerHUDController,
         onLayoutChanged: @escaping () -> Void,
         onResetFloatingPosition: @escaping () -> Void,
         onRestartServer: @escaping () -> Void
@@ -120,7 +120,7 @@ public struct TickerMainView: View {
         self.principalStore = principalStore
         self.server = server
         self.feedPoller = feedPoller
-        self.onToggleHUD = onToggleHUD
+        self.hud = hud
         self.onLayoutChanged = onLayoutChanged
         self.onResetFloatingPosition = onResetFloatingPosition
         self.onRestartServer = onRestartServer
@@ -171,7 +171,7 @@ public struct TickerMainView: View {
     public var body: some View {
         MiniAppStageContainer(
             title: "Ticker",
-            subtitle: "Desktop news HUD, live RSS/Atom feeds, AI Agent Instructions Studio, and Unified MiniBox MCP Hub.",
+            subtitle: "Inbox, decisões de agentes e feeds ao vivo.",
             symbolName: "dot.radiowaves.left.and.right",
             statusColor: server.status.isRunning ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber,
             statusHelp: server.status.summaryText,
@@ -180,18 +180,31 @@ public struct TickerMainView: View {
             scrollable: false,
             showsHeaderDivider: true
         ) {
-            let showsAsOpen = config.isHUDVisible
-            MiniAppActionButton(
-                showsAsOpen ? "Hide HUD" : "Show HUD",
-                symbolName: showsAsOpen ? "eye.slash" : "dot.radiowaves.left.and.right",
-                keycap: "⌥⇧⌘T",
-                variant: showsAsOpen ? .secondary : .primary,
-                size: .compact
-            ) {
-                onToggleHUD()
+            let floating = hud.isVisible
+            let docked = hud.bus.isPrismTickerVisible
+            HStack(spacing: 10) {
+                Text(floating ? "Flutuante na tela" : docked ? "Acoplado no Prism" : "Oculto")
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(.primary.opacity(0.07), in: Capsule())
+                MiniAppActionButton(
+                    floating ? "Ocultar HUD" : docked ? "Destacar Flutuante" : "Mostrar HUD Flutuante",
+                    symbolName: floating ? "eye.slash" : "macwindow.on.rectangle",
+                    keycap: "⌥⇧⌘T",
+                    variant: floating ? .secondary : .primary,
+                    size: .compact
+                ) { hud.toggleHUD() }
             }
         } content: {
             VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    TickerPresetBar(controller: hud, inHub: true)
+                    Spacer(minLength: 0)
+                    MiniAppActionButton("Simular Card 2-Way", symbolName: "bolt.fill",
+                                        variant: .secondary, size: .compact) { testTwoWayCard() }
+                        .help("Cria um card local de simulação para testar a UI 2-Way no HUD")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
                 MiniAppTabBar(
                     selection: $config.activeTab,
                     items: [
@@ -247,7 +260,7 @@ public struct TickerMainView: View {
                                 TickerWarRoomView(store: store, streamManager: .shared)
                             case .design:
                                 liveMiniPreviewSection
-                                themeAndAccentSection
+                                themeSection
                                 placementAndGeometrySection
                                 typographyAndDisplaySection
                                 motionAndReadingSection
@@ -689,6 +702,7 @@ public struct TickerMainView: View {
         let isExpanded = expandedItemIDs.contains(item.id)
         let isSelected = selectedItemID == item.id
         let isMutedChannel = config.isChannelMuted(item.channel)
+        let needsReply = item.hasPendingInteraction && item.streamID == nil
 
         return MiniAppSurface(
             cornerRadius: MiniBoxTheme.radiusMD,
@@ -708,6 +722,13 @@ public struct TickerMainView: View {
                             Image(systemName: "pin.fill")
                                 .font(.system(size: 9.5, weight: .bold))
                                 .foregroundStyle(TickerTheme.accent)
+                        }
+
+                        if needsReply {
+                            Label("Responder", systemImage: "bolt.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(.orange, in: Capsule())
                         }
 
                         if let badge = item.priority.badgeLabel {
@@ -842,6 +863,9 @@ public struct TickerMainView: View {
         .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous))
         .onTapGesture {
             selectedItemID = item.id
+            if needsReply {
+                hud.openPendingDecision(item)
+            }
         }
     }
 
@@ -937,41 +961,19 @@ public struct TickerMainView: View {
         }
     }
 
-    // MARK: - Tab 2: Design — Theme & Accent Swatch
+    // MARK: - Tab 2: Design — Theme
 
-    private var themeAndAccentSection: some View {
+    private var themeSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
-            MiniAppSectionHeader("Theme & Accent")
+            MiniAppSectionHeader("Theme")
 
             MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
-                VStack(alignment: .leading, spacing: 14) {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 112, maximum: 180), spacing: 10)],
-                        spacing: 10
-                    ) {
-                        ForEach(TickerAppearanceTheme.allCases) { theme in
-                            themeCard(theme)
-                        }
-                    }
-
-                    hairline
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Accent Swatch")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text("Subtle live indicator & source badge tint.")
-                                .font(MiniBoxTheme.fontRowSubtitle)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        HStack(spacing: 12) {
-                            ForEach(TickerAccentSwatch.allCases) { swatch in
-                                accentDot(swatch)
-                            }
-                        }
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 112, maximum: 180), spacing: 10)],
+                    spacing: 10
+                ) {
+                    ForEach(TickerAppearanceTheme.allCases) { theme in
+                        themeCard(theme)
                     }
                 }
             }
@@ -1052,37 +1054,6 @@ public struct TickerMainView: View {
         .help(theme.subtitle)
     }
 
-    private func accentDot(_ swatch: TickerAccentSwatch) -> some View {
-        let isSelected = config.accentSwatch == swatch
-        return Button {
-            config.accentSwatch = swatch
-        } label: {
-            VStack(spacing: 4) {
-                ZStack {
-                    Circle()
-                        .fill(swatch.color)
-                        .frame(width: 20, height: 20)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
-                        )
-
-                    if isSelected {
-                        Circle()
-                            .strokeBorder(swatch.color, lineWidth: 2)
-                            .frame(width: 26, height: 26)
-                    }
-                }
-                .frame(width: 26, height: 26)
-
-                Text(swatch.displayName)
-                    .font(.system(size: 9.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
     // MARK: - Tab 2: Design — Placement & Geometry
 
     private var placementAndGeometrySection: some View {
@@ -1127,71 +1098,58 @@ public struct TickerMainView: View {
                         .frame(width: 255)
                     }
 
-                    hairline
+                    if hud.modeStore.viewMode == .strip && (!hud.isVisible || hud.state.depth == .whisper) {
+                        hairline
 
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Bar Density")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text("Height of the desktop strip (\(Int(config.density.barHeight)) pt).")
-                                .font(MiniBoxTheme.fontMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { config.density },
-                            set: { newDensity in
-                                config.density = newDensity
-                                onLayoutChanged()
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Bar Density")
+                                    .font(MiniBoxTheme.fontRowTitle)
+                                Text("Height of the desktop strip (\(Int(config.density.barHeight)) pt).")
+                                    .font(MiniBoxTheme.fontMonoCaption)
+                                    .foregroundStyle(.secondary)
                             }
-                        )) {
-                            Text("Slim 28pt").tag(TickerDensity.slim)
-                            Text("Compact 34pt").tag(TickerDensity.compact)
-                            Text("Editorial 44pt").tag(TickerDensity.editorial)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 255)
-                    }
-
-                    hairline
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Floating Width")
-                                .font(MiniBoxTheme.fontRowTitle)
                             Spacer()
-                            Text("\(Int(config.floatingWidthFraction * 100))% of screen")
-                                .font(MiniBoxTheme.fontMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(
-                            value: Binding(
-                                get: { config.floatingWidthFraction },
-                                set: { newVal in
-                                    config.floatingWidthFraction = newVal
+                            Picker("", selection: Binding(
+                                get: { config.density },
+                                set: { newDensity in
+                                    config.density = newDensity
                                     onLayoutChanged()
                                 }
-                            ),
-                            in: 0.35...0.98,
-                            step: 0.01
-                        )
-                        .tint(TickerTheme.accent)
-                    }
-
-                    hairline
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Corner Radius")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Spacer()
-                            Text(config.cornerRadius < 1 ? "0 pt · Edge-to-Edge" : "\(Int(config.cornerRadius)) pt\(config.cornerRadius >= 18 ? " · Dynamic Pill" : "")")
-                                .font(MiniBoxTheme.fontMonoCaption)
-                                .foregroundStyle(.secondary)
+                            )) {
+                                Text("Slim 28pt").tag(TickerDensity.slim)
+                                Text("Compact 34pt").tag(TickerDensity.compact)
+                                Text("Editorial 44pt").tag(TickerDensity.editorial)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 255)
                         }
-                        Slider(value: $config.cornerRadius, in: 0...22, step: 1)
+
+                        hairline
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Floating Width")
+                                    .font(MiniBoxTheme.fontRowTitle)
+                                Spacer()
+                                Text("\(Int(config.floatingWidthFraction * 100))% of screen")
+                                    .font(MiniBoxTheme.fontMonoCaption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(
+                                value: Binding(
+                                    get: { config.floatingWidthFraction },
+                                    set: { newVal in
+                                        config.floatingWidthFraction = newVal
+                                        onLayoutChanged()
+                                    }
+                                ),
+                                in: 0.35...0.98,
+                                step: 0.01
+                            )
                             .tint(TickerTheme.accent)
+                        }
                     }
 
                     hairline
@@ -1253,22 +1211,6 @@ public struct TickerMainView: View {
                         }
                         Slider(value: $config.fontSize, in: 10.5...16.5, step: 0.5)
                             .tint(TickerTheme.accent)
-                    }
-
-                    hairline
-
-                    HStack(spacing: 24) {
-                        Toggle("Show Source Badges", isOn: $config.showSourceBadges)
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .font(MiniBoxTheme.fontRowTitle)
-
-                        Toggle("Show Timestamps", isOn: $config.showTimestamps)
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .font(MiniBoxTheme.fontRowTitle)
-
-                        Spacer()
                     }
                 }
             }
@@ -2085,6 +2027,32 @@ public struct TickerMainView: View {
         .opacity(rule.isEnabled ? 1.0 : 0.62)
     }
 
+    private func testTwoWayCard() {
+        let interaction = TickerInteractionState(
+            templateID: "approval", provenance: "Simulação local · Deploy Agent", ownerPrincipalID: "local",
+            expiresAt: Date().addingTimeInterval(1800),
+            actions: [.init(id: "approve", label: "Aprovar", style: .primary),
+                      .init(id: "revise", label: "Pedir revisão")],
+            blocks: [.keyValue(id: "canary", title: "Teste local · v2.14.0", rows: [
+                .init(label: "Erros 5xx", value: "0 em 15 min"),
+                .init(label: "Latência p99", value: "42 ms")
+            ])],
+            input: .init(placeholder: "Nota opcional")
+        )
+        guard let item = store.post(
+            text: "Simulação local · Liberar a versão 2.14.0?",
+            details: "Sua resposta fica no Ticker. Nenhum deploy será executado.",
+            fullContent: "A versão recebeu 10% do tráfego por 15 minutos, sem erros 5xx. A latência p99 caiu de 51 para 42 ms. Se passar de 80 ms, o plano é voltar à versão anterior.",
+            source: "Deploy Agent", channel: "teste-local", messageType: "approval", priority: .urgent,
+            ttlMinutes: 30, interaction: interaction
+        ) else {
+            ToastHUD.shared.show(title: "Não foi possível salvar o card de teste", symbolName: "exclamationmark.triangle")
+            return
+        }
+        config.recordMCPActivity(toolName: "studio_test_approval", summary: item.text, isError: false)
+        if hud.state.selectedItemID != item.id { hud.openPendingDecision(item) }
+    }
+
     private var agentQuickTestSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
             MiniAppSectionHeader("Interactive Quick Test") {
@@ -2096,60 +2064,15 @@ public struct TickerMainView: View {
             MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 12) {
                 HStack(spacing: 8) {
                     MiniAppActionButton(
-                        "Test Approval Card",
+                        "Simular Card 2-Way",
                         symbolName: "checkmark.shield.fill",
                         variant: .primary,
                         size: .compact,
                         accent: MiniBoxTheme.vermilion
                     ) {
-                        let compiled = TickerTemplateCompiler.resolve(
-                            templateID: "approval",
-                            explicitBlocks: [
-                                .callout(
-                                    id: "deploy-callout",
-                                    tone: .warning,
-                                    title: "Deploy Production v2.14.0",
-                                    body: "Canary em 100% sem erros 5xx. Aguardando sua aprovação para liberar tráfego global."
-                                ),
-                                .keyValue(
-                                    id: "deploy-kv",
-                                    title: "Detalhes da Release",
-                                    rows: [
-                                        TickerKeyValueRow(label: "Branch", value: "main@9f2a4c1", badge: "CI OK"),
-                                        TickerKeyValueRow(label: "Latência p99", value: "42ms (-18%)")
-                                    ]
-                                )
-                            ]
-                        )
-                        let interaction = TickerInteractionState(
-                            templateID: compiled.templateID,
-                            provenance: "Local Studio · Deploy Agent",
-                            ownerPrincipalID: "local",
-                            expiresAt: Date().addingTimeInterval(1800),
-                            actions: compiled.actions,
-                            blocks: compiled.blocks,
-                            input: compiled.input
-                        )
-                        store.post(
-                            text: "Aprovação: liberar Deploy Production v2.14.0?",
-                            details: "Simulação local. Nenhuma ação será executada.",
-                            fullContent: "Simulação · liberar v2.14.0 para todo o tráfego. Canary sem erros 5xx, p99 de 42 ms. Se a latência subir, reverter para a versão anterior.",
-                            source: "Deploy Agent",
-                            channel: "deploys",
-                            messageType: "approval",
-                            priority: .breaking,
-                            dedupeKey: "test-approval-card",
-                            interaction: interaction
-                        )
-                        config.recordMCPActivity(
-                            toolName: "studio_test_approval",
-                            summary: "[approval] #deploys: Aprovação Deploy v2.14.0",
-                            isError: false
-                        )
-                        if !config.isHUDVisible {
-                            onToggleHUD()
-                        }
+                        testTwoWayCard()
                     }
+                    .help("Cria um card local de simulação para testar a UI 2-Way no HUD")
 
                     MiniAppActionButton(
                         "Test Breaking Urgent",
@@ -2454,9 +2377,7 @@ public struct TickerMainView: View {
             summary: "[\(priority.rawValue)] #\(channel): \(text)",
             isError: false
         )
-        if !config.isHUDVisible {
-            onToggleHUD()
-        }
+        hud.showHUD()
         ToastHUD.shared.show(
             title: "\(priority.displayName) Test Sent",
             subtitle: "#\(channel) · \(source)",
@@ -2893,9 +2814,7 @@ public struct TickerMainView: View {
         draftText = ""
         draftDetails = ""
         draftURL = ""
-        if !config.isHUDVisible {
-            onToggleHUD()
-        }
+        hud.showHUD()
     }
 
     private func dismissItem(_ item: TickerItem) {

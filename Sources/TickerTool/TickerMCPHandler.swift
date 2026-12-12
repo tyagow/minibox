@@ -2806,6 +2806,8 @@ public final class TickerMCPHandler {
            !outcome.idempotentReplay,
            let itemID = outcome.itemID,
            let refreshedItem = store.items.first(where: { $0.id == itemID }) {
+            // A follow-up updates the existing interaction without going through store.post.
+            store.onItemPosted?(refreshedItem, true)
             if config.autoShowOnIncoming
                 && !config.isHUDSuppressedByAppProfile
                 && urgencyStore.evaluate(refreshedItem, mutedChannels: config.mutedChannels).wakeHUD {

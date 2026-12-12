@@ -3,6 +3,11 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.1.1] - 2026-12-11
+
+- **Ticker HUD** wakes for incoming decisions and urgent alerts when the Ticker pane is out of sight. Visible Prism queues stay docked. Use ⌥⇧⌘T to bring the floating Inbox back.
+- **Pílula, Barra, Inbox and Split** are one click away in the Hub and floating HUD. Resize freely, dock in Prism, or select **Testar Card 2-Way** to try a local decision with evidence and an optional note.
+
 ## [4.1.0] - 2026-12-11
 
 - **Prism model palette** opens inside the card with ⌘M. Search local models, CLIs and cloud providers, switch Splash tiers, or adjust thinking effort without losing chat history. Use ↑ / ↓ and Return to choose, or Esc to close the palette.

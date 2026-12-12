@@ -38,15 +38,26 @@ extension TickerHUDController {
         if commandOpen { closeCommand() }
         closeDetail()
         showingOutside = true
-        expand()
+        expandTemporarily()
         if hidden.count == 1 { open(first) }
+    }
+
+    func openPendingDecision(_ item: TickerItem) {
+        if bus.isPrismTickerVisible {
+            if commandOpen { closeCommand() }
+            bus.dock()
+            open(item)
+        } else {
+            showHUDForIncomingDecision(item, userInitiated: true)
+        }
     }
 
     func open(_ item: TickerItem) {
         guard let current = store.activeItems.first(where: { $0.id == item.id }) else { closeDetail(); return }
+        if incomingDecisionID == item.id { incomingDecisionID = nil }
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)
-        expand()
+        expandTemporarily()
         if let interaction = current.interaction, current.streamID == nil, interaction.status == .pending {
             TickerResponseBroker.shared.markViewed(interactionID: interaction.interactionID, store: store)
         }
@@ -73,16 +84,32 @@ extension TickerHUDController {
         state.select(nil, userInitiated: true)
         detailChanges = []
         showingOutside = false
-        if !commandOpen { resume() }
+        if !commandOpen {
+            restoreTemporaryFrame()
+            resume()
+        }
     }
 
     var focusedDecision: TickerItem? {
         frozenItems?.first { $0.id == state.selectedItemID && $0.hasPendingInteraction && $0.streamID == nil }
     }
 
+    var hasUnsavedUserDraft: Bool {
+        if commandOpen { return true }
+        guard let item = focusedDecision else { return false }
+        let draft = store.decisions.draft(for: item)
+        return !draft.inputText.isEmpty || draft.hasUnconfirmedObserverDraft || draft.isDictating ||
+            !draft.observerQuestion.isEmpty
+    }
+
+    var incomingDecision: TickerItem? {
+        guard let incomingDecisionID else { return nil }
+        return store.foregroundDecisions.first { $0.id == incomingDecisionID }
+    }
+
     func toggleVoice() {
         if let item = focusedDecision {
-            expand()
+            expandTemporarily()
             store.decisions.draft(for: item).toggleVoice(for: item, using: decisionVoice)
         } else {
             openCommand()
@@ -92,7 +119,7 @@ extension TickerHUDController {
 
     func openCommand() {
         selectionGeneration += 1
-        expand()
+        expandTemporarily()
         if frozenItems == nil { frozenItems = visibleItems }
         state.isUserEditing = true
         commandOpen = true
@@ -101,7 +128,10 @@ extension TickerHUDController {
     func closeCommand() {
         voice.stopListening(commitFinal: false)
         commandOpen = false
-        if state.selectedItemID == nil { resume() }
+        if state.selectedItemID == nil {
+            restoreTemporaryFrame()
+            resume()
+        }
     }
 
     func changeFilters(_ filters: [MiniBoxSurfaceFilter], mute: Bool? = nil) {

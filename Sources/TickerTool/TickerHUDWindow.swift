@@ -96,9 +96,14 @@ public final class TickerHUDModeStore {
     public static let shared = TickerHUDModeStore()
     public nonisolated static let viewModeKey = "minibox.ticker.hudViewMode"
 
+    private var preferredMode: TickerHUDViewMode
+    fileprivate var temporaryMode: TickerHUDViewMode?
     public var viewMode: TickerHUDViewMode {
-        didSet {
-            defaults.set(viewMode.rawValue, forKey: Self.viewModeKey)
+        get { temporaryMode ?? preferredMode }
+        set {
+            temporaryMode = nil
+            preferredMode = newValue
+            defaults.set(newValue.rawValue, forKey: Self.viewModeKey)
         }
     }
 
@@ -106,12 +111,51 @@ public final class TickerHUDModeStore {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.viewMode = defaults.string(forKey: Self.viewModeKey)
+        self.preferredMode = defaults.string(forKey: Self.viewModeKey)
             .flatMap(TickerHUDViewMode.init(rawValue:)) ?? .strip
     }
 
     public func cycleMode() {
         viewMode = viewMode.next
+    }
+}
+
+public enum TickerSurfacePreset: String, CaseIterable, Identifiable, Sendable {
+    case pill, strip, inbox, split
+
+    public var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .pill: "Pílula"
+        case .strip: "Barra"
+        case .inbox: "Inbox"
+        case .split: "Split"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .pill: "capsule"
+        case .strip: "rectangle.compress.vertical"
+        case .inbox: "rectangle.stack"
+        case .split: "rectangle.split.2x1"
+        }
+    }
+    var mode: TickerHUDViewMode {
+        switch self {
+        case .pill: .calmPill
+        case .strip: .strip
+        case .inbox: .inboxStack
+        case .split: .focus
+        }
+    }
+
+    func size(in visible: NSRect) -> NSSize {
+        switch self {
+        case .pill: .init(width: 380, height: 54)
+        case .strip: .init(width: min(920, visible.width * 0.68), height: 56)
+        case .inbox: .init(width: 460, height: 560)
+        case .split: .init(width: 900, height: 640)
+        }
     }
 }
 
@@ -133,6 +177,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     let config: TickerConfigStore
     let modeStore: TickerHUDModeStore
     let deckStore: TickerWidgetDeckStore
+    let bus: MiniBoxUnifiedSurfaceBus
     let state: MiniBoxSurfaceState
     let voice = TickerVoiceInputController(onDeviceOnly: true)
     let decisionVoice = TickerVoiceInputController(onDeviceOnly: true)
@@ -145,6 +190,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var command = ""
     var commandOpen = false
     var frozenItems: [TickerItem]?
+    var incomingDecisionID: UUID?
     var detailChanges: [TickerReadDiffEngine.Change] = []
     var showingOutside = false
     public var routeCommand: ((String, TickerItem?, UInt64) async -> Void)?
@@ -159,6 +205,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private var appliedProfileBundleID: String?
     @ObservationIgnored var deferredProfile: (() -> Void)?
     private var frameBeforeGesture: NSRect?
+    private var frameBeforeTemporaryExpand: NSRect?
     private var savedFrame: NSRect?
     private let defaults: UserDefaults
     private var appliedPosition: TickerPosition?
@@ -173,7 +220,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     public init(store: TickerStore, config: TickerConfigStore, modeStore: TickerHUDModeStore = .shared,
                 deckStore: TickerWidgetDeckStore = .shared, runtimeState: TickerHUDRuntimeState = .shared,
-                state: MiniBoxSurfaceState = MiniBoxUnifiedSurfaceBus.shared.state,
+                bus: MiniBoxUnifiedSurfaceBus = .shared, state: MiniBoxSurfaceState? = nil,
                 defaults: UserDefaults = .standard) {
         self.store = store
         self.defaults = defaults
@@ -182,7 +229,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         self.config = config
         self.modeStore = modeStore
         self.deckStore = deckStore
-        self.state = state
+        self.bus = bus
+        self.state = state ?? bus.state
         super.init()
         if modeStore.viewMode != .calmPill { lastVisibleHUDMode = modeStore.viewMode }
         if let value = defaults.string(forKey: Self.frameKey) {
@@ -197,7 +245,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     public var isVisible: Bool { hudPanel?.isVisible == true }
     // Legacy callers use this to promote an implicit compact launch on explicit toggle.
     public var isDelegatedToLivingCapsule: Bool {
-        modeStore.viewMode == .calmPill && !explicitPill && !isVisible && MiniBoxAppContextStore.shared.universalWidgetEnabled
+        if let savedFrame, savedFrame.height <= 68 && savedFrame.width <= 400 { return false }
+        return modeStore.viewMode == .calmPill && !explicitPill && !isVisible &&
+            MiniBoxAppContextStore.shared.universalWidgetEnabled
     }
 
     public func toggleHUD() {
@@ -209,6 +259,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func selectViewMode(_ mode: TickerHUDViewMode, userInitiated: Bool = true) {
+        frameBeforeTemporaryExpand = nil
         modeStore.viewMode = mode
         explicitPill = userInitiated && mode == .calmPill
         if mode != .calmPill { lastVisibleHUDMode = mode }
@@ -217,25 +268,80 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         else { refreshLayout() }
     }
 
-    public func showHUD(userInitiated: Bool = false) {
-        let bus = MiniBoxUnifiedSurfaceBus.shared
-        if bus.bridge != nil && bus.isPrismAvailable && !bus.detached {
-            if userInitiated { bus.detach() }
-            else { config.isHUDVisible = false }
+    private var visibleFrame: NSRect {
+        (NSApp == nil ? nil : activeScreen()?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    private func presetFrame(_ preset: TickerSurfacePreset) -> NSRect {
+        let visible = visibleFrame
+        let anchor = hudPanel?.frame ?? appliedRule?.frame ?? savedFrame ?? defaultFrame()
+        let size = preset.size(in: visible)
+        let target = NSRect(x: anchor.midX - size.width / 2, y: anchor.maxY - size.height,
+                            width: size.width, height: size.height)
+        return TickerSurfaceGeometry.clampFrame(target, spec: Self.spec, in: visible)
+    }
+
+    public func applySurfacePreset(_ preset: TickerSurfacePreset, userInitiated: Bool = true) {
+        guard userInitiated || !bus.isPrismTickerVisible else { return }
+        let frame = presetFrame(preset)
+        frameBeforeTemporaryExpand = nil
+        modeStore.viewMode = preset.mode
+        explicitPill = preset == .pill && userInitiated
+        if preset != .pill { lastVisibleHUDMode = preset.mode }
+        saveFrame(frame)
+        rememberLayout()
+        presentFloating(frame, animate: userInitiated)
+    }
+
+    public func showHUDForIncomingDecision(_ item: TickerItem? = nil, userInitiated: Bool = false) {
+        if !userInitiated && bus.isPrismTickerVisible {
+            if let item {
+                if frozenItems != nil && state.selectedItemID != item.id { incomingDecisionID = item.id }
+                ToastHUD.shared.show(title: "Nova decisão 2-Way · \(item.source)", symbolName: "bolt.fill", accent: .orange)
+            }
             return
         }
-        guard userInitiated || !state.isUserEditing else { return }
+        if userInitiated && commandOpen { closeCommand() }
+        expandTemporarily(waking: true)
+        guard let item else { return }
+        if !userInitiated && hasUnsavedUserDraft {
+            if state.selectedItemID != item.id { incomingDecisionID = item.id }
+            return
+        }
+        open(item)
+    }
+
+    public func showHUD(userInitiated: Bool = false) {
+        if userInitiated {
+            presentFloating(clamped(savedFrame ?? presetFrame(.inbox)))
+            return
+        }
+        guard !state.isUserEditing else { return }
+        if bus.bridge != nil && bus.isPrismAvailable && !bus.detached {
+            if NSApp == nil || bus.isPrismTickerVisible { config.isHUDVisible = false }
+            else { showHUDForIncomingDecision() }
+            return
+        }
+        if hudPanel == nil { presentFloating(clamped(appliedRule?.frame ?? savedFrame ?? defaultFrame())) }
+    }
+
+    private func presentFloating(_ frame: NSRect, animate: Bool = false, autoWake: Bool = false) {
+        // The controller is already presenting the panel. Avoid a second show via setDetached.
+        if !bus.detached && bus.bridge != nil && bus.isPrismAvailable {
+            if autoWake { bus.detachForAutoWake() }
+            else { bus.detach(reveal: false) }
+        }
         config.isHUDVisible = true
         guard NSApp != nil else { return }
         if let panel = hudPanel {
-            if userInitiated { panel.orderFrontRegardless() }
+            if panel.frame != frame { panel.setFrame(frame, display: true, animate: animate) }
+            panel.orderFrontRegardless()
             return
         }
         store.pruneExpired()
         startExpiryTimer()
-        let frame = appliedRule?.frame ?? savedFrame ?? defaultFrame()
         rememberLayout()
-        let panel = TickerHUDPanel(contentRect: clamped(frame), styleMask: [.borderless, .nonactivatingPanel],
+        let panel = TickerHUDPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -253,7 +359,6 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             onEnd: { [weak self] window in self?.finishGesture(window.frame) }
         ))
         panel.orderFrontRegardless()
-        if state.selectedItemID != nil || commandOpen { expand() }
     }
 
     public func hideHUD(preservingEditing: Bool = false) {
@@ -262,11 +367,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         stopExpiryTimer()
         if let panel = hudPanel {
             hudPanel = nil
-            MiniBoxUnifiedSurfaceBus.shared.notifySurfaceHidden(window: panel)
+            bus.notifySurfaceHidden(window: panel)
             panel.orderOut(nil)
             panel.contentView = nil
             panel.close()
         }
+        restoreTemporaryFrame()
+        bus.restoreDockedModeIfNeeded()
         if preservingEditing {
             voice.stopListening(commitFinal: false)
             decisionVoice.stopListening(commitFinal: false)
@@ -291,7 +398,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func defaultFrame() -> NSRect {
-        let visible = (NSApp == nil ? nil : activeScreen()?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = visibleFrame
         var size = TickerHUDViewSpec.spec(for: modeStore.viewMode).defaultSize
         if modeStore.viewMode == .strip {
             size.width = visible.width * config.floatingWidthFraction
@@ -304,6 +411,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func clamped(_ frame: NSRect) -> NSRect {
+        guard NSApp != nil else { return TickerSurfaceGeometry.clampFrame(frame, spec: Self.spec, in: visibleFrame) }
         let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) } ?? activeScreen()
         guard let visible = screen?.visibleFrame else { return frame }
         return TickerSurfaceGeometry.clampFrame(frame, spec: Self.spec, in: visible)
@@ -346,15 +454,38 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         panel.setFrame(clamped(frame), display: true)
     }
 
-    func expand() {
-        guard let panel = hudPanel, panel.frame.height < 220 else { return }
-        var frame = panel.frame
-        frame.origin.y = frame.maxY - 540
-        frame.size.height = 540
-        panel.setFrame(clamped(frame), display: true)
+    private var currentFrame: NSRect {
+        if let panel = hudPanel { return panel.frame }
+        if frameBeforeTemporaryExpand != nil { return presetFrame(.inbox) }
+        return appliedRule?.frame ?? savedFrame ?? defaultFrame()
+    }
+
+    func expandTemporarily(waking: Bool = false) {
+        guard waking || config.isHUDVisible else { return }
+        var frame = currentFrame
+        if frameBeforeTemporaryExpand == nil && (frame.height < 220 || (waking && (frame.width < 460 || frame.height < 540))) {
+            frameBeforeTemporaryExpand = frame
+            frame = presetFrame(.inbox)
+            modeStore.temporaryMode = .inboxStack
+            rememberLayout()
+        }
+        if waking {
+            presentFloating(clamped(frame), autoWake: true)
+        } else if let panel = hudPanel, panel.frame != frame {
+            panel.setFrame(frame, display: true, animate: true)
+        }
+    }
+
+    func restoreTemporaryFrame() {
+        guard let frame = frameBeforeTemporaryExpand else { return }
+        frameBeforeTemporaryExpand = nil
+        modeStore.temporaryMode = nil
+        rememberLayout()
+        hudPanel?.setFrame(frame, display: true)
     }
 
     private func saveFrame(_ frame: NSRect) {
+        guard frameBeforeTemporaryExpand == nil else { return }
         savedFrame = frame
         defaults.set(NSStringFromRect(frame), forKey: Self.frameKey)
     }
@@ -374,9 +505,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         MiniBoxAppContextStore.shared.suggestSurface(before: before, after: rule)
     }
 
+    var activeDisplayFrame: NSRect { currentFrame }
+
     var rule: MiniBoxSurfaceRule {
         let scale = config.displayScale.local(.ticker)
-        return .init(frame: hudPanel?.frame ?? appliedRule?.frame ?? savedFrame ?? defaultFrame(), filters: state.pinnedFilters,
+        let restingFrame = frameBeforeTemporaryExpand ?? currentFrame
+        return .init(frame: restingFrame, filters: state.pinnedFilters,
                      mute: state.muteInformational, readingScale: scale.readingScale, density: scale.density)
     }
 
@@ -479,8 +613,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func startVoice() {
-        if !isVisible && !state.detached && MiniBoxUnifiedSurfaceBus.shared.isPrismAvailable {
-            MiniBoxUnifiedSurfaceBus.shared.dock()
+        if !isVisible && !state.detached && bus.isPrismAvailable {
+            bus.dock()
         } else if !isVisible { showHUD(userInitiated: true) }
         toggleVoice()
     }

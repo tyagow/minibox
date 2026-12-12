@@ -32,6 +32,7 @@ public struct TickerDynamicCardView: View {
     @State private var showWait = false
     @State private var isCompactBlocks = false
     @State private var showFullContentInline = false
+    @State private var copiedFullContent = false
     @State private var copiedReplyConfirmation = false
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
     private var isQuickNoteFocused: Bool { focused == .note }
@@ -109,17 +110,23 @@ public struct TickerDynamicCardView: View {
     public var body: some View {
         if let interaction = liveItem.interaction {
             let status = interaction.effectiveStatus
-            let shape = RoundedRectangle(cornerRadius: compact ? 10 : 12, style: .continuous)
+            let archetype = TickerDecisionArchetype.classify(for: liveItem)
+            let highlights = embedded ? [] : TickerAILayerEngine.extractDecisionHighlights(for: liveItem, maxCount: 3)
+            let shape = RoundedRectangle(cornerRadius: metrics.corner(compact ? 10 : 12), style: .continuous)
 
-            VStack(alignment: .leading, spacing: compact ? 10 : 12) {
-                provenanceHeader(interaction: interaction, status: status)
+            VStack(alignment: .leading, spacing: metrics.space(compact ? 10 : 12)) {
+                provenanceHeader(interaction: interaction, status: status, archetype: archetype)
+
+                if !embedded && !highlights.isEmpty {
+                    decisionSummaryStrip(highlights: highlights, archetype: archetype)
+                }
 
                 if interaction.multiTurn && !interaction.threadMessages.isEmpty {
-                    threadHistoryView(messages: interaction.threadMessages)
+                    threadHistoryView(messages: interaction.threadMessages, accent: archetype.accentColor)
                 }
 
                 if !embedded, let fullContent = liveItem.fullContent, !fullContent.isEmpty {
-                    inlineFullContentBanner(fullContent)
+                    inlineFullContentBanner(fullContent, accent: archetype.accentColor)
                 }
 
                 if !interaction.blocks.isEmpty {
@@ -158,16 +165,16 @@ public struct TickerDynamicCardView: View {
                         .buttonStyle(.plain)
 
                         if !formBlocks.isEmpty {
-                            VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+                            VStack(alignment: .leading, spacing: metrics.space(compact ? 8 : 10)) {
                                 ForEach(formBlocks) { block in
-                                    widgetBlockView(block, isInteractive: status.isOpen)
+                                    widgetBlockView(block, isInteractive: status.isOpen, accent: archetype.accentColor)
                                 }
                             }
                         }
                     } else {
-                        VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+                        VStack(alignment: .leading, spacing: metrics.space(compact ? 8 : 10)) {
                             ForEach(interaction.blocks) { block in
-                                widgetBlockView(block, isInteractive: status.isOpen)
+                                widgetBlockView(block, isInteractive: status.isOpen, accent: archetype.accentColor)
                             }
                         }
                     }
@@ -246,10 +253,10 @@ public struct TickerDynamicCardView: View {
                     voiceController.stopListening(commitFinal: false)
                 }
             }
-            .padding(compact ? 12 : 15)
+            .padding(metrics.space(compact ? 12 : 15))
             .background(shape.fill(style.surface))
             .background(TickerHostWindowBinder(box: windowBox))
-            .overlay(shape.strokeBorder(borderColor(for: status), lineWidth: status.isOpen ? 0.9 : 0.75))
+            .overlay(shape.strokeBorder(borderColor(for: status, archetype: archetype), lineWidth: status.isOpen ? 0.95 : 0.75))
             .animation(.easeOut(duration: 0.2), value: status)
             .onAppear {
                 if !embedded { installHotkeyMonitor() }
@@ -335,11 +342,28 @@ public struct TickerDynamicCardView: View {
 
     private func provenanceHeader(
         interaction: TickerInteractionState,
-        status: TickerInteractionStatus
+        status: TickerInteractionStatus,
+        archetype: TickerDecisionArchetype
     ) -> some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = context.date
             TickerCardActionFlowLayout(spacing: metrics.space(7), lineSpacing: metrics.space(6)) {
+                if !embedded {
+                    HStack(spacing: metrics.space(4.5)) {
+                        Image(systemName: archetype.symbolName)
+                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                            .foregroundStyle(archetype.accentColor)
+                        Text(archetype.badgeLabel)
+                            .font(metrics.font(10, weight: .semibold))
+                            .foregroundStyle(style.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, metrics.space(8))
+                    .padding(.vertical, metrics.space(3.5))
+                    .background(Capsule().fill(archetype.accentColor.opacity(0.14)))
+                    .overlay(Capsule().strokeBorder(archetype.accentColor.opacity(0.34), lineWidth: 0.7))
+                }
+
                 if status.isOpen {
                     liveAgentPresencePill(interaction: interaction, now: now)
                 } else if status == .responded, let response = interaction.response {
@@ -527,89 +551,202 @@ public struct TickerDynamicCardView: View {
         }
     }
 
-    private func inlineFullContentBanner(_ fullContent: String) -> some View {
-        let previewLines = fullContent.split(separator: "\n").count
-        return VStack(alignment: .leading, spacing: metrics.space(6)) {
-            Button {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    showFullContentInline.toggle()
-                    onHeightChanged?()
-                }
-            } label: {
+    private func decisionSummaryStrip(
+        highlights: [TickerDecisionHighlight],
+        archetype: TickerDecisionArchetype
+    ) -> some View {
+        let takeaway = TickerAILayerEngine.shared.cleanLayer1Takeaway(for: liveItem)
+        return VStack(alignment: .leading, spacing: metrics.space(7)) {
+            if !takeaway.isEmpty {
                 HStack(spacing: metrics.space(6)) {
-                    Image(systemName: showFullContentInline ? "doc.text.fill" : "doc.plaintext")
-                        .font(.system(size: metrics.icon(10.5), weight: .semibold))
-                        .foregroundStyle(TickerTheme.accent)
-                    Text(showFullContentInline ? "Ocultar documento / contexto completo" : "Ver documento / plano completo (\(previewLines) linhas)")
+                    Circle()
+                        .fill(archetype.accentColor)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(takeaway)
                         .font(metrics.font(11.5, weight: .semibold))
                         .foregroundStyle(style.primaryText)
-                    Spacer()
-                    Image(systemName: showFullContentInline ? "chevron.up" : "chevron.down")
-                        .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                        .foregroundStyle(style.tertiaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, metrics.space(10))
-                .padding(.vertical, metrics.space(7))
-                .background(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).fill(TickerTheme.accent.opacity(0.10)))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).strokeBorder(TickerTheme.accent.opacity(0.28), lineWidth: 0.7))
             }
-            .buttonStyle(.plain)
+
+            TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
+                ForEach(highlights) { highlight in
+                    HStack(spacing: metrics.space(5)) {
+                        Image(systemName: highlight.symbolName)
+                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                            .foregroundStyle(highlight.tone == .neutral ? style.secondaryText : highlight.tone.color)
+                        Text(highlight.label.uppercased())
+                            .font(metrics.font(8.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(style.tertiaryText)
+                        Text(highlight.value)
+                            .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(style.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, metrics.space(8.5))
+                    .padding(.vertical, metrics.space(4.5))
+                    .background(
+                        RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+                            .fill(highlight.tone == .neutral ? style.surface : highlight.tone.color.opacity(0.09))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+                            .strokeBorder(
+                                highlight.tone == .neutral ? Color.white.opacity(0.11) : highlight.tone.color.opacity(0.28),
+                                lineWidth: 0.7
+                            )
+                    )
+                }
+            }
+        }
+        .padding(.horizontal, metrics.space(10))
+        .padding(.vertical, metrics.space(8))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+                .fill(Color.black.opacity(0.14))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
+        )
+    }
+
+    private func inlineFullContentBanner(_ fullContent: String, accent: Color) -> some View {
+        let previewLines = max(1, fullContent.components(separatedBy: .newlines).count)
+        let lineLabel = previewLines == 1 ? "1 linha" : "\(previewLines) linhas"
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: metrics.space(7)) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showFullContentInline.toggle()
+                        onHeightChanged?()
+                    }
+                } label: {
+                    HStack(spacing: metrics.space(6)) {
+                        Image(systemName: showFullContentInline ? "doc.text.fill" : "doc.plaintext")
+                            .font(.system(size: metrics.icon(10.5), weight: .semibold))
+                            .foregroundStyle(accent)
+                        Text("Evidência completa · \(lineLabel)")
+                            .font(metrics.font(11.2, weight: .semibold))
+                            .foregroundStyle(style.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Image(systemName: showFullContentInline ? "chevron.up" : "chevron.down")
+                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                            .foregroundStyle(style.tertiaryText)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    NSPasteboard.general.clearContents()
+                    copiedFullContent = NSPasteboard.general.setString(fullContent, forType: .string)
+                } label: {
+                    HStack(spacing: metrics.space(3.5)) {
+                        Image(systemName: copiedFullContent ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: metrics.icon(9), weight: .semibold))
+                        Text(copiedFullContent ? "Copiado" : "Copiar")
+                            .font(metrics.font(9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(copiedFullContent ? MiniBoxTheme.signalGreen : style.secondaryText)
+                    .padding(.horizontal, metrics.space(7))
+                    .padding(.vertical, metrics.space(3))
+                    .background(Capsule().fill(Color.white.opacity(0.07)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
+                }
+                .buttonStyle(.plain)
+                .help("Copiar evidência completa")
+                .task(id: copiedFullContent) {
+                    guard copiedFullContent else { return }
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    if !Task.isCancelled { copiedFullContent = false }
+                }
+            }
+            .padding(.horizontal, metrics.space(10))
+            .padding(.vertical, metrics.space(7.5))
 
             if showFullContentInline {
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 0.75)
                 ScrollView(.vertical, showsIndicators: true) {
                     Text(fullContent)
-                        .font(metrics.font(11.5))
-                        .foregroundStyle(style.primaryText)
+                        .font(metrics.font(11.5, design: .monospaced))
+                        .foregroundStyle(style.primaryText.opacity(0.92))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(metrics.space(10))
                 }
                 .frame(maxHeight: 240)
-                .background(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).fill(style.surface))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).strokeBorder(style.hairline, lineWidth: 0.7))
+                .background(Color.black.opacity(0.22))
             }
         }
+        .background(shape.fill(style.surface))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(showFullContentInline ? accent.opacity(0.32) : Color.white.opacity(0.11), lineWidth: 0.75))
     }
 
-    private func threadHistoryView(messages: [TickerThreadMessage]) -> some View {
-        VStack(alignment: .leading, spacing: metrics.space(6)) {
+    private func threadHistoryView(messages: [TickerThreadMessage], accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(7)) {
             HStack(spacing: metrics.space(5)) {
                 Image(systemName: "bubble.left.and.bubble.right.fill")
                     .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                    .foregroundStyle(TickerTheme.accent)
-                Text("Conversa 2-Way (\(messages.count) \(messages.count == 1 ? "turno" : "turnos"))")
+                    .foregroundStyle(accent)
+                Text("Conversa 2-Way · \(messages.count) \(messages.count == 1 ? "turno" : "turnos")")
                     .font(metrics.font(10, weight: .semibold))
                     .foregroundStyle(style.secondaryText)
             }
 
-            VStack(alignment: .leading, spacing: metrics.space(5)) {
+            VStack(alignment: .leading, spacing: metrics.space(6)) {
                 ForEach(messages.suffix(6)) { msg in
+                    let isHuman = msg.role == .human
                     HStack(alignment: .top, spacing: metrics.space(6)) {
-                        if msg.role == .human {
-                            Spacer(minLength: 24)
+                        if isHuman {
+                            Spacer(minLength: 28)
                         }
-                        VStack(alignment: msg.role == .human ? .trailing : .leading, spacing: metrics.space(2)) {
-                            Text("\(msg.author)\(msg.actionLabel.map { " · \($0)" } ?? "")")
-                                .font(metrics.font(9.5, weight: .semibold))
-                                .foregroundStyle(msg.role == .human ? TickerTheme.accent : style.tertiaryText)
+                        VStack(alignment: isHuman ? .trailing : .leading, spacing: metrics.space(3.5)) {
+                            HStack(spacing: metrics.space(5)) {
+                                Image(systemName: isHuman ? "person.fill" : "cpu")
+                                    .font(.system(size: metrics.icon(8.5), weight: .semibold))
+                                    .foregroundStyle(isHuman ? accent : style.tertiaryText)
+                                Text(isHuman ? "Você" : "Agente · \(msg.author)")
+                                    .font(metrics.font(9.5, weight: .bold))
+                                    .foregroundStyle(isHuman ? accent : style.secondaryText)
+                                if let actionLabel = msg.actionLabel, !actionLabel.isEmpty {
+                                    Text(actionLabel)
+                                        .font(metrics.font(9, weight: .semibold))
+                                        .foregroundStyle(isHuman ? accent : style.secondaryText)
+                                        .padding(.horizontal, metrics.space(5.5))
+                                        .padding(.vertical, metrics.space(1))
+                                        .background(Capsule().fill(accent.opacity(isHuman ? 0.16 : 0.08)))
+                                }
+                                Text(relativeResponseTime(msg.timestamp))
+                                    .font(metrics.font(9, design: .monospaced))
+                                    .foregroundStyle(style.tertiaryText)
+                            }
                             Text(msg.text)
-                                .font(metrics.font(11.5))
+                                .font(metrics.font(11.8))
                                 .foregroundStyle(style.primaryText)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
-                        .padding(.horizontal, metrics.space(9))
-                        .padding(.vertical, metrics.space(6))
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(7))
                         .background(
-                            RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                                .fill(msg.role == .human ? TickerTheme.accent.opacity(0.14) : style.surface)
+                            RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+                                .fill(isHuman ? accent.opacity(0.13) : Color.black.opacity(0.18))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                                .strokeBorder(msg.role == .human ? TickerTheme.accent.opacity(0.28) : style.hairline, lineWidth: 0.65)
+                            RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+                                .strokeBorder(isHuman ? accent.opacity(0.32) : Color.white.opacity(0.11), lineWidth: 0.75)
                         )
-                        if msg.role == .agent {
-                            Spacer(minLength: 24)
+                        if !isHuman {
+                            Spacer(minLength: 28)
                         }
                     }
                 }
@@ -741,12 +878,13 @@ public struct TickerDynamicCardView: View {
         }
     }
 
-    private func borderColor(for status: TickerInteractionStatus) -> Color {
+    private func borderColor(for status: TickerInteractionStatus, archetype: TickerDecisionArchetype) -> Color {
         switch status {
-        case .pending: return TickerTheme.breaking.opacity(0.35)
-        case .viewed: return TickerTheme.urgent.opacity(0.32)
+        case .pending:
+            return liveItem.priority == .breaking ? TickerTheme.breaking.opacity(0.42) : archetype.accentColor.opacity(0.32)
+        case .viewed: return archetype.accentColor.opacity(0.24)
         case .responded: return MiniBoxTheme.signalGreen.opacity(0.32)
-        case .expired, .cancelled: return style.hairline
+        case .expired, .cancelled: return Color.white.opacity(0.11)
         }
     }
 
@@ -763,13 +901,13 @@ public struct TickerDynamicCardView: View {
     // MARK: - 7 Declarative Widget Blocks
 
     @ViewBuilder
-    private func widgetBlockView(_ block: TickerWidgetBlock, isInteractive: Bool) -> some View {
+    private func widgetBlockView(_ block: TickerWidgetBlock, isInteractive: Bool, accent: Color) -> some View {
         switch block {
         case .callout(_, let tone, let title, let body):
             calloutBlock(tone: tone, title: title, body: body)
 
         case .keyValue(_, let title, let rows):
-            keyValueBlock(title: title, rows: rows)
+            keyValueBlock(title: title, rows: rows, accent: accent)
 
         case .codeDiff(let id, let title, let language, let snippet):
             codeDiffBlock(id: id, title: title, language: language, snippet: snippet)
@@ -786,7 +924,8 @@ public struct TickerDynamicCardView: View {
                 title: title,
                 options: options,
                 multiSelect: multiSelect,
-                isInteractive: isInteractive
+                isInteractive: isInteractive,
+                accent: accent
             )
 
         case .textInput(let id, let label, let placeholder, let multiline, _):
@@ -802,86 +941,115 @@ public struct TickerDynamicCardView: View {
 
     private func calloutBlock(tone: TickerCalloutTone, title: String?, body: String) -> some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
-        return HStack(alignment: .top, spacing: metrics.space(11)) {
+        return HStack(alignment: .top, spacing: metrics.space(10)) {
             RoundedRectangle(cornerRadius: metrics.corner(2), style: .continuous)
                 .fill(tone.color)
                 .frame(width: 3.5)
 
             Image(systemName: tone.symbolName)
-                .font(.system(size: metrics.icon(13), weight: .semibold))
+                .font(.system(size: metrics.icon(12.5), weight: .semibold))
                 .foregroundStyle(tone.color)
                 .padding(.top, metrics.space(1.5))
 
-            VStack(alignment: .leading, spacing: metrics.space(4)) {
+            VStack(alignment: .leading, spacing: metrics.space(3.5)) {
                 if let title, !title.isEmpty {
                     Text(title)
-                        .font(metrics.font(13, weight: .semibold))
+                        .font(metrics.font(12.5, weight: .semibold))
                         .foregroundStyle(style.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 TickerEditorialText.markdown(body)
-                    .font(metrics.font(13))
-                    .foregroundStyle(style.primaryText.opacity(0.86))
-                    .lineSpacing(4.5)
+                    .font(metrics.font(12.5))
+                    .foregroundStyle(style.primaryText.opacity(0.88))
+                    .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, metrics.space(13))
-        .padding(.vertical, metrics.space(11))
-        .background(shape.fill(tone.color.opacity(0.10)))
-        .overlay(shape.strokeBorder(tone.color.opacity(0.28), lineWidth: 0.85))
+        .padding(.horizontal, metrics.space(12))
+        .padding(.vertical, metrics.space(10))
+        .background(shape.fill(tone.color.opacity(0.085)))
+        .overlay(shape.strokeBorder(tone.color.opacity(0.28), lineWidth: 0.8))
     }
 
-    private func keyValueBlock(title: String?, rows: [TickerKeyValueRow]) -> some View {
+    private func keyValueBlock(title: String?, rows: [TickerKeyValueRow], accent: Color) -> some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let stacked = metrics.text > 1.35
         return VStack(alignment: .leading, spacing: metrics.space(7)) {
             if let title, !title.isEmpty {
                 Text(title.uppercased())
-                    .font(metrics.font(9.5, weight: .semibold))
+                    .font(metrics.font(9, weight: .bold, design: .monospaced))
                     .tracking(0.55)
                     .foregroundStyle(style.tertiaryText)
             }
 
-            let layout = metrics.text > 1.35 ? AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(3)))
-                                              : AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(12)))
-            ForEach(rows) { row in
-                layout {
-                    Text(row.label)
-                        .font(metrics.font(11, weight: .medium))
-                        .foregroundStyle(style.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    HStack(spacing: metrics.space(6)) {
-                        Text(row.value)
-                            .font(metrics.font(11.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(style.primaryText)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if let badge = row.badge, !badge.isEmpty {
-                            Text(badge)
-                                .font(metrics.font(9, weight: .bold, design: .monospaced))
-                                .foregroundStyle(TickerTheme.accent)
-                                .padding(.horizontal, metrics.space(6))
-                                .padding(.vertical, metrics.space(1.5))
-                                .background(Capsule().fill(TickerTheme.accent.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                    Group {
+                        if stacked {
+                            VStack(alignment: .leading, spacing: metrics.space(3)) {
+                                keyValueLabel(row.label)
+                                keyValueValue(row, accent: accent)
+                            }
+                        } else {
+                            HStack(alignment: .firstTextBaseline, spacing: metrics.space(12)) {
+                                keyValueLabel(row.label)
+                                    .frame(minWidth: metrics.space(86), maxWidth: metrics.space(132), alignment: .leading)
+                                keyValueValue(row, accent: accent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, metrics.space(5))
+
+                    if idx < rows.count - 1 {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.065))
+                            .frame(height: 0.65)
+                    }
                 }
             }
         }
         .padding(.horizontal, metrics.space(11))
         .padding(.vertical, metrics.space(9))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(style.surface))
-        .overlay(shape.strokeBorder(style.hairline, lineWidth: 0.75))
+        .background(shape.fill(Color.black.opacity(0.14)))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
+    }
+
+    private func keyValueLabel(_ label: String) -> some View {
+        Text(label)
+            .font(metrics.font(10.5, weight: .medium))
+            .foregroundStyle(style.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func keyValueValue(_ row: TickerKeyValueRow, accent: Color) -> some View {
+        HStack(spacing: metrics.space(6)) {
+            Text(row.value)
+                .font(metrics.font(11.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(style.primaryText)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let badge = row.badge, !badge.isEmpty {
+                Text(badge)
+                    .font(metrics.font(9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, metrics.space(6))
+                    .padding(.vertical, metrics.space(1.5))
+                    .background(Capsule().fill(accent.opacity(0.14)))
+                    .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.6))
+            }
+        }
     }
 
     private func codeDiffBlock(id: String, title: String?, language: String?, snippet: String) -> some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
         let lines = snippet.components(separatedBy: "\n")
+        let diffCounts = TickerAILayerEngine.diffLineCounts(in: snippet)
         let isCopied = copiedBlockIDs.contains(id)
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -892,16 +1060,34 @@ public struct TickerDynamicCardView: View {
 
                 Text(title ?? "Diff / Code")
                     .font(metrics.font(10.5, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.88))
+                    .foregroundStyle(Color(white: 0.90))
                     .fixedSize(horizontal: false, vertical: true)
 
                 if let language, !language.isEmpty {
                     Text(language)
                         .font(metrics.font(9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color(white: 0.62))
-                        .padding(.horizontal, metrics.space(5))
-                        .padding(.vertical, metrics.space(1))
+                        .foregroundStyle(Color(white: 0.66))
+                        .padding(.horizontal, metrics.space(5.5))
+                        .padding(.vertical, metrics.space(1.5))
                         .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+
+                if diffCounts.added > 0 || diffCounts.removed > 0 {
+                    HStack(spacing: metrics.space(4)) {
+                        if diffCounts.added > 0 {
+                            Text("+\(diffCounts.added)")
+                                .foregroundStyle(Color(red: 0.45, green: 0.92, blue: 0.65))
+                        }
+                        if diffCounts.removed > 0 {
+                            Text("-\(diffCounts.removed)")
+                                .foregroundStyle(Color(red: 0.98, green: 0.56, blue: 0.52))
+                        }
+                    }
+                    .font(metrics.font(9.5, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .padding(.horizontal, metrics.space(6))
+                    .padding(.vertical, metrics.space(1.5))
+                    .background(Capsule().fill(Color.white.opacity(0.06)))
                 }
 
                 Spacer(minLength: 6)
@@ -927,64 +1113,80 @@ public struct TickerDynamicCardView: View {
                         Text(isCopied ? "Copiado" : "Copiar")
                             .font(metrics.font(10, weight: .medium))
                     }
-                    .foregroundStyle(isCopied ? MiniBoxTheme.signalGreen : Color(white: 0.76))
-                    .padding(.horizontal, metrics.space(7))
+                    .foregroundStyle(isCopied ? MiniBoxTheme.signalGreen : Color(white: 0.78))
+                    .padding(.horizontal, metrics.space(7.5))
                     .padding(.vertical, metrics.space(2.5))
                     .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, metrics.space(10))
             .padding(.vertical, metrics.space(7))
-            .background(Color.white.opacity(0.04))
+            .background(Color.white.opacity(0.045))
 
             Rectangle()
                 .fill(Color.white.opacity(0.08))
                 .frame(height: 0.75)
 
-            ScrollView([.horizontal, .vertical]) {
-                VStack(alignment: .leading, spacing: metrics.space(1.5)) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        diffLineView(line)
+            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        diffLineView(line, lineNumber: index + 1)
                     }
                 }
-                .padding(.vertical, metrics.space(8))
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, metrics.space(6))
+                .frame(minWidth: 260, alignment: .leading)
             }
-            .frame(maxHeight: compact ? 130 : 210)
+            .frame(maxHeight: compact ? 140 : 220)
         }
-        .background(shape.fill(Color(red: 0.08, green: 0.09, blue: 0.11)))
+        .background(shape.fill(Color(red: 0.065, green: 0.072, blue: 0.092)))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8))
     }
 
-    private func diffLineView(_ line: String) -> some View {
+    private func diffLineView(_ line: String, lineNumber: Int) -> some View {
         let isAdded = line.hasPrefix("+") && !line.hasPrefix("+++")
         let isRemoved = line.hasPrefix("-") && !line.hasPrefix("---")
         let isHunk = line.hasPrefix("@@")
 
         let fgColor: Color = {
-            if isAdded { return Color(red: 0.45, green: 0.92, blue: 0.65) }
-            if isRemoved { return Color(red: 0.98, green: 0.56, blue: 0.52) }
-            if isHunk { return Color(red: 0.56, green: 0.78, blue: 0.98) }
+            if isAdded { return Color(red: 0.48, green: 0.94, blue: 0.68) }
+            if isRemoved { return Color(red: 0.99, green: 0.58, blue: 0.54) }
+            if isHunk { return Color(red: 0.58, green: 0.80, blue: 0.99) }
             return Color(white: 0.85)
         }()
 
         let bgColor: Color = {
-            if isAdded { return Color(red: 0.16, green: 0.78, blue: 0.48).opacity(0.16) }
+            if isAdded { return Color(red: 0.16, green: 0.78, blue: 0.48).opacity(0.15) }
             if isRemoved { return Color(red: 0.94, green: 0.30, blue: 0.25).opacity(0.16) }
-            if isHunk { return Color(red: 0.24, green: 0.62, blue: 0.88).opacity(0.12) }
+            if isHunk { return Color(red: 0.24, green: 0.62, blue: 0.88).opacity(0.13) }
             return Color.clear
         }()
 
-        return Text(line.isEmpty ? " " : line)
-            .font(metrics.font(10.5, weight: (isAdded || isRemoved) ? .medium : .regular, design: .monospaced))
-            .foregroundStyle(fgColor)
-            .textSelection(.enabled)
-            .padding(.horizontal, metrics.space(10))
-            .padding(.vertical, metrics.space(1))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(bgColor)
+        let gutterColor: Color = {
+            if isAdded { return Color(red: 0.45, green: 0.92, blue: 0.65).opacity(0.65) }
+            if isRemoved { return Color(red: 0.98, green: 0.56, blue: 0.52).opacity(0.65) }
+            return Color.white.opacity(0.28)
+        }()
+
+        return HStack(spacing: metrics.space(8)) {
+            Text("\(lineNumber)")
+                .font(metrics.font(9.5, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(gutterColor)
+                .frame(minWidth: metrics.space(22), alignment: .trailing)
+
+            Text(verbatim: line.isEmpty ? " " : line)
+                .font(metrics.font(10.8, weight: (isAdded || isRemoved) ? .medium : .regular, design: .monospaced))
+                .foregroundStyle(fgColor)
+                .fixedSize(horizontal: true, vertical: false)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, metrics.space(9))
+        .padding(.vertical, metrics.space(1.5))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(bgColor)
     }
 
     private func progressBlock(label: String, value: Double, detail: String?) -> some View {
@@ -1046,24 +1248,34 @@ public struct TickerDynamicCardView: View {
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
         let selectedSet = draft.checkedIDs[id] ?? Set(items.filter(\.checked).map(\.id))
+        let allChecked = !items.isEmpty && selectedSet.count == items.count
+        let headerTitle = (title?.isEmpty == false ? title! : "Checklist").uppercased()
+        let completionLabel = "\(selectedSet.count)/\(items.count) marcados"
+        let pillForeground: Color = allChecked ? MiniBoxTheme.signalGreen : style.secondaryText
+        let pillFill: Color = allChecked ? MiniBoxTheme.signalGreen.opacity(0.14) : Color.white.opacity(0.06)
+        let pillBorder: Color = allChecked ? MiniBoxTheme.signalGreen.opacity(0.32) : Color.white.opacity(0.11)
 
-        return VStack(alignment: .leading, spacing: metrics.space(7)) {
-            if let title, !title.isEmpty {
-                HStack {
-                    Text(title.uppercased())
-                        .font(metrics.font(9.5, weight: .semibold))
-                        .tracking(0.55)
-                        .foregroundStyle(style.tertiaryText)
-                    Spacer()
-                    Text("\(selectedSet.count)/\(items.count)")
-                        .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(style.secondaryText)
-                }
+        return VStack(alignment: .leading, spacing: metrics.space(8)) {
+            HStack(spacing: metrics.space(6)) {
+                Text(headerTitle)
+                    .font(metrics.font(9, weight: .bold, design: .monospaced))
+                    .tracking(0.55)
+                    .foregroundStyle(style.tertiaryText)
+                Spacer()
+                Text(completionLabel)
+                    .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(pillForeground)
+                    .padding(.horizontal, metrics.space(7))
+                    .padding(.vertical, metrics.space(2))
+                    .background(Capsule().fill(pillFill))
+                    .overlay(Capsule().strokeBorder(pillBorder, lineWidth: 0.65))
             }
 
             VStack(alignment: .leading, spacing: metrics.space(5)) {
                 ForEach(items) { chk in
                     let isChecked = selectedSet.contains(chk.id)
+                    let rowShape = RoundedRectangle(cornerRadius: metrics.corner(7.5), style: .continuous)
                     Button {
                         guard isInteractive else { return }
                         var updated = draft.checkedIDs[id] ?? Set(items.filter(\.checked).map(\.id))
@@ -1074,9 +1286,9 @@ public struct TickerDynamicCardView: View {
                         }
                         draft.checkedIDs[id] = updated
                     } label: {
-                        HStack(alignment: .top, spacing: metrics.space(8)) {
+                        HStack(alignment: .top, spacing: metrics.space(8.5)) {
                             Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                                .font(.system(size: metrics.icon(13), weight: .medium))
+                                .font(.system(size: metrics.icon(13.5), weight: .semibold))
                                 .foregroundStyle(isChecked ? MiniBoxTheme.signalGreen : style.secondaryText)
                                 .padding(.top, metrics.space(0.5))
 
@@ -1087,7 +1299,11 @@ public struct TickerDynamicCardView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, metrics.space(8.5))
+                        .padding(.vertical, metrics.space(6))
+                        .background(rowShape.fill(isChecked ? MiniBoxTheme.signalGreen.opacity(0.08) : Color.white.opacity(0.03)))
+                        .overlay(rowShape.strokeBorder(isChecked ? MiniBoxTheme.signalGreen.opacity(0.24) : Color.white.opacity(0.08), lineWidth: 0.65))
+                        .contentShape(rowShape)
                     }
                     .buttonStyle(.plain)
                     .disabled(!isInteractive)
@@ -1096,8 +1312,8 @@ public struct TickerDynamicCardView: View {
         }
         .padding(.horizontal, metrics.space(11))
         .padding(.vertical, metrics.space(9))
-        .background(shape.fill(style.surface))
-        .overlay(shape.strokeBorder(style.hairline, lineWidth: 0.75))
+        .background(shape.fill(Color.black.opacity(0.14)))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
     }
 
     private func choiceGroupBlock(
@@ -1105,29 +1321,39 @@ public struct TickerDynamicCardView: View {
         title: String?,
         options: [TickerChoiceOption],
         multiSelect: Bool,
-        isInteractive: Bool
+        isInteractive: Bool,
+        accent: Color
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
         let current = draft.selectedChoices[id] ?? []
 
-        return VStack(alignment: .leading, spacing: metrics.space(7)) {
-            HStack {
+        return VStack(alignment: .leading, spacing: metrics.space(8)) {
+            HStack(spacing: metrics.space(6)) {
                 if let title, !title.isEmpty {
                     Text(title.uppercased())
-                        .font(metrics.font(9.5, weight: .semibold))
+                        .font(metrics.font(9, weight: .bold, design: .monospaced))
                         .tracking(0.55)
                         .foregroundStyle(style.tertiaryText)
                 }
                 Spacer()
+                if !current.isEmpty {
+                    Text(current.count == 1 ? "1 selecionada" : "\(current.count) selecionadas")
+                        .font(metrics.font(9, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, metrics.space(6.5))
+                        .padding(.vertical, metrics.space(1.5))
+                        .background(Capsule().fill(accent.opacity(0.14)))
+                }
                 Text(multiSelect ? "Múltipla escolha" : "Escolha única")
                     .font(metrics.font(9.5, weight: .medium))
                     .foregroundStyle(style.tertiaryText)
             }
 
-            VStack(alignment: .leading, spacing: metrics.space(6)) {
+            VStack(alignment: .leading, spacing: metrics.space(6.5)) {
                 ForEach(options) { option in
                     let isSelected = current.contains(option.id)
-                    let pillShape = RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                    let pillShape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
 
                     Button {
                         guard isInteractive else { return }
@@ -1143,38 +1369,39 @@ public struct TickerDynamicCardView: View {
                         }
                         draft.selectedChoices[id] = updated
                     } label: {
-                        HStack(alignment: .top, spacing: metrics.space(8)) {
+                        HStack(alignment: .top, spacing: metrics.space(9)) {
                             Image(systemName: choiceIconName(multiSelect: multiSelect, isSelected: isSelected))
-                                .font(.system(size: metrics.icon(12.5), weight: .semibold))
-                                .foregroundStyle(isSelected ? TickerTheme.accent : style.tertiaryText)
+                                .font(.system(size: metrics.icon(13.5), weight: .semibold))
+                                .foregroundStyle(isSelected ? accent : style.tertiaryText)
                                 .padding(.top, metrics.space(1))
 
-                            VStack(alignment: .leading, spacing: metrics.space(2)) {
+                            VStack(alignment: .leading, spacing: metrics.space(2.5)) {
                                 Text(option.label)
-                                    .font(metrics.font(12, weight: isSelected ? .semibold : .medium))
+                                    .font(metrics.font(12.2, weight: isSelected ? .semibold : .medium))
                                     .foregroundStyle(style.primaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 if let detail = option.detail, !detail.isEmpty {
                                     Text(detail)
-                                        .font(metrics.font(10.5))
+                                        .font(metrics.font(10.8))
                                         .foregroundStyle(style.secondaryText)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.horizontal, metrics.space(10))
-                        .padding(.vertical, metrics.space(7))
+                        .padding(.horizontal, metrics.space(11))
+                        .padding(.vertical, metrics.space(8.5))
                         .background(
                             pillShape.fill(
                                 isSelected
-                                    ? TickerTheme.accent.opacity(0.14)
-                                    : style.surface
+                                    ? accent.opacity(0.14)
+                                    : Color.white.opacity(0.035)
                             )
                         )
                         .overlay(
                             pillShape.strokeBorder(
-                                isSelected ? TickerTheme.accent.opacity(0.55) : style.hairline,
-                                lineWidth: isSelected ? 1.0 : 0.75
+                                isSelected ? accent.opacity(0.62) : Color.white.opacity(0.11),
+                                lineWidth: isSelected ? 1.15 : 0.75
                             )
                         )
                         .contentShape(pillShape)
@@ -1186,15 +1413,12 @@ public struct TickerDynamicCardView: View {
         }
         .padding(.horizontal, metrics.space(11))
         .padding(.vertical, metrics.space(9))
-        .background(shape.fill(style.surface))
-        .overlay(shape.strokeBorder(style.hairline, lineWidth: 0.75))
+        .background(shape.fill(Color.black.opacity(0.14)))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
     }
 
     private func choiceIconName(multiSelect: Bool, isSelected: Bool) -> String {
-        if multiSelect {
-            return isSelected ? "checkmark.circle.fill" : "circle"
-        }
-        return isSelected ? "largecircle.fill.circle" : "circle"
+        isSelected ? "checkmark.circle.fill" : "circle"
     }
 
     private func textInputBlock(
@@ -1244,15 +1468,30 @@ public struct TickerDynamicCardView: View {
         }
     }
 
+    private func verifiedRecipientLabel(_ interaction: TickerInteractionState) -> String {
+        if let auth = liveItem.authenticatedSource?.trimmingCharacters(in: .whitespacesAndNewlines), !auth.isEmpty {
+            return auth
+        }
+        if let principalName = TickerPrincipalStore.shared.principals
+            .first(where: { $0.id == interaction.ownerPrincipalID })?
+            .name.trimmingCharacters(in: .whitespacesAndNewlines),
+           !principalName.isEmpty {
+            return principalName
+        }
+        let fallback = interaction.provenance.trimmingCharacters(in: .whitespacesAndNewlines)
+        return fallback.isEmpty ? "o agente" : fallback
+    }
+
     @ViewBuilder private func preparedReply(_ interaction: TickerInteractionState) -> some View {
         if let action = interaction.actions.first(where: { $0.id == draft.preparedActionID }) {
+            let recipient = verifiedRecipientLabel(interaction)
             VStack(alignment: .leading, spacing: metrics.space(9)) {
                 Menu {
                     ForEach(interaction.actions) { option in
                         Button(option.label) { draft.preparedActionID = option.id }
                     }
                 } label: {
-                    Label("Para \(interaction.provenance) · \(action.label)", systemImage: "paperplane")
+                    Label("Para \(recipient) · \(action.label)", systemImage: "paperplane")
                         .font(metrics.font(.headline)).foregroundStyle(.mint)
                 }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
                 TextField("Mensagem…", text: $draft.inputText, axis: .vertical)
@@ -1262,14 +1501,17 @@ public struct TickerDynamicCardView: View {
                     Button {
                         commitAction(action, interaction: interaction, explicitClick: true)
                     } label: {
-                        Text("Enviar para \(interaction.provenance)").fontWeight(.semibold)
+                        Text("Enviar para \(recipient)").fontWeight(.semibold)
                             .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(6))
                             .foregroundStyle(.black).background(.mint, in: Capsule())
                     }.buttonStyle(.plain).disabled(voiceController.state.isListening)
                     Button("Editar") { focused = .note }.padding(.vertical, metrics.space(6))
                     Button("Descartar") { draft.discard() }.padding(.vertical, metrics.space(6))
                 }.font(metrics.font(.callout))
-            }.padding(metrics.space(10)).background(.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: metrics.corner(10)))
+            }
+            .padding(metrics.space(10))
+            .background(.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: metrics.corner(10)))
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous).strokeBorder(.mint.opacity(0.28), lineWidth: 0.75))
         }
     }
 
@@ -1565,6 +1807,8 @@ public struct TickerDynamicCardView: View {
                 }
             }
 
+            receiptProgressionStrip(interaction: interaction)
+
             if let detail, !detail.isEmpty {
                 HStack(alignment: .top, spacing: metrics.space(6)) {
                     Image(systemName: receipt?.phase == .failed ? "xmark.octagon.fill" : "sparkles")
@@ -1633,6 +1877,58 @@ public struct TickerDynamicCardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(shape.fill(accent.opacity(0.09)))
         .overlay(shape.strokeBorder(accent.opacity(0.32), lineWidth: 0.85))
+    }
+
+    private func receiptProgressionStrip(interaction: TickerInteractionState) -> some View {
+        let progression = TickerReceiptProgression.evaluate(for: interaction)
+        return TickerCardActionFlowLayout(spacing: metrics.space(5), lineSpacing: metrics.space(5)) {
+            ForEach(Array(progression.steps.enumerated()), id: \.element.id) { index, step in
+                HStack(spacing: metrics.space(4)) {
+                    Image(systemName: receiptStepSymbol(step.state))
+                        .font(.system(size: metrics.icon(9), weight: .bold))
+                        .foregroundStyle(receiptStepColor(step.state))
+                    Text(step.label)
+                        .font(metrics.font(9.5, weight: step.state == .pending ? .medium : .semibold))
+                        .foregroundStyle(step.state == .pending ? style.tertiaryText : receiptStepColor(step.state))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if index < progression.steps.count - 1 {
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: metrics.icon(7.5), weight: .semibold))
+                            .foregroundStyle(style.tertiaryText.opacity(0.65))
+                            .padding(.leading, metrics.space(2))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, metrics.space(8.5))
+        .padding(.vertical, metrics.space(5.5))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: metrics.corner(7.5), style: .continuous)
+                .fill(Color.black.opacity(0.16))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: metrics.corner(7.5), style: .continuous)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.65)
+        )
+    }
+
+    private func receiptStepSymbol(_ state: TickerReceiptProgression.StepState) -> String {
+        switch state {
+        case .completed: return "checkmark.circle.fill"
+        case .active: return "circle.dotted"
+        case .pending: return "circle"
+        case .failed: return "xmark.circle.fill"
+        }
+    }
+
+    private func receiptStepColor(_ state: TickerReceiptProgression.StepState) -> Color {
+        switch state {
+        case .completed: return MiniBoxTheme.signalGreen
+        case .active: return MiniBoxTheme.signalAmber
+        case .pending: return style.tertiaryText
+        case .failed: return TickerTheme.breaking
+        }
     }
 
     private func closedStatusBanner(status: TickerInteractionStatus) -> some View {
@@ -1798,6 +2094,79 @@ public struct TickerDynamicCardView: View {
 
         commitAction(action, interaction: interaction)
         return nil
+    }
+}
+
+// MARK: - 4-Stage Receipt Progression (Salvo → Transporte → Agente confirmou → Concluído)
+
+public struct TickerReceiptProgression: Equatable, Sendable {
+    public enum StepState: Equatable, Sendable {
+        case completed
+        case active
+        case pending
+        case failed
+    }
+
+    public struct Step: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let label: String
+        public let state: StepState
+
+        public init(id: String, label: String, state: StepState) {
+            self.id = id
+            self.label = label
+            self.state = state
+        }
+    }
+
+    public let steps: [Step]
+
+    public nonisolated static func evaluate(for interaction: TickerInteractionState) -> TickerReceiptProgression {
+        let receipt = interaction.agentReceipt
+        let delivered = interaction.deliveredToAgentAt != nil
+        let agentDeclared = receipt?.declaredByAgent == true
+
+        let savedState: StepState = .completed
+        let transportState: StepState
+        let agentConfirmedState: StepState
+        let completedState: StepState
+
+        switch receipt?.phase {
+        case .failed:
+            transportState = (delivered || agentDeclared) ? .completed : .failed
+            agentConfirmedState = agentDeclared ? .completed : .pending
+            completedState = .failed
+        case .completed:
+            transportState = .completed
+            agentConfirmedState = .completed
+            completedState = .completed
+        case .received:
+            transportState = .completed
+            if agentDeclared {
+                agentConfirmedState = .completed
+                completedState = .active
+            } else {
+                agentConfirmedState = .active
+                completedState = .pending
+            }
+        case nil:
+            if delivered {
+                transportState = .completed
+                agentConfirmedState = .active
+                completedState = .pending
+            } else {
+                transportState = .active
+                agentConfirmedState = .pending
+                completedState = .pending
+            }
+        }
+
+        return TickerReceiptProgression(steps: [
+            Step(id: "saved", label: "Salvo", state: savedState),
+            Step(id: "transport", label: "Transporte", state: transportState),
+            Step(id: "agent_confirmed", label: "Agente confirmou", state: agentConfirmedState),
+            Step(id: "completed", label: "Concluído", state: completedState)
+        ])
     }
 }
 

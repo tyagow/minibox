@@ -13,6 +13,44 @@ struct TickerSurfaceView: View {
     }
 }
 
+struct TickerPresetBar: View {
+    let controller: TickerHUDController
+    var inHub = false
+
+    private var active: TickerSurfacePreset? {
+        guard !inHub || controller.isVisible else { return nil }
+        switch controller.state.depth {
+        case .whisper: return controller.state.width <= 400 ? .pill : .strip
+        case .stack: return .inbox
+        case .wideSplit: return .split
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(TickerSurfacePreset.allCases) { preset in
+                let selected = active == preset
+                Button {
+                    controller.applySurfacePreset(preset)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: preset.symbol)
+                        Text(inHub && preset == .split ? "Split 2-Way" : preset.title)
+                    }
+                    .padding(.horizontal, inHub ? 10 : 7).frame(height: 24)
+                    .background(.primary.opacity(selected ? 0.16 : 0), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: inHub ? 12 : 11, weight: .medium))
+        .fixedSize()
+        .padding(3).background(.primary.opacity(0.07), in: Capsule())
+    }
+}
+
 private struct TickerSurfaceContent: View {
     @Environment(\.miniboxScale) private var metrics
     @Bindable var controller: TickerHUDController
@@ -23,7 +61,7 @@ private struct TickerSurfaceContent: View {
         return .init(theme: config.appearanceTheme, opacity: config.opacity,
                      accent: config.accentSwatch.color, colorScheme: scheme)
     }
-    private let bus = MiniBoxUnifiedSurfaceBus.shared
+    private var bus: MiniBoxUnifiedSurfaceBus { controller.bus }
     private let context = MiniBoxAppContextStore.shared
     private let engine = TickerAILayerEngine.shared
     private var state: MiniBoxSurfaceState { controller.state }
@@ -53,6 +91,31 @@ private struct TickerSurfaceContent: View {
                         if floating && compact { controller.fitWhisper(value) }
                     }
                 if !compact {
+                    if floating {
+                        HStack(spacing: 8) {
+                            TickerPresetBar(controller: controller)
+                            if bus.isPrismAvailable && bus.bridge != nil {
+                                Button { bus.dock() } label: {
+                                    ViewThatFits {
+                                        Label("Acoplar no Prism", systemImage: "sidebar.right").fixedSize()
+                                        Image(systemName: "sidebar.right").frame(width: 24, height: 24)
+                                    }
+                                }
+                                .font(.system(size: 11, weight: .medium))
+                                .help("Acoplar no Prism")
+                            }
+                        }.padding(.horizontal, 10).padding(.bottom, 6)
+                    }
+                    if let item = controller.incomingDecision {
+                        Button("Nova decisão · Abrir") {
+                            if controller.commandOpen { controller.closeCommand() }
+                            controller.open(item)
+                        }
+                        .help(item.source)
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(.orange, in: Capsule()).padding(.bottom, 6)
+                    }
                     if let offer = context.suggestion, proxy.size.height >= 155 {
                         suggestion(offer).padding(.bottom, metrics.space(5))
                     }
@@ -118,14 +181,14 @@ private struct TickerSurfaceContent: View {
     }
 
     @ViewBuilder private var handles: some View {
-        ForEach([TickerResizeHandleKind.leading, .trailing, .bottom, .bottomLeading, .bottomTrailing], id: \.self) { edge in
+        ForEach([TickerResizeHandleKind.leading, .trailing, .top, .bottom, .bottomLeading, .bottomTrailing], id: \.self) { edge in
             let side = edge == .leading || edge == .trailing
-            let bottom = edge == .bottom
+            let horizontal = edge == .bottom || edge == .top
             TickerSurfaceResizeHandle(handle: edge, spec: TickerHUDController.spec,
                                       onBegin: controller.beginGesture, onEnd: controller.finishGesture)
-                .frame(width: bottom ? nil : (side ? 6 : 15), height: side ? nil : (bottom ? 6 : 15))
+                .frame(width: horizontal ? nil : (side ? 6 : 15), height: side ? nil : (horizontal ? 6 : 15))
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
-                       alignment: bottom ? .bottom : (edge == .leading || edge == .bottomLeading ? .bottomLeading : .bottomTrailing))
+                       alignment: horizontal ? (edge == .top ? .top : .bottom) : (edge == .leading || edge == .bottomLeading ? .bottomLeading : .bottomTrailing))
         }
     }
 
@@ -196,6 +259,14 @@ private struct TickerSurfaceContent: View {
             if !compact && (selected != nil || controller.showingOutside) {
                 Button(action: controller.closeDetail) { Image(systemName: "chevron.backward.circle") }.help("Voltar à fila")
             }
+            if floating && compact {
+                Button { controller.applySurfacePreset(.inbox) } label: {
+                    Label("Inbox", systemImage: "rectangle.stack")
+                        .font(.system(size: 11, weight: .semibold)).fixedSize()
+                        .padding(.horizontal, 8).frame(height: 25)
+                        .background(.primary.opacity(0.12), in: Capsule())
+                }.help("Abrir Inbox")
+            }
             if compact && TickerHUDAssistantUndoStore.shared.canUndo {
                 Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
             }
@@ -205,8 +276,8 @@ private struct TickerSurfaceContent: View {
                     .foregroundStyle(listening ? Color.orange : .primary)
             }.help(!decision ? "Ditar comando" : "Preparar resposta por voz")
             if floating {
-                if bus.isPrismAvailable {
-                    Button { bus.dock() } label: { Image(systemName: "sidebar.right") }.help("Consolidar no Prism")
+                if compact && bus.isPrismAvailable && bus.bridge != nil {
+                    Button { bus.dock() } label: { Image(systemName: "sidebar.right") }.help("Acoplar no Prism")
                 }
                 Button { controller.hideHUD() } label: {
                     Image(systemName: "xmark").foregroundStyle(.secondary)
@@ -247,10 +318,10 @@ private struct TickerSurfaceContent: View {
                 } else {
                     Button("Abrir") { controller.open(item) }.foregroundStyle(.mint)
                 }
-                Button("Fila") { controller.expand() }.foregroundStyle(.secondary)
+                Button("Fila") { controller.expandTemporarily() }.foregroundStyle(.secondary)
             }
         } else {
-            Button("Fila em dia") { controller.expand() }.foregroundStyle(.secondary)
+            Button("Fila em dia") { controller.expandTemporarily() }.foregroundStyle(.secondary)
         }
     }
 
@@ -463,6 +534,13 @@ private struct TickerSurfaceContent: View {
         let accent: Color = item.hasPendingInteraction ? .orange : .mint
         return VStack(alignment: .leading, spacing: metrics.space(7)) {
             TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(5)) {
+                if item.hasPendingInteraction && item.streamID == nil {
+                    Button { controller.open(item) } label: {
+                        Label("Responder", systemImage: "bolt.fill")
+                            .foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.orange, in: Capsule())
+                    }
+                }
                 badge(.source(item.source))
                 badge(.channel(item.channel))
                 badge(.status(TickerAILayerEngine.statusLabel(for: item))).foregroundStyle(accent)

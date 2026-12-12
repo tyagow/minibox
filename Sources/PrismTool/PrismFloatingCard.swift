@@ -1199,6 +1199,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     /// Smoothly hides the active Prism window WITHOUT closing or cancelling its live session.
     public func hideWindow() {
         guard let currentPanel = panel, currentPanel.isVisible else { return }
+        MiniBoxUnifiedSurfaceBus.shared.prismWindowVisible = false
         MiniBoxUnifiedSurfaceBus.shared.notifySurfaceHidden(window: currentPanel)
         savePanelFrame(currentPanel)
         visibilityGeneration &+= 1
@@ -1341,6 +1342,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         }
         savePanelFrame(currentPanel)
         // Detach before the delayed close so `windowWillClose` can never clobber a card reopened meanwhile.
+        MiniBoxUnifiedSurfaceBus.shared.prismWindowVisible = false
         currentPanel.delegate = nil
         self.panel = nil
         self.hostState = nil
@@ -1397,7 +1399,14 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         }
     }
 
+    public func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let panel, notification.object as? NSWindow === panel else { return }
+        MiniBoxUnifiedSurfaceBus.shared.prismWindowVisible =
+            panel.isVisible && !panel.isMiniaturized && panel.occlusionState.contains(.visible)
+    }
+
     public func windowWillClose(_ notification: Notification) {
+        MiniBoxUnifiedSurfaceBus.shared.prismWindowVisible = false
         if let closing = notification.object as? NSWindow {
             savePanelFrame(closing)
         }
@@ -1471,6 +1480,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
+        MiniBoxUnifiedSurfaceBus.shared.prismWindowVisible = window.isVisible
     }
 
     private func applyPinLevel(to window: NSWindow?, pinned: Bool) {
