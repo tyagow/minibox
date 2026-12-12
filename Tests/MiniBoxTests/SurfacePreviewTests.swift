@@ -129,6 +129,25 @@ struct SurfacePreviewTests {
             try await Self.write(surface, narrow, "ticker-\(name)-6-sem-contexto")
             _ = hud.askForContext(bare)
             try await Self.write(surface, narrow, "ticker-\(name)-7-recibo")
+            // Local question, question to the sender, its answer, and a choice that waits for one click.
+            hud.engine = TickerAILayerEngine { _, prompt in
+                prompt.hasSuffix("voltar atrás?") ? "RESPONDER: Sim. É 1 clique no painel." : prompt.hasSuffix("publicar") ? "ESCOLHER yes" : "PERGUNTAR"
+            }
+            hud.open(full)
+            await hud.talk("Dá para voltar atrás?", about: full)?.value
+            try await Self.write(surface, narrow, "ticker-\(name)-8-sua-ia")
+            await hud.talk("Quem já testou isso fora do time?", about: full)?.value
+            let waiting = try #require(store.items.first { $0.id == full.id }?.interaction)
+            let sent = try #require(waiting.response)
+            TickerResponseBroker.shared.markDeliveredToAgent(interactionID: waiting.interactionID, expectedResponseID: sent.id, via: "mcp", store: store)
+            try await Self.write(surface, narrow, "ticker-\(name)-9-perguntou")
+            TickerResponseBroker.shared.appendAgentReply(interactionID: waiting.interactionID, expectedResponseID: sent.id.uuidString,
+                message: "Doze clientes usaram por 6 dias, sem erro. Dois pediram um aviso quando o rascunho é salvo.", store: store)
+            let answered = try #require(store.items.first { $0.id == full.id })
+            hud.refreshAnswered(answered)
+            await hud.talk("pode publicar", about: answered)?.value
+            try await Self.write(surface, narrow, "ticker-\(name)-10-resposta")
+            try await Self.write(surface, NSSize(width: 1180, height: 760), "ticker-\(name)-11-conversa-larga")
             hud.closeDetail()
             for view in TickerHUDPresentation.allCases where view != .bar {
                 hud.layout.view = view

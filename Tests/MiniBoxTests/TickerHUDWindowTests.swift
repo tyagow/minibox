@@ -121,10 +121,12 @@ struct TickerHUDWindowTests {
             let id = try #require(second.interaction?.interactionID)
             _ = TickerResponseBroker.shared.commitResponse(interactionID: id, actionID: "ok", store: hud.store)
             hud.didRespond(to: second.id)
+            hud.leave(second.id)
             #expect(hud.state.selectedItemID == first.id && hud.answeredID == second.id)
             let last = try #require(first.interaction?.interactionID)
             _ = TickerResponseBroker.shared.commitResponse(interactionID: last, actionID: "ok", store: hud.store)
             hud.didRespond(to: first.id)
+            hud.leave(first.id)
             #expect(hud.state.selectedItemID == nil)
         }
     }

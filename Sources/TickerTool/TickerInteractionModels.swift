@@ -371,6 +371,14 @@ public enum TickerWidgetBlock: Codable, Equatable, Sendable, Identifiable {
     case choiceGroup(id: String, title: String?, options: [TickerChoiceOption], multiSelect: Bool)
     case textInput(id: String, label: String?, placeholder: String, multiline: Bool, defaultValue: String?)
 
+    /// A field for the user. The other blocks only show facts.
+    var isInput: Bool {
+        switch self {
+        case .checklist, .choiceGroup, .textInput: true
+        case .callout, .keyValue, .codeDiff, .progress: false
+        }
+    }
+
     public var id: String {
         switch self {
         case .callout(let id, _, _, _): return id
@@ -2384,23 +2392,15 @@ public final class TickerResponseBroker {
             state.response = response
             state.deliveryError = nil
             // Record human turn in thread history for full multi-turn visibility
-            let turnText: String = {
-                if let note = response.inputText?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
-                    return note
-                }
-                let choices = response.selectedChoices
-                    .sorted(by: { $0.key < $1.key })
-                    .flatMap(\.value)
-                if !choices.isEmpty {
-                    return choices.joined(separator: ", ")
-                }
-                return matchedAction.label
-            }()
+            let note = response.inputText ?? ""
+            let values = response.selectedChoices.sorted { $0.key < $1.key }.flatMap(\.value)
+                + response.formValues.sorted { $0.key < $1.key }.map(\.value).filter { $0 != note && !$0.isEmpty }
+            let turnText = ([note] + values).filter { !$0.isEmpty }.joined(separator: " · ")
             state.threadMessages.append(
                 TickerThreadMessage(
                     role: .human,
                     author: responder,
-                    text: turnText,
+                    text: turnText.isEmpty ? matchedAction.label : turnText,
                     actionLabel: matchedAction.label,
                     timestamp: now
                 )
@@ -2499,6 +2499,48 @@ public final class TickerResponseBroker {
         }
 
         return .committed(response)
+    }
+
+    /// The user writes to the sender of any message, in any state. These words never approve anything.
+    @discardableResult
+    public func say(_ text: String, itemID: UUID, responder: String = "Tiago", store: TickerStore = .shared) -> TickerCommitResult {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, let item = store.items.first(where: { $0.id == itemID }), item.canReachSender else { return .notFound }
+        if let state = item.interaction, state.status == .responded, state.deliveredToAgentAt == nil, state.agentReceipt == nil,
+           let earlier = state.response {
+            return amend(earlier, with: words, in: item, state: state, store: store)
+        }
+        if item.interaction?.effectiveStatus.isOpen != true {
+            guard store.openConversation(itemID: itemID) else { return .persistenceFailed(store.lastPersistenceError ?? "") }
+        }
+        guard let id = store.items.first(where: { $0.id == itemID })?.interaction?.interactionID else { return .notFound }
+        let result = commitResponse(interactionID: id, actionID: TickerCardAction.needMoreContext.id, inputText: words,
+                                    responder: responder, store: store)
+        if case .committed = result { return result }
+        store.restore(item)
+        return result
+    }
+
+    /// The agent has not read the first answer yet, so both travel together under the same ID.
+    private func amend(_ earlier: TickerUserResponse, with words: String, in item: TickerItem,
+                       state: TickerInteractionState, store: TickerStore) -> TickerCommitResult {
+        let both = TickerUserResponse(
+            id: earlier.id, actionID: earlier.actionID, actionLabel: earlier.actionLabel,
+            inputText: [earlier.inputText, words].compactMap { $0 }.joined(separator: "\n"), formValues: earlier.formValues,
+            checkedIDs: earlier.checkedIDs, selectedChoices: earlier.selectedChoices,
+            respondedAt: earlier.respondedAt, responder: earlier.responder)
+        let saved = store.updateInteraction(interactionID: state.interactionID) { next in
+            next.response = both
+            next.threadMessages.append(.init(role: .human, author: both.responder, text: words))
+        }
+        guard saved != nil else { return .persistenceFailed(store.lastPersistenceError ?? "") }
+        do {
+            try TickerResponseInboxStore(board: store).record(.init(itemID: item.id, interaction: state, response: both))
+        } catch {
+            store.restore(item)
+            return .persistenceFailed("Falha ao salvar resposta na caixa de entrada.")
+        }
+        return .committed(both)
     }
 
     /// Stamps honest delivery ACK strictly for the exact `expectedResponseID` (preventing cross-turn races).
@@ -2692,7 +2734,8 @@ public final class TickerResponseBroker {
                     errorMessage: "Conflict: 'response_id' is required and must match the current human response."
                 )
             }
-        } else if normalizedExpectedResponseID != nil {
+        } else if let supplied = normalizedExpectedResponseID,
+                  !TickerResponseInboxStore(board: store).contains(supplied, itemID: item.id) {
             return AgentReplyOutcome(
                 itemID: item.id, interactionID: interactionID, status: interaction.effectiveStatus,
                 turnCount: interaction.threadMessages.count, resolved: false, idempotentReplay: false,
@@ -2816,6 +2859,7 @@ public final class TickerResponseBroker {
             }
 
             if resolve {
+                if state.response?.asksForContext == true { itemState.isRead = false }
                 if state.status == .responded && state.response != nil {
                     state.agentReceipt = TickerAgentReceipt(
                         phase: .completed, declaredByAgent: true,

@@ -24,8 +24,15 @@ extension TickerPlacement {
 extension TickerHUDController {
     /// A question stays in the sender's words. News is told by the reading.
     func line(_ item: TickerItem) -> String {
-        let title = TickerAILayerEngine.shared.cleanLayer1Title(for: item)
+        let title = engine.cleanLayer1Title(for: item, followsThread: false)
         return item.hasPendingInteraction ? title : reader.reading(for: item)?.sentence ?? title
+    }
+
+    /// What the sender answered to the user's last words, while the decision is still open.
+    func news(_ item: TickerItem) -> String? {
+        guard item.hasPendingInteraction, let thread = item.interaction?.threadMessages, thread.contains(where: { $0.role == .human }),
+              let last = thread.last, last.role == .agent else { return nil }
+        return item.source + " respondeu: " + TickerAILayerEngine.sanitizeHighlightText(last.text, maxLength: 160)
     }
 
     /// One click answers only a simple question that the reading understood and found complete.
@@ -143,7 +150,9 @@ struct TickerRadarRow: View {
 
     @ViewBuilder private var evidence: some View {
         let reading = reader.reading(for: item)
-        if let reading, details.contains(.summary) {
+        if let news = controller.news(item) {
+            Text(news).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(TickerTheme.radar).lineLimit(3)
+        } else if let reading, details.contains(.summary) {
             Text(reading.sentence).font(metrics.font(.callout)).foregroundStyle(palette.secondaryText).lineLimit(2)
         }
         if let gaps = reading?.missing, !gaps.isEmpty, details.contains(.missing) {

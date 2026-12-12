@@ -54,7 +54,7 @@ struct UnifiedSurfaceV4Tests {
 
             let session = store.decisions
             let draft = session.draft(for: item)
-            draft.stage("Prévia", for: item)
+            draft.prepare(.init(actionID: "review", note: "Prévia", confidenceLabel: ""), for: item)
             draft.inputText = "  👩🏽‍💻 Olá\n  "
             draft.formValues = ["reason": "ação"]
             draft.checkedIDs = ["list": ["a"]]
@@ -63,7 +63,7 @@ struct UnifiedSurfaceV4Tests {
             main.closeDetail()
             #expect(floating.state.selectedItemID == item.id && floating.isProtected)
             let other = session.draft(for: item)
-            #expect(other === draft && other.inputText == "  👩🏽‍💻 Olá\n  " && other.stagedObserverNote != nil)
+            #expect(other === draft && other.inputText == "  👩🏽‍💻 Olá\n  " && other.preparedActionID == "review")
             #expect(session.commit(other, actionID: "review", explicitClick: false, store: store) == nil)
             let result = session.commit(other, actionID: "review", explicitClick: true, store: store)
             guard case let .committed(response) = result else { Issue.record("Expected one persisted reply"); return }

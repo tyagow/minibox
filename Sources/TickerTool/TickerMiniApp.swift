@@ -428,6 +428,11 @@ extension TickerHUDController {
             alert(item, config.autoPromoteInteractiveToInbox ? true : nil)
             return nil
         }
+        // The answer to the user's own question does not wait for a verdict.
+        if item.interaction?.response?.asksForContext == true {
+            alert(item, true)
+            return nil
+        }
         return Task { [weak self] in
             guard let self else { return }
             let reading = await reader.waitForReading(item, seconds: patience)

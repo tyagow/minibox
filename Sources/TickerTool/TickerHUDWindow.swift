@@ -27,6 +27,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                              symbolName: "exclamationmark.triangle", accent: MiniBoxTheme.signalAmber)
     }
     let reader: TickerReader
+    var engine = TickerAILayerEngine.shared
     var command = ""
     var commandOpen = false
     var commandUndo: TickerHUDUndo?
@@ -34,6 +35,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var incomingDecisionID: UUID?
     /// The item the user answered last. The bar shows its receipt for two minutes.
     var answeredID: UUID?
+    /// The card that just sent the user's words. It says so for a moment, then leaves.
+    var sentID: UUID?
+    @ObservationIgnored private var leaveTask: Task<Void, Never>?
+    /// Where the window is going while it moves by itself.
+    @ObservationIgnored private var movingTo: NSRect?
     var showFiltered = false
     var showingOutside = false
     private var lastArchiveIDs: Set<UUID> = []
@@ -271,7 +277,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         config.isHUDVisible = true
         guard NSApp != nil else { return }
         if let panel = hudPanel {
-            if panel.frame != frame { panel.setFrame(frame, display: true, animate: animate) }
+            move(panel, to: frame, animate: animate)
             panel.orderFrontRegardless()
             return
         }
@@ -376,7 +382,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private var currentFrame: NSRect {
-        if let panel = hudPanel { return panel.frame }
+        if let panel = hudPanel { return movingTo ?? panel.frame }
         if isMaximized { return clamped(visibleFrame.insetBy(dx: 28, dy: 28)) }
         if let temporaryFrame { return temporaryFrame }
         return savedFrame ?? frame(for: .bar)
@@ -389,7 +395,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         frameBeforeTemporaryExpand = currentFrame
         let frame = self.frame(for: layout.view)
         temporaryFrame = frame
-        hudPanel?.setFrame(frame, display: true, animate: true)
+        if let hudPanel { move(hudPanel, to: frame, animate: true) }
     }
 
     func restoreTemporaryFrame() {
@@ -397,7 +403,51 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         frameBeforeTemporaryExpand = nil
         temporaryFrame = nil
         frameBeforeMaximize = nil
-        hudPanel?.setFrame(frame, display: true)
+        if let hudPanel { move(hudPanel, to: frame, animate: true) }
+    }
+
+    /// Grows and shrinks from the top edge, in one continuous movement.
+    private func move(_ panel: NSWindow, to frame: NSRect, animate: Bool) {
+        guard (movingTo ?? panel.frame) != frame else { return }
+        guard animate, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            movingTo = nil
+            return panel.setFrame(frame, display: true)
+        }
+        movingTo = frame
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.28
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+            panel.animator().setFrame(frame, display: true)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                if self?.movingTo == frame { self?.movingTo = nil }
+            }
+        }
+    }
+
+    /// The words are on their way, so the card gives the screen back. One click on the bar or on the list opens it again.
+    func leaveAfterSending(_ id: UUID) {
+        guard !commandOpen, state.selectedItemID == id else { return }
+        sentID = id
+        leaveTask?.cancel()
+        leaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(850))
+            if !Task.isCancelled { self?.leave(id) }
+        }
+    }
+
+    func leave(_ id: UUID) {
+        sentID = nil
+        // The user opened another card, or writes already.
+        guard state.selectedItemID == id, !hasUnsavedUserDraft else { return }
+        // One decision at a time: the next one comes without a click.
+        if [.focus, .paths].contains(presentation) { openNextDecision(after: id) } else { closeDetail() }
+    }
+
+    /// Back to the thin bar, where the window is now.
+    func collapse() {
+        closeDetail()
+        present(.bar)
     }
 
     private func saveFrame(_ frame: NSRect) {
@@ -406,7 +456,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         defaults.set(NSStringFromRect(frame), forKey: Self.frameKey)
     }
 
-    func beginGesture() { frameBeforeGesture = hudPanel?.frame }
+    func beginGesture() {
+        movingTo = nil
+        frameBeforeGesture = hudPanel?.frame
+    }
 
     func finishGesture(_ frame: NSRect) {
         guard let previous = frameBeforeGesture else { return }
@@ -415,6 +468,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         // Native moves may deliberately straddle two displays. Only constrain custom resizes.
         let final = previous.size == frame.size ? frame : clamped(frame)
         guard previous != final else { return }
+        // An open card that was moved takes its bar along.
+        if let bar = frameBeforeTemporaryExpand {
+            frameBeforeTemporaryExpand = clamped(NSRect(x: final.midX - bar.width / 2, y: final.maxY - bar.height, width: bar.width, height: bar.height))
+            temporaryFrame = final
+            if let frameBeforeTemporaryExpand { defaults.set(NSStringFromRect(frameBeforeTemporaryExpand), forKey: Self.frameKey) }
+        }
         if hudPanel?.frame != final { hudPanel?.setFrame(final, display: true) }
         saveFrame(final)
         // A window the user moved is a window the user wants. It comes back after an update.
@@ -778,5 +837,3 @@ internal final class TickerHostWindowTrackingNSView: NSView {
         box?.window = window
     }
 }
-
-typealias TickerHeaderDragArea = MiniBoxWindowDragRegion

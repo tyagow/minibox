@@ -199,6 +199,7 @@ public final class TickerMCPHandler {
     private let store: TickerStore
     private let config: TickerConfigStore
     private let broker: TickerResponseBroker
+    var reader = TickerReader.shared
     private let templateStore: TickerTemplateStore
     private let principalStore: TickerPrincipalStore
     private let urgencyStore: TickerUrgencyStore
@@ -1537,6 +1538,7 @@ public final class TickerMCPHandler {
             if let sessionID {
                 payload["session_id"] = sessionID
             }
+            payload.merge(postAdvisories([:], principal: principal)) { _, new in new }
             response = mcpToolJSONResponse(payload)
             activitySummary = "Heartbeat (\(principal.displayName), \(pendingCount) pending)"
 
@@ -1901,6 +1903,20 @@ public final class TickerMCPHandler {
         result["response_id"] = outcome.response?.id.uuidString
         let phase = state?.response?.id == outcome.response?.id && state?.agentReceipt?.declaredByAgent == true
             ? state?.agentReceipt?.phase.rawValue : nil
+        if outcome.timedOut, let state, let item = store.items.first(where: { $0.id == itemID }) {
+            let others = waitingReplies(owner: state.ownerPrincipalID).filter { $0.interactionID != state.interactionID }
+            if !others.isEmpty {
+                return result.merging(["pending_human_replies": others.map(Self.waitingRow),
+                                       "next": ["tool": "ticker_inbox", "arguments": [:] as [String: Any]] as [String: Any],
+                                       "guidance": "He wrote to you about another message. Read ticker_inbox and answer, then keep waiting here."]) { _, new in new }
+            }
+            let missing = state.status.isOpen ? reader.missingToAsk(item) : []
+            if !missing.isEmpty {
+                return result.merging(["missing_for_human": missing,
+                                       "next": ["tool": "ticker_update", "arguments": ["id": itemID.uuidString]] as [String: Any],
+                                       "guidance": "His private AI read this first and these facts are missing: \(missing.joined(separator: "; ")). Send full_content again with them included, then keep waiting with ticker_get_response."]) { _, new in new }
+            }
+        }
         return result.merging(TickerProtocolContract.guidance(
             interactionID: outcome.interactionID, itemID: itemID, status: outcome.status,
             responseID: outcome.response?.id, phase: phase, multiTurn: state?.multiTurn == true,
@@ -1918,20 +1934,23 @@ public final class TickerMCPHandler {
         error.payload.merging(postAdvisories(arguments, principal: principal)) { _, new in new }
     }
 
+    private func waitingReplies(owner: String) -> [TickerInboxResponseEntry] {
+        ((try? TickerResponseInboxStore(board: store).entries(owner: owner)) ?? []).filter { $0.acknowledgedAt == nil }
+    }
+
+    private static func waitingRow(_ entry: TickerInboxResponseEntry) -> [String: Any] {
+        ["interaction_id": entry.interactionID, "item_id": entry.itemID.uuidString, "response_id": entry.responseID.uuidString,
+         "action_id": entry.actionID, "action_label": entry.actionLabel, "input_text": entry.note as Any? ?? NSNull(),
+         "responded_at": iso8601String(entry.respondedAt)]
+    }
+
     private func postAdvisories(_ arguments: [String: Any], principal: TickerAuthenticatedPrincipal,
                                 item: TickerItem? = nil, replay: Bool = false) -> [String: Any] {
         var result: [String: Any] = [:]
         if let entries = try? TickerResponseInboxStore(board: store).entries(for: principal) {
             let pending = entries.filter { $0.acknowledgedAt == nil }
             if !pending.isEmpty {
-                result["pending_human_replies"] = pending.map { entry -> [String: Any] in
-                    [
-                        "interaction_id": entry.interactionID, "item_id": entry.itemID.uuidString,
-                        "response_id": entry.responseID.uuidString, "action_id": entry.actionID,
-                        "action_label": entry.actionLabel, "input_text": entry.note as Any? ?? NSNull(),
-                        "responded_at": Self.iso8601String(entry.respondedAt)
-                    ]
-                }
+                result["pending_human_replies"] = pending.map(Self.waitingRow)
                 result["protocol_warning"] = "You have \(pending.count) unacknowledged human reply(ies) from Tiago. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'|'completed')."
             }
         } else {
@@ -2769,6 +2788,7 @@ public final class TickerMCPHandler {
         let updatedFullContent = Self.nonEmptyString(json["full_content"]) ?? Self.nonEmptyString(json["raw_dump"])
         let idempotencyKey = Self.nonEmptyString(json["idempotency_key"])
 
+        let answersHim = store.item(interactionID: interactionID)?.interaction?.response?.asksForContext == true
         if !resolve, let item = store.item(interactionID: interactionID),
            item.interaction?.ownerPrincipalID == principal.id,
            TickerProtocolContract.requiresEvidence(for: item),
@@ -2807,7 +2827,7 @@ public final class TickerMCPHandler {
         if let err = outcome.errorMessage {
             return .json(["error": err], statusCode: 400, statusText: "Bad Request")
         }
-        if !resolve,
+        if !resolve || answersHim,
            !outcome.idempotentReplay,
            let itemID = outcome.itemID,
            let refreshedItem = store.items.first(where: { $0.id == itemID }) {
@@ -2991,21 +3011,23 @@ public final class TickerMCPHandler {
         if let owner = existing?.authenticatedPrincipalID, owner != principal.id {
             return .json(["error": "Item belongs to another principal."], statusCode: 403, statusText: "Forbidden")
         }
-        if existing == nil, let phase = parsedReceiptPhase,
-           let responseID = expectedResponseID.flatMap(UUID.init(uuidString:)) {
-            // A cleared or evicted item still has a receipt address. Never resurrect it on the board.
+        if let phase = parsedReceiptPhase, let responseID = expectedResponseID.flatMap(UUID.init(uuidString:)),
+           existing == nil || (existing?.interaction?.response?.id != responseID
+               && TickerResponseInboxStore(board: store).contains(responseID.uuidString, itemID: uuid)) {
+            // The item left the board, or the conversation moved on before this receipt came. Both still count.
             let inbox = TickerResponseInboxStore(board: store)
             do {
                 guard var entry = try inbox.entries(for: principal).first(where: {
                     $0.itemID == uuid && $0.responseID == responseID
                 }) else { return .json(["error": "Response not found"], statusCode: 404, statusText: "Not Found") }
-                if let terminal = entry.terminalPhase, terminal != phase.rawValue {
+                let closed = entry.terminalPhase.flatMap(TickerAgentReceiptPhase.normalized)
+                if let closed, closed != phase {
                     return .json(["error": "Receipt is already terminal.", "conflict": true], statusCode: 409, statusText: "Conflict")
                 }
-                entry.acknowledge(phase: phase.rawValue, detail: receiptDetail, at: Date())
+                if entry.terminalPhase == nil { entry.acknowledge(phase: phase.rawValue, detail: receiptDetail, at: Date()) }
                 try inbox.record(entry)
                 broker.noteHeartbeat(principalID: principal.id)
-                var payload = entry.dictionary(canReply: false)
+                var payload = existing == nil ? entry.dictionary(canReply: false) : guided([:], item: existing)
                 payload["ok"] = true
                 payload["updated"] = true
                 return .json(payload)
@@ -3097,6 +3119,7 @@ public final class TickerMCPHandler {
             }
             broker.noteHeartbeat(principalID: principal.id)
         }
+        if existing?.fullContent != updated.fullContent || existing?.text != updated.text { reader.read(updated) }
 
         return .json(guided([
             "ok": true, "updated": true,

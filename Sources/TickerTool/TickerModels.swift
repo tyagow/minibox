@@ -1806,6 +1806,35 @@ public final class TickerStore {
         return item
     }
 
+    /// Starts a conversation on a message that asked nothing, or whose question is closed. Old buttons must not come back.
+    func openConversation(itemID: UUID) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return false }
+        let previous = items[index]
+        guard let owner = previous.interaction?.ownerPrincipalID ?? previous.authenticatedPrincipalID else { return false }
+        var state = previous.interaction ?? .init(provenance: previous.source, ownerPrincipalID: owner)
+        state.status = .pending
+        state.multiTurn = true
+        state.actions = []
+        state.input = nil
+        state.blocks.removeAll { $0.isInput }
+        state.response = nil
+        state.agentReceipt = nil
+        state.deliveredToAgentAt = nil
+        state.deliveredVia = nil
+        state.deliveryError = nil
+        state.expiresAt = nil
+        items[index].interaction = state
+        if save() { return true }
+        items[index] = previous
+        return false
+    }
+
+    func restore(_ item: TickerItem) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[index] = item
+        save()
+    }
+
     /// Posts a new headline, or updates an existing item in place when `dedupeKey` matches!
     @discardableResult
     public func postWithOutcome(

@@ -61,25 +61,18 @@ struct UnifiedPrismTickerTests {
         #expect(MiniBoxContextVault(defaults: defaults).entries.isEmpty)
     }
 
-    @Test("Only local Qwen reads the Ticker, and a staged reply belongs to one round")
-    func stagedReply() throws {
+    @Test("Only local Qwen reads the Ticker")
+    func localOnly() throws {
         let request = try #require(TickerReader.localRequest(model: "Qwen4"))
         #expect(request.profile.backend == .splashLocal)
         #expect(request.profile.resolvedEndpointURL == "http://127.0.0.1:8000/v1")
         #expect(!request.allowFallback)
         #expect(TickerReader.localRequest(model: "remote") == nil)
         let card = TickerInteractionState(actions: [.init(id: "go", label: "Publicar")], callbackURL: "https://private.invalid")
-        var item = TickerItem(text: "Deploy em produção", fullContent: "Plano completo", interaction: card)
+        let item = TickerItem(text: "Deploy em produção", fullContent: "Plano completo", interaction: card)
         let prompt = TickerReader.prompt(item, context: "Política")
         #expect(prompt.contains("Política") && prompt.contains("Plano completo") && prompt.contains("Publicar"))
         #expect(!prompt.contains("private.invalid"))
-        let staged = try #require(TickerStagedReply(item: item, text: "Qual o plano de reversão?"))
-        #expect(staged.note(for: item) == "Qual o plano de reversão?")
-        #expect(item.hasPendingInteraction && item.interaction?.response == nil)
-        item.interaction?.actions[0].label = "Outra rodada"
-        #expect(staged.note(for: item) == nil)
-        item.interaction = nil
-        #expect(TickerStagedReply(item: item, text: "x") == nil)
     }
 
     @Test("Raw status and metadata never turn a read-only alert into a request")
@@ -157,12 +150,5 @@ struct UnifiedPrismTickerTests {
         let hugeExisting = String(repeating: "A", count: 30_000)
         let merged = try #require(inj.merging(hugeExisting))
         #expect(merged.utf8.count <= MiniBoxContextVault.mergedByteLimit)
-
-        // 4. P1-2: Co-Pilot conversation key changes when item content changes (preventing stale turns on reopen)
-        var item = TickerItem(text: "Original", details: "v1")
-        let key1 = TickerAILayerEngine.coPilotKey(for: item)
-        item.details = "v2"
-        let key2 = TickerAILayerEngine.coPilotKey(for: item)
-        #expect(key1 != key2)
     }
 }

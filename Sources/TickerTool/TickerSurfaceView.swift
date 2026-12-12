@@ -64,7 +64,7 @@ private struct TickerSurfaceContent: View {
                 if floating {
                     RoundedRectangle(cornerRadius: compact ? 23 : 17, style: .continuous)
                         .strokeBorder(palette.divider, lineWidth: 0.75).allowsHitTesting(false)
-                    handles
+                    handles(isBar: compact)
                 }
             }
             .onChange(of: metrics, initial: true) { _, value in
@@ -91,12 +91,26 @@ private struct TickerSurfaceContent: View {
         .font(metrics.font(12, weight: .medium))
     }
 
-    @ViewBuilder private var handles: some View {
-        ForEach([TickerResizeHandleKind.leading, .trailing, .top, .bottom, .bottomLeading, .bottomTrailing], id: \.self) { edge in
+    /// The corners are large, because the round shape cuts away the pixels next to the real corner.
+    @ViewBuilder private func handles(isBar: Bool) -> some View {
+        if !isBar {
+            Path { path in
+                for step in [CGFloat(5), 10] {
+                    path.move(to: CGPoint(x: 12 - step, y: 12))
+                    path.addLine(to: CGPoint(x: 12, y: 12 - step))
+                }
+            }
+            .stroke(palette.tertiaryText.opacity(0.8), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+            .frame(width: 12, height: 12).padding(6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        let kinds: [TickerResizeHandleKind] = isBar ? [.leading, .trailing] : [.leading, .trailing, .top, .bottom, .bottomLeading, .bottomTrailing]
+        ForEach(kinds, id: \.self) { edge in
             let side = edge == .leading || edge == .trailing
             let horizontal = edge == .bottom || edge == .top
             TickerSurfaceResizeHandle(handle: edge, onBegin: controller.beginGesture, onEnd: controller.finishGesture)
-                .frame(width: horizontal ? nil : (side ? 6 : 15), height: side ? nil : (horizontal ? 6 : 15))
+                .frame(width: horizontal ? nil : (side ? 7 : 24), height: side ? nil : (horizontal ? 7 : 24))
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: horizontal ? (edge == .top ? .top : .bottom) : (edge == .leading || edge == .bottomLeading ? .bottomLeading : .bottomTrailing))
         }
@@ -131,7 +145,7 @@ private struct TickerSurfaceContent: View {
                             .frame(width: metrics.icon(8), height: metrics.icon(8))
                         if let item = lead ?? answered {
                             Text(item.source).foregroundStyle(palette.secondaryText).lineLimit(1).fixedSize()
-                            Text(answered != nil ? TickerAILayerEngine.statusLabel(for: item) : controller.line(item)).lineLimit(1)
+                            Text(answered != nil ? TickerAILayerEngine.statusLabel(for: item) : controller.news(item) ?? controller.line(item)).lineLimit(1)
                         } else {
                             Text(unread == 0 ? "Tudo em dia" : "Tudo em dia · \(unread) para saber")
                                 .foregroundStyle(palette.secondaryText).lineLimit(1)
@@ -158,6 +172,7 @@ private struct TickerSurfaceContent: View {
 
     private func header(split: Bool) -> some View {
         // An empty list already offers the same button in the middle.
+        let isCard = selected != nil && !split && !isStage
         let offersConnect = !(items.isEmpty && state.pinnedFilters.isEmpty)
         let tools = offersConnect ? [connectTool] + tools : tools
         let count = items.filter { reader.placement($0) == .needsYou }.count
@@ -167,10 +182,10 @@ private struct TickerSurfaceContent: View {
             return controller.visibleItems.filter { !known.contains($0.id) && !$0.isRead && reader.placement($0) != .filtered }.count
         } ?? 0
         return HStack(spacing: metrics.space(8)) {
-            if controller.showingOutside || (selected != nil && !split && !isStage) {
+            if controller.showingOutside || isCard {
                 icon("chevron.backward", "Voltar à lista", action: controller.closeDetail)
             }
-            if !(selected != nil && !split && !isStage) {
+            if !isCard {
                 Image(systemName: "dot.scope").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(TickerTheme.radar)
                     .symbolEffect(.pulse, isActive: count > 0 && !reduceMotion).accessibilityHidden(true)
             }
@@ -188,11 +203,19 @@ private struct TickerSurfaceContent: View {
                 chip(fresh == 1 ? "1 nova" : "\(fresh) novas", help: "Atualizar a lista", action: controller.closeDetail)
             }
             Spacer(minLength: 0)
-            MiniBoxToolDock(groups: [tools], hovered: $hoveredTool, size: 28, isFramed: false, labelEdge: .bottom)
-                .popover(isPresented: $showArchive) { archiveDrawer }
-            Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold)) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Mais")
+            // An open message has no list to filter, so the tools of the list leave.
+            if !isCard {
+                MiniBoxToolDock(groups: [tools], hovered: $hoveredTool, size: 28, isFramed: false, labelEdge: .bottom)
+                    .popover(isPresented: $showArchive) { archiveDrawer }
+                Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold)) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Mais")
+            }
             if floating {
+                if isCard {
+                    icon(controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                         controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Aumentar (⌘⇧F)", action: controller.toggleMaximize)
+                }
+                icon("chevron.up", "Recolher para a barra", action: controller.collapse)
                 icon("xmark", "Esconder") { controller.hideHUD() }
             }
         }
@@ -383,18 +406,32 @@ private struct TickerSurfaceContent: View {
         let queueMin = min(available * 0.34, max(metrics.space(196), 180 * metrics.text))
         let detailMin = min(available * 0.65, max(metrics.space(344), 340 * metrics.text))
         let queueWidth = state.listWidth(available: available, minimum: queueMin, otherMinimum: detailMin)
-        HStack(spacing: 0) {
-            if isStage || split || selected == nil {
-                overview.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.frame(width: split ? queueWidth : nil)
-            }
-            if split {
-                MiniBoxSplitDivider(state: state, available: available, minimum: queueMin, otherMinimum: detailMin)
-            }
-            if let item = selected, !isStage {
-                opened(item).safeAreaInset(edge: .bottom, spacing: 0) { if !split { undoPill } }
+        Group {
+            if split, let item = selected {
+                HStack(spacing: 0) {
+                    overview.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.frame(width: queueWidth)
+                    MiniBoxSplitDivider(state: state, available: available, minimum: queueMin, otherMinimum: detailMin)
+                    opened(item)
+                }
+            } else {
+                // The card rises over the list, and goes back up to where its answer stays.
+                ZStack {
+                    if isStage || selected == nil {
+                        overview.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.transition(.opacity)
+                    }
+                    if let item = selected, !isStage {
+                        opened(item).safeAreaInset(edge: .bottom, spacing: 0) { undoPill }
+                            .background(palette.canvas)
+                            .transition(reduceMotion ? .opacity : .asymmetric(
+                                insertion: .offset(y: 26).combined(with: .opacity),
+                                removal: .scale(scale: 0.86, anchor: .top).combined(with: .offset(y: -34)).combined(with: .opacity)))
+                    }
+                }
+                .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.86), value: state.selectedItemID)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 
     @ViewBuilder private var overview: some View {
@@ -463,37 +500,51 @@ private struct TickerSurfaceContent: View {
         let stale = draft.isSuperseded && item.hasPendingInteraction
         return VStack(spacing: 0) {
             if stale {
-                TickerPill(title: "A pergunta mudou · Recarregar", isPrimary: true) { controller.open(item) }.padding(metrics.space(10))
+                TickerPill(title: "A pergunta mudou · Recarregar", isPrimary: true) { controller.reload(item) }.padding(metrics.space(10))
             }
             detail(item, draft: draft).disabled(stale)
         }.id(item.id)
     }
 
-    @ViewBuilder private func message(_ item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
+    @ViewBuilder private func message(_ item: TickerItem) -> some View {
         if view == .paths, item.hasPendingInteraction { TickerPathsView(controller: controller, palette: palette, item: item) }
-        else { TickerReadingView(item: item, controller: controller, palette: palette, draft: draft) }
+        else { TickerReadingView(item: item, controller: controller, palette: palette) }
     }
+
+    private static let talkEnd = "talk"
 
     private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
         let inset = metrics.space(18)
         return VStack(spacing: 0) {
-            ScrollView {
-                message(item, draft: draft)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: metrics.space(22)) {
+                        message(item)
+                        TickerConversationView(controller: controller, palette: palette, item: item)
+                            .padding(.bottom, metrics.space(4)).id(Self.talkEnd)
+                    }
                     .frame(maxWidth: 760, alignment: .leading)
                     .padding(inset).frame(maxWidth: .infinity)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            if item.hasPendingInteraction && item.streamID == nil {
-                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .response) {
-                    controller.didRespond(to: item.id)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                // A new reading changes the height above the conversation, so it moves the newest line too.
+                .task(id: "\(controller.talkSize(item))\(reader.reading(for: item)?.sentence ?? "")") {
+                    guard controller.talkSize(item) > 0 else { return }
+                    // The dock and the window change height with the same event. Scroll when both are in place.
+                    for wait in [60, 320] {
+                        try? await Task.sleep(for: .milliseconds(wait))
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo(Self.talkEnd, anchor: .bottom)
+                    }
+                }
+            }
+            TickerDock(controller: controller, palette: palette, item: item, draft: draft)
                 .frame(maxWidth: 760, alignment: .leading)
-                .padding(.horizontal, inset).padding(.vertical, metrics.space(13))
+                .padding(.horizontal, inset).padding(.vertical, metrics.space(12))
                 .frame(maxWidth: .infinity)
                 .background(palette.card)
                 .overlay(alignment: .top) { Rectangle().fill(palette.divider).frame(height: 0.75) }
                 .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
-            }
         }
     }
 }

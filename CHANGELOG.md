@@ -11,6 +11,15 @@ Format follows a clean, anti-bloat release log (newest first).
 - **“Conectar IA”** — The icon in the open Ticker window, the button in an empty list and the menu bar copy the instruction for another AI. The instruction now asks the AI to keep using Ticker for the whole conversation. The thin bar has no such button.
 - **Right address on screen** — The MCP setup message showed the port as 4.789 on a Mac in Portuguese. The saved address was always correct.
 
+- **A real conversation in every message** — One field at the bottom. Your private AI answers what the message already says, and only with a proof from its text. Everything else goes to the AI that wrote to you, in your own words. You can write on any message, also before it asks. The status line says if that AI read you, is working or is away.
+- **An answered card leaves** — The card confirms, goes up and gives the screen back. One click on the bar opens it again.
+- **Seven ways to see the Ticker** — Bar, list, columns, focus, recap, paths and filter, each with its own window size and options.
+- **The window moves from every point of its header** — Also when you press on a button. Corners to resize are larger and visible.
+- **The Center** — A dot that you place anywhere on the screen. Its actions take the form that fits the place: ring, row, column or fan, and they follow the pointer. `⌥⇧Space` opens it with the keyboard.
+- **One shortcut for each action** — `⌘⇧E` empty chat, `⌥⇧A` anonymous chat, `⌥⇧D` diagram of the copied text, `⌥⇧V` voice, `⌥⇧E` explain the selection. The chat shortcut no longer reads the clipboard.
+- **Your own server is always in the model list** — A private server on another Mac stayed out of the list while another model was active.
+- **Quiet tests** — A test run opens no visible window, takes no focus, leaves the clipboard alone and removes its files.
+
 ## [5.1.1] - 2026-12-12
 
 - **Prism finishes what the model asks for** — When a model asks for a web search or a page, Prism does it, gives the result back and the model answers. Before, the raw request appeared in the chat and nothing happened. You see each search while it runs, and the sources after it. The limit is 3 rounds with 3 requests each. Prism opens only public addresses, and a model gets no web access in a chat that has context from your vault, unless you choose Web.

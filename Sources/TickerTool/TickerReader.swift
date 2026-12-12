@@ -3,24 +3,6 @@ import Foundation
 import MiniBoxCore
 import Observation
 
-struct TickerStagedReply: Equatable {
-    let id = UUID()
-    let hash: String
-    let text: String
-
-    init?(item: TickerItem, text: String) {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard item.hasPendingInteraction, !clean.isEmpty else { return nil }
-        hash = TickerAILayerEngine.contentHash(for: item)
-        self.text = clean
-    }
-
-    func note(for item: TickerItem) -> String? {
-        guard item.hasPendingInteraction, hash == TickerAILayerEngine.contentHash(for: item) else { return nil }
-        return text
-    }
-}
-
 extension TickerItem {
     // Whitelist only visible evidence. Never serialize the interaction's transport or principal.
     var observerEvidence: String { redactLikelySecrets(visibleEvidence) }
@@ -78,9 +60,6 @@ final class TickerLocalInferenceGate {
 
 /// Private servers allowed to read Ticker evidence: the M5 Max when configured, then this Mac. Never a cloud provider.
 struct TickerInferenceRoute: Sendable {
-    /// `.json` skips reasoning for strict, short output. `.conversation` uses low effort for better Portuguese.
-    enum Output: Sendable { case json, conversation }
-
     var preferred: MiniBoxAIProfile?
     var local = TickerReader.observerProfile
 
@@ -154,6 +133,13 @@ final class TickerReader {
     func reading(for item: TickerItem) -> MiniBoxReading? { saved.readings[Self.key(item)] }
     func isReading(_ item: TickerItem) -> Bool { pending.contains(Self.key(item)) }
     func hasFailed(_ item: TickerItem) -> Bool { failed.contains(Self.key(item)) }
+    @ObservationIgnored private var asked: Set<UUID> = []
+    /// What the private AI still needs from the sender. Once per message, so the agent is never asked in a loop.
+    func missingToAsk(_ item: TickerItem) -> [String] {
+        guard let missing = reading(for: item)?.missing, !missing.isEmpty, asked.insert(item.id).inserted else { return [] }
+        return missing
+    }
+    func hasAsked(_ item: TickerItem) -> Bool { asked.contains(item.id) }
     func isRescued(_ item: TickerItem) -> Bool { saved.rescued.contains(Self.key(item)) }
 
     func placement(_ item: TickerItem) -> TickerPlacement {
@@ -264,11 +250,11 @@ final class TickerReader {
     }
 
     nonisolated static func localAnswer(_ system: String, _ prompt: String) async -> String? {
-        await answer(system, prompt, output: .json)
+        await answer(system, prompt)
     }
 
     nonisolated static func answer(
-        _ system: String, _ prompt: String, output: TickerInferenceRoute.Output, route: TickerInferenceRoute = .current()
+        _ system: String, _ prompt: String, route: TickerInferenceRoute = .current()
     ) async -> String? {
         let accepts: @Sendable (String) -> Bool = { localRequest(model: $0) != nil }
         let evidence = redactLikelySecrets(prompt)
@@ -276,7 +262,7 @@ final class TickerReader {
         if let preferred = route.preferred {
             result = try? await MiniBoxAIRunner.shared.complete(
                 profile: preferred, systemPrompt: system, userPrompt: evidence, temperature: 0.2,
-                reasoningEffort: output == .conversation ? "low" : nil, enableThinking: output == .json ? false : nil,
+                enableThinking: false,
                 allowCloudFallback: false, privateFallback: route.local, acceptsSplashModel: accepts
             )
         } else {

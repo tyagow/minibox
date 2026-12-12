@@ -41,17 +41,21 @@ struct TickerDynamic2WayUIQualityTests {
     }
 
     @Test func receiptSaysReceivedOnlyWhenTheAgentDeclaresIt() {
-        func line(_ receipt: TickerAgentReceipt? = nil, delivered: Bool = true) -> TickerReceiptLine {
+        let now = Date()
+        func line(_ receipt: TickerAgentReceipt? = nil, read: Double? = 10, listening: Bool = false, action: String = "ok") -> TickerReceiptLine? {
             .evaluate(for: TickerInteractionState(
                 status: .responded, actions: [TickerCardAction(id: "ok", label: "OK", style: .primary)],
-                agentReceipt: receipt, deliveredToAgentAt: delivered ? Date() : nil))
+                response: .init(actionID: action, actionLabel: "OK"), agentReceipt: receipt,
+                deliveredToAgentAt: read.map { now.addingTimeInterval(-$0) }), sender: "Codex", isListening: listening, now: now)
         }
-        #expect(line(delivered: false).text == "Resposta salva. A IA ainda não buscou")
-        #expect(line().tone == .waiting)
-        #expect(line(TickerAgentReceipt(phase: .received, declaredByAgent: false)).tone == .waiting)
-        #expect(line(TickerAgentReceipt(phase: .received, declaredByAgent: true)).tone == .received)
-        #expect(line(TickerAgentReceipt(phase: .completed, declaredByAgent: true)).tone == .done)
+        #expect(line(read: nil)?.text == "Salvo. Codex não está ouvindo agora e recebe quando voltar")
+        #expect(line(read: nil, listening: true)?.tone == .live)
+        #expect(line()?.text == "Codex leu há 10 s. Ainda não confirmou")
+        #expect(line(action: "need_more_context")?.text == "Codex leu há 10 s. Esperando a resposta")
+        #expect(line(read: 300)?.tone == .waiting)
+        #expect(line(TickerAgentReceipt(phase: .received, declaredByAgent: true, updatedAt: now))?.text == "Codex está trabalhando nisso · agora")
+        #expect(line(TickerAgentReceipt(phase: .completed, declaredByAgent: true))?.tone == .done)
         let failed = line(TickerAgentReceipt(phase: .failed, declaredByAgent: true, detail: "Timeout"))
-        #expect(failed.tone == .failed && failed.text == "Falhou: Timeout")
+        #expect(failed?.tone == .failed && failed?.text == "Falhou: Timeout")
     }
 }

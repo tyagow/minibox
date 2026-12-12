@@ -3,7 +3,7 @@ import MiniBoxCore
 
 public enum TickerProtocolContract {
     public static let initializeInstructions = """
-    Read minibox_agent_instructions for standing rules. Rich-Context Rule: keep text as a short human headline and ALWAYS dump full, un-abbreviated context in full_content (entities, metrics, tables, diffs, logs, risks, verification, rollback) on BOTH ticker_post updates and 2-way decisions — MiniBox's private AI reads everything before the human does and decides what reaches them, so say what changed, what it costs and what you need. Your own priority does not decide. Never send bare 1-liners with empty full_content. Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for dialogue. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. If action_id is need_more_context, nothing was approved: send the missing facts in full_content with ticker_reply, then wait again. Delivery alone confirms no action. Never fake execution.
+    Read minibox_agent_instructions for standing rules. Rich-Context Rule: keep text as a short human headline and ALWAYS dump full, un-abbreviated context in full_content (entities, metrics, tables, diffs, logs, risks, verification, rollback) on BOTH ticker_post updates and 2-way decisions — MiniBox's private AI reads everything before the human does and decides what reaches them, so say what changed, what it costs and what you need. Your own priority does not decide. Never send bare 1-liners with empty full_content. Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for dialogue. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. If action_id is need_more_context, he wrote to you and approved nothing: answer his note first, in plain words, with ticker_reply, then wait again. He can write to you on any message, also on a plain update, so read ticker_inbox whenever a result shows pending_human_replies. Delivery alone confirms no action. Never fake execution.
     """
 
     // Use the same port-specific bytes as the installer and its on-disk hash.
@@ -118,7 +118,7 @@ public enum TickerProtocolContract {
         }
         if needsContext {
             return step("ticker_reply", ["interaction_id": interactionID, "response_id": responseID.uuidString],
-                        "Nothing was approved. Send the missing facts in full_content, then wait for the decision.")
+                        "Nothing was approved. He wrote to you: read note (input_text) and answer it. Put the answer itself first in message, in plain words and in his language, and the proof in full_content. If he asked you to do something, do it and say the result. If you still need his decision, ask again in the same reply and wait. If not, set resolve=true. He can always write again.")
         }
         if phase == "received", multiTurn {
             return step("ticker_reply", ["interaction_id": interactionID, "response_id": responseID.uuidString],

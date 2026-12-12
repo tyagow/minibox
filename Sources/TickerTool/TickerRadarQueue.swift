@@ -95,13 +95,15 @@ extension TickerHUDController {
     }
 
     func didRespond(to id: UUID) {
+        refreshAnswer(id)
+        leaveAfterSending(id)
+    }
+
+    func refreshAnswer(_ id: UUID) {
         guard let updated = store.items.first(where: { $0.id == id }) else { closeDetail(); return }
         frozenItems = frozenItems?.map { $0.id == id ? updated : $0 }
         showReceipt(of: id)
-        guard !commandOpen else { return }
-        finishEditing()
-        // One decision at a time: the next one comes without a click.
-        if [.focus, .paths].contains(presentation) { openNextDecision(after: id) }
+        if !commandOpen { finishEditing() }
     }
 
     /// The open list is frozen to protect what the user is writing. Once a card is answered there is nothing to protect,
@@ -135,8 +137,7 @@ extension TickerHUDController {
         if commandOpen { return true }
         guard let item = focusedDecision else { return false }
         let draft = store.decisions.draft(for: item)
-        return !draft.inputText.isEmpty || draft.hasUnconfirmedObserverDraft || draft.isDictating ||
-            !draft.observerQuestion.isEmpty
+        return !draft.inputText.isEmpty || draft.hasUnconfirmedObserverDraft || decisionVoice.state.isListening
     }
 
     var incomingDecision: TickerItem? {
@@ -149,9 +150,9 @@ extension TickerHUDController {
     }
 
     func toggleVoice() {
-        if let item = focusedDecision {
+        if let item = frozenItems?.first(where: { $0.id == state.selectedItemID }) {
             expandTemporarily()
-            store.decisions.draft(for: item).toggleVoice(for: item, using: decisionVoice)
+            dictate(about: item)
         } else {
             openCommand()
             voice.toggleListening()
@@ -229,21 +230,6 @@ extension TickerHUDController {
         let draft = store.decisions.draft(for: current)
         guard draft.inputText.isEmpty else { return }
         draft.prepare(.init(actionID: action.id, note: note, confidenceLabel: "Sugestão"), for: current)
-    }
-
-    /// One click: the agent gets the list of what is missing, as an answer that approves nothing.
-    @discardableResult
-    func askForContext(_ item: TickerItem) -> Bool {
-        guard let current = store.items.first(where: { $0.id == item.id }), current.hasPendingInteraction,
-              current.streamID == nil, let interaction = current.interaction else { return false }
-        let missing = reader.reading(for: current)?.missing ?? []
-        let note = "Ainda não decidi. Faltam dados: "
-            + (missing.isEmpty ? "o que muda, o impacto, o risco e como desfazer" : missing.joined(separator: "; ")) + "."
-        guard case .committed = TickerResponseBroker.shared.commitResponse(
-            interactionID: interaction.interactionID, actionID: TickerCardAction.needMoreContext.id, inputText: note, store: store)
-        else { return false }
-        didRespond(to: item.id)
-        return true
     }
 
     func undoCommand() {

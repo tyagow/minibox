@@ -165,9 +165,10 @@ struct TickerReaderTests {
             #expect(hud.askForContext(item))
             let saved = try #require(hud.store.items.first { $0.id == item.id }?.interaction)
             #expect(saved.response?.actionID == "need_more_context" && saved.response?.asksForContext == true)
-            #expect(saved.response?.inputText == "Ainda não decidi. Faltam dados: impacto; como desfazer.")
+            #expect(saved.response?.inputText == "Antes de decidir, me explica em palavras simples: impacto; como desfazer.")
             #expect(saved.multiTurn && saved.status == .responded)
             #expect(hud.askForContext(item) == false)
+            #expect(!MiniBoxReading.isHisOwn("como desfazer") && MiniBoxReading.isHisOwn("confirmação de que ele quer apagar"))
             let guidance = TickerProtocolContract.guidance(
                 interactionID: saved.interactionID, itemID: item.id, status: .responded, responseID: saved.response?.id,
                 phase: nil, multiTurn: true, needsContext: true)
@@ -179,7 +180,7 @@ struct TickerReaderTests {
     @Test("A late verdict takes noise out of the bar")
     func lateVerdict() async throws {
         try await isolated({ _, _ in
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .milliseconds(1500))
             return Self.answer("ruido")
         }) { hud, reader in
             let item = try #require(hud.store.post(text: "Heartbeat ok", priority: .breaking))

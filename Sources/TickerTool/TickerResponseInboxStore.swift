@@ -91,8 +91,12 @@ struct TickerResponseInboxStore {
         try JSONEncoder().encode(entries).write(to: url, options: .atomic)
     }
 
-    func entries(for principal: TickerAuthenticatedPrincipal) throws -> [TickerInboxResponseEntry] {
-        try load().filter { $0.ownerPrincipalID == principal.id }
+    func entries(for principal: TickerAuthenticatedPrincipal) throws -> [TickerInboxResponseEntry] { try entries(owner: principal.id) }
+    func entries(owner: String) throws -> [TickerInboxResponseEntry] { try load().filter { $0.ownerPrincipalID == owner } }
+
+    func contains(_ responseID: String, itemID: UUID) -> Bool {
+        let id = UUID(uuidString: responseID)
+        return (try? load().contains { $0.responseID == id && $0.itemID == itemID }) == true
     }
 
     func record(_ entry: TickerInboxResponseEntry, update: ((inout TickerInboxResponseEntry) -> Void)? = nil) throws {

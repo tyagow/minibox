@@ -52,15 +52,16 @@ struct UnifiedSurfaceV4Wave3Tests {
             #expect(TickerReader.localRequest(model: "Qwen")?.allowFallback == false)
             #expect(draft.inputText.isEmpty && store.items.first(where: { $0.id == item.id })?.interaction?.response == nil)
             let consent = TickerInferenceConsent(vault: vault, draft: draft, store: store, bus: bus)
-            let pilot = TickerAILayerEngine()
-            await TickerLocalInferenceGate.shared.withPermit {
-                pilot.askCoPilot(about: item, question: "Resumo?", context: connected.text, consent: consent)
+            let pilot = TickerAILayerEngine { _, _ in Issue.record("A removed source must not be read"); return "RESPONDER: lido" }
+            let route = await TickerLocalInferenceGate.shared.withPermit {
+                let question = Task { await pilot.talk("Resumo?", about: item, context: connected.text, consent: consent) }
                 await Task.yield()
                 vault.toggle(skill)
                 #expect(!consent.isCurrent)
-            }
-            while pilot.isCoPilotBusy(for: item, context: connected.text) { await Task.yield() }
-            #expect(pilot.coPilotTurns(for: item, context: connected.text).count == 1)
+                return question
+            }.value
+            // The private AI may not read it any more, but his words still go to the sender.
+            #expect(route == .sender && pilot.talks[item.id]?.isEmpty == true)
             let selected = TickerInferenceConsent(vault: vault, draft: draft, store: store, bus: bus)
             bus.prismSnippets = { [] }
             #expect(!selected.isCurrent)
@@ -69,18 +70,17 @@ struct UnifiedSurfaceV4Wave3Tests {
             #expect(!attached.isCurrent)
             let reduced = TickerConnectedContext(references: draft.references, store: store, vault: vault, bus: bus)
             #expect(reduced.snapshot.references.map(\.itemID) == [card.id])
-            #expect(TickerAILayerEngine.coPilotKey(for: item, context: connected.text) != TickerAILayerEngine.coPilotKey(for: item, context: reduced.text))
         }
     }
 
-    @Test("Dictation accepts real actions only and stays editable until an explicit click")
-    func voice() async throws {
+    @Test("A prepared choice accepts real actions only and waits for an explicit click")
+    func prepared() async throws {
         try await isolated { store, _, item in
             let draft = store.decisions.draft(for: item)
             draft.prepare(.init(actionID: "invented", note: "?", confidenceLabel: ""), for: item)
             #expect(draft.preparedActionID == nil)
-            draft.prepareVoice("pede para ele validar a instalação antes de publicar", for: item)
-            #expect(draft.preparedActionID == "edit" && draft.inputText.contains("instalação"))
+            draft.prepare(.init(actionID: "edit", note: "", confidenceLabel: ""), for: item)
+            #expect(draft.preparedActionID == "edit")
             draft.inputText = "Valide a instalação."
             #expect(store.decisions.commit(draft, actionID: "edit", explicitClick: false, store: store) == nil)
             #expect(store.decisions.commit(draft, actionID: "go", explicitClick: true, store: store) == nil)
