@@ -92,9 +92,12 @@ let package = Package(
                 .linkedFramework("ServiceManagement")
             ]
         ),
+        // Invisible windows, no focus and a private pasteboard while tests run.
+        .target(name: "QuietTestDesk", path: "Tests/QuietTestDesk", linkerSettings: [.linkedFramework("AppKit")]),
         .testTarget(
             name: "MiniBoxTests",
             dependencies: [
+                "QuietTestDesk",
                 "MiniBoxCore",
                 "MiniBoxCatalog",
                 "SnapShotTool",
