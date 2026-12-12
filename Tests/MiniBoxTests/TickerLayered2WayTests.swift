@@ -682,7 +682,8 @@ struct TickerLayered2WayTests {
         """
         streamManager.handleSSEFrame(TickerSSEFrame(event: "message", data: streamAlertJSON), streamID: streamID)
         let scopedKey = "stream:\(streamID.uuidString):ro-alert-1"
-        #expect(store.items.contains(where: { $0.dedupeKey == scopedKey && $0.streamID == streamID }))
+        let keepsScopedItem = store.items.contains { $0.dedupeKey == scopedKey && $0.streamID == streamID }
+        #expect(keepsScopedItem)
 
         let dismissJSON = """
         {"dedupe_key": "ro-alert-1"}

@@ -168,7 +168,8 @@ struct UnifiedPrismTickerTests {
         let vault = MiniBoxContextVault(defaults: defaults)
         vault.setDirectories([dir.resolvingSymlinksInPath().path])
         for _ in 0..<40 where vault.scanning { try await Task.sleep(for: .milliseconds(15)) }
-        let initialSkill = try #require(vault.entries.first(where: { $0.title == "review" && $0.kind == .skill }))
+        let found = vault.entries.first { $0.title == "review" && $0.kind == .skill }
+        let initialSkill = try #require(found)
         vault.toggle(initialSkill)
         #expect(vault.entries.first(where: { $0.id == initialSkill.id })?.enabled == true)
 
