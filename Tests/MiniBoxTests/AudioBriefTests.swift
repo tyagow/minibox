@@ -58,7 +58,6 @@ struct AudioBriefTests {
         #expect(historyShortcut.defaultHotkey == nil)
 
         #expect(app.makeMainView() != nil)
-        #expect(app.makeSettingsView() != nil)
     }
 
     @Test("AudioBriefSanitizer strips think blocks, markdown formatting, code, headers, and URLs cleanly")

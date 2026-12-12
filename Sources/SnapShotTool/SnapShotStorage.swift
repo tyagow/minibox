@@ -4,6 +4,23 @@ import Foundation
 import ImageIO
 import Observation
 
+public enum SnapShotPreferences {
+    public static let showsCursorKey = "minibox.snapshot.showsCursor"
+    public static let playSoundKey = "minibox.snapshot.playSound"
+    public static let alsoCopyOnSaveKey = "minibox.snapshot.alsoCopyOnSave"
+    public static let autoSaveEnabledKey = "minibox.snapshot.autoSaveEnabled"
+    public static let saveFolderKey = "minibox.snapshot.saveFolder"
+
+    public static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [
+            showsCursorKey: false,
+            playSoundKey: true,
+            alsoCopyOnSaveKey: true,
+            autoSaveEnabledKey: true
+        ])
+    }
+}
+
 public struct SavedScreenshot: Identifiable, Equatable, Sendable {
     public let id: String
     public let url: URL

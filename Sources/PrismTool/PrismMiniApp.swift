@@ -1062,15 +1062,6 @@ public final class PrismMiniApp: MiniApp {
             )
         )
     }
-
-    public func makeSettingsView() -> AnyView? {
-        AnyView(
-            PrismSettingsView(
-                audioConfig: audioConfig,
-                speechEngine: speechEngine
-            )
-        )
-    }
 }
 
 extension PrismMiniApp {

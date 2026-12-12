@@ -100,6 +100,7 @@ let package = Package(
                 "QuietTestDesk",
                 "MiniBoxCore",
                 "MiniBoxCatalog",
+                "MiniBoxApp",
                 "SnapShotTool",
                 "PrismTool",
                 "TickerTool"

@@ -196,6 +196,12 @@ public final class TickerUrgencyStore {
 
     public nonisolated static let rulesKey = "minibox.ticker.urgencyRules"
     public nonisolated static let dndKey = "minibox.ticker.dndEnabled"
+    public nonisolated static let needsYouSoundKey = "minibox.ticker.needsYouSound"
+
+    /// The one sound of the Radar: something needs the user.
+    public var needsYouSound: TickerSoundChoice {
+        didSet { defaults.set(needsYouSound.rawValue, forKey: Self.needsYouSoundKey) }
+    }
 
     public var rules: [TickerUrgencyRule] {
         didSet { saveRules() }
@@ -209,6 +215,7 @@ public final class TickerUrgencyStore {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        needsYouSound = defaults.string(forKey: Self.needsYouSoundKey).flatMap(TickerSoundChoice.init(rawValue:)) ?? .glass
 
         if let data = defaults.data(forKey: Self.rulesKey),
            let decoded = try? JSONDecoder().decode([TickerUrgencyRule].self, from: data),

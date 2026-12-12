@@ -12,13 +12,12 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
     private let registry = MiniAppRegistry()
     private lazy var center = MiniBoxCenterController { [registry] in MiniBoxCatalog.centerActions(in: registry) }
     private let commandPalette = CommandPaletteController()
-    private let settingsNavigation = SettingsNavigationModel()
+    private lazy var settingsNavigation = SettingsNavigationModel(registry: registry, center: center)
     private var statusItem: NSStatusItem?
     private weak var tickerToggleItem: NSMenuItem?
     private var pendingCount = 0
     private var hubWindow: NSWindow?
     private var settingsWindow: NSWindow?
-    private var changelogWindow: NSWindow?
     private var standaloneWindows: [String: NSWindow] = [:]
 
     // Retain action callbacks for dynamic NSMenuItems
@@ -214,12 +213,14 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                 return false
             }
             TickerRemoteStreamManager.shared.pendingInvite = invite
-            TickerConfigStore.shared.activeTab = .feeds
-            self?.showHubWindow()
-            NotificationCenter.default.post(name: MiniAppRegistry.selectToolNotification, object: "ticker")
+            self?.openSettingsWindow(pane: .radar, entry: "radar-team")
             return true
         }
         registerShellCommandSearchProviders()
+        settingsNavigation.registerSearch { [weak self] in
+            guard let self else { return }
+            openSettingsWindow(pane: settingsNavigation.pane, entry: settingsNavigation.target)
+        }
         setupStatusItem()
         Task { await MiniBoxSplashTierState.shared.refresh() }
 
@@ -631,50 +632,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                 )
             }
 
-            if let score = MiniBoxCommandSearch.matchScore(
-                query: query,
-                title: "Open MiniBox Settings",
-                subtitle: "Configure shortcuts, installed mini-apps, and general preferences",
-                extra: "preferences shortcuts hotkeys config"
-            ) {
-                results.append(
-                    MiniBoxSearchResult(
-                        id: "action.shell.settings",
-                        title: "Open MiniBox Settings",
-                        subtitle: "Configure shortcuts, installed mini-apps, and general preferences",
-                        category: .action,
-                        symbolName: "gearshape.fill",
-                        accent: MiniBoxTheme.vermilion,
-                        badge: "⌘,",
-                        score: score + 4
-                    ) { [weak self] in
-                        self?.openSettingsWindow(pane: .shortcuts)
-                    }
-                )
-            }
-
-            if let score = MiniBoxCommandSearch.matchScore(
-                query: query,
-                title: "Configure AI Providers & Fallback",
-                subtitle: "Manage shared cloud API keys and automatic Local → Cloud fallback",
-                extra: "ai openai anthropic claude gemini openrouter splash ollama lm studio fallback key vault"
-            ) {
-                results.append(
-                    MiniBoxSearchResult(
-                        id: "action.shell.ai-providers",
-                        title: "Configure AI Providers & Fallback",
-                        subtitle: "Manage shared cloud API keys and automatic Local → Cloud fallback",
-                        category: .action,
-                        symbolName: "key.horizontal.fill",
-                        accent: Color(red: 0.36, green: 0.44, blue: 0.96),
-                        badge: "AI",
-                        score: score + 4
-                    ) { [weak self] in
-                        self?.openSettingsWindow(pane: .aiProviders)
-                    }
-                )
-            }
-
             if let release = MiniBoxUpdater.shared.state.availableRelease,
                let score = MiniBoxCommandSearch.matchScore(
                    query: query,
@@ -833,42 +790,33 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
     }
 
     @objc func showSettingsWindow() {
-        openSettingsWindow(pane: .shortcuts)
+        openSettingsWindow(pane: settingsNavigation.pane)
     }
 
-    func openSettingsWindow(pane: SettingsPane) {
-        settingsNavigation.selectedPane = pane
-
+    func openSettingsWindow(pane: SettingsPane, entry: String? = nil, details: Bool = false) {
+        settingsNavigation.open(pane, entry: entry, details: details)
         if let existing = settingsWindow {
             existing.showHere()
             return
         }
-
-        let view = SettingsView(
-            registry: registry,
-            navigation: settingsNavigation,
-            onDockPolicyChanged: { [weak self] showInDock in
-                self?.applyDockPolicy(showInDock: showInDock)
-            },
-            onMenuBarStyleChanged: { [weak self] in
-                self?.refreshStatusItemAppearance()
-            },
-            onOpenChangelog: { [weak self] in
-                self?.showChangelogWindow()
-            }
-        )
+        settingsNavigation.context.openChat = { [weak self] in
+            self?.showHubWindow()
+            NotificationCenter.default.post(name: MiniAppRegistry.selectToolNotification, object: "prism")
+        }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 560),
-            styleMask: [.titled, .closable, .resizable],
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.title = "MiniBox Settings"
+        window.title = "Ajustes do MiniBox"
+        window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 660, height: 520)
+        window.minSize = NSSize(width: 860, height: 560)
         window.center()
-        window.contentView = NSHostingView(rootView: view)
+        window.setFrameAutosaveName("MiniBoxSettingsWindow")
+        window.contentView = NSHostingView(rootView: SettingsHome(navigation: settingsNavigation).miniBoxDisplay())
         MiniBoxWindowDragInstaller.install(on: window)
 
         self.settingsWindow = window
@@ -909,38 +857,14 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
     }
 
     @objc func showChangelogWindow() {
-        if let existing = changelogWindow {
-            existing.showHere()
-            Task { await MiniBoxUpdater.shared.loadChangelog(force: false) }
-            return
-        }
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 620, height: 520),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "What's New — MiniBox \(MiniBoxUpdater.shared.currentVersion.displayTag)"
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 560, height: 440)
-        window.center()
-
-        let view = ChangelogSheetView { [weak window] in
-            window?.close()
-        }
-        window.contentView = NSHostingView(rootView: view)
-        MiniBoxWindowDragInstaller.install(on: window)
-
-        self.changelogWindow = window
-        window.showHere()
+        openSettingsWindow(pane: .display, entry: "version", details: true)
     }
 
     @objc private func checkForUpdatesNow() {
         Task {
             await MiniBoxUpdater.shared.checkForUpdates(userInitiated: true)
             if MiniBoxUpdater.shared.state.availableRelease != nil {
-                openSettingsWindow(pane: .general)
+                openSettingsWindow(pane: .display, entry: "version")
             }
         }
     }

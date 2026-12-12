@@ -112,7 +112,7 @@ When asked to add a new mini-app or feature to MiniBox, execute these steps in e
 2. Choose the UI pattern for the mini-app:
    - **Windowed tool** (most tools: JSON formatter, color picker, regex tester, notes, timer): return `AnyView(YourMainView())` from `makeMainView()` — MiniBox automatically hosts it in a standalone window!
    - **Overlay / instant action tool** (like `SnapShot`): implement `triggerPrimaryAction()` and return `nil` from `makeMainView()`.
-   - **Optional settings tab**: return `AnyView(YourSettingsView())` from `makeSettingsView()`.
+   - **A setting** is a `SettingEntry` in `Sources/MiniBoxApp/Settings/`, never a screen of the mini-app. Add one only when the choice has no control beside its use.
 
 ### Step 2 — Scaffold
 ```bash

@@ -255,10 +255,6 @@ public final class SnapShotMiniApp: MiniApp {
         window.showHere()
     }
 
-    public func makeSettingsView() -> AnyView? {
-        AnyView(SnapShotSettingsView())
-    }
-
     private func syncOverlaySettings() {
         overlayController.playSoundOnCopy = UserDefaults.standard.bool(forKey: SnapShotPreferences.playSoundKey)
     }
