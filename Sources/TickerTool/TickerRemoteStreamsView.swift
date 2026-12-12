@@ -439,7 +439,7 @@ private struct AddRemoteStreamSheet: View {
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.secondary)
 
-                    TextField("Secret ID (e.g. prod/active-defense/minibox-feed-subscriber-tokens)", text: $awsSecretID)
+                    TextField("Secret ID (e.g. prod/example/stream-tokens)", text: $awsSecretID)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5, design: .monospaced))
 

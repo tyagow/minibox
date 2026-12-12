@@ -220,19 +220,19 @@ struct TickerSecureStreamTests {
 
     @Test("TickerRemoteStreamInvite parses deep links, JSON, bare URLs, AWS tokens, and strips tokens when sharing")
     func inviteParsingAndAWSTokenExtraction() throws {
-        let uri = "minibox://stream/add?name=Filterbuy%20Defense&url=https://active-defense.filterbuy.com/minibox-feed&aws_secret=prod/active-defense/minibox-feed-subscriber-tokens&aws_region=us-east-1&channels=waf-attacks,containment"
+        let uri = "minibox://stream/add?name=Example%20Defense&url=https://stream.example.com/minibox-feed&aws_secret=prod/example/stream-tokens&aws_region=us-east-1&channels=waf-attacks,containment"
         let parsed = try #require(TickerRemoteStreamInvite.parse(uri))
-        #expect(parsed.name == "Filterbuy Defense")
-        #expect(parsed.baseURL == "https://active-defense.filterbuy.com/minibox-feed")
-        #expect(parsed.awsSecretID == "prod/active-defense/minibox-feed-subscriber-tokens")
+        #expect(parsed.name == "Example Defense")
+        #expect(parsed.baseURL == "https://stream.example.com/minibox-feed")
+        #expect(parsed.awsSecretID == "prod/example/stream-tokens")
         #expect(parsed.awsRegion == "us-east-1")
         #expect(parsed.channels == ["waf-attacks", "containment"])
         #expect(parsed.token == nil)
 
         // Share URI must NEVER include any token
         let stream = TickerRemoteStream(
-            name: "Filterbuy Defense",
-            baseURL: "https://active-defense.filterbuy.com/minibox-feed",
+            name: "Example Defense",
+            baseURL: "https://stream.example.com/minibox-feed",
             subscribeAllChannels: false,
             subscribedChannels: ["containment", "waf-attacks"],
             minPriority: .urgent
