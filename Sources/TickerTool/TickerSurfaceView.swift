@@ -163,9 +163,6 @@ private struct TickerSurfaceContent: View {
             if waiting.count > 1 {
                 Text("+\(waiting.count - 1)").monospacedDigit().foregroundStyle(palette.secondaryText).help("Outras esperando você")
             }
-            if lead == nil, controller.archiveNoticeCount == 0 {
-                connectButton
-            }
             icon("chevron.down", "Abrir Inbox") { controller.present(.inbox) }
             if floating { icon("xmark", "Esconder") { controller.hideHUD() } }
         }
@@ -225,16 +222,7 @@ private struct TickerSurfaceContent: View {
     private func header(split: Bool) -> some View {
         // An empty list already offers the same button in the middle.
         let offersConnect = !(items.isEmpty && state.pinnedFilters.isEmpty)
-        return ViewThatFits(in: .horizontal) {
-            if offersConnect { headerRow(split: split, isNamed: true, tools: tools) }
-            headerRow(split: split, isNamed: false, tools: offersConnect ? [connectTool] + tools : tools)
-        }
-        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(44))
-        .miniBoxWindowDragHandle()
-        .zIndex(1)
-    }
-
-    private func headerRow(split: Bool, isNamed: Bool, tools: [MiniBoxDockItem]) -> some View {
+        let tools = offersConnect ? [connectTool] + tools : tools
         let count = items.filter { reader.placement($0) == .needsYou }.count
         let outside = controller.outside.count
         let fresh = controller.frozenItems.map { frozen in
@@ -259,7 +247,6 @@ private struct TickerSurfaceContent: View {
                 chip(fresh == 1 ? "1 nova" : "\(fresh) novas", help: "Atualizar a lista", action: controller.closeDetail)
             }
             Spacer(minLength: 0)
-            if isNamed { connectButton }
             MiniBoxToolDock(groups: [tools], hovered: $hoveredTool, size: 28, isFramed: false, labelEdge: .bottom)
                 .popover(isPresented: $showArchive) { archiveDrawer }
             Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold)) }
@@ -273,6 +260,9 @@ private struct TickerSurfaceContent: View {
             }
         }
         .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8))
+        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(44))
+        .miniBoxWindowDragHandle()
+        .zIndex(1)
     }
 
     /// What the user reaches for stays in sight. The menu keeps only rare options.
@@ -291,11 +281,6 @@ private struct TickerSurfaceContent: View {
 
     private static let connectHelp = "Copia uma instrução. Cole na conversa com a IA e ela passa a falar com você aqui"
     private var connectTitle: String { copiedInstruction ? "Copiado. Cole na IA" : "Conectar IA" }
-
-    /// The name stays visible: an icon alone did not say that this connects an AI.
-    private var connectButton: some View {
-        pill(connectTitle, primary: false, action: copyInstruction).help(Self.connectHelp)
-    }
 
     private var connectTool: MiniBoxDockItem {
         MiniBoxDockItem(id: "connect", symbol: copiedInstruction ? "checkmark" : "person.wave.2", title: connectTitle,
