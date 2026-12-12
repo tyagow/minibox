@@ -6,6 +6,7 @@ Format follows a clean, anti-bloat release log (newest first).
 ## [Unreleased]
 
 - **“Conectar IA” has a name** — The button in Ticker that copies the instruction for another AI now shows its name. In a narrow window it stays an icon with the name on hover. The instruction now asks the AI to keep using Ticker for the whole conversation.
+- **Right address on screen** — The MCP setup message showed the port as 4.789 on a Mac in Portuguese. The saved address was always correct.
 
 ## [5.1.1] - 2026-12-12
 
