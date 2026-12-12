@@ -5,6 +5,8 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-12
+
 - **Veto: Radar and Chat** — Ticker is now **Radar**, where your AIs call you. Prism is now **Chat**, where you ask. Together they are **Veto**. MCP tool names, links, settings and data stay the same, so connected AIs keep working.
 - **Actions around the pointer** — `⌥⇧Space` opens all actions around the mouse. They are there at once. Then your private AI reads the window in front and adds up to three ideas that fit it. Nothing goes to a cloud model, password managers are never read, and only a click keeps the text.
 - **Diagrams drawn by MiniBox** — The AI only describes the diagram in Mermaid, a standard language, and MiniBox draws it with native views. No web page, no download. One click changes the same data between flow, step by step, columns, timeline and bars, without a new request. “Percorrer” walks through it with the arrow keys, and one click asks about a step. The drawing grows while the answer arrives.

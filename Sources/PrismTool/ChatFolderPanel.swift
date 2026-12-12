@@ -356,7 +356,7 @@ struct PrismWorkspacePopover: View {
                             .background(RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous).fill(Color.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
-                    .help("Abrir um novo Quick Chat em \(project.name)")
+                    .help("Abrir uma nova conversa em \(project.name)")
 
                     Button {
                         store.unpinProject(path: project.path)

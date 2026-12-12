@@ -147,7 +147,7 @@ extension MiniBoxCatalog {
         // Before the center opens: after that, its own window has the keyboard.
         let front = CenterGlance.subject()
         return AsyncStream { stream in
-            let task = Task {
+            let task = Task { [weak chat] in
                 defer { stream.finish() }
                 let start = ContinuousClock.now
                 let read = await CenterGlance.read(front)

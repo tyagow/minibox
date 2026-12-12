@@ -1021,22 +1021,22 @@ public final class PrismCardSession {
                         switch applyStatus {
                         case .persisted:
                             ToastHUD.shared.show(
-                                title: "Memory Distilled",
-                                subtitle: "\(strongSelf.memory.notes.count) notes saved",
+                                title: "Memória atualizada",
+                                subtitle: "\(strongSelf.memory.notes.count) notas salvas",
                                 symbolName: "sparkles",
                                 accent: prismAccent
                             )
                         case .noChange:
                             ToastHUD.shared.show(
-                                title: "Memory Up to Date",
-                                subtitle: "No new facts to add",
+                                title: "Memória em dia",
+                                subtitle: "Nenhum fato novo para guardar",
                                 symbolName: "checkmark.circle",
                                 accent: prismAccent
                             )
                         case .writeFailed:
                             ToastHUD.shared.show(
-                                title: "Distill Save Failed",
-                                subtitle: "Could not persist session to disk",
+                                title: "Não foi possível salvar a nota",
+                                subtitle: "Falha ao gravar a conversa no disco",
                                 symbolName: "exclamationmark.triangle.fill",
                                 accent: MiniBoxTheme.signalAmber
                             )
@@ -1044,8 +1044,8 @@ public final class PrismCardSession {
                     }
                 } else if !silent {
                     ToastHUD.shared.show(
-                        title: "Distill Parsed Empty",
-                        subtitle: "Try again after another turn",
+                        title: "Nada novo para guardar",
+                        subtitle: "Tente de novo depois de mais uma resposta",
                         symbolName: "exclamationmark.triangle",
                         accent: MiniBoxTheme.signalAmber
                     )
@@ -1054,7 +1054,7 @@ public final class PrismCardSession {
                 guard !Task.isCancelled else { return }
                 if !silent {
                     ToastHUD.shared.show(
-                        title: "Distill Failed",
+                        title: "Não foi possível resumir a memória",
                         subtitle: error.localizedDescription,
                         symbolName: "exclamationmark.triangle.fill",
                         accent: MiniBoxTheme.signalAmber
