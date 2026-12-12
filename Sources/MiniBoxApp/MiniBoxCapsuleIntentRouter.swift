@@ -51,6 +51,10 @@ enum MiniBoxCapsuleIntentRouter {
 
         let normalized = normalizeForMatch(trimmed)
 
+        if let plan = TickerHUDAssistantEngine.sizingCommand(trimmed, current: TickerConfigStore.shared.readingScale) {
+            return .applyHUDControl(plan: plan, summary: plan.summary)
+        }
+
         // Route A: Explicit reply to the currently displayed pending 2-way card.
         if let pending = activePendingItem,
            let interaction = pending.interaction,
@@ -72,7 +76,7 @@ enum MiniBoxCapsuleIntentRouter {
 
         // Route B: Explicit HUD / DND / view mode controls (narrow grammar so general questions never misfire).
         if looksLikeExplicitHUDControl(normalized: normalized) {
-            let plan = TickerHUDAssistantEngine.parseDeterministicFallback(for: trimmed)
+            let plan = TickerHUDAssistantEngine.parseDeterministicFallback(for: trimmed, current: TickerConfigStore.shared.readingScale)
             if plan.hasChanges {
                 let summary = plan.summary.trimmingCharacters(in: .whitespacesAndNewlines)
                 return .applyHUDControl(

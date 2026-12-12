@@ -21,6 +21,7 @@ enum AppPreferences {
 enum SettingsPane: Hashable {
     case shortcuts
     case aiProviders
+    case agentSkills
     case general
     case appSettings(String)
 }
@@ -67,6 +68,8 @@ struct SettingsView: View {
                     miniAppsTab
                 case .aiProviders:
                     aiProvidersTab
+                case .agentSkills:
+                    MiniBoxAgentConnectView()
                 case .general:
                     generalTab
                 case .appSettings(let id):
@@ -113,6 +116,15 @@ struct SettingsView: View {
                     isSelected: navigation.selectedPane == .aiProviders
                 ) {
                     navigation.selectedPane = .aiProviders
+                }
+
+                SettingsTabButton(
+                    title: "Agentes & Skills",
+                    symbolName: "bubble.left.and.bubble.right",
+                    accent: MiniBoxTheme.vermilion,
+                    isSelected: navigation.selectedPane == .agentSkills
+                ) {
+                    navigation.selectedPane = .agentSkills
                 }
 
                 SettingsTabButton(

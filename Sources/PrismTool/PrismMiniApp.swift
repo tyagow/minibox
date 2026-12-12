@@ -1348,3 +1348,12 @@ public final class PrismMiniApp: MiniApp {
         )
     }
 }
+
+extension PrismMiniApp: MiniBoxPrismSnippetProvider {
+    public var contextSnippets: [MiniBoxPrismSnippet] {
+        PrismSessionStore.shared.sortedIndex.prefix(20).compactMap { session in
+            guard !session.preview.isEmpty else { return nil }
+            return .init(id: session.id, title: session.title, preview: session.preview, pinned: session.isPinned)
+        }
+    }
+}

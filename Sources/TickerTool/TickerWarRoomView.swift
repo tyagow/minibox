@@ -753,7 +753,6 @@ public struct TickerWarRoomView: View {
     @Bindable private var templateStore: TickerTemplateStore
     @Bindable private var urgencyStore: TickerUrgencyStore
     @Bindable private var config: TickerConfigStore
-    @Bindable private var modeStore: TickerHUDModeStore
 
     @State private var selectedItemID: UUID?
     @State private var statusFilter: WarRoomFilter = .all
@@ -762,7 +761,6 @@ public struct TickerWarRoomView: View {
     @State private var showAddStreamSheet = false
     @State private var showProtocolSpec = false
     @State private var showTemplatesPopover = false
-    @State private var showHUDAssistantPopover = false
     @State private var showUrgencyPopover = false
 
     private enum WarRoomFilter: String, CaseIterable, Identifiable {
@@ -780,21 +778,19 @@ public struct TickerWarRoomView: View {
         streamManager: TickerRemoteStreamManager = .shared,
         templateStore: TickerTemplateStore = .shared,
         urgencyStore: TickerUrgencyStore = .shared,
-        config: TickerConfigStore = .shared,
-        modeStore: TickerHUDModeStore = .shared
+        config: TickerConfigStore = .shared
     ) {
         self.store = store
         self.streamManager = streamManager
         self.templateStore = templateStore
         self.urgencyStore = urgencyStore
         self.config = config
-        self.modeStore = modeStore
     }
 
     private func matches(_ item: TickerItem, filter: WarRoomFilter) -> Bool {
         switch filter {
         case .needsAction:
-            return item.hasPendingInteraction
+            return item.hasPendingInteraction && !store.returns.isWaiting(item)
         case .all:
             return true
         case .active:
@@ -863,7 +859,7 @@ public struct TickerWarRoomView: View {
         .onAppear {
             if urgencyStore.consumeWarRoomNeedsActionFilter() {
                 statusFilter = .needsAction
-                selectedItemID = store.pendingActionItems.first?.id
+                selectedItemID = store.foregroundDecisions.first?.id
             } else if selectedItemID == nil {
                 selectedItemID = warRoomItems.first?.id
             }
@@ -878,7 +874,7 @@ public struct TickerWarRoomView: View {
             if requested, urgencyStore.consumeWarRoomNeedsActionFilter() {
                 withAnimation(MiniBoxTheme.hoverAnimation) {
                     statusFilter = .needsAction
-                    selectedItemID = store.pendingActionItems.first?.id
+                    selectedItemID = store.foregroundDecisions.first?.id
                 }
             }
         }
@@ -923,24 +919,6 @@ public struct TickerWarRoomView: View {
                     Spacer(minLength: 16)
 
                     HStack(spacing: 8) {
-                        MiniAppActionButton(
-                            "Assistente de HUD",
-                            symbolName: "sparkles",
-                            variant: .secondary,
-                            size: .compact
-                        ) {
-                            showHUDAssistantPopover.toggle()
-                        }
-                        .popover(isPresented: $showHUDAssistantPopover, arrowEdge: .bottom) {
-                            TickerHUDAssistantPopover(
-                                store: store,
-                                config: config,
-                                modeStore: modeStore,
-                                urgencyStore: urgencyStore,
-                                onClose: { showHUDAssistantPopover = false }
-                            )
-                        }
-
                         MiniAppActionButton(
                             urgencyStore.dndEnabled ? "DND Ativo" : "Urgência & Som",
                             symbolName: urgencyStore.dndEnabled ? "bell.slash.fill" : "bell.badge",
@@ -998,7 +976,7 @@ public struct TickerWarRoomView: View {
                 }
 
                 HStack(spacing: 10) {
-                    let pendingCount = store.pendingActionItems.count
+                    let pendingCount = store.foregroundDecisions.count
                     statTile(
                         "Ações pendentes",
                         value: "\(pendingCount)",

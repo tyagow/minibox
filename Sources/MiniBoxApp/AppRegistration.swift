@@ -12,8 +12,30 @@ enum AppRegistration {
         guard NSApp != nil else { return }
         if let ticker = registry.app(withID: "ticker") as? TickerMiniApp,
            let prism = registry.app(withID: "prism") as? PrismMiniApp {
+            let hud = ticker.hudController
+            MiniBoxHandoff.shared.onTriggerGlobalVoice = { [weak registry, weak hud] in
+                guard registry?.isEnabled("ticker") == true, let hud else { return false }
+                hud.startVoice()
+                return true
+            }
+            hud.routeCommand = { [weak hud, weak prism, weak registry] text, item, generation in
+                guard let hud, registry?.isEnabled("ticker") == true else { return }
+                let route = await MiniBoxCapsuleIntentRouter.route(utterance: text, activePendingItem: item,
+                                                                   appContext: MiniBoxAppContextStore.shared.currentSnapshot)
+                guard hud.canApplyCommand(generation), registry?.isEnabled("ticker") == true else { return }
+                switch route {
+                case let .applyHUDControl(plan, _):
+                    hud.applyCommand(plan)
+                case let .confirmCardReply(id, _, _, _, actionID, _, _, note):
+                    if let item, item.id == id { hud.prepareReply(item, actionID: actionID, note: note) }
+                case let .askPrism(prompt, mode, workspace, preferPi):
+                    guard registry?.isEnabled("prism") == true else { return }
+                    prism?.openQuickChat(initialPrompt: prompt, mode: mode, workspacePath: workspace,
+                                         preferPiFullPower: preferPi, autoRun: false)
+                }
+            }
             MiniBoxUnifiedSurfaceBus.shared.connect(
-                ticker,
+                ticker, snippets: prism,
                 isBridgeEnabled: { [weak registry] in registry?.isEnabled("ticker") ?? false },
                 isPrismEnabled: { [weak registry] in registry?.isEnabled("prism") ?? false },
                 reveal: { [weak registry, weak prism] in

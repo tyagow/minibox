@@ -141,27 +141,6 @@ public struct TickerSettingsView: View {
 
                     hairline
 
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Scroll Speed")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text("Marquee velocity (\(Int(config.speed.pointsPerSecond)) pt/s).")
-                                .font(MiniBoxTheme.fontMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: $config.speed) {
-                            ForEach(TickerSpeed.allCases) { spd in
-                                Text(spd.displayName).tag(spd)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 210)
-                    }
-
-                    hairline
-
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("Glass Opacity")
@@ -176,9 +155,6 @@ public struct TickerSettingsView: View {
                     }
 
                     hairline
-
-                    Toggle("Pause scrolling while hovering pointer over HUD", isOn: $config.pauseOnHover)
-                        .font(MiniBoxTheme.fontRowTitle)
 
                     Toggle("Automatically show HUD when an AI agent posts a new headline", isOn: $config.autoShowOnIncoming)
                         .font(MiniBoxTheme.fontRowTitle)

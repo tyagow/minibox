@@ -10,7 +10,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
     private let registry = MiniAppRegistry()
     private let commandPalette = CommandPaletteController()
     private let settingsNavigation = SettingsNavigationModel()
-    private var universalWidget: MiniBoxUniversalWidgetController?
     private var statusItem: NSStatusItem?
     private var hubWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -198,7 +197,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             return true
         }
         registerShellCommandSearchProviders()
-        setupUniversalHoverWidget()
         setupStatusItem()
 
         MiniBoxUpdater.shared.onStateDidChange = { [weak self] in
@@ -440,16 +438,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         hubItem.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
         menu.addItem(hubItem)
 
-        let widgetItem = NSMenuItem(
-            title: "Living Capsule (Dynamic Island)",
-            action: #selector(toggleUniversalHoverWidget),
-            keyEquivalent: ""
-        )
-        widgetItem.target = self
-        widgetItem.state = MiniBoxAppContextStore.shared.universalWidgetEnabled ? .on : .off
-        widgetItem.image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)
-        menu.addItem(widgetItem)
-
         let profilesItem = NSMenuItem(
             title: "Per-App Hover Profiles…",
             action: #selector(showAppHoverProfiles),
@@ -583,32 +571,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                         score: score + 6
                     ) { [weak self] in
                         self?.showHubWindow()
-                    }
-                )
-            }
-
-            if let score = MiniBoxCommandSearch.matchScore(
-                query: query,
-                title: MiniBoxAppContextStore.shared.universalWidgetEnabled
-                    ? "Hide Universal Hover Widget"
-                    : "Show Universal Hover Widget",
-                subtitle: "Toggle the draggable MiniBox Orbit hover pill across apps",
-                extra: "hover widget pill universal floating auto hide autohide"
-            ) {
-                results.append(
-                    MiniBoxSearchResult(
-                        id: "action.shell.universal-widget",
-                        title: MiniBoxAppContextStore.shared.universalWidgetEnabled
-                            ? "Hide Universal Hover Widget"
-                            : "Show Universal Hover Widget",
-                        subtitle: "Toggle the draggable MiniBox Orbit hover pill across apps",
-                        category: .action,
-                        symbolName: "macwindow.on.rectangle",
-                        accent: MiniBoxTheme.signalAmber,
-                        badge: MiniBoxAppContextStore.shared.universalWidgetEnabled ? "ON" : "OFF",
-                        score: score + 6
-                    ) { [weak self] in
-                        self?.toggleUniversalHoverWidget()
                     }
                 )
             }
@@ -811,8 +773,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             onOpenCommandPalette: { [weak self] in self?.toggleCommandPalette() },
             onOpenChangelog: { [weak self] in self?.showChangelogWindow() },
             onPopOutTool: { [weak self] app in self?.openStandaloneWindow(for: app) },
-            onResetWidgetPosition: { [weak self] in self?.universalWidget?.resetPosition() },
-            onToggleWidgetVisibility: { [weak self] in self?.universalWidget?.syncVisibilityForContext() }
+            onResetWidgetPosition: { [weak self] in (self?.registry.app(withID: "ticker") as? TickerMiniApp)?.hudController.resetFloatingPosition() }
         )
 
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -833,7 +794,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         window.minSize = NSSize(width: 980, height: 640)
         window.center()
         window.setFrameAutosaveName("MiniBoxHubWindowV2")
-        window.contentView = NSHostingView(rootView: view)
+        window.contentView = NSHostingView(rootView: view.miniBoxDisplay(.hub))
 
         self.hubWindow = window
         NSApp.activate(ignoringOtherApps: true)
@@ -842,40 +803,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
 
     @objc func showSettingsWindow() {
         openSettingsWindow(pane: .shortcuts)
-    }
-
-    private func setupUniversalHoverWidget() {
-        let controller = MiniBoxUniversalWidgetController(
-            registry: registry,
-            contextStore: .shared,
-            onOpenHub: { [weak self] in
-                self?.showHubWindow()
-            },
-            onOpenPalette: { [weak self] in
-                self?.toggleCommandPalette()
-            },
-            onConfigureCurrentApp: { [weak self] in
-                _ = MiniBoxAppContextStore.shared.ensureProfileForCurrentApp()
-                self?.showAppHoverProfiles()
-            }
-        )
-        self.universalWidget = controller
-        MiniBoxHandoff.shared.onTriggerGlobalVoice = { [weak self] in
-            guard MiniBoxAppContextStore.shared.universalWidgetEnabled,
-                  let widget = self?.universalWidget else {
-                return false
-            }
-            widget.startVoiceInCapsule()
-            return true
-        }
-        controller.syncVisibilityForContext()
-    }
-
-    @objc func toggleUniversalHoverWidget() {
-        universalWidget?.toggle()
-        if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
-            tickerApp.hudController.refreshLayout()
-        }
     }
 
     @objc func showAppHoverProfiles() {

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 public struct MiniBoxContextBar: View {
+    @Environment(\.miniboxScale) private var metrics
     private let vault = MiniBoxContextVault.shared
     @State private var picking = false
     @Binding private var draft: String
@@ -9,7 +10,7 @@ public struct MiniBoxContextBar: View {
 
     public var body: some View {
         let active = vault.injection
-        HStack(spacing: 7) {
+        HStack(spacing: metrics.space(7)) {
             Button { picking.toggle() } label: {
                 Text("@skill  + Contexto").fontWeight(.semibold)
             }
@@ -17,29 +18,29 @@ public struct MiniBoxContextBar: View {
                 MiniBoxContextPanel(compact: true).frame(width: 390, height: 380)
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
+                HStack(spacing: metrics.space(5)) {
                     ForEach(active.entries) { entry in
                         Button { vault.toggle(entry) } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: metrics.space(5)) {
                                 Text(entry.title)
                                 Image(systemName: "xmark").imageScale(.small)
                             }
-                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(4))
                             .background(.tint.opacity(0.15), in: Capsule())
                         }
                         .help("Remover \(entry.title)")
                     }
                 }
             }
-            .frame(height: 24)
+            .frame(height: metrics.controlHeight(29))
             if !active.text.isEmpty {
                 Text("\(active.truncated ? "⚠︎ " : "")\(active.utf8ByteCount)/12k B · ~\((active.utf8ByteCount + 3) / 4) tok")
                     .monospacedDigit().foregroundStyle(active.truncated ? Color.orange : Color.secondary)
                     .help(active.truncated ? "Limite de 12.000 bytes atingido. Só os trechos exibidos serão incluídos." : "Bytes UTF-8 e estimativa de tokens")
-                    .fixedSize()
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .font(.caption)
+        .font(metrics.font(.caption))
         .buttonStyle(.plain)
         .onChange(of: draft) { _, text in
             guard text == "@skill" || text.hasSuffix(" @skill") else { return }
@@ -50,11 +51,12 @@ public struct MiniBoxContextBar: View {
 }
 
 public struct MiniBoxContextButton: View {
+    @Environment(\.miniboxScale) private var metrics
     @State private var presenting = false
     public init() {}
     public var body: some View {
         Button { presenting.toggle() } label: {
-            Image(systemName: "square.stack.3d.up").frame(width: 24, height: 26)
+            Image(systemName: "square.stack.3d.up").frame(width: metrics.controlHeight(24), height: metrics.controlHeight(26))
         }
         .buttonStyle(.plain)
         .help("Skills & Contexto")
@@ -65,6 +67,7 @@ public struct MiniBoxContextButton: View {
 }
 
 public struct MiniBoxContextPanel: View {
+    @Environment(\.miniboxScale) private var metrics
     private let vault = MiniBoxContextVault.shared
     private let compact: Bool
     @State private var search = ""
@@ -73,9 +76,9 @@ public struct MiniBoxContextPanel: View {
     public init(compact: Bool = false) { self.compact = compact }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: metrics.space(12)) {
             HStack {
-                Label("Skills & Contexto", systemImage: "square.stack.3d.up").font(.headline)
+                Label("Skills & Contexto", systemImage: "square.stack.3d.up").font(metrics.font(.headline))
                 Spacer()
                 if vault.scanning { ProgressView().controlSize(.small) }
                 Button { vault.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar arquivos")
@@ -85,16 +88,16 @@ public struct MiniBoxContextPanel: View {
                 editor(entry)
             } else {
                 Text("A seleção vale para o observador local e acompanha o próximo envio do Prism, inclusive para modelos externos.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(metrics.font(.caption)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 TextField("Buscar @skill, contexto ou persona", text: $search)
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: metrics.space(8)) {
                         ForEach(vault.entries.filter(matches)) { entry in
                             row(entry)
                             Divider()
                         }
                         if !compact {
-                            Text("Pastas de busca").font(.headline)
+                            Text("Pastas de busca").font(metrics.font(.headline))
                             ForEach(vault.directories, id: \.self) { path in
                                 HStack {
                                     Text(path).lineLimit(1).truncationMode(.middle)
@@ -122,10 +125,10 @@ public struct MiniBoxContextPanel: View {
                 let injection = vault.injection
                 Text("\(injection.entries.count) em uso · \(injection.utf8ByteCount) de 12.000 bytes" +
                      (injection.truncated ? " · Seleção parcial" : ""))
-                    .font(.caption).foregroundStyle(injection.truncated ? Color.orange : Color.secondary)
+                    .font(metrics.font(.caption)).foregroundStyle(injection.truncated ? Color.orange : Color.secondary)
             }
         }
-        .padding(16)
+        .padding(metrics.space(16))
         .alert("Excluir bloco?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Excluir", role: .destructive) { if let deleting { vault.remove(deleting.id) } }
             Button("Cancelar", role: .cancel) {}
@@ -147,7 +150,7 @@ public struct MiniBoxContextPanel: View {
                         .foregroundStyle(entry.enabled ? Color.accentColor : Color.secondary)
                     VStack(alignment: .leading) {
                         Text(entry.title).fontWeight(.medium).lineLimit(1)
-                        Text(entry.path ?? entry.kind.rawValue).font(.caption).foregroundStyle(.secondary)
+                        Text(entry.path ?? entry.kind.rawValue).font(metrics.font(.caption)).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
@@ -174,11 +177,11 @@ public struct MiniBoxContextPanel: View {
             Picker("Tipo", selection: value.kind) {
                 ForEach(MiniBoxContextVault.Entry.Kind.allCases.filter { $0 != .skill }, id: \.self) { Text($0.rawValue) }
             }.pickerStyle(.segmented)
-            TextEditor(text: value.body).font(.body)
+            TextEditor(text: value.body).font(metrics.font(.body))
             HStack {
                 Button("Cancelar") { editing = nil }
                 Spacer()
-                Text("\(entry.body.utf8.count) / 65536 bytes").font(.caption)
+                Text("\(entry.body.utf8.count) / 65536 bytes").font(metrics.font(.caption))
                 Button("Salvar") { vault.upsert(entry); editing = nil }
                     .disabled(entry.title.isEmpty || entry.title.count > 80 || entry.body.isEmpty || entry.body.utf8.count > MiniBoxContextVault.byteLimit)
             }

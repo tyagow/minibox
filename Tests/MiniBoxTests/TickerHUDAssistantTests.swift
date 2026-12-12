@@ -467,9 +467,9 @@ struct TickerHUDAssistantTests {
             readingScale: 1e300,
             opacity: -50.0
         )
-        #expect(extremePlan.readingScale == 1.35)
+        #expect(extremePlan.readingScale == 2)
         #expect(extremePlan.opacity == 0.15)
-        #expect(extremePlan.changeBadges.contains("Leitura: 135%"))
+        #expect(extremePlan.changeBadges.contains("Leitura: 200%"))
         #expect(extremePlan.changeBadges.contains("Opacidade: 15%"))
     }
 
@@ -558,6 +558,22 @@ struct TickerHUDAssistantTests {
         let fontPlan = TickerHUDAssistantEngine.parseDeterministicFallback(for: "aumenta a fonte e deixa mais opaco")
         #expect(fontPlan.readingScale == 1.2)
         #expect(fontPlan.opacity == 0.96)
+
+        let parse = TickerHUDAssistantEngine.parseDeterministicFallback(for:current:)
+        #expect(parse("fonte 150%", 1).readingScale == 1.5)
+        #expect(parse("font size 230 percent", 1).readingScale == 2)
+        #expect(parse("diminui a fonte", 0.8).readingScale == 0.75)
+        #expect(parse("aumenta a fonte", 1.95).readingScale == 2)
+        #expect(parse("modo compacto", 1).visualDensity == .compact)
+        #expect(parse("mais espaçoso", 1).visualDensity == .spacious)
+        #expect(parse("tamanho normal", 1.85).readingScale == 1)
+        #expect(!parse("fonte NaN%", 1).hasChanges)
+        let previous = TickerHUDAssistantEngine.apply(plan: parse("tudo maior", 1), config: env.config,
+            modeStore: env.modeStore, urgencyStore: env.urgencyStore, deckStore: env.deckStore, recordUndo: false)
+        #expect(env.config.displayScale.metrics(.ticker) == .init(text: 1.2, density: .spacious))
+        TickerHUDAssistantEngine.restore(snapshot: previous, config: env.config, modeStore: env.modeStore,
+                                         urgencyStore: env.urgencyStore, deckStore: env.deckStore)
+        #expect(env.config.displayScale.local(.ticker) == .init())
 
         // Apply both and verify Undo snapshot restores widgets + readingScale cleanly
         let snap = TickerHUDAssistantEngine.apply(

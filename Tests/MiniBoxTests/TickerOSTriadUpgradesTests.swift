@@ -235,7 +235,8 @@ struct TickerOSTriadUpgradesTests {
             name: "ticker_post_interactive",
             arguments: [
                 "text": "Approve staging deploy?",
-                "template": "approval"
+                "template": "approval",
+                "full_content": "Staging deploy build #418: 234 tests green, zero migrations, rollback tag v4.0.0-rc1 ready."
             ],
             bearerToken: alpha.rawToken
         )
@@ -251,6 +252,7 @@ struct TickerOSTriadUpgradesTests {
             Issue.record("Expected .committed, got \(commit)")
         }
 
+        let responseID = try #require(h.store.item(interactionID: interactionID)?.interaction?.response?.id.uuidString)
         // Alpha updates receipt via MCP ticker_update -> received
         let mcpReceived = try await callMCPTool(
             handler: h.handler,
@@ -259,6 +261,7 @@ struct TickerOSTriadUpgradesTests {
             arguments: [
                 "id": itemID,
                 "agent_receipt_phase": "received",
+                "response_id": responseID,
                 "agent_receipt_detail": "Executando suite de testes"
             ],
             bearerToken: alpha.rawToken
@@ -304,6 +307,7 @@ struct TickerOSTriadUpgradesTests {
         // Alpha updates receipt via REST PATCH /api/items/:id -> 200 completed!
         let patchCompletedBody = try JSONSerialization.data(withJSONObject: [
             "agent_receipt_phase": "completed",
+            "response_id": responseID,
             "agent_receipt_detail": "18 testes passaram"
         ])
         let patchCompleted = h.handler.handle(TickerHTTPRequest(

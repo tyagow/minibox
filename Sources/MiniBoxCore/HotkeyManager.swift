@@ -18,6 +18,7 @@ public final class HotkeyManager {
     private var nextNumericID: UInt32 = 1
     private var eventHandlerRef: EventHandlerRef?
     private var suspensionDepth: Int = 0
+    var isSuspended: Bool { suspensionDepth > 0 }
 
     private static let signature: OSType = 0x4D424F58 // 'MBOX'
 

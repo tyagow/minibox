@@ -62,7 +62,7 @@ public enum TickerDefaultsKey {
     public static let boardCompactCards = "minibox.ticker.boardCompactCards"
     public static let pillOrigin = "minibox.ticker.pillOrigin"
     public static let aiSynthesisEnabled = "minibox.ticker.aiSynthesisEnabled"
-    public static let readingScale = "minibox.ticker.readingScale"
+    public static let readingScale = MiniBoxDisplayScale.legacyKey
     public static let floatingWidgets = "minibox.ticker.floatingWidgets"
     public static let voiceLanguage = "minibox.ticker.voiceLanguage"
     public static let autoHideOnIdle = "minibox.ticker.autoHideOnIdle"
@@ -1244,6 +1244,8 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     /// Hidden from Layer 0/1 to keep the surface calm; compiled on-the-fly with disk cache in Layer 2 Detail.
     public var fullContent: String?
     public var source: String
+    public var authenticatedPrincipalID: String?
+    public var authenticatedSource: String?
     public var channel: String
     public var category: String?
     public var messageType: String?
@@ -1317,6 +1319,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, text, details, fullContent, source, channel, category, messageType, priority
+        case authenticatedPrincipalID, authenticatedSource
         case incidentStatus, visual, interaction, streamID
         case urlString, dedupeKey, symbolName, createdAt, updatedAt, expiresAt, isPinned, isRead
     }
@@ -1328,6 +1331,8 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.details = try c.decodeIfPresent(String.self, forKey: .details)
         self.fullContent = Self.sanitizeFullContent(try c.decodeIfPresent(String.self, forKey: .fullContent))
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "Board"
+        authenticatedPrincipalID = try c.decodeIfPresent(String.self, forKey: .authenticatedPrincipalID)
+        authenticatedSource = try c.decodeIfPresent(String.self, forKey: .authenticatedSource)
         self.channel = Self.normalizeChannel(try c.decodeIfPresent(String.self, forKey: .channel))
         self.category = try c.decodeIfPresent(String.self, forKey: .category)
         self.messageType = try c.decodeIfPresent(String.self, forKey: .messageType)
@@ -1354,6 +1359,8 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(details, forKey: .details)
         try c.encodeIfPresent(fullContent, forKey: .fullContent)
         try c.encode(source, forKey: .source)
+        try c.encodeIfPresent(authenticatedPrincipalID, forKey: .authenticatedPrincipalID)
+        try c.encodeIfPresent(authenticatedSource, forKey: .authenticatedSource)
         try c.encode(channel, forKey: .channel)
         try c.encodeIfPresent(category, forKey: .category)
         try c.encodeIfPresent(messageType, forKey: .messageType)
@@ -1827,15 +1834,10 @@ public final class TickerConfigStore {
         }
     }
 
+    public let displayScale: MiniBoxDisplayScale
     public var readingScale: Double {
-        didSet {
-            let clamped = min(max((readingScale * 20).rounded() / 20.0, 0.85), 1.35)
-            if abs(clamped - readingScale) > 0.001 {
-                readingScale = clamped
-                return
-            }
-            defaults.set(clamped, forKey: TickerDefaultsKey.readingScale)
-        }
+        get { displayScale.metrics(.ticker).text }
+        set { displayScale.set(.ticker, readingScale: newValue) }
     }
 
     public var showTimestamps: Bool {
@@ -2115,8 +2117,7 @@ public final class TickerConfigStore {
         let storedInboxHeight = defaults.double(forKey: TickerDefaultsKey.inboxStackHeight)
         self.inboxStackHeight = storedInboxHeight > 0 ? min(max(storedInboxHeight, 260), 820) : 520
 
-        let storedReadingScale = defaults.double(forKey: TickerDefaultsKey.readingScale)
-        self.readingScale = storedReadingScale > 0 ? min(max(storedReadingScale, 0.85), 1.35) : 1.0
+        self.displayScale = defaults === UserDefaults.standard ? .shared : MiniBoxDisplayScale(defaults: defaults)
 
         self.showTimestamps = defaults.object(forKey: TickerDefaultsKey.showTimestamps) != nil
             ? defaults.bool(forKey: TickerDefaultsKey.showTimestamps)
@@ -2437,7 +2438,7 @@ public final class TickerConfigStore {
         clearDetailSize()
         inboxStackWidth = 448
         inboxStackHeight = 520
-        readingScale = 1.0
+        displayScale.replace(.ticker, with: .init())
         showTimestamps = true
         showSourceBadges = true
         pauseOnHover = true
@@ -2473,11 +2474,22 @@ public struct TickerPostOutcome: Equatable, Sendable {
 @Observable
 public final class TickerStore {
     public static let shared = TickerStore()
+    let decisions: TickerDecisionSession
+    let returns: TickerReturnConditionEngine
+    var waitingItems: [TickerItem] { activeItems.filter { returns.isWaiting($0) } }
+    var foregroundDecisions: [TickerItem] { pendingActionItems.filter { !returns.isWaiting($0) } }
 
     public nonisolated static let maxStoredItems = 150
     public nonisolated static let maxTTLMinutes = 43_200 // 30 days cap to prevent TimeInterval/Int overflow
 
     public private(set) var items: [TickerItem] = []
+    @ObservationIgnored var reads: TickerReadDiffEngine?
+
+    private func reconcileBoard(event: TickerItem? = nil, previous: TickerItem? = nil, explicitMessageType: Bool = false) {
+        decisions.reconcile(items)
+        reads?.retainItems(Set(items.lazy.filter { !$0.isExpired() }.map(\.id)))
+        returns.reconcile(items, event: event, previous: previous, explicitMessageType: explicitMessageType, decisions: decisions)
+    }
     public private(set) var feeds: [TickerFeedSubscription] = []
     public private(set) var lastPersistenceError: String? = nil
     public let storageURL: URL
@@ -2497,13 +2509,19 @@ public final class TickerStore {
 
     public init(
         storageURL: URL = TickerStore.defaultStorageURL,
-        feedsStorageURL: URL? = nil
+        feedsStorageURL: URL? = nil,
+        defaults: UserDefaults? = nil
     ) {
         self.storageURL = storageURL
+        returns = .init(defaults: defaults ?? (storageURL == Self.defaultStorageURL ? .standard : nil))
+        decisions = TickerDecisionSession(returns: returns)
         self.feedsStorageURL = feedsStorageURL ?? storageURL
             .deletingLastPathComponent()
             .appendingPathComponent("ticker-feeds.json", isDirectory: false)
+        decisions.store = self
+        reads = defaults.map { TickerReadDiffEngine(defaults: $0) } ?? (storageURL == Self.defaultStorageURL ? .shared : nil)
         load()
+        reconcileBoard()
         loadFeeds()
     }
 
@@ -2528,7 +2546,7 @@ public final class TickerStore {
         appContextFocusChannels: Set<String> = []
     ) -> [TickerItem] {
         activeItems.filter { item in
-            if mutedChannels.contains(item.channel) { return false }
+            if returns.isWaiting(item) || mutedChannels.contains(item.channel) { return false }
             if !appContextFocusChannels.isEmpty {
                 let normalized = TickerItem.normalizeChannel(item.channel)
                 let isCriticalBypass = item.hasPendingInteraction
@@ -2648,7 +2666,7 @@ public final class TickerStore {
         item.interaction = state
         item.updatedAt = Date()
         items[idx] = item
-        if !save() {
+        if !save(event: item, previous: previous) {
             items[idx] = previous
             return nil
         }
@@ -2674,7 +2692,8 @@ public final class TickerStore {
         symbolName: String? = nil,
         ttlMinutes: Int? = nil,
         pinned: Bool = false,
-        interaction: TickerInteractionState? = nil
+        interaction: TickerInteractionState? = nil,
+        principal: TickerAuthenticatedPrincipal? = nil
     ) -> TickerPostOutcome? {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
@@ -2698,7 +2717,9 @@ public final class TickerStore {
                // and non-stream (agent/local) posts NEVER reuse a stream-owned row.
                existing.dedupeKey == key && existing.streamID == streamID
            }) {
-            var existing = items[existingIdx]
+            let previous = items[existingIdx]
+            if let owner = previous.authenticatedPrincipalID, owner != principal?.id { return nil }
+            var existing = previous
             if let streamID, existing.streamID != streamID {
                 return nil
             }
@@ -2708,6 +2729,8 @@ public final class TickerStore {
                 return nil
             }
             var candidate = existing
+            candidate.authenticatedPrincipalID = principal?.id
+            candidate.authenticatedSource = principal?.displayName
             candidate.text = cleaned
             if let details { candidate.details = details.trimmingCharacters(in: .whitespacesAndNewlines) }
             if let fullContent { candidate.fullContent = TickerItem.sanitizeFullContent(fullContent) }
@@ -2746,6 +2769,8 @@ public final class TickerStore {
                 || candidate.details != existing.details
                 || candidate.fullContent != existing.fullContent
                 || candidate.source != existing.source
+                || candidate.authenticatedPrincipalID != existing.authenticatedPrincipalID
+                || candidate.authenticatedSource != existing.authenticatedSource
                 || candidate.channel != existing.channel
                 || candidate.category != existing.category
                 || candidate.messageType != existing.messageType
@@ -2758,12 +2783,16 @@ public final class TickerStore {
                 || candidate.isPinned != existing.isPinned
 
             if substantiveChanged {
+                let explicitType = messageType?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 existing = candidate
                 existing.updatedAt = now
                 existing.isRead = false
                 existing.expiresAt = expiresAt ?? existing.expiresAt
                 items[existingIdx] = existing
-                save()
+                guard save(event: existing, previous: previous, explicitMessageType: explicitType) else {
+                    items[existingIdx] = previous
+                    return nil
+                }
                 onItemPosted?(existing, true)
                 return TickerPostOutcome(item: existing, wasUpdated: true)
             }
@@ -2775,13 +2804,16 @@ public final class TickerStore {
                 if existing.expiresAt != refreshedExpiry {
                     existing.expiresAt = refreshedExpiry
                     items[existingIdx] = existing
-                    save()
+                    guard save() else {
+                        items[existingIdx] = previous
+                        return nil
+                    }
                 }
             }
             return TickerPostOutcome(item: existing, wasUpdated: true)
         }
 
-        let item = TickerItem(
+        var item = TickerItem(
             text: cleaned,
             details: details,
             fullContent: fullContent,
@@ -2804,11 +2836,17 @@ public final class TickerStore {
             interaction: interaction
         )
 
+        item.authenticatedPrincipalID = principal?.id
+        item.authenticatedSource = principal?.displayName
+        let previousItems = items
         items.insert(item, at: 0)
         if items.count > Self.maxStoredItems {
             items = Array(items.prefix(Self.maxStoredItems))
         }
-        save()
+        guard save(event: item) else {
+            items = previousItems
+            return nil
+        }
         onItemPosted?(item, false)
         return TickerPostOutcome(item: item, wasUpdated: false)
     }
@@ -2866,7 +2904,9 @@ public final class TickerStore {
         channel: String? = nil,
         urlString: String? = nil,
         pinned: Bool? = nil,
-        isRead: Bool? = nil
+        isRead: Bool? = nil,
+        receipt: TickerAgentReceipt? = nil,
+        principal: TickerAuthenticatedPrincipal? = nil
     ) -> TickerItem? {
         let index: Int?
         if let id {
@@ -2879,6 +2919,11 @@ public final class TickerStore {
         guard let idx = index else { return nil }
 
         var item = items[idx]
+        if let principal {
+            if let owner = item.authenticatedPrincipalID, owner != principal.id { return nil }
+            item.authenticatedPrincipalID = principal.id
+            item.authenticatedSource = principal.displayName
+        }
         if let text {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { item.text = trimmed }
@@ -2901,9 +2946,20 @@ public final class TickerStore {
             if pinned { item.expiresAt = nil }
         }
         if let isRead { item.isRead = isRead }
+        if let receipt {
+            guard item.interaction?.agentReceipt?.allows(receipt.phase) != false else { return nil }
+            item.interaction?.agentReceipt = receipt
+        }
+        let previous = items[idx]
+        let substantive = item.text != previous.text || item.details != previous.details ||
+            item.fullContent != previous.fullContent || item.priority != previous.priority ||
+            item.channel != previous.channel || receipt != nil
         item.updatedAt = Date()
         items[idx] = item
-        save()
+        guard save(event: substantive ? item : nil, previous: previous) else {
+            items[idx] = previous
+            return nil
+        }
         return item
     }
 
@@ -3067,6 +3123,7 @@ public final class TickerStore {
 
     public func reload() {
         load()
+        reconcileBoard()
         loadFeeds()
         MiniBoxCalmRadar.shared.notifyChanged()
     }
@@ -3086,7 +3143,7 @@ public final class TickerStore {
     }
 
     @discardableResult
-    private func save() -> Bool {
+    private func save(event: TickerItem? = nil, previous: TickerItem? = nil, explicitMessageType: Bool = false) -> Bool {
         let fm = FileManager.default
         let dir = storageURL.deletingLastPathComponent()
         do {
@@ -3097,6 +3154,7 @@ public final class TickerStore {
             let data = try encoder.encode(items)
             try data.write(to: storageURL, options: .atomic)
             lastPersistenceError = nil
+            reconcileBoard(event: event, previous: previous, explicitMessageType: explicitMessageType)
             MiniBoxCalmRadar.shared.notifyChanged()
             return true
         } catch {

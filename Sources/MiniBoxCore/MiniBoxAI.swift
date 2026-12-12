@@ -34,7 +34,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .anthropic: return "Anthropic API (Claude)"
         case .gemini: return "Google Gemini API"
         case .openRouter: return "OpenRouter API"
-        case .splashLocal: return "Splash Local (127.0.0.1:8000)"
+        case .splashLocal: return "Splash Local"
         case .ollama: return "Ollama Local (127.0.0.1:11434)"
         case .lmStudio: return "LM Studio Local (127.0.0.1:1234)"
         case .codexCLI: return "Codex CLI (MCP)"
@@ -85,7 +85,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .anthropic: return MiniBoxAIKeyProvider.anthropic.defaultBaseURL
         case .gemini: return MiniBoxAIKeyProvider.gemini.defaultBaseURL
         case .openRouter: return MiniBoxAIKeyProvider.openRouter.defaultBaseURL
-        case .splashLocal: return "http://127.0.0.1:8000/v1"
+        case .splashLocal: return MiniBoxSplashTier.fast.endpointURL
         case .ollama: return "http://127.0.0.1:11434/v1"
         case .lmStudio: return "http://127.0.0.1:1234/v1"
         case .openAICompatible: return "https://api.openai.com/v1"
@@ -136,6 +136,59 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
 
     public var suggestedModels: [String] {
         MiniBoxModelCatalog.curatedModels(for: self).map(\.id)
+    }
+
+    /// Discovers live loopback Splash runtime endpoints from `~/Library/Application Support/Splash/runtime/serve-*.lock`,
+    /// ignoring stale dead-PID lock files, symlinks, and non-loopback hosts, ordered newest-first.
+    public static func discoveredSplashEndpoints(runtimeDirectory: URL? = nil) -> [String] {
+        let dir = runtimeDirectory ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Splash/runtime", isDirectory: true)
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        let lockFiles = entries.filter { url in
+            let name = url.lastPathComponent
+            return name.hasPrefix("serve-") && name.hasSuffix(".lock")
+        }.sorted { lhs, rhs in
+            let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return lDate > rDate
+        }
+
+        var endpoints: [String] = []
+        for file in lockFiles {
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isRegularFile == true,
+                  values.isSymbolicLink != true,
+                  let size = values.fileSize, size > 0, size <= 4096,
+                  let data = try? Data(contentsOf: file),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rawPID = json["pid"] as? Int, rawPID > 0,
+                  let pid = pid_t(exactly: rawPID),
+                  let port = json["port"] as? Int, (1...65535).contains(port) else {
+                continue
+            }
+            guard kill(pid, 0) == 0 || errno == EPERM else { continue }
+            let rawHost = ((json["host"] as? String) ?? "127.0.0.1")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            let hostPart: String
+            switch rawHost {
+            case "127.0.0.1", "localhost": hostPart = "127.0.0.1"
+            case "::1", "[::1]": hostPart = "[::1]"
+            default: continue
+            }
+            let endpoint = "http://\(hostPart):\(port)/v1"
+            if !endpoints.contains(endpoint) {
+                endpoints.append(endpoint)
+            }
+        }
+        return endpoints
     }
 }
 
@@ -227,6 +280,9 @@ public struct MiniBoxAIProfile: Codable, Equatable, Hashable, Sendable, Identifi
     }
 
     public var badgeLabel: String {
+        if let tier = MiniBoxSplashTier.from(profile: self) {
+            return "\(tier.shortBadge) · \(effort.label)"
+        }
         let modelShort = model == "auto" ? (backend.isLocal ? "Local" : "Auto") : (model.split(separator: "/").last.map(String.init) ?? model)
         return "\(backend.shortName) · \(modelShort) · \(effort.label)"
     }
@@ -436,6 +492,43 @@ public actor MiniBoxAIRunner {
         bypassCache: Bool = false
     ) async -> String? {
         let base = endpointURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if let direct = await probeSingleEndpoint(base, bypassCache: bypassCache) {
+            return direct
+        }
+        if base == MiniBoxAIBackend.splashLocal.defaultEndpointURL {
+            for candidate in MiniBoxAIBackend.discoveredSplashEndpoints() where candidate != base {
+                if let detected = await probeSingleEndpoint(candidate, bypassCache: bypassCache) {
+                    return detected
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Resolves the active local Splash endpoint and resident model, falling back from the default
+    /// `127.0.0.1:8000/v1` to live loopback Splash runtime lock files (e.g. `127.0.0.1:8001/v1`).
+    public func resolveLiveSplash(
+        requested: String = MiniBoxAIBackend.splashLocal.defaultEndpointURL,
+        bypassCache: Bool = false
+    ) async -> (endpoint: String, model: String)? {
+        let base = requested.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if let model = await probeSingleEndpoint(base, bypassCache: bypassCache) {
+            return (base, model)
+        }
+        if base == MiniBoxAIBackend.splashLocal.defaultEndpointURL {
+            for candidate in MiniBoxAIBackend.discoveredSplashEndpoints() where candidate != base {
+                if let model = await probeSingleEndpoint(candidate, bypassCache: bypassCache) {
+                    return (candidate, model)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func probeSingleEndpoint(
+        _ base: String,
+        bypassCache: Bool
+    ) async -> String? {
         if !bypassCache,
            let cached = modelProbeCache[base],
            ContinuousClock.now - cached.fetchedAt < modelProbeTTL {
@@ -462,6 +555,36 @@ public actor MiniBoxAIRunner {
         return firstID
     }
 
+    /// Called only after reserving the local inference, so discovery and streaming use the same server.
+    public func resolvedSplashProfile(_ profile: MiniBoxAIProfile) async throws -> MiniBoxAIProfile {
+        var resolved = profile
+        if let tier = MiniBoxSplashTier.from(profile: profile) {
+            resolved.endpointURL = tier.endpointURL
+            resolved.model = tier.defaultModelID
+        } else if profile.model.isEmpty || profile.model == "auto" {
+            let base = profile.resolvedEndpointURL
+            let managed = MiniBoxSplashTier.allCases.contains { $0.endpointURL == base }
+            if managed, let endpoint = await MiniBoxSplashTierManager.shared.preferredResidentEndpoint() {
+                guard let model = await probeSingleEndpoint(endpoint, bypassCache: false) else {
+                    throw MiniBoxAIRunnerError.serverUnreachable(endpoint)
+                }
+                resolved.endpointURL = endpoint
+                resolved.model = model
+            } else if let live = await resolveLiveSplash(requested: base, bypassCache: managed) {
+                resolved.endpointURL = live.endpoint
+                resolved.model = live.model
+            } else {
+                throw MiniBoxAIRunnerError.serverUnreachable(base)
+            }
+        }
+        if resolved.resolvedEndpointURL != profile.resolvedEndpointURL {
+            resolved.apiKey = ""
+            resolved.apiKeyEnvVar = ""
+        }
+        try Task.checkCancellation()
+        return resolved
+    }
+
     /// Runs a raw `(systemPrompt, userPrompt)` completion through ANY configured provider with optional
     /// automatic Local -> Cloud fallback when the primary provider is offline.
     public func complete(
@@ -472,6 +595,7 @@ public actor MiniBoxAIRunner {
         disableThinking: Bool = false,
         allowFallback: Bool = true,
         explicitFallback: MiniBoxAIProfile? = nil,
+        acceptsSplashModel: (@Sendable (String) -> Bool)? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> MiniBoxAIChatResult {
@@ -484,11 +608,13 @@ public actor MiniBoxAIRunner {
                 disableThinking: disableThinking,
                 usedFallback: false,
                 fallbackReason: nil,
+                acceptsSplashModel: acceptsSplashModel,
                 onStatus: onStatus,
                 onPartial: onPartial
             )
         } catch let error as MiniBoxAIRunnerError {
-            guard allowFallback,
+            try Task.checkCancellation()
+            guard allowFallback, MiniBoxSplashTier.from(profile: profile) == nil,
                   error.shouldTriggerFallback,
                   let fallback = MiniBoxAIFallbackStore.resolveUsableFallback(
                     excluding: profile.backend,
@@ -521,6 +647,7 @@ public actor MiniBoxAIRunner {
         disableThinking: Bool,
         usedFallback: Bool,
         fallbackReason: String?,
+        acceptsSplashModel: (@Sendable (String) -> Bool)? = nil,
         onStatus: (@Sendable (String) -> Void)?,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> MiniBoxAIChatResult {
@@ -529,7 +656,15 @@ public actor MiniBoxAIRunner {
             effective.effort = .off
         }
 
-        if effective.backend.usesHTTP && effective.backend != .anthropic
+        let splash = profile.backend == .splashLocal
+        if splash {
+            try await MiniBoxSplashTierManager.shared.beginInference(for: MiniBoxSplashTier.from(profile: profile), onStatus: onStatus)
+        }
+        defer { if splash { Task { await MiniBoxSplashTierManager.shared.endInference() } } }
+        if splash {
+            effective = try await resolvedSplashProfile(effective)
+            guard acceptsSplashModel?(effective.model) != false else { throw MiniBoxAIRunnerError.cancelled }
+        } else if effective.backend.usesHTTP && effective.backend != .anthropic
             && (effective.model.isEmpty || effective.model == "auto") {
             if let detected = await probeModel(endpointURL: effective.resolvedEndpointURL) {
                 effective.model = detected
@@ -722,17 +857,7 @@ public actor MiniBoxAIRunner {
         let lower = resolvedModel.lowercased()
         let isReasoning = lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4") || lower.hasPrefix("gpt-5")
         if profile.backend == .splashLocal {
-            switch profile.effort {
-            case .off:
-                payload["reasoning_effort"] = "low"
-                payload["chat_template_kwargs"] = ["enable_thinking": false]
-            case .low, .medium:
-                payload["reasoning_effort"] = "low"
-            case .high:
-                payload["reasoning_effort"] = "high"
-            case .xhigh:
-                payload["reasoning_effort"] = "xhigh"
-            }
+            MiniBoxSplashTier.applyEffort(profile, to: &payload)
         } else if isReasoning && profile.effort != .off {
             payload["reasoning_effort"] = profile.effort == .xhigh ? "high" : profile.effort.rawValue
             payload.removeValue(forKey: "temperature")

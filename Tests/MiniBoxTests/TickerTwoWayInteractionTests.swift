@@ -595,6 +595,7 @@ struct TickerTwoWayInteractionTests {
         let interactiveArgs: [String: Any] = [
             "text": "Approve staging migration #88?",
             "details": "Adds index on events(created_at)",
+            "full_content": "Migration #88 creates CONCURRENTLY index on events(created_at); estimated 4s lock-free run, reversible via DROP INDEX.",
             "channel": "deploys",
             "template": "approval",
             "idempotency_key": "mig-88-key",
@@ -850,6 +851,7 @@ struct TickerTwoWayInteractionTests {
                     ],
                     "tags": ["api", "us-east-1"]
                 ],
+                "full_content": "API us-east-1 latency spiked from 210ms to 842ms p99 after release #412; rollback reverts image tag safely in 30s.",
                 "actions": [
                     ["id": "rollback", "label": "Rollback", "style": "destructive"],
                     ["id": "investigate", "label": "Investigate", "style": "primary"]
@@ -931,6 +933,7 @@ struct TickerTwoWayInteractionTests {
         let createReq = try makeJSONRequest(method: "POST", path: "/api/interactions", body: [
             "text": "Confirm nightly backup restore test",
             "template": "approval",
+            "full_content": "Nightly backup snapshot 2026-12-11 verified checksum OK; restore targets isolated staging DB only.",
             "idempotency_key": "rest-backup-01"
         ])
         let createResp = env.handler.handle(createReq)
@@ -1107,7 +1110,8 @@ struct TickerTwoWayInteractionTests {
             arguments: [
                 "text": "Remote approval gate",
                 "source": "Spoofed Root Admin",
-                "template": "approval"
+                "template": "approval",
+                "full_content": "Remote ops verification: all pre-flight health checks passed with zero downtime impact."
             ],
             headers: tickerOnlyHeaders,
             isLoopback: false
@@ -1455,6 +1459,7 @@ struct TickerTwoWayInteractionTests {
         let created = env.handler.handle(try makeJSONRequest(method: "POST", path: "/api/interactions", headers: authA, body: [
             "text": "Approve secret transfer",
             "template": "approval",
+            "full_content": "Key rotation audit: scoped vault token verified, zero production service disruption expected.",
             "dedupe_key": "shared-dedupe-1"
         ]))
         #expect(created.statusCode == 201)
@@ -1615,6 +1620,7 @@ struct TickerTwoWayInteractionTests {
         let baseBody: [String: Any] = [
             "text": "Deploy check",
             "template": "approval",
+            "full_content": "Deploy check PR #1: 234 tests green, binary size within budget, rollback tag prepared.",
             "idempotency_key": "idem-p1-fields",
             "url": "https://example.com/pr/1",
             "pinned": false,
@@ -1658,7 +1664,8 @@ struct TickerTwoWayInteractionTests {
         ]))
         _ = gatedHandler.handle(try makeJSONRequest(method: "POST", path: "/api/interactions", headers: authRemote, body: [
             "text": "Approval under DND",
-            "template": "approval"
+            "template": "approval",
+            "full_content": "Approval under DND test evidence: all checks passed and rollback ready."
         ]))
         #expect(hudWakes.isEmpty)
 

@@ -485,7 +485,8 @@ struct MiniBoxAppContextTests {
                 "arguments": [
                     "text": "Urgent approval while hidden",
                     "priority": "breaking",
-                    "template": "approval"
+                    "template": "approval",
+                    "full_content": "Deploy summary: 12 tests passed, zero schema changes, reversible via single rollback tag."
                 ]
             ]
         ])

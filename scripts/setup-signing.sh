@@ -4,18 +4,33 @@ set -euo pipefail
 CERT_NAME="${MINIBOX_SIGN_IDENTITY:-MiniBox Local Dev}"
 KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 
-if security find-certificate -c "$CERT_NAME" "$KEYCHAIN" >/dev/null 2>&1; then
+trust_certificate() {
+  local cert_pem="$1"
+  if security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | grep -Fq "\"${CERT_NAME}\""; then
+    echo "✅ '$CERT_NAME' is already trusted for Code Signing."
+    return 0
+  fi
+  echo "==> Marking '$CERT_NAME' as trusted for Code Signing so macOS TCC keeps permissions across rebuilds..."
+  if sudo -n true 2>/dev/null; then
+    sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert_pem"
+  else
+    security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$cert_pem"
+  fi
+  security find-identity -v -p codesigning "$KEYCHAIN" | grep -F "$CERT_NAME" || true
+}
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+if security find-certificate -c "$CERT_NAME" -p "$KEYCHAIN" > "$TMP_DIR/existing.pem" 2>/dev/null && [[ -s "$TMP_DIR/existing.pem" ]]; then
   echo "✅ Local code-signing certificate '$CERT_NAME' already exists in login keychain."
-  security find-identity -p codesigning "$KEYCHAIN" | grep -F "$CERT_NAME" || true
+  trust_certificate "$TMP_DIR/existing.pem"
   exit 0
 fi
 
 echo "==> Creating persistent local code-signing certificate '$CERT_NAME'..."
-echo "    This gives MiniBox.app a stable macOS code signature so Screen Recording"
-echo "    permission persists across local rebuilds and updates."
-
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+echo "    This gives MiniBox.app a stable macOS code signature so Accessibility,"
+echo "    Screen Recording, and Microphone permissions persist across local rebuilds."
 
 cat > "$TMP_DIR/cert.conf" <<EOF
 [ req ]
@@ -63,5 +78,7 @@ security import "$TMP_DIR/cert.p12" \
   -T /usr/bin/codesign \
   -T /usr/bin/security >/dev/null
 
-echo "✅ Installed '$CERT_NAME' into $KEYCHAIN."
-echo "    Future runs of ./scripts/build-app.sh will automatically sign MiniBox.app with it."
+trust_certificate "$TMP_DIR/cert.pem"
+
+echo "✅ Installed & trusted '$CERT_NAME' into $KEYCHAIN."
+echo "    Future runs of ./scripts/build-app.sh will automatically sign MiniBox.app with a valid trusted identity."

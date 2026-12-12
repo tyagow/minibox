@@ -225,9 +225,11 @@ public final class MiniBoxContextVault {
         }
     }
 
-    public var injection: Injection {
+    public var injection: Injection { injection(includingSkills: true) }
+
+    public func injection(includingSkills: Bool) -> Injection {
         var result = Injection()
-        for entry in entries where entry.enabled {
+        for entry in entries where entry.enabled && (includingSkills || entry.kind != .skill) {
             let header = (result.text.isEmpty ? "" : "\n\n") + "[\(entry.kind.rawValue) · \(entry.title)]\n"
             let availableBytes = Self.injectionByteLimit - result.text.utf8.count - header.utf8.count
             guard availableBytes > 0 else { result.truncated = true; break }

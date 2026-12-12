@@ -12,13 +12,13 @@ private enum HubDestination: Hashable {
 }
 
 struct LauncherHubView: View {
+    @Environment(\.miniboxScale) private var metrics
     let registry: MiniAppRegistry
     let onOpenSettings: () -> Void
     let onOpenCommandPalette: () -> Void
     let onOpenChangelog: () -> Void
     let onPopOutTool: (any MiniApp) -> Void
     var onResetWidgetPosition: () -> Void = {}
-    var onToggleWidgetVisibility: () -> Void = {}
 
     @Bindable private var snapShotStorage = SnapShotStorage.shared
     @Bindable private var updater = MiniBoxUpdater.shared
@@ -36,7 +36,7 @@ struct LauncherHubView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-                .frame(width: 224)
+                .frame(width: min(360, max(202, metrics.space(224) + (metrics.text - 1) * 96)))
 
             Rectangle()
                 .fill(MiniBoxTheme.hairline)
@@ -50,7 +50,10 @@ struct LauncherHubView: View {
                         .frame(height: 1)
                 }
 
-                CalmRadarStrip(registry: registry)
+                HStack {
+                    CalmRadarStrip(registry: registry)
+                    MiniBoxScaleButton(.hub).padding(.trailing, metrics.space(14))
+                }
 
                 Rectangle()
                     .fill(MiniBoxTheme.hairline)
@@ -96,33 +99,33 @@ struct LauncherHubView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Brand header (clears native macOS traffic lights cleanly)
-            HStack(spacing: 10) {
+            HStack(spacing: metrics.space(10)) {
                 MiniBoxLogoMark(size: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: metrics.space(2)) {
+                    HStack(spacing: metrics.space(6)) {
                         Text("MiniBox")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(metrics.font(14, weight: .bold))
                             .tracking(-0.3)
 
                         Button {
                             onOpenChangelog()
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: metrics.space(4)) {
                                 if updater.state.availableRelease != nil {
                                     Circle()
                                         .fill(MiniBoxTheme.signalGreen)
                                         .frame(width: 5, height: 5)
                                 }
                                 Text(updater.currentVersion.displayTag)
-                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(
                                         updater.state.availableRelease != nil
                                             ? MiniBoxTheme.signalGreen
                                             : (isHoveringVersionPill ? Color.primary : Color.secondary)
                                     )
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, metrics.space(6))
+                            .padding(.vertical, metrics.space(2))
                             .background(
                                 Capsule(style: .continuous)
                                     .fill(
@@ -151,24 +154,24 @@ struct LauncherHubView: View {
                     }
 
                     Text("\(registry.apps.count) \(registry.apps.count == 1 ? "utility" : "utilities")")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(metrics.font(10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            .padding(.top, 38)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 12)
+            .padding(.top, metrics.space(38))
+            .padding(.horizontal, metrics.space(16))
+            .padding(.bottom, metrics.space(12))
 
             // Quick Command Palette trigger (⌘K in Hub, ⌘⇧K system-wide)
             sidebarSearchTrigger
-                .padding(.horizontal, 10)
-                .padding(.bottom, 14)
+                .padding(.horizontal, metrics.space(10))
+                .padding(.bottom, metrics.space(14))
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: metrics.space(18)) {
                     // TOOLS Section
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: metrics.space(3)) {
                         sidebarSectionHeader("Tools")
                         ForEach(registry.apps, id: \.id) { app in
                             sidebarToolRow(app)
@@ -176,7 +179,7 @@ struct LauncherHubView: View {
                     }
 
                     // WORKSPACE OS Section
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: metrics.space(3)) {
                         sidebarSectionHeader("Workspace OS")
                         SidebarRowButton(
                             title: "Hover & Apps",
@@ -192,7 +195,7 @@ struct LauncherHubView: View {
                     }
 
                     // LIBRARY Section
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: metrics.space(3)) {
                         sidebarSectionHeader("Library")
                         SidebarRowButton(
                             title: "Skills & Contexto", symbol: "square.stack.3d.up",
@@ -213,7 +216,7 @@ struct LauncherHubView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, metrics.space(10))
             }
 
             Spacer(minLength: 8)
@@ -223,32 +226,32 @@ struct LauncherHubView: View {
                 .frame(height: 1)
 
             // Sidebar footer: update pill + permission indicator + Preferences
-            VStack(spacing: 6) {
+            VStack(spacing: metrics.space(6)) {
                 if let release = updater.state.availableRelease {
                     Button {
                         updater.downloadAndInstallUpdate()
                     } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: metrics.space(7)) {
                             Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: metrics.icon(11.5), weight: .semibold))
                                 .foregroundStyle(MiniBoxTheme.signalGreen)
-                            VStack(alignment: .leading, spacing: 1) {
+                            VStack(alignment: .leading, spacing: metrics.space(1)) {
                                 Text("Update \(release.version.displayTag)")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(metrics.font(11.5, weight: .semibold))
                                     .foregroundStyle(.primary)
                                 Text(sidebarUpdateSubtitle)
-                                    .font(.system(size: 10, weight: .medium))
+                                    .font(metrics.font(10, weight: .medium))
                                     .foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 4)
                             if !updater.state.isBusy {
                                 Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
                                     .foregroundStyle(MiniBoxTheme.signalGreen)
                             }
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(7))
                         .background(
                             RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                                 .fill(MiniBoxTheme.signalGreen.opacity(isHoveringUpdatePill ? 0.22 : 0.14))
@@ -273,20 +276,20 @@ struct LauncherHubView: View {
                         _ = Permissions.requestScreenRecordingPermission()
                         Permissions.openScreenRecordingSettings()
                     } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: metrics.space(7)) {
                             Circle()
                                 .fill(MiniBoxTheme.signalAmber)
                                 .frame(width: 6.5, height: 6.5)
                             Text("Grant Screen Access")
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(metrics.font(11.5, weight: .medium))
                                 .foregroundStyle(.primary)
                             Spacer()
                             Image(systemName: "arrow.up.right")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: metrics.icon(9.5), weight: .semibold))
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(7))
                         .background(
                             RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                                 .fill(MiniBoxTheme.signalAmber.opacity(isHoveringPermission ? 0.22 : 0.14))
@@ -308,18 +311,18 @@ struct LauncherHubView: View {
                 Button {
                     onOpenSettings()
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: metrics.space(8)) {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: metrics.icon(12), weight: .medium))
                             .foregroundStyle(isHoveringPrefs ? .primary : .secondary)
                         Text("Preferences")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(metrics.font(12, weight: .medium))
                             .foregroundStyle(isHoveringPrefs ? Color.primary : Color.primary.opacity(0.86))
                         Spacer()
                         KeycapPill("⌘,", compact: true)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6.5)
+                    .padding(.horizontal, metrics.space(10))
+                    .padding(.vertical, metrics.space(6.5))
                     .background(
                         RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                             .fill(isHoveringPrefs ? MiniBoxTheme.subtleHover : Color.clear)
@@ -333,7 +336,7 @@ struct LauncherHubView: View {
                     }
                 }
             }
-            .padding(10)
+            .padding(metrics.space(10))
         }
         .background(VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow))
     }
@@ -347,21 +350,21 @@ struct LauncherHubView: View {
         return Button {
             onOpenCommandPalette()
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: metrics.space(7)) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: metrics.icon(11.5), weight: .semibold))
                     .foregroundStyle(isHoveringSearch ? MiniBoxTheme.vermilion : Color.secondary)
 
                 Text("Search")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(metrics.font(12, weight: .medium))
                     .foregroundStyle(isHoveringSearch ? Color.primary : Color.secondary)
 
                 Spacer(minLength: 4)
 
                 KeycapPill(hotkeyLabel, compact: true)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, metrics.space(10))
+            .padding(.vertical, metrics.space(6.5))
             .background(
                 RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                     .fill(isHoveringSearch ? MiniBoxTheme.subtleHover : MiniBoxTheme.subtleFill)
@@ -388,8 +391,8 @@ struct LauncherHubView: View {
     private func sidebarSectionHeader(_ title: String) -> some View {
         Text(title)
             .miniBoxSectionLabelStyle()
-            .padding(.horizontal, 10)
-            .padding(.bottom, 3)
+            .padding(.horizontal, metrics.space(10))
+            .padding(.bottom, metrics.space(3))
     }
 
     private func sidebarToolRow(_ app: any MiniApp) -> some View {
@@ -428,23 +431,23 @@ struct LauncherHubView: View {
     private var hubUpdateBanner: some View {
         switch updater.state {
         case .available(let release):
-            HStack(spacing: 12) {
+            HStack(spacing: metrics.space(12)) {
                 Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: metrics.icon(15), weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.signalGreen)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: metrics.space(2)) {
+                    HStack(spacing: metrics.space(6)) {
                         Text("MiniBox \(release.version.displayTag) is available")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(metrics.font(12.5, weight: .semibold))
                         if let size = release.formattedSize {
                             Text(size)
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .font(metrics.font(10.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                     }
                     Text(release.shortSummary)
-                        .font(.system(size: 11.5))
+                        .font(metrics.font(11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -468,7 +471,7 @@ struct LauncherHubView: View {
                     updater.dismissBannerForCurrentSession()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: metrics.icon(10), weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -476,22 +479,22 @@ struct LauncherHubView: View {
                 .buttonStyle(.plain)
                 .help("Dismiss for now")
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
+            .padding(.horizontal, metrics.space(18))
+            .padding(.vertical, metrics.space(10))
             .background(MiniBoxTheme.signalGreen.opacity(0.08))
 
         case .downloading(let release, let progress, let received, let total):
-            HStack(spacing: 12) {
+            HStack(spacing: metrics.space(12)) {
                 ProgressView()
                     .controlSize(.small)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: metrics.space(4)) {
                     HStack {
                         Text("Downloading MiniBox \(release.version.displayTag)…")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(metrics.font(12, weight: .semibold))
                         Spacer()
                         Text(downloadProgressLabel(progress: progress, received: received, total: total))
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(metrics.font(10.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
                     ProgressView(value: progress, total: 1.0)
@@ -503,33 +506,33 @@ struct LauncherHubView: View {
                     updater.cancelUpdate()
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
+            .padding(.horizontal, metrics.space(18))
+            .padding(.vertical, metrics.space(10))
             .background(MiniBoxTheme.subtleFill)
 
         case .verifying(let release):
-            HStack(spacing: 10) {
+            HStack(spacing: metrics.space(10)) {
                 ProgressView()
                     .controlSize(.small)
                 Text("Verifying integrity of MiniBox \(release.version.displayTag)…")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(metrics.font(12, weight: .medium))
                 Spacer()
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
+            .padding(.horizontal, metrics.space(18))
+            .padding(.vertical, metrics.space(10))
             .background(MiniBoxTheme.subtleFill)
 
         case .installing(let release), .readyToRelaunch(let release):
-            HStack(spacing: 10) {
+            HStack(spacing: metrics.space(10)) {
                 ProgressView()
                     .controlSize(.small)
                 Text("Installing MiniBox \(release.version.displayTag) and relaunching…")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(metrics.font(12, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.signalGreen)
                 Spacer()
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
+            .padding(.horizontal, metrics.space(18))
+            .padding(.vertical, metrics.space(10))
             .background(MiniBoxTheme.signalGreen.opacity(0.08))
 
         default:
@@ -556,8 +559,7 @@ struct LauncherHubView: View {
             MiniBoxContextPanel()
         case .appHoverProfiles:
             MiniBoxAppProfilesView(
-                onResetWidgetPosition: onResetWidgetPosition,
-                onToggleWidgetVisibility: onToggleWidgetVisibility
+                onResetWidgetPosition: onResetWidgetPosition
             )
         case .screenshotsLibrary:
             if let snapShot = registry.app(withID: "snapshot") as? SnapShotMiniApp {
@@ -600,7 +602,7 @@ struct LauncherHubView: View {
             scrollable: true,
             showsHeaderDivider: false
         ) {
-            HStack(spacing: 8) {
+            HStack(spacing: metrics.space(8)) {
                 MiniAppActionButton("Full Screen", variant: .secondary) {
                     app.captureFullScreen()
                 }
@@ -660,7 +662,7 @@ struct LauncherHubView: View {
                             Rectangle()
                                 .fill(MiniBoxTheme.hairline)
                                 .frame(height: 1)
-                                .padding(.leading, 44)
+                                .padding(.leading, metrics.space(44))
 
                             shortcutTableRow(
                                 title: action.title,
@@ -678,12 +680,12 @@ struct LauncherHubView: View {
                 }
             }
         } footer: {
-            HStack(spacing: 10) {
+            HStack(spacing: metrics.space(10)) {
                 Image(systemName: "folder")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: metrics.icon(11.5)))
                     .foregroundStyle(.secondary)
                 Text(abbreviatedHomePath(snapShotStorage.folderURL.path))
-                    .font(MiniBoxTheme.fontMonoMeta)
+                    .font(metrics.font(11, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -707,7 +709,7 @@ struct LauncherHubView: View {
 
     private func emptyRecentFilmstrip(_ app: SnapShotMiniApp) -> some View {
         MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 16) {
-            HStack(spacing: 14) {
+            HStack(spacing: metrics.space(14)) {
                 ZStack {
                     RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM + 1, style: .continuous)
                         .fill(MiniBoxTheme.subtleFill)
@@ -715,22 +717,22 @@ struct LauncherHubView: View {
                             RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM + 1, style: .continuous)
                                 .strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.75)
                         )
-                        .frame(width: 44, height: 44)
+                        .frame(width: metrics.controlHeight(44), height: metrics.controlHeight(44))
                     Image(systemName: "viewfinder")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: metrics.icon(18), weight: .medium))
                         .foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: metrics.space(4)) {
                     Text("No screenshots captured yet")
-                        .font(.system(size: 13, weight: .semibold))
-                    HStack(spacing: 5) {
+                        .font(metrics.font(13, weight: .semibold))
+                    HStack(spacing: metrics.space(5)) {
                         Text("Press")
                             .foregroundStyle(.secondary)
                         KeycapPill(registry.hotkey(for: app)?.displayString ?? "⌘⇧X", compact: true)
                         Text("anywhere to take your first capture.")
                             .foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 12))
+                    .font(metrics.font(12))
                 }
                 Spacer()
             }
@@ -740,12 +742,12 @@ struct LauncherHubView: View {
     private func recentFilmstripGrid(_ app: SnapShotMiniApp) -> some View {
         let recent = Array(snapShotStorage.items.prefix(4))
         return LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: min(4, max(1, recent.count))),
-            spacing: 10
+            columns: [GridItem(.adaptive(minimum: 148 * metrics.text), spacing: metrics.space(10))],
+            spacing: metrics.space(10)
         ) {
             ForEach(recent) { item in
                 let hovering = hoveredShotID == item.id
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: metrics.space(6)) {
                     ZStack(alignment: .topTrailing) {
                         RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                             .fill(Color.black.opacity(0.22))
@@ -760,7 +762,7 @@ struct LauncherHubView: View {
                         }
 
                         if hovering {
-                            HStack(spacing: 4) {
+                            HStack(spacing: metrics.space(4)) {
                                 FilmstripOverlayButton(symbol: "doc.on.doc.fill", help: "Copy to Clipboard") {
                                     copyShot(item)
                                 }
@@ -768,7 +770,7 @@ struct LauncherHubView: View {
                                     app.annotateExisting(item)
                                 }
                             }
-                            .padding(5)
+                            .padding(metrics.space(5))
                             .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         }
                     }
@@ -784,11 +786,11 @@ struct LauncherHubView: View {
 
                     HStack {
                         Text(item.dimensionsLabel)
-                            .font(MiniBoxTheme.fontMonoCaption)
+                            .font(metrics.font(10, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Text(item.createdAt, style: .relative)
-                            .font(.system(size: 10))
+                            .font(metrics.font(10))
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
                     }
@@ -822,19 +824,19 @@ struct LauncherHubView: View {
         onChange: @escaping (HotkeyDescriptor?) -> Void,
         onReset: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: metrics.space(12)) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: metrics.icon(13), weight: .medium))
                 .foregroundStyle(.secondary)
-                .frame(width: 20)
+                .frame(width: metrics.icon(20))
 
-            VStack(alignment: .leading, spacing: 1.5) {
+            VStack(alignment: .leading, spacing: metrics.space(1.5)) {
                 Text(title)
-                    .font(MiniBoxTheme.fontRowTitle)
+                    .font(metrics.font(12.5, weight: .semibold))
                 Text(subtitle)
-                    .font(MiniBoxTheme.fontRowSubtitle)
+                    .font(metrics.font(.caption))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 10)
@@ -846,8 +848,8 @@ struct LauncherHubView: View {
                 onReset: onReset
             )
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, metrics.space(14))
+        .padding(.vertical, metrics.space(10))
     }
 
     // MARK: - Generic First-Class Host Stage for Any Catalog Mini-App
@@ -858,10 +860,10 @@ struct LauncherHubView: View {
             // Host any windowed mini-app cleanly with a whisper-quiet utility bar
             // so mini-apps using MiniAppStageContainer internally never suffer double headers.
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
+                HStack(spacing: metrics.space(10)) {
+                    HStack(spacing: metrics.space(6)) {
                         Image(systemName: app.symbolName)
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: metrics.icon(11.5), weight: .semibold))
                             .foregroundStyle(app.accentColor)
                         Text(app.category.rawValue)
                             .miniBoxSectionLabelStyle()
@@ -885,9 +887,9 @@ struct LauncherHubView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
+                .padding(.horizontal, metrics.space(20))
+                .padding(.top, metrics.space(14))
+                .padding(.bottom, metrics.space(10))
                 .background(MiniBoxTheme.subtleFill.opacity(0.35))
 
                 Rectangle()
@@ -941,7 +943,7 @@ struct LauncherHubView: View {
                                 Rectangle()
                                     .fill(MiniBoxTheme.hairline)
                                     .frame(height: 1)
-                                    .padding(.leading, 44)
+                                    .padding(.leading, metrics.space(44))
 
                                 shortcutTableRow(
                                     title: action.title,
@@ -968,17 +970,17 @@ struct LauncherHubView: View {
                                         Rectangle()
                                             .fill(MiniBoxTheme.hairline)
                                             .frame(height: 1)
-                                            .padding(.leading, 44)
+                                            .padding(.leading, metrics.space(44))
                                     }
 
-                                    HStack(spacing: 12) {
+                                    HStack(spacing: metrics.space(12)) {
                                         Image(systemName: menuAction.symbolName)
-                                            .font(.system(size: 13, weight: .medium))
+                                            .font(.system(size: metrics.icon(13), weight: .medium))
                                             .foregroundStyle(app.accentColor)
-                                            .frame(width: 20)
+                                            .frame(width: metrics.icon(20))
 
                                         Text(menuAction.title)
-                                            .font(MiniBoxTheme.fontRowTitle)
+                                            .font(metrics.font(12.5, weight: .semibold))
 
                                         Spacer()
 
@@ -995,8 +997,8 @@ struct LauncherHubView: View {
                                             menuAction.perform()
                                         }
                                     }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 9)
+                                    .padding(.horizontal, metrics.space(14))
+                                    .padding(.vertical, metrics.space(9))
                                 }
                             }
                         }
@@ -1056,6 +1058,7 @@ struct LauncherHubView: View {
 // MARK: - Sidebar Row Component
 
 private struct SidebarRowButton: View {
+    @Environment(\.miniboxScale) private var metrics
     let title: String
     let symbol: String
     let accentTint: Color
@@ -1069,45 +1072,45 @@ private struct SidebarRowButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: metrics.space(9)) {
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: metrics.icon(13), weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(
                         isSelected
                             ? accentTint
                             : (isHovering ? accentTint.opacity(0.85) : Color.secondary)
                     )
-                    .frame(width: 18)
+                    .frame(width: metrics.icon(18))
 
                 Text(title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .font(metrics.font(13, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(
                         isSelected
                             ? Color.primary
                             : Color.primary.opacity(isHovering ? 0.94 : 0.80)
                     )
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Spacer(minLength: 4)
 
                 if let badge {
                     Text(badge)
-                        .font(MiniBoxTheme.fontMonoCaption)
+                        .font(metrics.font(10, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
+                        .padding(.horizontal, metrics.space(6))
+                        .padding(.vertical, metrics.space(1.5))
                         .background(
                             Capsule(style: .continuous)
                                 .fill(Color.primary.opacity(0.08))
                         )
                 } else if let keycap {
                     Text(KeycapPill.spacedSymbols(keycap))
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .font(metrics.font(10, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary.opacity(isSelected ? 0.9 : 0.72))
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, metrics.space(10))
+            .padding(.vertical, metrics.space(7))
             .background(
                 RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                     .fill(
@@ -1121,7 +1124,7 @@ private struct SidebarRowButton: View {
                     Capsule(style: .continuous)
                         .fill(accentTint)
                         .frame(width: 2.5, height: 14)
-                        .padding(.leading, 2.5)
+                        .padding(.leading, metrics.space(2.5))
                 }
             }
             .overlay(
@@ -1146,6 +1149,7 @@ private struct SidebarRowButton: View {
 // MARK: - Filmstrip Overlay Action Button
 
 private struct FilmstripOverlayButton: View {
+    @Environment(\.miniboxScale) private var metrics
     let symbol: String
     let help: String
     let action: () -> Void
@@ -1155,7 +1159,7 @@ private struct FilmstripOverlayButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: metrics.icon(10), weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
                 .background(
@@ -1180,6 +1184,7 @@ private struct FilmstripOverlayButton: View {
 // MARK: - Hub Calm Radar Strip
 
 private struct CalmRadarStrip: View {
+    @Environment(\.miniboxScale) private var metrics
     let registry: MiniAppRegistry
     @Bindable private var radar = MiniBoxCalmRadar.shared
 
@@ -1191,7 +1196,7 @@ private struct CalmRadarStrip: View {
         let calmSignals = signals.filter { $0.urgency == .calm }
 
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: metrics.space(8)) {
                 if attentionSignals.isEmpty {
                     allClearPill
                 } else {
@@ -1205,37 +1210,37 @@ private struct CalmRadarStrip: View {
                         Rectangle()
                             .fill(MiniBoxTheme.hairline)
                             .frame(width: 1, height: 14)
-                            .padding(.horizontal, 2)
+                            .padding(.horizontal, metrics.space(2))
                     }
                     ForEach(calmSignals) { signal in
                         CalmRadarPill(signal: signal)
                     }
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 8)
+            .padding(.horizontal, metrics.space(18))
+            .padding(.vertical, metrics.space(8))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(MiniBoxTheme.subtleFill.opacity(0.45))
     }
 
     private var allClearPill: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: metrics.space(6)) {
             Circle()
                 .fill(MiniBoxTheme.signalGreen)
                 .frame(width: 6, height: 6)
 
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: metrics.icon(11), weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.signalGreen)
 
             Text("Tudo tranquilo — nada precisa de você agora")
-                .font(.system(size: 11.5, weight: .medium))
+                .font(metrics.font(11.5, weight: .medium))
                 .foregroundStyle(Color.primary.opacity(0.86))
                 .lineLimit(1)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4.5)
+        .padding(.horizontal, metrics.space(10))
+        .padding(.vertical, metrics.space(4.5))
         .background(
             Capsule(style: .continuous)
                 .fill(MiniBoxTheme.signalGreen.opacity(0.10))
@@ -1248,6 +1253,7 @@ private struct CalmRadarStrip: View {
 }
 
 private struct CalmRadarPill: View {
+    @Environment(\.miniboxScale) private var metrics
     let signal: MiniBoxRadarSignal
 
     @State private var isHovering = false
@@ -1260,31 +1266,31 @@ private struct CalmRadarPill: View {
         Button {
             signal.onTap()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.space(6)) {
                 Circle()
                     .fill(signal.accent)
                     .frame(width: 6, height: 6)
 
                 Image(systemName: signal.symbolName)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: metrics.icon(10.5), weight: .semibold))
                     .foregroundStyle(signal.accent)
 
                 Text(signal.label)
-                    .font(.system(size: 11.5, weight: isElevated ? .semibold : .medium))
+                    .font(metrics.font(11.5, weight: isElevated ? .semibold : .medium))
                     .foregroundStyle(Color.primary.opacity(isHovering ? 0.98 : 0.88))
                     .lineLimit(1)
 
                 if let detail = signal.detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.system(size: 10.5, weight: .regular))
+                        .font(metrics.font(10.5, weight: .regular))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: 160, alignment: .leading)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4.5)
+            .padding(.horizontal, metrics.space(10))
+            .padding(.vertical, metrics.space(4.5))
             .background(
                 Capsule(style: .continuous)
                     .fill(pillFill)

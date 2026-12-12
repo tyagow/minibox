@@ -96,7 +96,7 @@ struct TickerLayered2WayTests {
         let afterPoll = try #require(store.item(interactionID: "ix_async_ack")?.interaction)
         #expect(afterPoll.deliveredToAgentAt != nil)
         #expect(afterPoll.deliveredVia == "rest_poll")
-        #expect(afterPoll.agentReceipt?.phase == .received)
+        #expect(afterPoll.agentReceipt == nil)
 
         // Stale expectedResponseID from another turn cannot overwrite delivery state!
         let sseInteraction = TickerInteractionState(
@@ -146,7 +146,7 @@ struct TickerLayered2WayTests {
         let afterSSE = try #require(store.item(interactionID: "ix_sse_ack")?.interaction)
         #expect(afterSSE.deliveredToAgentAt != nil)
         #expect(afterSSE.deliveredVia == "sse")
-        #expect(afterSSE.agentReceipt?.phase == .received)
+        #expect(afterSSE.agentReceipt == nil)
     }
 
     @Test("Revoking a scoped principal during an open long-poll immediately returns 401 without leaking response or ACKing")
@@ -262,7 +262,11 @@ struct TickerLayered2WayTests {
         let ixID = try #require(item.interaction?.interactionID)
 
         // Human replies turn 1
-        _ = broker.commitResponse(interactionID: ixID, actionID: "ask", inputText: "Adiciona cache em disco", store: store)
+        let turn1Outcome = broker.commitResponse(interactionID: ixID, actionID: "ask", inputText: "Adiciona cache em disco", store: store)
+        guard case .committed(let turn1Resp) = turn1Outcome else {
+            Issue.record("Expected committed turn 1 response")
+            return
+        }
         #expect(store.item(interactionID: ixID)?.interaction?.status == .responded)
 
         // Intruder attempts ticker_reply -> MUST BE FORBIDDEN!
@@ -274,6 +278,7 @@ struct TickerLayered2WayTests {
                 "name": "ticker_reply",
                 "arguments": [
                     "interaction_id": ixID,
+                    "response_id": turn1Resp.id.uuidString,
                     "message": "Hijack attempt"
                 ]
             ]
@@ -289,9 +294,24 @@ struct TickerLayered2WayTests {
         let badBody = String(data: badResp.body, encoding: .utf8) ?? ""
         #expect(badBody.contains("Forbidden"))
 
-        // Owner replies turn 2 with idempotency_key via REST -> reopens card atomically!
+        // Omitting response_id when replying to a responded human turn MUST return 409 Conflict!
+        let missingRespID = await handler.handleAsync(
+            TickerHTTPRequest(
+                method: "POST",
+                path: "/api/interactions/\(ixID)/reply",
+                headers: ["Authorization": "Bearer \(owner.rawToken)"],
+                body: try JSONSerialization.data(withJSONObject: [
+                    "message": "Missing response_id",
+                    "resolve": false
+                ])
+            )
+        )
+        #expect(missingRespID.statusCode == 409)
+
+        // Owner replies turn 2 with response_id + idempotency_key via REST -> reopens card atomically!
         let replyBody = try JSONSerialization.data(withJSONObject: [
             "message": "Cache SHA-256 em disco adicionado! Posso seguir?",
+            "response_id": turn1Resp.id.uuidString,
             "full_content": "## Plano Atualizado\nInclui cache SHA-256 LRU 500.",
             "idempotency_key": "reply-turn-2",
             "actions": [
@@ -629,6 +649,7 @@ struct TickerLayered2WayTests {
             headers: auth,
             body: try JSONSerialization.data(withJSONObject: [
                 "message": "Turn 2 question",
+                "response_id": resp1.id.uuidString,
                 "idempotency_key": "k-turn-2",
                 "resolve": false
             ])
@@ -641,6 +662,7 @@ struct TickerLayered2WayTests {
             headers: auth,
             body: try JSONSerialization.data(withJSONObject: [
                 "message": "Different payload",
+                "response_id": resp1.id.uuidString,
                 "idempotency_key": "k-turn-2",
                 "resolve": true
             ])
@@ -658,8 +680,9 @@ struct TickerLayered2WayTests {
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dirURL) }
 
-        let brokenStore = TickerStore(storageURL: dirURL) // Writing a file onto an existing directory fails!
-        _ = brokenStore.post(
+        let boardURL = dirURL.appendingPathComponent("board.json")
+        let brokenStore = TickerStore(storageURL: boardURL)
+        let seeded = brokenStore.post(
             text: "Unwritable card",
             interaction: TickerInteractionState(
                 interactionID: "ix_unwritable",
@@ -668,6 +691,10 @@ struct TickerLayered2WayTests {
                 actions: [TickerCardAction(id: "ok", label: "OK", style: .primary)]
             )
         )
+        // Only fail writes after the initial card has been durably posted.
+        try #require(seeded != nil)
+        try FileManager.default.removeItem(at: boardURL)
+        try FileManager.default.createDirectory(at: boardURL, withIntermediateDirectories: false)
         let failedCommit = broker.commitResponse(interactionID: "ix_unwritable", actionID: "ok", store: brokenStore)
         if case .persistenceFailed = failedCommit {
             // Expected! And in-memory status must have rolled back to `.pending`.

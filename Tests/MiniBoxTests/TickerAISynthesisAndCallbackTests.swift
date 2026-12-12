@@ -287,6 +287,7 @@ struct TickerAISynthesisAndCallbackTests {
         let unsafeResp = try postInteraction([
             "text": "Unsafe webhook test",
             "template": "approval",
+            "full_content": "Canary rollout evidence: all health checks green and rollback verified.",
             "callback_url": "http://evil.com/steal"
         ])
         #expect(unsafeResp.statusCode == 400)
@@ -294,6 +295,7 @@ struct TickerAISynthesisAndCallbackTests {
         let insecureRemoteResp = try postInteraction([
             "text": "Insecure tailscale webhook test",
             "template": "approval",
+            "full_content": "Canary rollout evidence: all health checks green and rollback verified.",
             "callback_url": "http://macbook.tailnet.ts.net/hook"
         ])
         #expect(insecureRemoteResp.statusCode == 400)
@@ -302,6 +304,7 @@ struct TickerAISynthesisAndCallbackTests {
         let validBody: [String: Any] = [
             "text": "Approve Canary Rollout",
             "template": "approval",
+            "full_content": "Canary rollout evidence: latency steady at 18ms, error rate 0%, instant rollback script ready.",
             "idempotency_key": "idem-cb-001",
             "callback_url": "http://127.0.0.1:9000/hook"
         ]

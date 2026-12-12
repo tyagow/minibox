@@ -2,137 +2,165 @@ import MiniBoxCore
 import SwiftUI
 
 extension TickerMiniApp: MiniBoxTickerSurfaceBridge {
-    var railItems: [TickerItem] {
-        store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter,
-                           appContextFocusChannels: config.appContextFocusChannels)
-    }
-
     public var feedSnapshot: MiniBoxTickerFeedSnapshot {
-        let items = railItems
-        return .init(total: items.count, pending: items.filter(\.hasPendingInteraction).count)
+        .init(total: store.activeItems.count, pending: store.foregroundDecisions.count)
     }
 
     public func setDetached(_ detached: Bool) {
         if detached { hudController.showHUD(userInitiated: true) }
-        else { hudController.hideHUD() }
+        else { hudController.hideHUD(preservingEditing: hudController.state.expanded && hudController.state.isUserEditing) }
     }
 
-    public func makeRail() -> AnyView { AnyView(TickerPrismRail(app: self)) }
+    public func makeRail() -> AnyView { AnyView(TickerSurfaceView(controller: hudController, floating: false)) }
 }
 
-struct TickerStatusPill: View {
-    let item: TickerItem
-
-    var body: some View {
-        let tint = item.hasPendingInteraction ? Color.orange : Color.secondary
-        Text(TickerAILayerEngine.statusLabel(for: item))
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(tint.opacity(0.13), in: Capsule())
-            .fixedSize()
+extension TickerHUDController {
+    var visibleItems: [TickerItem] {
+        if showingOutside { return store.foregroundDecisions }
+        let visible = store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter,
+                                         appContextFocusChannels: config.appContextFocusChannels)
+        let returned = store.foregroundDecisions.filter { store.returns.condition(for: $0)?.trigger != nil }
+        let filtered = MiniBoxSurfaceFilter.apply(state.pinnedFilters, to: visible).filter {
+            !state.muteInformational || $0.hasPendingInteraction || $0.priority != .normal || $0.isPinned
+        }
+        let ids = Set(returned.map(\.id))
+        return returned + filtered.filter { !ids.contains($0.id) }
     }
-}
 
-private struct TickerPrismRail: View {
-    let app: TickerMiniApp
-    @State private var selection: UUID?
+    var outside: [TickerItem] {
+        let visible = Set(visibleItems.map(\.id))
+        return store.foregroundDecisions.filter { !visible.contains($0.id) }
+    }
 
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 15)) { _ in
-            let items = app.railItems
-            let selected = items.first { $0.id == selection }
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    if let selected {
-                        Button { selection = nil } label: { Label("Fila", systemImage: "chevron.left") }
-                        Spacer()
-                        Button { app.hudController.presentInspectPanel(for: selected) } label: {
-                            Label("Detalhe", systemImage: "macwindow.on.rectangle")
-                        }.help("Abrir cartão em janela própria")
-                    } else {
-                        Text("Ticker").font(.headline)
-                        Text("\(items.count)").foregroundStyle(.secondary).monospacedDigit()
-                        Spacer()
-                    }
-                    Button { MiniBoxUnifiedSurfaceBus.shared.detach() } label: {
-                        Label("Separar", systemImage: "arrow.up.right")
-                    }.help("Separar HUD")
-                    Button { MiniBoxUnifiedSurfaceBus.shared.toggle() } label: {
-                        Image(systemName: "xmark").frame(width: 18, height: 18)
-                    }.help("Ocultar Ticker (⌘T)")
-                }
-                .buttonStyle(.plain).font(.callout).padding(14)
-                Divider()
-                if let selected {
-                    TickerCommandDeck(item: selected, store: app.store, style: .hud(isLight: false), accent: .orange)
-                        .id(selected.id)
-                } else if items.isEmpty {
-                    ContentUnavailableView("Fila em dia", systemImage: "tray", description: Text("As mensagens dos agentes aparecem aqui."))
-                } else {
-                    feed(items)
-                }
-            }
-            .onChange(of: selected?.id) { _, id in if id == nil { selection = nil } }
+    func revealOutside() {
+        let hidden = outside
+        guard let first = hidden.first else { return }
+        if commandOpen { closeCommand() }
+        closeDetail()
+        showingOutside = true
+        expand()
+        if hidden.count == 1 { open(first) }
+    }
+
+    func open(_ item: TickerItem) {
+        guard let current = store.activeItems.first(where: { $0.id == item.id }) else { closeDetail(); return }
+        selectionGeneration += 1
+        decisionVoice.stopListening(commitFinal: false)
+        expand()
+        if let interaction = current.interaction, current.streamID == nil, interaction.status == .pending {
+            TickerResponseBroker.shared.markViewed(interactionID: interaction.interactionID, store: store)
+        }
+        guard let current = store.items.first(where: { $0.id == item.id }) else { return }
+        var queue = visibleItems
+        if !queue.contains(where: { $0.id == item.id }) { queue.insert(current, at: 0) }
+        frozenItems = queue
+        state.select(current.id, userInitiated: true)
+        state.isUserEditing = true
+        detailChanges = reads.open(current)
+        if !current.isRead { store.markRead(id: current.id) }
+    }
+
+    func didRespond(to id: UUID) {
+        guard let updated = store.items.first(where: { $0.id == id }) else { closeDetail(); return }
+        if config.autoDismissInspectOnRespond { closeDetail(); return }
+        frozenItems = frozenItems?.map { $0.id == id ? updated : $0 }
+        if !commandOpen { finishEditing() }
+    }
+
+    func closeDetail() {
+        selectionGeneration += 1
+        decisionVoice.stopListening(commitFinal: false)
+        state.select(nil, userInitiated: true)
+        detailChanges = []
+        showingOutside = false
+        if !commandOpen { resume() }
+    }
+
+    var focusedDecision: TickerItem? {
+        frozenItems?.first { $0.id == state.selectedItemID && $0.hasPendingInteraction && $0.streamID == nil }
+    }
+
+    func toggleVoice() {
+        if let item = focusedDecision {
+            expand()
+            store.decisions.draft(for: item).toggleVoice(for: item, using: decisionVoice)
+        } else {
+            openCommand()
+            voice.toggleListening()
         }
     }
 
-    private func feed(_ items: [TickerItem]) -> some View {
-        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let clusters = TickerAILayerEngine.shared.buildSemanticClusters(for: items)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(clusters) { cluster in
-                    Label(cluster.hasPendingAction ? "Pendentes" : cluster.title, systemImage: cluster.symbolName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(cluster.hasPendingAction ? Color.orange : .secondary)
-                        .padding(.top, 8)
-                    ForEach(cluster.itemIDs, id: \.self) { id in
-                        if let item = byID[id] {
-                            Button { selection = id } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        TickerStatusPill(item: item)
-                                        Text(item.source).lineLimit(1)
-                                        Spacer()
-                                        Text(item.shortAgeLabel == "now" ? "agora" : item.shortAgeLabel)
-                                    }.font(.caption).foregroundStyle(.secondary)
-                                    Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
-                                        .font(.system(size: 13, weight: .medium)).lineLimit(2)
-                                    Text(TickerAILayerEngine.shared.cleanLayer1Takeaway(for: item))
-                                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                .padding(11).frame(maxWidth: .infinity, alignment: .leading)
-                                .background((item.hasPendingInteraction ? Color.orange : .white)
-                                    .opacity(item.hasPendingInteraction ? 0.11 : 0.055), in: RoundedRectangle(cornerRadius: 12))
-                                .contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
-            }.padding(12)
+    func openCommand() {
+        selectionGeneration += 1
+        expand()
+        if frozenItems == nil { frozenItems = visibleItems }
+        state.isUserEditing = true
+        commandOpen = true
+    }
+
+    func closeCommand() {
+        voice.stopListening(commitFinal: false)
+        commandOpen = false
+        if state.selectedItemID == nil { resume() }
+    }
+
+    func changeFilters(_ filters: [MiniBoxSurfaceFilter], mute: Bool? = nil) {
+        let before = rule
+        closeDetail()
+        state.pinnedFilters = filters
+        if let mute { state.muteInformational = mute }
+        MiniBoxAppContextStore.shared.suggestSurface(before: before, after: rule)
+    }
+
+    func pin(_ filter: MiniBoxSurfaceFilter) {
+        if !state.pinnedFilters.contains(filter) { changeFilters(state.pinnedFilters + [filter]) }
+    }
+
+    func sendCommand() {
+        let text = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        // A local zoom is safe during a draft. Keep the selection and all reply state intact.
+        if state.selectedItemID != nil, let plan = TickerHUDAssistantEngine.sizingCommand(text, current: config.readingScale) {
+            command = ""
+            closeCommand()
+            applyCommand(plan)
+            return
+        }
+        let items = frozenItems ?? visibleItems
+        let item = items.first { $0.id == state.selectedItemID } ?? items.first(where: \.hasPendingInteraction)
+        command = ""
+        closeCommand()
+        let generation = selectionGeneration
+        Task {
+            guard canApplyCommand(generation) else { return }
+            await routeCommand?(text, item, generation)
         }
     }
-}
 
-struct TickerCommandDeck: View {
-    let item: TickerItem
-    let store: TickerStore
-    let style: TickerVisualStyle
-    let accent: Color
+    public func applyCommand(_ plan: TickerHUDLayoutPlan) {
+        if plan.viewMode != nil { closeDetail() }
+        TickerHUDAssistantEngine.apply(plan: plan, config: config, modeStore: modeStore,
+                                      urgencyStore: .shared, deckStore: deckStore)
+        refreshLayout()
+    }
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    TickerStatusPill(item: item)
-                    Text(item.source).font(.caption).foregroundStyle(style.secondaryText)
-                }
-                Text(TickerAILayerEngine.shared.cleanLayer1Title(for: item))
-                    .font(.headline).foregroundStyle(style.primaryText).textSelection(.enabled)
-                TickerGenerativeDetailView(item: item, style: style, accent: accent, onHeightChanged: nil, store: store)
-            }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        }
+    public func prepareReply(_ item: TickerItem, actionID: String, note: String) {
+        guard let current = store.item(interactionID: item.interaction?.interactionID ?? ""),
+              TickerDecisionSession.Key(current) == TickerDecisionSession.Key(item),
+              let action = current.interaction?.actions.first(where: { $0.id == actionID }) else { return }
+        open(current)
+        guard let current = store.items.first(where: { $0.id == item.id }) else { return }
+        let draft = store.decisions.draft(for: current)
+        guard draft.inputText.isEmpty else { return }
+        draft.prepare(.init(actionID: action.id, note: note, confidenceLabel: "Sugestão"), for: current)
+    }
+
+    func undoCommand() {
+        guard let snapshot = TickerHUDAssistantUndoStore.shared.lastSnapshot else { return }
+        if modeStore.viewMode != snapshot.viewMode { closeDetail() }
+        TickerHUDAssistantEngine.restore(snapshot: snapshot, config: config, modeStore: modeStore,
+                                         urgencyStore: .shared, deckStore: deckStore)
+        TickerHUDAssistantUndoStore.shared.clear()
+        refreshLayout()
     }
 }

@@ -79,6 +79,41 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
     public var quickPromptHint: String?
     public var showUniversalWidget: Bool
     public var notes: String?
+    public var preferredWidth: CGFloat?
+    public var preferredHeight: CGFloat?
+    public var preferredOriginX: CGFloat?
+    public var preferredOriginY: CGFloat?
+    public var pinnedFilters: [MiniBoxSurfaceFilter]?
+    public var muteInformational: Bool?
+    public var readingScale: Double?
+    public var density: MiniBoxVisualDensity?
+
+    fileprivate var surfaceFrame: CGRect? {
+        get {
+            guard let x = preferredOriginX, let y = preferredOriginY, let w = preferredWidth, let h = preferredHeight else { return nil }
+            return CGRect(x: x, y: y, width: w, height: h)
+        }
+        set {
+            preferredOriginX = newValue?.origin.x
+            preferredOriginY = newValue?.origin.y
+            preferredWidth = newValue?.width
+            preferredHeight = newValue?.height
+        }
+    }
+
+    public var surfaceRule: MiniBoxSurfaceRule? {
+        get {
+            guard pinnedFilters != nil || surfaceFrame != nil || muteInformational != nil || readingScale != nil || density != nil else { return nil }
+            return .init(frame: surfaceFrame, filters: pinnedFilters, mute: muteInformational, readingScale: readingScale, density: density)
+        }
+        set {
+            surfaceFrame = newValue?.frame
+            pinnedFilters = newValue?.filters
+            muteInformational = newValue?.mute
+            readingScale = newValue?.readingScale
+            density = newValue?.density
+        }
+    }
 
     public init(
         id: UUID = UUID(),
@@ -93,9 +128,13 @@ public struct MiniBoxAppHoverProfile: Identifiable, Codable, Equatable, Hashable
         defaultWorkspacePath: String? = nil,
         quickPromptHint: String? = nil,
         showUniversalWidget: Bool = true,
-        notes: String? = nil
+        notes: String? = nil,
+        readingScale: Double? = nil,
+        density: MiniBoxVisualDensity? = nil
     ) {
         self.id = id
+        self.readingScale = readingScale.map(MiniBoxDisplayScale.clamp)
+        self.density = density
         self.bundleIdentifier = Self.normalizeBundleID(bundleIdentifier)
         let trimmedName = appName.trimmingCharacters(in: .whitespacesAndNewlines)
         self.appName = trimmedName.isEmpty ? "App" : trimmedName
@@ -578,10 +617,109 @@ public final class MiniBoxAppContextStore {
         guard !isIgnoredSystemOrSelf else { return }
         guard !normalizedID.isEmpty || !cleanName.isEmpty else { return }
 
+        if lastExternalBundleID != normalizedID { suggestion = nil }
         lastExternalBundleID = normalizedID
         lastExternalAppName = cleanName
         lastExternalAppPath = appPath
         notifyObservers()
+    }
+
+    public private(set) var suggestion: SurfaceSuggestion?
+    @ObservationIgnored private var expiry: Task<Void, Never>?
+
+    public struct SurfaceSuggestion {
+        public let bundle: String
+        public let name: String
+        public let before: MiniBoxSurfaceRule
+        public let after: MiniBoxSurfaceRule
+        fileprivate var previous: MiniBoxAppProfile?
+        fileprivate var saved: MiniBoxAppProfile?
+        public var savedID: UUID? { saved?.id }
+    }
+
+    public func suggestSurface(before: MiniBoxSurfaceRule, after: MiniBoxSurfaceRule) {
+        guard isContextEngineEnabled, !lastExternalBundleID.isEmpty, before != after,
+              !profiles.contains(where: { !$0.isEnabled && $0.bundleIdentifier == lastExternalBundleID }) else { return }
+        suggestion = .init(bundle: lastExternalBundleID, name: lastExternalAppName,
+                           before: before, after: after)
+        scheduleExpiry()
+    }
+
+    private func scheduleExpiry() {
+        expiry?.cancel()
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { self?.suggestion = nil }
+        }
+    }
+
+    public func acceptSurface() {
+        guard var offer = suggestion, offer.bundle == lastExternalBundleID, offer.savedID == nil,
+              isContextEngineEnabled else { return }
+        offer.previous = profiles.first { $0.bundleIdentifier == offer.bundle }
+        guard offer.previous?.isEnabled != false else { return }
+        var profile = offer.previous ?? MiniBoxAppProfile(bundleIdentifier: offer.bundle, appName: offer.name,
+                                                          appPath: lastExternalAppPath)
+        if offer.before.frame != offer.after.frame { profile.surfaceFrame = offer.after.frame }
+        if offer.before.filters != offer.after.filters { profile.pinnedFilters = offer.after.filters }
+        if offer.before.mute != offer.after.mute { profile.muteInformational = offer.after.mute }
+        if offer.before.readingScale != offer.after.readingScale { profile.readingScale = offer.after.readingScale }
+        if offer.before.density != offer.after.density { profile.density = offer.after.density }
+        offer.saved = profile
+        suggestion = offer
+        upsertProfile(profile)
+        scheduleExpiry()
+    }
+
+    public func undoSurface(current: MiniBoxSurfaceRule? = nil) -> MiniBoxSurfaceRule? {
+        guard let offer = suggestion, offer.bundle == lastExternalBundleID else { return nil }
+        suggestion = nil
+        var restored = current ?? offer.after
+        let before = offer.before, after = offer.after
+        if restored.frame == after.frame { restored.frame = before.frame }
+        if restored.filters == after.filters { restored.filters = before.filters }
+        if restored.mute == after.mute { restored.mute = before.mute }
+        if restored.readingScale == after.readingScale { restored.readingScale = before.readingScale }
+        if restored.density == after.density { restored.density = before.density }
+        guard let saved = offer.saved else { return restored }
+        guard var live = profiles.first(where: { $0.id == saved.id }) else { return nil }
+        if offer.previous == nil && live == saved {
+            deleteProfile(id: saved.id)
+            return restored
+        }
+        if before.frame != after.frame && live.surfaceFrame == saved.surfaceFrame {
+            live.surfaceFrame = offer.previous?.surfaceFrame
+            restored.frame = live.surfaceFrame ?? before.frame
+        } else if before.frame != after.frame, let frame = live.surfaceFrame { restored.frame = frame }
+        if before.filters != after.filters && live.pinnedFilters == saved.pinnedFilters {
+            live.pinnedFilters = offer.previous?.pinnedFilters
+            restored.filters = live.pinnedFilters ?? before.filters
+        } else if before.filters != after.filters, let filters = live.pinnedFilters { restored.filters = filters }
+        if before.mute != after.mute && live.muteInformational == saved.muteInformational {
+            live.muteInformational = offer.previous?.muteInformational
+            restored.mute = live.muteInformational ?? before.mute
+        } else if before.mute != after.mute, let mute = live.muteInformational { restored.mute = mute }
+        if before.readingScale != after.readingScale {
+            if live.readingScale == saved.readingScale { live.readingScale = offer.previous?.readingScale }
+            if current == nil || current?.readingScale == after.readingScale {
+                restored.readingScale = live.readingScale ?? before.readingScale
+            }
+        }
+        if before.density != after.density {
+            if live.density == saved.density { live.density = offer.previous?.density }
+            if current == nil || current?.density == after.density {
+                restored.density = live.density ?? before.density
+            }
+        }
+        upsertProfile(live)
+        return restored
+    }
+
+    public func clearSurfaceRule() {
+        suggestion = nil
+        guard var profile = activeProfile else { return }
+        profile.surfaceRule = nil
+        upsertProfile(profile)
     }
 
     // MARK: - Profile CRUD
@@ -608,6 +746,7 @@ public final class MiniBoxAppContextStore {
                 showUniversalWidget: profile.showUniversalWidget,
                 notes: profile.notes
             )
+            merged.surfaceRule = profile.surfaceRule ?? profiles[idx].surfaceRule
             profiles[idx] = merged
             saveProfiles()
             notifyObservers(force: true)
@@ -852,5 +991,24 @@ public final class MiniBoxAppContextStore {
             return NSWorkspace.shared.icon(forFile: url.path)
         }
         return nil
+    }
+}
+
+public typealias MiniBoxAppProfile = MiniBoxAppHoverProfile
+
+public struct MiniBoxSurfaceRule: Equatable, Sendable {
+    public var frame: CGRect?
+    public var filters: [MiniBoxSurfaceFilter]?
+    public var mute: Bool?
+    public var readingScale: Double?
+    public var density: MiniBoxVisualDensity?
+
+    public init(frame: CGRect? = nil, filters: [MiniBoxSurfaceFilter]? = nil, mute: Bool? = nil,
+                readingScale: Double? = nil, density: MiniBoxVisualDensity? = nil) {
+        self.readingScale = readingScale.map(MiniBoxDisplayScale.clamp)
+        self.density = density
+        self.frame = frame
+        self.filters = filters
+        self.mute = mute
     }
 }

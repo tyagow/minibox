@@ -94,6 +94,7 @@ public enum MiniAppContentDensity: Sendable {
 /// - Per-mini-app `accent` propagation via `\.miniAppAccent`
 @MainActor
 public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: View>: View {
+    @Environment(\.miniboxScale) private var metrics
     public let title: String
     public let subtitle: String?
     public let symbolName: String?
@@ -236,13 +237,13 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
 
             if scrollable {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: density.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: metrics.space(density.sectionSpacing)) {
                         content
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, density.horizontalPadding)
+                    .padding(.horizontal, metrics.space(density.horizontalPadding))
                     .padding(.top, showsHeaderDivider ? density.contentTopPadding : 4)
-                    .padding(.bottom, density.contentBottomPadding)
+                    .padding(.bottom, metrics.space(density.contentBottomPadding))
                 }
             } else {
                 content
@@ -255,8 +256,8 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
                     .frame(height: 1)
 
                 footer
-                    .padding(.horizontal, density.horizontalPadding)
-                    .padding(.vertical, density.footerVerticalPadding)
+                    .padding(.horizontal, metrics.space(density.horizontalPadding))
+                    .padding(.vertical, metrics.space(density.footerVerticalPadding))
                     .background(MiniBoxTheme.subtleFill.opacity(0.45))
             }
         }
@@ -266,7 +267,9 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
     }
 
     private var headerView: some View {
-        HStack(alignment: .center, spacing: 14) {
+        let layout = metrics.text > 1.35 ? AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(8)))
+                                         : AnyLayout(HStackLayout(alignment: .center, spacing: metrics.space(14)))
+        return layout {
             if let symbolName {
                 ZStack {
                     RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM + 1, style: .continuous)
@@ -276,18 +279,18 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
                                 .strokeBorder(accent.opacity(0.24), lineWidth: 0.75)
                         )
                     Image(systemName: symbolName)
-                        .font(.system(size: density == .compact ? 13 : 15, weight: .semibold))
+                        .font(.system(size: metrics.icon(density == .compact ? 13 : 15), weight: .semibold))
                         .foregroundStyle(accent)
                 }
-                .frame(width: density == .compact ? 28 : 34, height: density == .compact ? 28 : 34)
+                .frame(width: metrics.icon(density == .compact ? 28 : 34), height: metrics.icon(density == .compact ? 28 : 34))
             }
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
                     Text(title)
-                        .font(density == .compact ? MiniBoxTheme.fontStageTitleCompact : MiniBoxTheme.fontStageTitle)
+                        .font(metrics.font(density == .compact ? 16 : 21, weight: .bold))
                         .tracking(density == .compact ? -0.25 : -0.45)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     if let statusColor {
                         statusIndicator(color: statusColor, helpText: statusHelp)
@@ -296,7 +299,7 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(MiniBoxTheme.fontStageSubtitle)
+                        .font(metrics.font(12.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -304,14 +307,16 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
             }
             .layoutPriority(1)
 
-            Spacer(minLength: 16)
-
-            actions
-                .fixedSize(horizontal: true, vertical: false)
+            if metrics.text > 1.35 {
+                ScrollView(.horizontal, showsIndicators: false) { actions }.fixedSize(horizontal: false, vertical: true)
+            } else {
+                Spacer(minLength: 16)
+                actions.fixedSize(horizontal: true, vertical: false)
+            }
         }
-        .padding(.horizontal, density.horizontalPadding)
-        .padding(.top, density.headerTopPadding)
-        .padding(.bottom, density.headerBottomPadding)
+        .padding(.horizontal, metrics.space(density.horizontalPadding))
+        .padding(.top, metrics.space(density.headerTopPadding))
+        .padding(.bottom, metrics.space(density.headerBottomPadding))
     }
 
     @ViewBuilder
@@ -337,6 +342,7 @@ public struct MiniAppStageContainer<HeaderActions: View, Content: View, Footer: 
 /// Tracked uppercase micro-header with optional monospaced count badge and trailing action slot.
 @MainActor
 public struct MiniAppSectionHeader<Trailing: View>: View {
+    @Environment(\.miniboxScale) private var metrics
     public let title: String
     public let count: Int?
     private let trailing: Trailing
@@ -367,7 +373,7 @@ public struct MiniAppSectionHeader<Trailing: View>: View {
 
             if let count {
                 Text("\(count)")
-                    .font(MiniBoxTheme.fontMonoCaption)
+                    .font(metrics.font(10, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 1)
@@ -393,6 +399,7 @@ public struct MiniAppSectionHeader<Trailing: View>: View {
 /// Refined hairline-bordered elevated surface that adapts cleanly to macOS Light & Dark appearances.
 @MainActor
 public struct MiniAppSurface<Content: View>: View {
+    @Environment(\.miniboxScale) private var metrics
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.miniAppAccent) private var envAccent
 
@@ -444,7 +451,7 @@ public struct MiniAppSurface<Content: View>: View {
     public var body: some View {
         Group {
             if let padding {
-                content.padding(padding)
+                content.padding(metrics.space(padding))
             } else {
                 content
             }
@@ -483,6 +490,7 @@ public enum MiniAppButtonSize: Sendable {
 /// and optional inline keycap badge. Automatically inherits `\.miniAppAccent` when `accent` is nil.
 @MainActor
 public struct MiniAppActionButton: View {
+    @Environment(\.miniboxScale) private var metrics
     @Environment(\.miniAppAccent) private var envAccent
     @Environment(\.colorScheme) private var colorScheme
 
@@ -534,20 +542,18 @@ public struct MiniAppActionButton: View {
                 if let symbolName {
                     Image(systemName: symbolName)
                         .font(.system(
-                            size: size == .compact ? 11 : 12,
+                            size: metrics.icon(size == .compact ? 11 : 12),
                             weight: variant == .primary ? .semibold : .medium
                         ))
                 }
 
                 Text(title)
-                    .font(size == .compact
-                        ? .system(size: 11.5, weight: variant == .primary ? .semibold : .medium)
-                        : (variant == .primary ? MiniBoxTheme.fontControlStrong : MiniBoxTheme.fontControl))
-                    .lineLimit(1)
+                    .font(metrics.font(size == .compact ? 11.5 : 12, weight: variant == .primary ? .semibold : .medium))
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if let keycap, !keycap.isEmpty {
                     Text(KeycapPill.spacedSymbols(keycap))
-                        .font(.system(size: size == .compact ? 9.5 : 10, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(size == .compact ? 9.5 : 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(keycapForeground)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
@@ -559,8 +565,8 @@ public struct MiniAppActionButton: View {
             }
             .foregroundStyle(foregroundColor)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .padding(.horizontal, hPad)
-            .padding(.vertical, vPad)
+            .padding(.horizontal, metrics.space(hPad))
+            .padding(.vertical, metrics.space(vPad))
             .background(backgroundShape(radius: radius))
             .overlay(borderShape(radius: radius))
             .shadow(
@@ -660,6 +666,7 @@ public struct MiniAppActionButton: View {
 /// Compact square icon-only studio button with crisp hover feedback.
 @MainActor
 public struct MiniAppIconButton: View {
+    @Environment(\.miniboxScale) private var metrics
     public let symbolName: String
     public let helpText: String?
     public let size: CGFloat
@@ -688,9 +695,9 @@ public struct MiniAppIconButton: View {
     public var body: some View {
         let button = Button(action: action) {
             Image(systemName: symbolName)
-                .font(.system(size: size * 0.43, weight: .medium))
+                .font(.system(size: metrics.icon(size * 0.43), weight: .medium))
                 .foregroundStyle(isHovering ? tint : tint.opacity(0.78))
-                .frame(width: size, height: size)
+                .frame(width: metrics.icon(size), height: metrics.icon(size))
                 .background(
                     RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM - 0.5, style: .continuous)
                         .fill(isHovering ? MiniBoxTheme.subtleHover : MiniBoxTheme.subtleFill)
@@ -853,6 +860,7 @@ public struct MiniAppTabItem<Tab: Hashable>: Identifiable {
 /// keeping the stage header uncluttered and giving every tab generous breathing room.
 @MainActor
 public struct MiniAppTabBar<Tab: Hashable>: View {
+    @Environment(\.miniboxScale) private var metrics
     @Environment(\.miniAppAccent) private var envAccent
 
     @Binding public var selection: Tab
@@ -894,18 +902,18 @@ public struct MiniAppTabBar<Tab: Hashable>: View {
                             HStack(spacing: 6) {
                                 if let symbolName = item.symbolName {
                                     Image(systemName: symbolName)
-                                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                        .font(metrics.font(11, weight: isSelected ? .semibold : .medium))
                                         .foregroundStyle(isSelected ? resolvedAccent : .secondary)
                                 }
 
                                 Text(item.title)
-                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                    .font(metrics.font(12, weight: isSelected ? .semibold : .medium))
                                     .foregroundStyle(isSelected ? .primary : .secondary)
                                     .lineLimit(1)
 
                                 if let badge = item.badge, !badge.isEmpty {
                                     Text(badge)
-                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .font(metrics.font(10, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(isSelected ? resolvedAccent : .secondary)
                                         .padding(.horizontal, 5.5)
                                         .padding(.vertical, 1)

@@ -1,4 +1,5 @@
 import AppKit
+import MiniBoxCore
 import SwiftUI
 
 /// Builds a richly styled `NSAttributedString` from Markdown so macOS `NSTextView`
@@ -6,15 +7,16 @@ import SwiftUI
 /// right-click context menu, hanging-indent lists, headings, TL;DR callouts, and code blocks.
 @MainActor
 public enum PrismAttributedMarkdownBuilder {
-    public static func build(from markdown: String, accent: NSColor = NSColor(srgbRed: 0.36, green: 0.44, blue: 0.96, alpha: 1)) -> NSAttributedString {
+    public static func build(from markdown: String, accent: NSColor = NSColor(srgbRed: 0.36, green: 0.44, blue: 0.96, alpha: 1), fontScale: CGFloat = 1) -> NSAttributedString {
+        let scale = MiniBoxDisplayScale.clamp(fontScale)
         let output = NSMutableAttributedString()
         let lines = markdown.components(separatedBy: .newlines)
         var idx = 0
 
-        let bodyFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
-        let boldFont = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let bodyFont = NSFont.systemFont(ofSize: 13.5 * scale, weight: .regular)
+        let boldFont = NSFont.systemFont(ofSize: 13.5 * scale, weight: .semibold)
         let italicFont = NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)
-        let monoFont = NSFont.monospacedSystemFont(ofSize: 12.2, weight: .regular)
+        let monoFont = NSFont.monospacedSystemFont(ofSize: 12.2 * scale, weight: .regular)
         let bodyColor = NSColor.white.withAlphaComponent(0.92)
         let mutedColor = NSColor.white.withAlphaComponent(0.62)
         let codeBg = NSColor.white.withAlphaComponent(0.10)
@@ -52,7 +54,7 @@ public enum PrismAttributedMarkdownBuilder {
                 codePara.paragraphSpacingBefore = 6
                 codePara.paragraphSpacing = 10
                 codePara.firstLineHeadIndent = 10
-                codePara.headIndent = 10
+                codePara.headIndent = 10 * scale
                 codePara.tailIndent = -10
 
                 let headerLabel = lang.isEmpty ? "" : "\(lang)\n"
@@ -61,9 +63,9 @@ public enum PrismAttributedMarkdownBuilder {
                     hPara.paragraphSpacingBefore = 8
                     hPara.paragraphSpacing = 2
                     hPara.firstLineHeadIndent = 10
-                    hPara.headIndent = 10
+                    hPara.headIndent = 10 * scale
                     output.append(NSAttributedString(string: headerLabel, attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
+                        .font: NSFont.monospacedSystemFont(ofSize: 10.5 * scale, weight: .semibold),
                         .foregroundColor: accent.withAlphaComponent(0.9),
                         .backgroundColor: codeBlockBg,
                         .paragraphStyle: hPara
@@ -87,7 +89,7 @@ public enum PrismAttributedMarkdownBuilder {
                 hrPara.paragraphSpacingBefore = 6
                 hrPara.paragraphSpacing = 6
                 output.append(NSAttributedString(string: "────────────────────────", attributes: [
-                    .font: NSFont.systemFont(ofSize: 10),
+                    .font: NSFont.systemFont(ofSize: 10 * scale),
                     .foregroundColor: NSColor.white.withAlphaComponent(0.18),
                     .paragraphStyle: hrPara
                 ]))
@@ -105,10 +107,10 @@ public enum PrismAttributedMarkdownBuilder {
                     para.lineSpacing = 4
                     para.paragraphSpacing = 10
                     para.firstLineHeadIndent = 2
-                    para.headIndent = 2
+                    para.headIndent = 2 * scale
 
                     let lineAttr = NSMutableAttributedString(string: "TL;DR  ", attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold),
+                        .font: NSFont.monospacedSystemFont(ofSize: 11 * scale, weight: .bold),
                         .foregroundColor: accent,
                         .paragraphStyle: para
                     ])
@@ -129,7 +131,7 @@ public enum PrismAttributedMarkdownBuilder {
 
                 appendNewlineIfNeeded()
                 let size: CGFloat = level == 1 ? 16.5 : (level == 2 ? 15 : 14)
-                let hFont = NSFont.systemFont(ofSize: size, weight: .bold)
+                let hFont = NSFont.systemFont(ofSize: size * scale, weight: .bold)
                 let para = NSMutableParagraphStyle()
                 para.paragraphSpacingBefore = output.length == 0 ? 0 : 10
                 para.paragraphSpacing = 4
@@ -144,7 +146,7 @@ public enum PrismAttributedMarkdownBuilder {
                 let para = NSMutableParagraphStyle()
                 para.lineSpacing = 3.5
                 para.firstLineHeadIndent = 12
-                para.headIndent = 12
+                para.headIndent = 12 * scale
                 para.paragraphSpacing = 6
                 let text = String(trimmed.dropFirst(2))
                 output.append(parseInline(text, baseFont: italicFont, boldFont: boldFont, italicFont: italicFont, monoFont: monoFont, color: mutedColor, codeBg: codeBg, paragraphStyle: para))
@@ -158,11 +160,11 @@ public enum PrismAttributedMarkdownBuilder {
                 let para = NSMutableParagraphStyle()
                 para.lineSpacing = 3.5
                 para.firstLineHeadIndent = 4
-                para.headIndent = 18
+                para.headIndent = 18 * scale
                 para.paragraphSpacing = 5
 
                 let bullet = NSMutableAttributedString(string: "•  ", attributes: [
-                    .font: NSFont.systemFont(ofSize: 13.5, weight: .bold),
+                    .font: NSFont.systemFont(ofSize: 13.5 * scale, weight: .bold),
                     .foregroundColor: accent,
                     .paragraphStyle: para
                 ])
@@ -186,11 +188,11 @@ public enum PrismAttributedMarkdownBuilder {
                 let para = NSMutableParagraphStyle()
                 para.lineSpacing = 3.5
                 para.firstLineHeadIndent = 2
-                para.headIndent = 22
+                para.headIndent = 22 * scale
                 para.paragraphSpacing = 5
 
                 let prefix = NSMutableAttributedString(string: "\(num). ", attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold),
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12.5 * scale, weight: .semibold),
                     .foregroundColor: accent,
                     .paragraphStyle: para
                 ])
@@ -299,6 +301,7 @@ public enum PrismAttributedMarkdownBuilder {
 
 /// Auto-sizing native macOS `NSTextView` for buttery-smooth, full cross-paragraph text selection & Cmd+C copy.
 struct SelectableMarkdownView: NSViewRepresentable {
+    @Environment(\.miniboxScale) private var metrics
     let markdown: String
     var accent: NSColor = NSColor(srgbRed: 0.36, green: 0.44, blue: 0.96, alpha: 1)
 
@@ -324,12 +327,13 @@ struct SelectableMarkdownView: NSViewRepresentable {
     }
 
     func updateNSView(_ tv: AutoSizingTextView, context: Context) {
-        guard context.coordinator.lastMarkdown != markdown else { return }
+        guard context.coordinator.lastMarkdown != markdown || context.coordinator.scale != metrics.text else { return }
         context.coordinator.lastMarkdown = markdown
+        context.coordinator.scale = metrics.text
 
         // Preserve any active selection if user is highlighting while streaming finishes
         let savedRanges = tv.selectedRanges
-        let attributed = PrismAttributedMarkdownBuilder.build(from: markdown, accent: accent)
+        let attributed = PrismAttributedMarkdownBuilder.build(from: markdown, accent: accent, fontScale: metrics.text)
         tv.textStorage?.setAttributedString(attributed)
 
         let maxLen = attributed.length
@@ -349,6 +353,7 @@ struct SelectableMarkdownView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator {
+        var scale: CGFloat = 1
         var lastMarkdown: String = ""
     }
 }

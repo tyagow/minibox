@@ -455,6 +455,21 @@ public final class PrismCardSession {
         persistToStore()
     }
 
+    fileprivate func switchSplash(to tier: MiniBoxSplashTier) {
+        let state = MiniBoxSplashTierState.shared
+        guard effectiveProfile.backend == .splashLocal, state.switchingTo == nil else { return }
+        let previous = profileOverride
+        let next = PrismProfile(backend: .splashLocal, model: tier.defaultModelID, effort: effectiveProfile.effort,
+                                endpointURL: tier.endpointURL, timeoutSeconds: effectiveProfile.timeoutSeconds)
+        setProfileOverride(next)
+        Task {
+            if !(await state.switchTo(tier)), profileOverride == next {
+                setProfileOverride(previous)
+                ToastHUD.shared.show(title: state.statusMessage ?? "Splash indisponível", symbolName: "exclamationmark.triangle")
+            }
+        }
+    }
+
     /// Attaches, navigates, or detaches a workspace folder on this session without losing turns or memory.
     /// When attaching a folder on an HTTP backend with `autoEnableFullPower == true` and `pi` installed,
     /// automatically activates Pi CLI Full Power (`default`, `.low`).
@@ -1879,7 +1894,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             }
         )
 
-        cardPanel.contentView = NSHostingView(rootView: rootView)
+        cardPanel.contentView = NSHostingView(rootView: rootView.miniBoxDisplay(.prism))
         self.panel = cardPanel
 
         cardPanel.alphaValue = 0
@@ -1967,6 +1982,7 @@ private struct PrismHoverHint: Equatable {
 // MARK: - Main Floating Card View
 
 private struct PrismFloatingCardView: View {
+    @Environment(\.miniboxScale) private var metrics
     @Bindable var hostState: PrismCardHostState
     let onTogglePin: (Bool) -> Void
     let onToggleZoom: () -> Void
@@ -2001,6 +2017,7 @@ private struct PrismFloatingCardView: View {
     @State private var showMemoryPopover: Bool = false
     @State private var showModePopover: Bool = false
     @State private var showWorkspacePopover: Bool = false
+    private let splash = MiniBoxSplashTierState.shared
     @State private var showModelSwitcherPopover: Bool = false
     @State private var showShortcutsPopover: Bool = false
     @State private var scratchInputText: String = ""
@@ -2163,9 +2180,18 @@ private struct PrismFloatingCardView: View {
         return quickChips
     }
 
+    private var historyWidth: CGFloat { min(320, max(210, metrics.space(232) + (metrics.text - 1) * 64)) }
+
     var body: some View {
         VStack(spacing: 0) {
-            titleBar
+            HStack(spacing: metrics.space(8)) {
+                Color.clear.frame(width: 72, height: 1)
+                MiniBoxScaleButton(.prism)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    titleBar
+                }
+                headerOverflowMenu.padding(.trailing, metrics.space(10))
+            }.frame(height: metrics.controlHeight(38)).background(WindowDragHandleView())
             Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
 
             HStack(spacing: 0) {
@@ -2181,7 +2207,7 @@ private struct PrismFloatingCardView: View {
                         onTogglePin: onToggleHistoryPin,
                         onDeleteSession: onDeleteSession
                     )
-                    .frame(width: 232)
+                    .frame(width: historyWidth)
                     .transition(.move(edge: .leading).combined(with: .opacity))
 
                     Rectangle().fill(Color.white.opacity(0.10)).frame(width: 1)
@@ -2194,11 +2220,12 @@ private struct PrismFloatingCardView: View {
                     }
 
                     contentArea
+                        .miniBoxPinch(.prism)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(alignment: .bottom) {
                             if let hint = hoverHint, hint.placement == .bottom {
                                 hoverLabelPill(hint)
-                                    .padding(.bottom, 10)
+                                    .padding(.bottom, metrics.space(10))
                                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                             }
                         }
@@ -2214,7 +2241,7 @@ private struct PrismFloatingCardView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .modifier(PrismTickerDrawer(minimumChatWidth: hostState.showHistorySidebar ? 760 : 530))
+            .modifier(PrismTickerDrawer(minimumChatWidth: 530 + (hostState.showHistorySidebar ? historyWidth : 0)))
             .animation(.easeInOut(duration: 0.18), value: hostState.showHistorySidebar)
             .task(id: session.workspacePath) {
                 let projects = PrismWorkspaceStore.shared.savedProjects.map(\.path)
@@ -2304,16 +2331,16 @@ private struct PrismFloatingCardView: View {
         .overlay(alignment: .topLeading) {
             if let hint = hoverHint, hint.placement == .topLeading {
                 hoverLabelPill(hint)
-                    .padding(.top, 46)
-                    .padding(.leading, 14)
+                    .padding(.top, metrics.space(46))
+                    .padding(.leading, metrics.space(14))
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
             }
         }
         .overlay(alignment: .topTrailing) {
             if let hint = hoverHint, hint.placement == .topTrailing {
                 hoverLabelPill(hint)
-                    .padding(.top, 46)
-                    .padding(.trailing, 14)
+                    .padding(.top, metrics.space(46))
+                    .padding(.trailing, metrics.space(14))
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
             }
         }
@@ -2321,15 +2348,15 @@ private struct PrismFloatingCardView: View {
             if isDropTargeted {
                 ZStack {
                     Color(red: 0.06, green: 0.07, blue: 0.10).opacity(0.88)
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
                         .strokeBorder(prismAccent, lineWidth: 2)
-                        .padding(6)
-                    VStack(spacing: 8) {
+                        .padding(metrics.space(6))
+                    VStack(spacing: metrics.space(8)) {
                         Image(systemName: "doc.text.fill")
-                            .font(.system(size: 26, weight: .semibold))
+                            .font(.system(size: metrics.icon(26), weight: .semibold))
                             .foregroundStyle(prismAccent)
                         Text("Solte arquivo (.srt / .vtt / .md / .txt) ou URL do YouTube")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(metrics.font(13, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                 }
@@ -2346,25 +2373,25 @@ private struct PrismFloatingCardView: View {
     }
 
     private func hoverLabelPill(_ hint: PrismHoverHint) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: metrics.space(7)) {
             Image(systemName: hint.symbol)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: metrics.icon(10.5), weight: .semibold))
                 .foregroundStyle(hint.accent)
             Text(hint.title)
-                .font(.system(size: 11, weight: .semibold))
+                .font(metrics.font(11, weight: .semibold))
                 .foregroundStyle(.white)
             if !hint.detail.isEmpty {
                 Text("·")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(metrics.font(10, weight: .bold))
                     .foregroundStyle(.white.opacity(0.32))
                 Text(hint.detail)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(metrics.font(10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, metrics.space(10))
+        .padding(.vertical, metrics.space(6))
         .background(
             Capsule()
                 .fill(Color(red: 0.08, green: 0.085, blue: 0.105).opacity(0.94))
@@ -2454,6 +2481,8 @@ private struct PrismFloatingCardView: View {
     private func scheduleCommandFocus() {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(35))
+            let bus = MiniBoxUnifiedSurfaceBus.shared
+            guard !bus.expanded || !bus.state.isUserEditing else { return }
             isCommandFocused = true
         }
     }
@@ -2517,10 +2546,7 @@ private struct PrismFloatingCardView: View {
         let isRequestingVoice = voiceController.state == .requestingPermission
         let canStageNow = canOpenSpatialStage() && (session.hasOriginalSourceText || session.ingested.hasImage || !session.latestMarkdown.isEmpty)
 
-        return HStack(spacing: 6) {
-            // Clearance for native macOS traffic lights (centered vertically by .unifiedCompact)
-            Color.clear.frame(width: 72, height: 1)
-
+        return HStack(spacing: metrics.space(6)) {
             // Left Visual Controls: Histórico + Back/Forward + Novo Chat
             headerActionPill(
                 id: "header.history",
@@ -2535,15 +2561,15 @@ private struct PrismFloatingCardView: View {
             }
 
             if hostState.canGoBack || hostState.canGoForward {
-                HStack(spacing: 1) {
+                HStack(spacing: metrics.space(1)) {
                     Button {
                         clearHover()
                         onGoBack()
                     } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: metrics.icon(10), weight: .semibold))
                             .foregroundStyle(hostState.canGoBack ? .white.opacity(0.84) : .white.opacity(0.22))
-                            .frame(width: 24, height: 26)
+                            .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(26))
                     }
                     .buttonStyle(.plain)
                     .disabled(!hostState.canGoBack)
@@ -2567,9 +2593,9 @@ private struct PrismFloatingCardView: View {
                         onGoForward()
                     } label: {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: metrics.icon(10), weight: .semibold))
                             .foregroundStyle(hostState.canGoForward ? .white.opacity(0.84) : .white.opacity(0.22))
-                            .frame(width: 24, height: 26)
+                            .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(26))
                     }
                     .buttonStyle(.plain)
                     .disabled(!hostState.canGoForward)
@@ -2585,11 +2611,11 @@ private struct PrismFloatingCardView: View {
                     }
                 }
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                         .fill(Color.white.opacity(0.055))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                         .strokeBorder(Color.white.opacity(0.095), lineWidth: 0.7)
                 )
             }
@@ -2608,21 +2634,21 @@ private struct PrismFloatingCardView: View {
             }
 
             // Quiet Brand / Conversation Title
-            HStack(spacing: 5) {
+            HStack(spacing: metrics.space(5)) {
                 Image(systemName: "diamond.fill")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.system(size: metrics.icon(9.5), weight: .bold))
                     .foregroundStyle(prismAccent.opacity(0.90))
                 Text(
                     isPureQuickChat
                         ? (session.turns.isEmpty || session.title == "Quick Chat" ? "Prism" : session.title)
                         : "Prism"
                 )
-                .font(.system(size: 12, weight: .semibold))
+                .font(metrics.font(12, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.84))
                 .lineLimit(1)
                 .truncationMode(.tail)
             }
-            .padding(.leading, 4)
+            .padding(.leading, metrics.space(4))
             .layoutPriority(-1)
 
             if !isPureQuickChat {
@@ -2632,34 +2658,34 @@ private struct PrismFloatingCardView: View {
                         session.showSourcePreview.toggle()
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: metrics.space(5)) {
                         if let pngData = session.ingested.imagePNGData,
                            let thumb = NSImage(data: pngData) {
                             Image(nsImage: thumb)
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
                                 .frame(width: 14, height: 14)
-                                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: metrics.corner(3.5), style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: metrics.corner(3.5), style: .continuous)
                                         .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
                                 )
                         }
                         Text(sourcePillLabel)
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(metrics.font(10.5, weight: .medium, design: .monospaced))
                             .lineLimit(1)
                         Image(systemName: session.showSourcePreview ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: metrics.icon(8), weight: .bold))
                     }
                     .foregroundStyle(.white.opacity(0.82))
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
+                    .padding(.horizontal, metrics.space(8))
+                    .frame(minHeight: metrics.controlHeight(26))
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                             .fill(Color.white.opacity(hoveredControlID == "header.source" ? 0.13 : 0.065))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                             .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
                     )
                 }
@@ -2679,7 +2705,7 @@ private struct PrismFloatingCardView: View {
             Spacer(minLength: 8)
 
             if session.activeVisualArtifact != nil {
-                HStack(spacing: 2) {
+                HStack(spacing: metrics.space(2)) {
                     tabPill("Thread", active: !session.showVisualTab) {
                         session.showVisualTab = false
                     }
@@ -2687,7 +2713,7 @@ private struct PrismFloatingCardView: View {
                         session.showVisualTab = true
                     }
                 }
-                .padding(2)
+                .padding(metrics.space(2))
                 .background(Capsule().fill(Color.white.opacity(0.08)))
             }
 
@@ -2707,7 +2733,7 @@ private struct PrismFloatingCardView: View {
 
             PrismTickerControls()
             // Right Visual Shortcut Pills — clear, tactile, 1-click accessible
-            HStack(spacing: 5) {
+            HStack(spacing: metrics.space(5)) {
                 if !isPureQuickChat {
                     headerActionPill(
                         id: "header.mode",
@@ -2807,7 +2833,6 @@ private struct PrismFloatingCardView: View {
                     showShortcutsPopover.toggle()
                 }
 
-                headerOverflowMenu
             }
             .popover(isPresented: $showShortcutsPopover, arrowEdge: .bottom) {
                 PrismShortcutsHelperPopover()
@@ -2834,8 +2859,8 @@ private struct PrismFloatingCardView: View {
                 PrismItemMemoryPopover(session: session)
             }
         }
-        .padding(.trailing, 12)
-        .frame(height: 38)
+        .padding(.trailing, metrics.space(12))
+        .frame(minHeight: metrics.controlHeight(38))
         .background(WindowDragHandleView())
     }
 
@@ -2873,26 +2898,26 @@ private struct PrismFloatingCardView: View {
             clearHover()
             action()
         } label: {
-            HStack(spacing: 4.5) {
+            HStack(spacing: metrics.space(4.5)) {
                 Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: metrics.icon(10.5), weight: .semibold))
                     .foregroundStyle(iconColor)
-                if let title, !title.isEmpty {
+                if let title, !title.isEmpty, metrics.text < 1.6 || id == "header.newchat" {
                     Text(title)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(metrics.font(10.5, weight: .semibold))
                         .foregroundStyle(textColor)
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, title == nil ? 0 : 8.5)
-            .frame(minWidth: 26)
-            .frame(height: 26)
+            .padding(.horizontal, title == nil || (metrics.text >= 1.6 && id != "header.newchat") ? 0 : metrics.space(8.5))
+            .frame(minWidth: metrics.controlHeight(26))
+            .frame(minHeight: metrics.controlHeight(26))
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                     .fill(fill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                     .strokeBorder(border, lineWidth: 0.7)
             )
         }
@@ -3091,20 +3116,20 @@ private struct PrismFloatingCardView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: metrics.icon(11.5), weight: .semibold))
                 .foregroundStyle(hoveredControlID == "header.more" ? .white : .white.opacity(0.76))
-                .frame(width: 26, height: 26)
+                .frame(width: metrics.controlHeight(26), height: metrics.controlHeight(26))
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .frame(width: 26, height: 26)
+        .frame(width: metrics.controlHeight(26), height: metrics.controlHeight(26))
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                 .fill(Color.white.opacity(hoveredControlID == "header.more" ? 0.13 : 0.055))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                 .strokeBorder(Color.white.opacity(hoveredControlID == "header.more" ? 0.22 : 0.095), lineWidth: 0.7)
         )
         .onHover { hovering in
@@ -3136,15 +3161,15 @@ private struct PrismFloatingCardView: View {
         let borderOpacity: Double = isHovered ? 0.62 : (isActive ? 0.48 : 0.0)
         return Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: metrics.icon(12), weight: .medium))
                 .foregroundStyle(disabled ? .white.opacity(0.24) : (isHovered || isActive ? .white : tint))
-                .frame(width: 27, height: 26)
+                .frame(width: metrics.controlHeight(27), height: metrics.controlHeight(26))
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
                         .fill(fillOpacity > 0 ? accent.opacity(fillOpacity) : Color.clear)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
                         .strokeBorder(borderOpacity > 0 ? accent.opacity(borderOpacity) : Color.clear, lineWidth: 0.75)
                 )
         }
@@ -3166,10 +3191,10 @@ private struct PrismFloatingCardView: View {
     private func tabPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(metrics.font(10.5, weight: .semibold))
                 .foregroundStyle(active ? .white : .white.opacity(0.68))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
+                .padding(.horizontal, metrics.space(9))
+                .padding(.vertical, metrics.space(3))
                 .background(Capsule().fill(active ? prismAccent : Color.clear))
         }
         .buttonStyle(.plain)
@@ -3457,36 +3482,36 @@ private struct PrismFloatingCardView: View {
 
     private var sourceDrawer: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: metrics.space(10)) {
                 if let pngData = session.ingested.imagePNGData,
                    let nsImage = NSImage(data: pngData) {
-                    HStack(alignment: .center, spacing: 12) {
+                    HStack(alignment: .center, spacing: metrics.space(12)) {
                         Image(nsImage: nsImage)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(maxWidth: 210, maxHeight: 100)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
                             )
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 5) {
+                        VStack(alignment: .leading, spacing: metrics.space(4)) {
+                            HStack(spacing: metrics.space(5)) {
                                 Image(systemName: "eye.fill")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: metrics.icon(10), weight: .semibold))
                                     .foregroundStyle(prismAccent)
                                 Text("LOCAL VISION")
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .font(metrics.font(9.5, weight: .bold, design: .monospaced))
                                     .tracking(0.8)
                                     .foregroundStyle(prismAccent)
                             }
                             Text(session.ingested.sourceAppName)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(metrics.font(12, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.9))
                             if let size = session.ingested.imagePixelSize, size.width > 0, size.height > 0 {
                                 Text("\(Int(size.width)) × \(Int(size.height)) px · \(ByteCountFormatter.string(fromByteCount: Int64(pngData.count), countStyle: .file))")
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(metrics.font(10.5, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.55))
                             }
                         }
@@ -3498,11 +3523,11 @@ private struct PrismFloatingCardView: View {
                     SelectableMarkdownView(markdown: "```\n\(session.ingested.text)\n```", accent: prismAccentNS)
                 } else if !session.ingested.hasImage {
                     Text("No source text attached yet. Paste clipboard text or type a prompt below.")
-                        .font(.system(size: 11.5))
+                        .font(metrics.font(11.5))
                         .foregroundStyle(.white.opacity(0.55))
                 }
             }
-            .padding(12)
+            .padding(metrics.space(12))
         }
         .frame(maxHeight: session.ingested.hasImage ? 132 : 116)
         .background(Color.black.opacity(0.24))
@@ -3523,7 +3548,7 @@ private struct PrismFloatingCardView: View {
                     }
                 }
             )
-            .padding(14)
+            .padding(metrics.space(14))
         } else if session.turns.isEmpty && !session.isRunning {
             emptySessionArea
         } else {
@@ -3536,7 +3561,7 @@ private struct PrismFloatingCardView: View {
 
                     ZStack(alignment: .bottomTrailing) {
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 20) {
+                            LazyVStack(alignment: .leading, spacing: metrics.space(20)) {
                                 ForEach(session.turns) { turn in
                                     turnCard(turn, isLatest: turn.id == session.turns.last?.id)
                                         .id(turn.id)
@@ -3548,20 +3573,20 @@ private struct PrismFloatingCardView: View {
                             .frame(maxWidth: isPureQuickChat ? 780 : .infinity, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.horizontal, isPureQuickChat ? 22 : 18)
-                            .padding(.top, 18)
-                            .padding(.bottom, 26)
+                            .padding(.top, metrics.space(18))
+                            .padding(.bottom, metrics.space(26))
                         }
 
                         // Subtle Scroll-to-Bottom pill only when thread has multiple turns
                         if session.turns.count > 1 {
-                            HStack(spacing: 4) {
+                            HStack(spacing: metrics.space(4)) {
                                 Button {
                                     autoScrollOnFinish.toggle()
                                 } label: {
                                     Image(systemName: autoScrollOnFinish ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.system(size: metrics.icon(11.5), weight: .semibold))
                                         .foregroundStyle(autoScrollOnFinish ? prismAccent : .white.opacity(0.54))
-                                        .frame(width: 24, height: 24)
+                                        .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
                                 }
                                 .buttonStyle(.plain)
                                 .onHover { hovering in
@@ -3586,9 +3611,9 @@ private struct PrismFloatingCardView: View {
                                     scrollToBottom(proxy: proxy, animated: true)
                                 } label: {
                                     Image(systemName: "arrow.down")
-                                        .font(.system(size: 10.5, weight: .bold))
+                                        .font(.system(size: metrics.icon(10.5), weight: .bold))
                                         .foregroundStyle(.white.opacity(hoveredControlID == "thread.bottom" ? 1.0 : 0.78))
-                                        .frame(width: 24, height: 24)
+                                        .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
                                 }
                                 .buttonStyle(.plain)
                                 .onHover { hovering in
@@ -3603,8 +3628,8 @@ private struct PrismFloatingCardView: View {
                                     )
                                 }
                             }
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, metrics.space(4))
+                            .padding(.vertical, metrics.space(2))
                             .background(
                                 Capsule()
                                     .fill(Color(red: 0.08, green: 0.085, blue: 0.11).opacity(0.90))
@@ -3614,8 +3639,8 @@ private struct PrismFloatingCardView: View {
                                     .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
                             )
                             .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
-                            .padding(.trailing, 16)
-                            .padding(.bottom, 10)
+                            .padding(.trailing, metrics.space(16))
+                            .padding(.bottom, metrics.space(10))
                         }
                     }
                     .onChange(of: session.turns.count) { _, _ in
@@ -3636,8 +3661,8 @@ private struct PrismFloatingCardView: View {
 
     /// Quiet 1-click switcher between Alívio (Mode 3), 1 por Vez (Mode 2), and Completo (Full Markdown).
     private var calmReadingModeStrip: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 3) {
+        HStack(spacing: metrics.space(8)) {
+            HStack(spacing: metrics.space(3)) {
                 ForEach(PrismReadingMode.allCases) { mode in
                     let isSelected = readingMode == mode
                     Button {
@@ -3645,15 +3670,15 @@ private struct PrismFloatingCardView: View {
                             readingModeRaw = mode.rawValue
                         }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: metrics.space(5)) {
                             Image(systemName: mode.symbolName)
-                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: metrics.icon(10), weight: isSelected ? .semibold : .medium))
                             Text(mode.label)
-                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .font(metrics.font(11, weight: isSelected ? .semibold : .medium))
                         }
                         .foregroundStyle(isSelected ? .white : .white.opacity(0.55))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(4.5))
                         .background(
                             Capsule().fill(isSelected ? Color.white.opacity(0.14) : Color.clear)
                         )
@@ -3662,19 +3687,19 @@ private struct PrismFloatingCardView: View {
                     .help(mode.description)
                 }
             }
-            .padding(2.5)
+            .padding(metrics.space(2.5))
             .background(Capsule().fill(Color.white.opacity(0.045)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
 
             Spacer()
 
             Text(readingMode == .relief ? "Só o que importa + o que ignorar" : (readingMode == .stepByStep ? "Um pensamento por vez" : "Markdown completo"))
-                .font(.system(size: 10.5))
+                .font(metrics.font(10.5))
                 .foregroundStyle(.white.opacity(0.38))
                 .lineLimit(1)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 7)
+        .padding(.horizontal, metrics.space(18))
+        .padding(.vertical, metrics.space(7))
     }
 
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
@@ -3724,17 +3749,17 @@ private struct PrismFloatingCardView: View {
             session.setWorkspacePath(path)
             scheduleCommandFocus()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: metrics.space(5)) {
                 Image(systemName: isCurrent ? "bolt.fill" : "folder")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: metrics.icon(10), weight: .semibold))
                     .foregroundStyle(iconColor)
                 Text(name)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(metrics.font(11.5, weight: .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(fg)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.horizontal, metrics.space(11))
+            .padding(.vertical, metrics.space(6))
             .background(Capsule().fill(fill))
             .overlay(Capsule().strokeBorder(stroke, lineWidth: 0.7))
         }
@@ -3747,11 +3772,11 @@ private struct PrismFloatingCardView: View {
             if isPureQuickChat {
                 GeometryReader { geo in
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 22) {
+                        VStack(spacing: metrics.space(22)) {
                             Spacer(minLength: 16)
 
                             // Silent, centered focal emblem
-                            VStack(spacing: 10) {
+                            VStack(spacing: metrics.space(10)) {
                                 ZStack {
                                     Circle()
                                         .fill(
@@ -3768,7 +3793,7 @@ private struct PrismFloatingCardView: View {
                                         .frame(width: 68, height: 68)
 
                                     Image(systemName: session.isFullPowerWorkspaceActive ? "bolt.fill" : "diamond.fill")
-                                        .font(.system(size: 19, weight: .semibold))
+                                        .font(.system(size: metrics.icon(19), weight: .semibold))
                                         .foregroundStyle(
                                             session.isFullPowerWorkspaceActive
                                                 ? MiniBoxTheme.signalGreen
@@ -3777,25 +3802,25 @@ private struct PrismFloatingCardView: View {
                                 }
 
                                 if let folderName = session.workspaceDisplayName {
-                                    VStack(spacing: 4) {
+                                    VStack(spacing: metrics.space(4)) {
                                         Text(folderName)
-                                            .font(.system(size: 18, weight: .semibold))
+                                            .font(metrics.font(18, weight: .semibold))
                                             .foregroundStyle(.white.opacity(0.94))
                                         Text(
                                             session.isFullPowerWorkspaceActive
                                                 ? "Pi Full Power ativo · leia, edite e execute nesta pasta"
                                                 : "Pasta conectada em modo leitura · ⌘O para Full Power"
                                         )
-                                        .font(.system(size: 12))
+                                        .font(metrics.font(12))
                                         .foregroundStyle(.white.opacity(0.48))
                                     }
                                 } else {
-                                    VStack(spacing: 4) {
+                                    VStack(spacing: metrics.space(4)) {
                                         Text("Como posso ajudar?")
-                                            .font(.system(size: 18, weight: .semibold))
+                                            .font(metrics.font(18, weight: .semibold))
                                             .foregroundStyle(.white.opacity(0.92))
                                         Text(modelSubtitle(for: session.chatMode))
-                                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                            .font(metrics.font(11.5, weight: .medium, design: .monospaced))
                                             .foregroundStyle(.white.opacity(0.38))
                                     }
                                 }
@@ -3807,9 +3832,9 @@ private struct PrismFloatingCardView: View {
                                 .frame(maxWidth: 680)
 
                             // Single clean row of unobtrusive context triggers (Saved/Recent Projects + Clipboard + Texto/URL)
-                            VStack(spacing: 10) {
+                            VStack(spacing: metrics.space(10)) {
                                 let projects = quickProjectSuggestions
-                                FlowWrapRow(spacing: 7) {
+                                FlowWrapRow(spacing: metrics.space(7)) {
                                     ForEach(projects, id: \.path) { proj in
                                         emptyProjectPill(name: proj.name, path: proj.path)
                                     }
@@ -3838,16 +3863,16 @@ private struct PrismFloatingCardView: View {
                                             )
                                         }
                                     } label: {
-                                        HStack(spacing: 5) {
+                                        HStack(spacing: metrics.space(5)) {
                                             Image(systemName: "doc.on.clipboard")
-                                                .font(.system(size: 10, weight: .semibold))
+                                                .font(.system(size: metrics.icon(10), weight: .semibold))
                                                 .foregroundStyle(.white.opacity(0.55))
                                             Text("Clipboard")
-                                                .font(.system(size: 11.5, weight: .medium))
+                                                .font(metrics.font(11.5, weight: .medium))
                                         }
                                         .foregroundStyle(.white.opacity(0.74))
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
+                                        .padding(.horizontal, metrics.space(11))
+                                        .padding(.vertical, metrics.space(6))
                                         .background(Capsule().fill(Color.white.opacity(0.055)))
                                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
                                     }
@@ -3858,16 +3883,16 @@ private struct PrismFloatingCardView: View {
                                             showManualContextComposer.toggle()
                                         }
                                     } label: {
-                                        HStack(spacing: 5) {
+                                        HStack(spacing: metrics.space(5)) {
                                             Image(systemName: showManualContextComposer ? "chevron.up" : "doc.text.badge.plus")
-                                                .font(.system(size: 10, weight: .semibold))
+                                                .font(.system(size: metrics.icon(10), weight: .semibold))
                                                 .foregroundStyle(showManualContextComposer ? prismAccent : .white.opacity(0.55))
                                             Text("Texto / URL")
-                                                .font(.system(size: 11.5, weight: .medium))
+                                                .font(metrics.font(11.5, weight: .medium))
                                         }
                                         .foregroundStyle(showManualContextComposer ? .white : .white.opacity(0.74))
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
+                                        .padding(.horizontal, metrics.space(11))
+                                        .padding(.vertical, metrics.space(6))
                                         .background(Capsule().fill(showManualContextComposer ? prismAccent.opacity(0.20) : Color.white.opacity(0.055)))
                                         .overlay(Capsule().strokeBorder(showManualContextComposer ? prismAccent.opacity(0.45) : Color.white.opacity(0.09), lineWidth: 0.7))
                                     }
@@ -3876,25 +3901,25 @@ private struct PrismFloatingCardView: View {
                                 .frame(maxWidth: 520)
 
                                 if showManualContextComposer {
-                                    VStack(alignment: .leading, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: metrics.space(8)) {
                                         TextEditor(text: $scratchInputText)
-                                            .font(.system(size: 12.5))
+                                            .font(metrics.font(12.5))
                                             .foregroundStyle(.white)
                                             .scrollContentBackground(.hidden)
-                                            .padding(10)
+                                            .padding(metrics.space(10))
                                             .frame(minHeight: 88, maxHeight: 140)
                                             .background(
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
                                                     .fill(Color.black.opacity(0.30))
                                             )
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
                                                     .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
                                             )
 
                                         HStack {
                                             Text("Cole texto, link do YouTube ou arraste arquivos (.md, .txt, .srt)")
-                                                .font(.system(size: 10.5))
+                                                .font(metrics.font(10.5))
                                                 .foregroundStyle(.white.opacity(0.40))
                                             Spacer()
                                             Button {
@@ -3910,10 +3935,10 @@ private struct PrismFloatingCardView: View {
                                                 }
                                             } label: {
                                                 Text("Resumir")
-                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .font(metrics.font(11, weight: .semibold))
                                                     .foregroundStyle(.black)
-                                                    .padding(.horizontal, 12)
-                                                    .padding(.vertical, 5)
+                                                    .padding(.horizontal, metrics.space(12))
+                                                    .padding(.vertical, metrics.space(5))
                                                     .background(Capsule().fill(Color.white.opacity(0.92)))
                                             }
                                             .buttonStyle(.plain)
@@ -3922,14 +3947,14 @@ private struct PrismFloatingCardView: View {
                                         }
                                     }
                                     .frame(maxWidth: 500)
-                                    .padding(.top, 4)
+                                    .padding(.top, metrics.space(4))
                                     .transition(.opacity.combined(with: .move(edge: .top)))
                                 }
                             }
 
                             Spacer(minLength: 16)
 
-                            HStack(spacing: 12) {
+                            HStack(spacing: metrics.space(12)) {
                                 Text("⌘O Pasta")
                                 Text("·")
                                 Text("⌘M Modelo")
@@ -3938,20 +3963,20 @@ private struct PrismFloatingCardView: View {
                                 Text("·")
                                 Text("⌥⇧V Voz")
                             }
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .font(metrics.font(10, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.26))
-                            .padding(.bottom, 12)
+                            .padding(.bottom, metrics.space(12))
                         }
                         .frame(maxWidth: .infinity, minHeight: max(geo.size.height - 24, 180))
-                        .padding(.horizontal, 28)
+                        .padding(.horizontal, metrics.space(28))
                     }
                 }
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: metrics.space(14)) {
+                        HStack(spacing: metrics.space(10)) {
                             Text("Contexto carregado (\(sourcePillLabel)). Resuma em 1 clique ou pergunte abaixo.")
-                                .font(.system(size: 12))
+                                .font(metrics.font(12))
                                 .foregroundStyle(.white.opacity(0.72))
                             Spacer()
                             Button("Resumir") {
@@ -3962,7 +3987,7 @@ private struct PrismFloatingCardView: View {
                             .controlSize(.small)
                         }
                     }
-                    .padding(20)
+                    .padding(metrics.space(20))
                 }
             }
         }
@@ -3972,80 +3997,80 @@ private struct PrismFloatingCardView: View {
         let isTurnHovered = hoveredTurnID == turn.id
         let showActionsOpacity: Double = isTurnHovered ? 1.0 : (isLatest ? 0.56 : 0.0)
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: metrics.space(12)) {
             if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
                 if isPureQuickChat {
                     // Clean right-aligned obsidian user bubble (hugs text width naturally, selectable, zero bonequinho)
                     HStack(spacing: 0) {
                         Spacer(minLength: 56)
                         Text(visiblePrompt)
-                            .font(.system(size: 13.5))
+                            .font(metrics.font(13.5))
                             .foregroundStyle(.white.opacity(0.94))
                             .lineSpacing(3)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9.5)
+                            .padding(.horizontal, metrics.space(14))
+                            .padding(.vertical, metrics.space(9.5))
                             .background(
-                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                RoundedRectangle(cornerRadius: metrics.corner(15), style: .continuous)
                                     .fill(Color.white.opacity(0.085))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                RoundedRectangle(cornerRadius: metrics.corner(15), style: .continuous)
                                     .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
                             )
                             .frame(maxWidth: 540, alignment: .trailing)
                     }
                 } else {
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(alignment: .top, spacing: metrics.space(8)) {
                         Image(systemName: "sparkle")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: metrics.icon(10), weight: .semibold))
                             .foregroundStyle(prismAccent)
-                            .padding(.top, 3)
+                            .padding(.top, metrics.space(3))
                         SelectableMarkdownView(markdown: visiblePrompt, accent: prismAccentNS)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, metrics.space(12))
+                    .padding(.vertical, metrics.space(8))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
                             .fill(Color.white.opacity(0.06))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
                             .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
                     )
                 }
             }
 
             if let error = turn.error {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: metrics.space(8)) {
                     Label("Harness Error", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(metrics.font(12, weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.signalAmber)
                     SelectableMarkdownView(markdown: error, accent: prismAccentNS)
                     Button("Tentar novamente") {
                         session.retryTurn(turn)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, metrics.space(11))
+                    .padding(.vertical, metrics.space(5))
                     .background(Capsule().fill(MiniBoxTheme.signalAmber.opacity(0.24)))
                     .overlay(Capsule().strokeBorder(MiniBoxTheme.signalAmber.opacity(0.50), lineWidth: 0.7))
                 }
-                .padding(13)
+                .padding(metrics.space(13))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.09)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MiniBoxTheme.signalAmber.opacity(0.25), lineWidth: 0.7))
+                .background(RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous).fill(Color.orange.opacity(0.09)))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous).strokeBorder(MiniBoxTheme.signalAmber.opacity(0.25), lineWidth: 0.7))
             } else {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: metrics.space(10)) {
                     if !turn.webSources.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: metrics.space(6)) {
                                 Image(systemName: "globe.americas.fill")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: metrics.icon(10), weight: .semibold))
                                     .foregroundStyle(Color(red: 0.28, green: 0.78, blue: 0.98))
                                 ForEach(turn.webSources) { source in
                                     Button {
@@ -4053,17 +4078,17 @@ private struct PrismFloatingCardView: View {
                                             NSWorkspace.shared.open(url)
                                         }
                                     } label: {
-                                        HStack(spacing: 4) {
+                                        HStack(spacing: metrics.space(4)) {
                                             Text(source.domain)
-                                                .font(.system(size: 10, weight: .semibold))
+                                                .font(metrics.font(10, weight: .semibold))
                                                 .lineLimit(1)
                                             Image(systemName: "arrow.up.right")
-                                                .font(.system(size: 8, weight: .bold))
+                                                .font(.system(size: metrics.icon(8), weight: .bold))
                                                 .opacity(0.65)
                                         }
                                         .foregroundStyle(.white.opacity(0.86))
-                                        .padding(.horizontal, 7.5)
-                                        .padding(.vertical, 3.5)
+                                        .padding(.horizontal, metrics.space(7.5))
+                                        .padding(.vertical, metrics.space(3.5))
                                         .background(Capsule().fill(Color(red: 0.20, green: 0.72, blue: 0.96).opacity(0.14)))
                                         .overlay(Capsule().strokeBorder(Color(red: 0.28, green: 0.78, blue: 0.98).opacity(0.32), lineWidth: 0.65))
                                     }
@@ -4075,7 +4100,7 @@ private struct PrismFloatingCardView: View {
                     }
 
                     if turn.isRunning && (turn.markdown.isEmpty || isStreamingDeSlopJSON(turn) || isStreamingCalmJSON(turn)) {
-                        HStack(spacing: 9) {
+                        HStack(spacing: metrics.space(9)) {
                             ProgressView()
                                 .controlSize(.small)
                                 .scaleEffect(0.82)
@@ -4086,10 +4111,10 @@ private struct PrismFloatingCardView: View {
                                         ? "Destilando o essencial com calma…"
                                         : (turn.status.isEmpty ? "Pensando…" : turn.status))
                             )
-                                .font(.system(size: 11.5, design: .monospaced))
+                                .font(metrics.font(11.5, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.60))
                         }
-                        .padding(.vertical, 6)
+                        .padding(.vertical, metrics.space(6))
                     } else if !turn.isRunning, let report = turn.deSlopReport {
                         PrismDeSlopView(report: report)
                     } else if !turn.isRunning,
@@ -4108,14 +4133,14 @@ private struct PrismFloatingCardView: View {
 
                     // Quiet hover-revealed per-turn action bar
                     if !turn.isRunning && !turn.markdown.isEmpty {
-                        HStack(spacing: 6) {
-                            if let metrics = turn.metrics {
-                                HStack(spacing: 5) {
+                        HStack(spacing: metrics.space(6)) {
+                            if let timing = turn.metrics {
+                                HStack(spacing: metrics.space(5)) {
                                     Circle()
                                         .fill(MiniBoxTheme.signalGreen.opacity(0.75))
                                         .frame(width: 4.5, height: 4.5)
-                                    Text(metrics)
-                                        .font(.system(size: 10, design: .monospaced))
+                                    Text(timing)
+                                        .font(metrics.font(10, design: .monospaced))
                                         .foregroundStyle(.white.opacity(isTurnHovered ? 0.56 : 0.34))
                                         .lineLimit(1)
                                 }
@@ -4123,7 +4148,7 @@ private struct PrismFloatingCardView: View {
 
                             Spacer(minLength: 6)
 
-                            HStack(spacing: 4) {
+                            HStack(spacing: metrics.space(4)) {
                                 if let artifact = turn.visualArtifact {
                                     turnActionPill("Visual", symbol: "sparkles.rectangle.stack") {
                                         session.activeVisualArtifact = artifact
@@ -4186,7 +4211,7 @@ private struct PrismFloatingCardView: View {
                             .opacity(showActionsOpacity)
                             .animation(.easeOut(duration: 0.14), value: showActionsOpacity)
                         }
-                        .padding(.top, 3)
+                        .padding(.top, metrics.space(3))
                     }
                 }
                 .padding(.horizontal, isPureQuickChat ? 4 : 14)
@@ -4195,7 +4220,7 @@ private struct PrismFloatingCardView: View {
                 .background(
                     Group {
                         if !isPureQuickChat {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
                                 .fill(Color.white.opacity(session.isTranslucent ? 0.04 : 0.05))
                         }
                     }
@@ -4203,7 +4228,7 @@ private struct PrismFloatingCardView: View {
                 .overlay(
                     Group {
                         if !isPureQuickChat {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
                         }
                     }
@@ -4222,15 +4247,15 @@ private struct PrismFloatingCardView: View {
 
     private func turnActionPill(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: metrics.space(4)) {
                 Image(systemName: symbol)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
                 Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(metrics.font(10.5, weight: .medium))
             }
             .foregroundStyle(.white.opacity(0.78))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
+            .padding(.horizontal, metrics.space(8))
+            .padding(.vertical, metrics.space(3.5))
             .background(Capsule().fill(Color.white.opacity(0.08)))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
         }
@@ -4248,9 +4273,9 @@ private struct PrismFloatingCardView: View {
         let isHovered = hoveredControlID == id
         return Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: metrics.icon(10), weight: .semibold))
                 .foregroundStyle(isHovered ? .white : .white.opacity(0.80))
-                .frame(width: 24, height: 21)
+                .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(21))
                 .background(Capsule().fill(isHovered ? accent.opacity(0.28) : Color.white.opacity(0.08)))
                 .overlay(Capsule().strokeBorder(isHovered ? accent.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.6))
         }
@@ -4283,57 +4308,78 @@ private struct PrismFloatingCardView: View {
     // MARK: - Quick Chips & Command Input
 
     private var quickChipsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(activeQuickChips) { chip in
-                    let isHovered = hoveredControlID == "chip.\(chip.id)"
-                    Button {
-                        applyScratchInputIfNeeded()
-                        session.commandText = ""
-                        session.run(
-                            tier: chip.tier,
-                            instruction: chip.prompt,
-                            displayPrompt: chip.displayPrompt,
-                            useWebSearch: chip.useWebSearch,
-                            includeVault: true
-                        )
-                    } label: {
-                        HStack(spacing: 4.5) {
-                            Image(systemName: chip.symbol)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle((chip.accent ?? .white).opacity(isHovered ? 0.96 : 0.72))
-                            Text(chip.title)
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .foregroundStyle(.white.opacity(isHovered ? 0.94 : 0.68))
-                        .padding(.horizontal, 9.5)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            Capsule().fill(Color.white.opacity(isHovered ? 0.095 : 0.045))
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(Color.white.opacity(isHovered ? 0.16 : 0.08), lineWidth: 0.65)
-                        )
+        ViewThatFits(in: .horizontal) {
+            quickChips(limit: activeQuickChips.count)
+            quickChips(limit: 2)
+            quickChips(limit: 1)
+            quickChips(limit: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, metrics.space(16))
+        .padding(.top, metrics.space(4))
+        .padding(.bottom, metrics.space(6))
+    }
+
+    private func runQuickChip(_ chip: PrismQuickChip) {
+        applyScratchInputIfNeeded()
+        session.commandText = ""
+        session.run(
+            tier: chip.tier,
+            instruction: chip.prompt,
+            displayPrompt: chip.displayPrompt,
+            useWebSearch: chip.useWebSearch,
+            includeVault: true
+        )
+    }
+
+    private func quickChips(limit: Int) -> some View {
+        HStack(spacing: metrics.space(6)) {
+            ForEach(activeQuickChips.prefix(limit)) { chip in
+                let isHovered = hoveredControlID == "chip.\(chip.id)"
+                Button { runQuickChip(chip) } label: {
+                    HStack(spacing: metrics.space(4.5)) {
+                        Image(systemName: chip.symbol)
+                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                            .foregroundStyle((chip.accent ?? .white).opacity(isHovered ? 0.96 : 0.72))
+                        Text(chip.title)
+                            .font(metrics.font(10.5, weight: .medium))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(session.isRunning)
-                    .onHover { hovering in
-                        setHover(
-                            hovering,
-                            id: "chip.\(chip.id)",
-                            title: chip.title,
-                            detail: "Uses \(chipContextScopeSummary)",
-                            symbol: chip.symbol,
-                            accent: chip.accent ?? prismAccent,
-                            placement: .bottom
-                        )
-                    }
+                    .foregroundStyle(.white.opacity(isHovered ? 0.94 : 0.68))
+                    .padding(.horizontal, metrics.space(9.5))
+                    .padding(.vertical, metrics.space(4.5))
+                    .background(
+                        Capsule().fill(Color.white.opacity(isHovered ? 0.095 : 0.045))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(Color.white.opacity(isHovered ? 0.16 : 0.08), lineWidth: 0.65)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(session.isRunning)
+                .onHover { hovering in
+                    setHover(
+                        hovering,
+                        id: "chip.\(chip.id)",
+                        title: chip.title,
+                        detail: "Uses \(chipContextScopeSummary)",
+                        symbol: chip.symbol,
+                        accent: chip.accent ?? prismAccent,
+                        placement: .bottom
+                    )
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 6)
+            if limit < activeQuickChips.count {
+                Menu {
+                    ForEach(activeQuickChips.dropFirst(limit)) { chip in
+                        Button { runQuickChip(chip) } label: { Label(chip.title, systemImage: chip.symbol) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.system(size: metrics.icon(16)))
+                }
+                .menuStyle(.borderlessButton).fixedSize().help("Mais ações")
+            }
         }
+        .fixedSize()
     }
 
     private var commandTextBinding: Binding<String> {
@@ -4373,33 +4419,33 @@ private struct PrismFloatingCardView: View {
         return Button {
             showWorkspacePopover.toggle()
         } label: {
-            HStack(spacing: 4.5) {
+            HStack(spacing: metrics.space(4.5)) {
                 Image(systemName: isAttached ? (isFullPower ? "folder.fill.badge.gearshape" : "folder.fill") : "folder")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
                     .foregroundStyle(isAttached ? pillAccent : .white.opacity(isHovered || showWorkspacePopover ? 0.85 : 0.56))
                 if let folderName {
                     Text(folderName)
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.94))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(maxWidth: 112, alignment: .leading)
+                        .frame(maxWidth: 112 * metrics.text, alignment: .leading)
                     Text("·")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(metrics.font(9.5, weight: .bold))
                         .foregroundStyle(.white.opacity(0.40))
                     Text(isFullPower ? "Full Power" : "Leitura")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(metrics.font(9, weight: .bold))
                         .foregroundStyle(pillAccent)
                         .lineLimit(1)
                 } else {
                     Text("Pasta")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(metrics.font(9.5, weight: .semibold))
                         .foregroundStyle(isHovered || showWorkspacePopover ? .white : .white.opacity(0.72))
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 9)
-            .frame(height: 25)
+            .padding(.horizontal, metrics.space(9))
+            .frame(minHeight: metrics.controlHeight(25))
             .background(
                 Capsule().fill(
                     isAttached
@@ -4457,23 +4503,35 @@ private struct PrismFloatingCardView: View {
         let activeProfile = session.effectiveProfile
         let isCustom = session.profileOverride != nil
         let isHovered = hoveredControlID == "command.model"
+        let local = activeProfile.backend == .splashLocal
+        let managed = local && MiniBoxSplashTier.allCases.contains { $0.endpointURL == activeProfile.resolvedEndpointURL }
+        let pinned = MiniBoxSplashTier.from(profile: activeProfile)
+        let changing = local && (splash.switchingTo != nil || session.turns.last?.status.hasPrefix("Trocando Splash") == true)
+        let resident = managed && activeProfile.model == "auto" ? splash.activeTier : nil
+        let isActive = splash.activeTier != nil && (pinned ?? resident) == splash.activeTier
+        let badge = resident.map { "\($0.shortBadge) · \(activeProfile.effort.label)" } ?? activeProfile.badgeLabel
         return Button {
             showModelSwitcherPopover.toggle()
         } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(isCustom ? prismAccent : MiniBoxTheme.signalGreen.opacity(0.85))
-                    .frame(width: 5.5, height: 5.5)
-                Text(activeProfile.badgeLabel)
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            HStack(spacing: metrics.space(5)) {
+                if changing {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Circle()
+                        .fill(managed ? (isActive ? MiniBoxTheme.signalGreen : Color.white.opacity(0.42)) :
+                            (isCustom ? prismAccent : MiniBoxTheme.signalGreen.opacity(0.85)))
+                        .frame(width: 5.5, height: 5.5)
+                }
+                Text(changing ? "Trocando (~15s)…" : badge)
+                    .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(isCustom || isHovered || showModelSwitcherPopover ? .white : .white.opacity(0.76))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: metrics.icon(8), weight: .bold))
                     .foregroundStyle(.white.opacity(isCustom || isHovered ? 0.85 : 0.48))
             }
-            .padding(.horizontal, 9)
-            .frame(height: 25)
+            .padding(.horizontal, metrics.space(9))
+            .frame(minHeight: metrics.controlHeight(25))
             .background(
                 Capsule().fill(
                     isCustom || showModelSwitcherPopover
@@ -4491,6 +4549,9 @@ private struct PrismFloatingCardView: View {
             )
         }
         .buttonStyle(.plain)
+        .task(id: local && !session.isRunning) {
+            if local && !session.isRunning { await splash.refresh() }
+        }
         .popover(isPresented: $showModelSwitcherPopover, arrowEdge: .top) {
             PrismModelSwitcherPopover(session: session)
         }
@@ -4499,7 +4560,7 @@ private struct PrismFloatingCardView: View {
                 hovering,
                 id: "command.model",
                 title: isCustom ? "Modelo Customizado (⌘M)" : "Modelo / Harness (⌘M)",
-                detail: "\(activeProfile.badgeLabel) · troca instantânea sem resetar o chat",
+                detail: "\(badge) · mantém o histórico do chat",
                 symbol: "cpu",
                 accent: isCustom ? prismAccent : MiniBoxTheme.signalGreen,
                 placement: .bottom
@@ -4515,20 +4576,20 @@ private struct PrismFloatingCardView: View {
         return Button {
             showModePopover.toggle()
         } label: {
-            HStack(spacing: 4.5) {
+            HStack(spacing: metrics.space(4.5)) {
                 Image(systemName: activeMode.symbolName)
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
                     .foregroundStyle(activeMode == .fast ? .white.opacity(0.74) : modeAccent)
                 Text(activeMode.title)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(metrics.font(10, weight: .semibold))
                     .foregroundStyle(activeMode == .fast ? .white.opacity(0.86) : .white)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: metrics.icon(8), weight: .bold))
                     .foregroundStyle(.white.opacity(isHovered || showModePopover ? 0.85 : 0.45))
             }
-            .padding(.horizontal, 9)
-            .frame(height: 25)
+            .padding(.horizontal, metrics.space(9))
+            .frame(minHeight: metrics.controlHeight(25))
             .background(
                 Capsule().fill(
                     activeMode == .fast
@@ -4547,7 +4608,7 @@ private struct PrismFloatingCardView: View {
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showModePopover, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: metrics.space(4)) {
                 ForEach(PrismChatMode.allCases) { mode in
                     let isSelected = session.chatMode == mode
                     let accent = accentColor(for: mode)
@@ -4555,36 +4616,36 @@ private struct PrismFloatingCardView: View {
                         switchChatMode(mode)
                         showModePopover = false
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: metrics.space(8)) {
                             Image(systemName: mode.symbolName)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: metrics.icon(11), weight: .semibold))
                                 .foregroundStyle(isSelected ? accent : .white.opacity(0.65))
-                                .frame(width: 16)
-                            VStack(alignment: .leading, spacing: 1) {
+                                .frame(width: metrics.icon(16))
+                            VStack(alignment: .leading, spacing: metrics.space(1)) {
                                 Text(mode.title)
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(metrics.font(11.5, weight: .semibold))
                                     .foregroundStyle(.white)
                                 Text(modelSubtitle(for: mode))
-                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .font(metrics.font(9.5, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.48))
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 10)
                             Text(mode.shortcutHint)
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(isSelected ? accent : .white.opacity(0.38))
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(7))
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                                 .fill(isSelected ? accent.opacity(0.18) : Color.clear)
                         )
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(8)
+            .padding(metrics.space(8))
             .frame(width: 248)
             .preferredColorScheme(.dark)
         }
@@ -4605,22 +4666,22 @@ private struct PrismFloatingCardView: View {
         let isListening = voiceController.state.isListening
         let isRequestingVoice = voiceController.state == .requestingPermission
         let hasText = !session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let composerShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let composerShape = RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
         let borderColor: Color = {
             if isListening { return MiniBoxTheme.vermilion.opacity(0.62) }
             if isCommandFocused { return Color.white.opacity(0.22) }
             return Color.white.opacity(0.11)
         }()
 
-        return VStack(spacing: 8) {
+        return VStack(spacing: metrics.space(8)) {
             MiniBoxContextBar(draft: commandTextBinding)
             if let voiceErr = voiceController.state.errorMessage {
-                HStack(spacing: 6) {
+                HStack(spacing: metrics.space(6)) {
                     Image(systemName: "mic.slash.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: metrics.icon(10.5), weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.signalAmber)
                     Text(voiceErr)
-                        .font(.system(size: 10.5))
+                        .font(metrics.font(10.5))
                         .foregroundStyle(.white.opacity(0.84))
                         .lineLimit(2)
                     Spacer(minLength: 4)
@@ -4628,39 +4689,39 @@ private struct PrismFloatingCardView: View {
                         voiceController.clearError()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: metrics.icon(9.5), weight: .bold))
                             .foregroundStyle(.white.opacity(0.6))
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(MiniBoxTheme.signalAmber.opacity(0.14)))
+                .padding(.horizontal, metrics.space(10))
+                .padding(.vertical, metrics.space(6))
+                .background(RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous).fill(MiniBoxTheme.signalAmber.opacity(0.14)))
             }
 
             // Elevated Obsidian Glass Multiline Composer Card
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: metrics.space(9)) {
                 if isListening || isRequestingVoice {
-                    HStack(spacing: 8) {
+                    HStack(spacing: metrics.space(8)) {
                         PrismVoiceWaveform(level: voiceController.audioLevel, isListening: isListening)
                         Text(isListening ? "Ouvindo (\(voiceController.language.shortLabel))…" : "Preparando microfone…")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(metrics.font(11, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.86))
                         Spacer(minLength: 6)
                         Button {
                             voiceController.toggleLanguage()
                         } label: {
                             Text(voiceController.language.shortLabel)
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .font(metrics.font(9.5, weight: .bold, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.88))
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 3)
+                                .padding(.horizontal, metrics.space(6.5))
+                                .padding(.vertical, metrics.space(3))
                                 .background(Capsule().fill(Color.white.opacity(0.11)))
                         }
                         .buttonStyle(.plain)
                         .help("Trocar idioma do ditado (PT / EN)")
                     }
-                    .padding(.bottom, 1)
+                    .padding(.bottom, metrics.space(1))
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
@@ -4673,7 +4734,7 @@ private struct PrismFloatingCardView: View {
                     axis: .vertical
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
+                .font(metrics.font(13.5))
                 .foregroundStyle(.white.opacity(0.95))
                 .lineLimit(1...6)
                 .focused($isCommandFocused)
@@ -4682,29 +4743,41 @@ private struct PrismFloatingCardView: View {
                 }
 
                 // Integrated Bottom Composer Toolbar (1 Mode Menu + Workspace + Model | Voice + Ice-White Send)
-                HStack(spacing: 6) {
-                    modePickerMenuButton
-                    workspacePillButton
-                    modelSwitcherPillButton
-
-                    Spacer(minLength: 6)
+                HStack(spacing: metrics.space(6)) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: metrics.space(6)) {
+                            modePickerMenuButton
+                            workspacePillButton
+                            modelSwitcherPillButton
+                            if session.chatMode == .deep, session.effectiveProfile.backend == .splashLocal,
+                               splash.installedTiers.contains(.deep), splash.activeTier != .deep, splash.switchingTo == nil {
+                                Button("🧠 Usar Deep") { session.switchSplash(to: .deep) }
+                                    .buttonStyle(.plain)
+                                    .font(metrics.font(10, weight: .semibold))
+                                    .padding(.horizontal, metrics.space(8))
+                                    .frame(minHeight: metrics.controlHeight(25))
+                                    .background(Capsule().fill(prismAccent.opacity(0.25)))
+                                    .help("Trocar para Qwen3.8-27B (~15s)")
+                            }
+                        }
+                    }.fixedSize(horizontal: false, vertical: true)
 
                     if !session.isRunning {
                         Button {
                             toggleVoiceDictation()
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: metrics.space(4)) {
                                 Image(systemName: isListening ? "stop.fill" : "mic.fill")
-                                    .font(.system(size: isListening ? 9.5 : 11.5, weight: .semibold))
+                                    .font(metrics.font(isListening ? 9.5 : 11.5, weight: .semibold))
                                 if isListening {
                                     Text("Parar")
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(metrics.font(10.5, weight: .semibold))
                                 }
                             }
                             .foregroundStyle(isListening ? .white : .white.opacity(hoveredControlID == "command.voice" ? 0.96 : 0.66))
                             .padding(.horizontal, isListening ? 9.5 : 0)
                             .frame(minWidth: 28)
-                            .frame(height: 28)
+                            .frame(minHeight: metrics.controlHeight(28))
                             .background(
                                 Capsule().fill(
                                     isListening
@@ -4737,15 +4810,15 @@ private struct PrismFloatingCardView: View {
 
                     if session.isRunning {
                         Button(action: onHideWindow) {
-                            HStack(spacing: 4.5) {
+                            HStack(spacing: metrics.space(4.5)) {
                                 Image(systemName: "eye.slash")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: metrics.icon(10), weight: .semibold))
                                 Text("Esconder")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .font(metrics.font(10.5, weight: .semibold))
                             }
                             .foregroundStyle(.white.opacity(0.86))
-                            .padding(.horizontal, 9.5)
-                            .frame(height: 28)
+                            .padding(.horizontal, metrics.space(9.5))
+                            .frame(minHeight: metrics.controlHeight(28))
                             .background(Capsule().fill(Color.white.opacity(0.08)))
                             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.65))
                             .contentShape(Capsule())
@@ -4757,9 +4830,9 @@ private struct PrismFloatingCardView: View {
                             session.cancel()
                         } label: {
                             Image(systemName: "stop.fill")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.system(size: metrics.icon(10), weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
+                                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
                                 .background(Circle().fill(MiniBoxTheme.vermilion))
                         }
                         .buttonStyle(.plain)
@@ -4769,9 +4842,9 @@ private struct PrismFloatingCardView: View {
                             submitCommand()
                         } label: {
                             Image(systemName: "arrow.up")
-                                .font(.system(size: 12.5, weight: .bold))
+                                .font(.system(size: metrics.icon(12.5), weight: .bold))
                                 .foregroundStyle(hasText ? Color(red: 0.06, green: 0.065, blue: 0.08) : .white.opacity(0.28))
-                                .frame(width: 28, height: 28)
+                                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
                                 .background(
                                     Circle().fill(
                                         hasText
@@ -4786,9 +4859,9 @@ private struct PrismFloatingCardView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
+            .padding(.horizontal, metrics.space(14))
+            .padding(.top, metrics.space(12))
+            .padding(.bottom, metrics.space(10))
             .background(
                 ZStack {
                     composerShape.fill(Color(red: 0.095, green: 0.102, blue: 0.128).opacity(session.isTranslucent ? 0.88 : 0.96))
@@ -4814,7 +4887,7 @@ private struct PrismFloatingCardView: View {
                         )
                     )
                     .frame(height: 0.75)
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, metrics.space(22))
                     .allowsHitTesting(false)
             }
             .shadow(color: .black.opacity(0.32), radius: 14, y: 6)
@@ -4950,6 +5023,7 @@ private struct PrismFloatingCardView: View {
 // MARK: - Collapsible Left History Rail
 
 private struct PrismHistoryRailView: View {
+    @Environment(\.miniboxScale) private var metrics
     let activeSessionID: UUID
     let isTranslucent: Bool
     @Binding var query: String
@@ -4969,49 +5043,49 @@ private struct PrismHistoryRailView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Header: HISTORY + count + "+ New"
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.space(6)) {
                 Text("HISTORY")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .font(metrics.font(9.5, weight: .bold, design: .monospaced))
                     .tracking(0.8)
                     .foregroundStyle(.white.opacity(0.55))
 
                 Text("\(filteredItems.count)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.65))
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 1.5)
+                    .padding(.horizontal, metrics.space(5.5))
+                    .padding(.vertical, metrics.space(1.5))
                     .background(Capsule().fill(Color.white.opacity(0.08)))
 
                 Spacer()
 
                 Button(action: onNewSession) {
-                    HStack(spacing: 3) {
+                    HStack(spacing: metrics.space(3)) {
                         Image(systemName: "plus")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: metrics.icon(9.5), weight: .bold))
                         Text("New")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                     }
                     .foregroundStyle(.white.opacity(0.90))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
+                    .padding(.horizontal, metrics.space(8))
+                    .padding(.vertical, metrics.space(3.5))
                     .background(Capsule().fill(prismAccent.opacity(0.32)))
                     .overlay(Capsule().strokeBorder(prismAccent.opacity(0.55), lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
                 .help("Start a fresh scratchpad session")
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .padding(.bottom, 7)
+            .padding(.horizontal, metrics.space(10))
+            .padding(.top, metrics.space(10))
+            .padding(.bottom, metrics.space(7))
 
             // Instant Search Input
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.space(6)) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: metrics.icon(10.5)))
                     .foregroundStyle(.white.opacity(0.42))
                 TextField("Search…", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(metrics.font(11.5))
                     .foregroundStyle(.white)
                     .focused(isSearchFocused)
                 if !query.isEmpty {
@@ -5019,22 +5093,22 @@ private struct PrismHistoryRailView: View {
                         query = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
+                            .font(.system(size: metrics.icon(11)))
                             .foregroundStyle(.white.opacity(0.45))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5.5)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.6))
-            .padding(.horizontal, 10)
-            .padding(.bottom, 7)
+            .padding(.horizontal, metrics.space(8))
+            .padding(.vertical, metrics.space(5.5))
+            .background(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).fill(Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.6))
+            .padding(.horizontal, metrics.space(10))
+            .padding(.bottom, metrics.space(7))
 
             // 1-Click Compact Type Filter Pills (All · Chat · YT · Transc. · Snap)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+                HStack(spacing: metrics.space(4)) {
                     ForEach(PrismSessionFilter.allCases) { option in
                         let isSelected = filter == option
                         Button {
@@ -5042,18 +5116,18 @@ private struct PrismHistoryRailView: View {
                                 filter = (isSelected && option != .all) ? .all : option
                             }
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(spacing: metrics.space(3)) {
                                 if option != .all {
                                     Image(systemName: option.symbolName)
-                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .font(.system(size: metrics.icon(8.5), weight: .semibold))
                                 }
                                 Text(option.compactLabel)
-                                    .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
+                                    .font(metrics.font(9.5, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
                             }
                             .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
                             .padding(.horizontal, option == .all ? 6.5 : 5.5)
-                            .padding(.vertical, 3.5)
+                            .padding(.vertical, metrics.space(3.5))
                             .background(
                                 Capsule().fill(isSelected ? option.tintColor.opacity(0.34) : Color.white.opacity(0.05))
                             )
@@ -5068,28 +5142,28 @@ private struct PrismHistoryRailView: View {
                         .help(option == .all ? "Show all sessions" : "Filter \(option.title) (click again to clear)")
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, metrics.space(10))
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, metrics.space(8))
 
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
 
             // Session List
             if filteredItems.isEmpty {
-                VStack(spacing: 6) {
+                VStack(spacing: metrics.space(6)) {
                     Spacer()
                     Image(systemName: filter == .all ? (query.isEmpty ? "clock.arrow.circlepath" : "magnifyingglass") : filter.symbolName)
-                        .font(.system(size: 18))
+                        .font(.system(size: metrics.icon(18)))
                         .foregroundStyle(.white.opacity(0.28))
                     Text(filter == .all ? (query.isEmpty ? "No saved sessions yet" : "No matches") : "No \(filter.title) items")
-                        .font(.system(size: 11))
+                        .font(metrics.font(11))
                         .foregroundStyle(.white.opacity(0.45))
                     if filter != .all || !query.isEmpty {
                         Button("Show All") {
                             filter = .all
                             query = ""
                         }
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(metrics.font(10.5, weight: .semibold))
                         .foregroundStyle(prismAccent)
                         .buttonStyle(.plain)
                     }
@@ -5098,7 +5172,7 @@ private struct PrismHistoryRailView: View {
                 .frame(maxWidth: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 4) {
+                    LazyVStack(spacing: metrics.space(4)) {
                         ForEach(filteredItems) { item in
                             PrismHistoryRowView(
                                 item: item,
@@ -5109,7 +5183,7 @@ private struct PrismHistoryRailView: View {
                             )
                         }
                     }
-                    .padding(8)
+                    .padding(metrics.space(8))
                 }
             }
         }
@@ -5118,6 +5192,7 @@ private struct PrismHistoryRailView: View {
 }
 
 private struct PrismHistoryRowView: View {
+    @Environment(\.miniboxScale) private var metrics
     let item: PrismSessionSummary
     let isActive: Bool
     let onSelect: () -> Void
@@ -5128,25 +5203,25 @@ private struct PrismHistoryRowView: View {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 3.5) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: metrics.space(3.5)) {
+                HStack(spacing: metrics.space(4)) {
                     if item.isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .font(.system(size: metrics.icon(8.5), weight: .bold))
                             .foregroundStyle(prismAccent)
                     }
                     Text(item.title)
-                        .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+                        .font(metrics.font(11.5, weight: isActive ? .semibold : .medium))
                         .foregroundStyle(isActive ? .white : .white.opacity(0.86))
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     if isHovering {
-                        HStack(spacing: 3) {
+                        HStack(spacing: metrics.space(3)) {
                             Button(action: onTogglePin) {
                                 Image(systemName: item.isPinned ? "pin.slash" : "pin")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
                                     .foregroundStyle(item.isPinned ? prismAccent : .white.opacity(0.65))
-                                    .frame(width: 18, height: 18)
+                                    .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
                                     .background(Circle().fill(Color.white.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
@@ -5154,9 +5229,9 @@ private struct PrismHistoryRowView: View {
 
                             Button(action: onDelete) {
                                 Image(systemName: "xmark")
-                                    .font(.system(size: 8.5, weight: .bold))
+                                    .font(.system(size: metrics.icon(8.5), weight: .bold))
                                     .foregroundStyle(.white.opacity(0.65))
-                                    .frame(width: 18, height: 18)
+                                    .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
                                     .background(Circle().fill(Color.white.opacity(0.10)))
                             }
                             .buttonStyle(.plain)
@@ -5165,59 +5240,59 @@ private struct PrismHistoryRowView: View {
                     }
                 }
 
-                HStack(spacing: 5) {
+                HStack(spacing: metrics.space(5)) {
                     Text("\(item.sourceAppName) · \(item.shortAgeLabel)")
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(metrics.font(9.5, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.48))
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
 
-                    HStack(spacing: 4) {
+                    HStack(spacing: metrics.space(4)) {
                         if item.isYouTube {
                             Image(systemName: "play.rectangle.fill")
-                                .font(.system(size: 8.5))
+                                .font(.system(size: metrics.icon(8.5)))
                                 .foregroundStyle(PrismSessionFilter.youtube.tintColor)
                         } else if item.isScreenshot {
                             Image(systemName: "photo.fill")
-                                .font(.system(size: 8.5))
+                                .font(.system(size: metrics.icon(8.5)))
                                 .foregroundStyle(PrismSessionFilter.screenshot.tintColor)
                         } else if item.isTranscript {
                             Image(systemName: "doc.text.fill")
-                                .font(.system(size: 8.5))
+                                .font(.system(size: metrics.icon(8.5)))
                                 .foregroundStyle(PrismSessionFilter.transcript.tintColor)
                         } else if item.isChat {
                             Image(systemName: "bubble.left.and.text.bubble.right.fill")
-                                .font(.system(size: 8.5))
+                                .font(.system(size: metrics.icon(8.5)))
                                 .foregroundStyle(PrismSessionFilter.chat.tintColor)
                         }
                         if item.audioFilePath != nil {
                             Image(systemName: "waveform")
-                                .font(.system(size: 8.5))
+                                .font(.system(size: metrics.icon(8.5)))
                                 .foregroundStyle(MiniBoxTheme.signalGreen.opacity(0.85))
                         }
                         if item.memoryNoteCount > 0 {
                             Image(systemName: "bookmark.fill")
-                                .font(.system(size: 8.5))
+                                .font(.system(size: metrics.icon(8.5)))
                                 .foregroundStyle(prismAccent.opacity(0.9))
                         }
                         if item.systemContextName != nil {
                             Image(systemName: "cpu")
-                                .font(.system(size: 8.5))
+                                .font(.system(size: metrics.icon(8.5)))
                                 .foregroundStyle(.white.opacity(0.62))
                         }
                     }
                 }
             }
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, metrics.space(8.5))
+            .padding(.vertical, metrics.space(6.5))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                     .fill(isActive ? prismAccent.opacity(0.20) : (isHovering ? Color.white.opacity(0.06) : Color.clear))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                     .strokeBorder(isActive ? prismAccent.opacity(0.55) : Color.clear, lineWidth: 0.85)
             )
         }
@@ -5231,6 +5306,7 @@ private struct PrismHistoryRowView: View {
 // MARK: - Load System Context Popover ("Carregar Sistema")
 
 private struct PrismSystemContextPopover: View {
+    @Environment(\.miniboxScale) private var metrics
     let activeContext: PrismSystemContext?
     let recentContexts: [PrismSystemContext]
     let onSelect: (PrismSystemContext?) -> Void
@@ -5241,22 +5317,22 @@ private struct PrismSystemContextPopover: View {
     @State private var customInstructions: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
             HStack {
                 Label("Load System Context", systemImage: "cpu")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(metrics.font(12, weight: .bold))
                     .foregroundStyle(.white)
                 Spacer()
                 if let activeContext {
                     Text(activeContext.shortLabel)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(prismAccent)
                         .lineLimit(1)
                 }
             }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: metrics.space(10)) {
                     // Default Prism (None)
                     presetRow(
                         title: "Default Prism (None)",
@@ -5269,7 +5345,7 @@ private struct PrismSystemContextPopover: View {
 
                     // Built-in Presets
                     sectionHeader("BUILT-IN PRESETS")
-                    VStack(spacing: 4) {
+                    VStack(spacing: metrics.space(4)) {
                         ForEach(PrismSystemContext.builtInPresets) { preset in
                             presetRow(
                                 title: preset.name,
@@ -5285,9 +5361,9 @@ private struct PrismSystemContextPopover: View {
                     // Recent Files & Custom Contexts
                     if !recentContexts.isEmpty {
                         sectionHeader("RECENT LOADED")
-                        VStack(spacing: 4) {
+                        VStack(spacing: metrics.space(4)) {
                             ForEach(recentContexts) { recent in
-                                HStack(spacing: 6) {
+                                HStack(spacing: metrics.space(6)) {
                                     presetRow(
                                         title: recent.shortLabel,
                                         subtitle: recent.sourceFilePath ?? String(recent.instructions.prefix(64)),
@@ -5301,9 +5377,9 @@ private struct PrismSystemContextPopover: View {
                                         onRemoveRecent(recent.id)
                                     } label: {
                                         Image(systemName: "xmark")
-                                            .font(.system(size: 9, weight: .bold))
+                                            .font(.system(size: metrics.icon(9), weight: .bold))
                                             .foregroundStyle(.white.opacity(0.45))
-                                            .frame(width: 20, height: 20)
+                                            .frame(width: metrics.controlHeight(20), height: metrics.controlHeight(20))
                                     }
                                     .buttonStyle(.plain)
                                     .help("Remove from recent list")
@@ -5314,54 +5390,54 @@ private struct PrismSystemContextPopover: View {
 
                     // Load File (.md / .txt)
                     Button(action: onOpenFilePicker) {
-                        HStack(spacing: 7) {
+                        HStack(spacing: metrics.space(7)) {
                             Image(systemName: "folder.badge.plus")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: metrics.icon(11.5), weight: .semibold))
                                 .foregroundStyle(prismAccent)
                             Text("Load File (.md / .txt)…")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(metrics.font(11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                             Spacer()
                             Text("≤ 16KB")
-                                .font(.system(size: 9.5, design: .monospaced))
+                                .font(metrics.font(9.5, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.45))
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(prismAccent.opacity(0.14)))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(prismAccent.opacity(0.38), lineWidth: 0.75))
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(8))
+                        .background(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).fill(prismAccent.opacity(0.14)))
+                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).strokeBorder(prismAccent.opacity(0.38), lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
 
                     // Inline Custom System Editor
                     sectionHeader("CUSTOM SYSTEM INSTRUCTIONS")
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: metrics.space(6)) {
                         TextField("Name (e.g. Security Reviewer)", text: $customName)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 11.5))
+                            .font(metrics.font(11.5))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+                            .padding(.horizontal, metrics.space(8))
+                            .padding(.vertical, metrics.space(6))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
 
                         ZStack(alignment: .topLeading) {
                             if customInstructions.isEmpty {
                                 Text("System instructions, persona, or project rules…")
-                                    .font(.system(size: 11.5))
+                                    .font(metrics.font(11.5))
                                     .foregroundStyle(.white.opacity(0.32))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
+                                    .padding(.horizontal, metrics.space(10))
+                                    .padding(.vertical, metrics.space(8))
                                     .allowsHitTesting(false)
                             }
                             TextEditor(text: $customInstructions)
-                                .font(.system(size: 11.5))
+                                .font(metrics.font(11.5))
                                 .foregroundStyle(.white)
                                 .scrollContentBackground(.hidden)
-                                .padding(5)
+                                .padding(metrics.space(5))
                                 .frame(height: 76)
                         }
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                        .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
 
                         HStack {
                             Spacer()
@@ -5385,7 +5461,7 @@ private struct PrismSystemContextPopover: View {
             }
             .frame(maxHeight: 390)
         }
-        .padding(14)
+        .padding(metrics.space(14))
         .frame(width: 330)
         .onAppear {
             if let activeContext, !activeContext.isFileBacked,
@@ -5399,10 +5475,10 @@ private struct PrismSystemContextPopover: View {
 
     private func sectionHeader(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            .font(metrics.font(9.5, weight: .bold, design: .monospaced))
             .tracking(0.8)
             .foregroundStyle(.white.opacity(0.45))
-            .padding(.top, 2)
+            .padding(.top, metrics.space(2))
     }
 
     private func presetRow(
@@ -5413,37 +5489,37 @@ private struct PrismSystemContextPopover: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: metrics.space(8)) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: metrics.icon(11), weight: .semibold))
                     .foregroundStyle(isSelected ? prismAccent : .white.opacity(0.60))
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1.5) {
+                    .frame(width: metrics.icon(16))
+                VStack(alignment: .leading, spacing: metrics.space(1.5)) {
                     Text(title)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(metrics.font(11.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(metrics.font(10))
                         .foregroundStyle(.white.opacity(0.50))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.system(size: metrics.icon(12)))
                         .foregroundStyle(prismAccent)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, metrics.space(8))
+            .padding(.vertical, metrics.space(6))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                     .fill(isSelected ? prismAccent.opacity(0.18) : Color.white.opacity(0.04))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                     .strokeBorder(isSelected ? prismAccent.opacity(0.45) : Color.white.opacity(0.06), lineWidth: 0.7)
             )
         }
@@ -5454,23 +5530,24 @@ private struct PrismSystemContextPopover: View {
 // MARK: - Per-Item Persistent Memory Popover
 
 private struct PrismItemMemoryPopover: View {
+    @Environment(\.miniboxScale) private var metrics
     @Bindable var session: PrismCardSession
     @State private var summaryDraft: String = ""
     @State private var newNoteText: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: metrics.space(11)) {
+            HStack(spacing: metrics.space(8)) {
                 Label("Item Memory", systemImage: "bookmark.fill")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(metrics.font(12, weight: .bold))
                     .foregroundStyle(.white)
 
                 if !session.memory.isEmpty {
                     Text("\(session.memory.noteCount)")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(prismAccent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
+                        .padding(.horizontal, metrics.space(6))
+                        .padding(.vertical, metrics.space(1.5))
                         .background(Capsule().fill(prismAccent.opacity(0.18)))
                 }
 
@@ -5479,20 +5556,20 @@ private struct PrismItemMemoryPopover: View {
                 Button {
                     session.distillMemory()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: metrics.space(4)) {
                         if session.isDistillingMemory {
                             ProgressView()
                                 .controlSize(.mini)
                         } else {
                             Image(systemName: "sparkles")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: metrics.icon(10), weight: .semibold))
                         }
                         Text(session.isDistillingMemory ? "Distilling…" : "Distill Memory")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 8.5)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, metrics.space(8.5))
+                    .padding(.vertical, metrics.space(4))
                     .background(Capsule().fill(prismAccent.opacity(0.35)))
                     .overlay(Capsule().strokeBorder(prismAccent.opacity(0.65), lineWidth: 0.7))
                 }
@@ -5502,20 +5579,20 @@ private struct PrismItemMemoryPopover: View {
             }
 
             // Editable Summary
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: metrics.space(5)) {
                 Text("SUMMARY")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .font(metrics.font(9.5, weight: .bold, design: .monospaced))
                     .tracking(0.8)
                     .foregroundStyle(.white.opacity(0.45))
 
                 TextField("Short persistent summary for future follow-ups…", text: $summaryDraft, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(metrics.font(11.5))
                     .foregroundStyle(.white)
                     .lineLimit(2...4)
-                    .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.06)))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                    .padding(metrics.space(8))
+                    .background(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).fill(Color.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
                     .onSubmit {
                         session.updateMemorySummary(summaryDraft)
                     }
@@ -5525,28 +5602,28 @@ private struct PrismItemMemoryPopover: View {
             }
 
             // Remembered Notes List
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: metrics.space(6)) {
                 Text("REMEMBERED FACTS & DECISIONS")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .font(metrics.font(9.5, weight: .bold, design: .monospaced))
                     .tracking(0.8)
                     .foregroundStyle(.white.opacity(0.45))
 
                 if session.memory.notes.isEmpty {
                     Text("No remembered notes yet. Click bookmark on any turn, add one below, or tap Distill Memory.")
-                        .font(.system(size: 11))
+                        .font(metrics.font(11))
                         .foregroundStyle(.white.opacity(0.45))
-                        .padding(.vertical, 4)
+                        .padding(.vertical, metrics.space(4))
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: metrics.space(5)) {
                             ForEach(Array(session.memory.notes.enumerated()), id: \.offset) { idx, note in
-                                HStack(alignment: .top, spacing: 7) {
+                                HStack(alignment: .top, spacing: metrics.space(7)) {
                                     Circle()
                                         .fill(prismAccent)
                                         .frame(width: 5, height: 5)
-                                        .padding(.top, 5)
+                                        .padding(.top, metrics.space(5))
                                     Text(note)
-                                        .font(.system(size: 11.5))
+                                        .font(metrics.font(11.5))
                                         .foregroundStyle(.white.opacity(0.88))
                                         .fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 4)
@@ -5554,17 +5631,17 @@ private struct PrismItemMemoryPopover: View {
                                         session.removeMemoryNote(at: idx)
                                     } label: {
                                         Image(systemName: "xmark")
-                                            .font(.system(size: 8.5, weight: .bold))
+                                            .font(.system(size: metrics.icon(8.5), weight: .bold))
                                             .foregroundStyle(.white.opacity(0.48))
-                                            .frame(width: 18, height: 18)
+                                            .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
                                             .background(Circle().fill(Color.white.opacity(0.07)))
                                     }
                                     .buttonStyle(.plain)
                                     .help("Remove note")
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.045)))
+                                .padding(.horizontal, metrics.space(8))
+                                .padding(.vertical, metrics.space(6))
+                                .background(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).fill(Color.white.opacity(0.045)))
                             }
                         }
                     }
@@ -5573,15 +5650,15 @@ private struct PrismItemMemoryPopover: View {
             }
 
             // Quick Add Note Input
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.space(6)) {
                 TextField("+ Add fact or decision…", text: $newNoteText)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(metrics.font(11.5))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.06)))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                    .padding(.horizontal, metrics.space(8))
+                    .padding(.vertical, metrics.space(6))
+                    .background(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).fill(Color.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
                     .onSubmit {
                         addNewNote()
                     }
@@ -5595,7 +5672,7 @@ private struct PrismItemMemoryPopover: View {
                 .disabled(newNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(14)
+        .padding(metrics.space(14))
         .frame(width: 345)
         .onAppear {
             summaryDraft = session.memory.summary
@@ -5619,7 +5696,9 @@ private struct PrismItemMemoryPopover: View {
 // MARK: - On-the-Fly Model, Harness & Effort Switcher Popover
 
 private struct PrismModelSwitcherPopover: View {
+    @Environment(\.miniboxScale) private var metrics
     @Bindable var session: PrismCardSession
+    private let splash = MiniBoxSplashTierState.shared
     @Bindable private var catalog = MiniBoxModelCatalog.shared
     @Bindable private var keyVault = MiniBoxAIKeyVault.shared
 
@@ -5666,26 +5745,26 @@ private struct PrismModelSwitcherPopover: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: metrics.space(11)) {
             // Header
-            HStack(alignment: .center, spacing: 7) {
+            HStack(alignment: .center, spacing: metrics.space(7)) {
                 Image(systemName: "cpu")
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.system(size: metrics.icon(11.5), weight: .bold))
                     .foregroundStyle(prismAccent)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: metrics.space(1)) {
                     Text("Modelo, Harness & Effort")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(metrics.font(12, weight: .bold))
                         .foregroundStyle(.white)
-                    Text("Troca instantânea — mantém histórico e memória")
-                        .font(.system(size: 10))
+                    Text("Mantém o histórico e a memória do chat")
+                        .font(metrics.font(10))
                         .foregroundStyle(.white.opacity(0.48))
                 }
                 Spacer(minLength: 6)
                 Text(session.profileOverride != nil ? "Custom" : "Auto · \(session.chatMode.routingTier.shortLabel)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(session.profileOverride != nil ? prismAccent : MiniBoxTheme.signalGreen)
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2.5)
+                    .padding(.horizontal, metrics.space(6.5))
+                    .padding(.vertical, metrics.space(2.5))
                     .background(
                         Capsule().fill((session.profileOverride != nil ? prismAccent : MiniBoxTheme.signalGreen).opacity(0.16))
                     )
@@ -5697,7 +5776,7 @@ private struct PrismModelSwitcherPopover: View {
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
 
             // 1. Harness / Backend grouped chips
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: metrics.space(7)) {
                 sectionHeader("HARNESS / PROVIDER")
 
                 backendGroupRow(label: "Local", backends: Self.localBackends)
@@ -5705,44 +5784,48 @@ private struct PrismModelSwitcherPopover: View {
                 backendGroupRow(label: "Cloud API", backends: Self.cloudBackends)
             }
 
+            if activeBackend == .splashLocal && !splash.installedTiers.isEmpty {
+                splashSwitcher
+            }
+
             // Optional endpoint / custom command field for OpenAI-Compatible or Custom CLI
             if activeBackend == .openAICompatible {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: metrics.space(4)) {
                     sectionHeader("ENDPOINT URL")
                     TextField(activeBackend.defaultEndpointURL, text: $customEndpointDraft)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(metrics.font(11, design: .monospaced))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5.5)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                        .padding(.horizontal, metrics.space(8))
+                        .padding(.vertical, metrics.space(5.5))
+                        .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
                         .onSubmit { applyEndpointDraft() }
                         .onChange(of: customEndpointDraft) { _, _ in applyEndpointDraft() }
                 }
             } else if activeBackend == .customCLI {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: metrics.space(4)) {
                     sectionHeader("CUSTOM CLI COMMAND")
                     TextField("Shell command (reads stdin)", text: $customCommandDraft)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(metrics.font(11, design: .monospaced))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5.5)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                        .padding(.horizontal, metrics.space(8))
+                        .padding(.vertical, metrics.space(5.5))
+                        .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
                         .onSubmit { applyCustomCommandDraft() }
                         .onChange(of: customCommandDraft) { _, _ in applyCustomCommandDraft() }
                 }
             }
 
             // 2. Model selector (catalog dropdown + editable custom ID)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: metrics.space(6)) {
+                HStack(spacing: metrics.space(6)) {
                     sectionHeader("MODELO")
                     Spacer()
                     if activeBackend.usesHTTP {
-                        HStack(spacing: 4) {
+                        HStack(spacing: metrics.space(4)) {
                             if catalogState.isLoading {
                                 ProgressView()
                                     .controlSize(.mini)
@@ -5752,7 +5835,7 @@ private struct PrismModelSwitcherPopover: View {
                                     .fill(MiniBoxTheme.signalGreen)
                                     .frame(width: 5, height: 5)
                                 Text("Live (\(catalogState.models.count))")
-                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .font(metrics.font(9.5, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.55))
                             }
                             Button {
@@ -5767,7 +5850,7 @@ private struct PrismModelSwitcherPopover: View {
                                 }
                             } label: {
                                 Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.65))
                             }
                             .buttonStyle(.plain)
@@ -5786,13 +5869,13 @@ private struct PrismModelSwitcherPopover: View {
                 .pickerStyle(.menu)
                 .frame(maxWidth: .infinity)
 
-                HStack(spacing: 6) {
+                HStack(spacing: metrics.space(6)) {
                     Image(systemName: "pencil")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: metrics.icon(9.5), weight: .semibold))
                         .foregroundStyle(.white.opacity(0.42))
                     TextField("Custom model ID (ex: \(activeBackend.defaultModel))", text: $customModelDraft)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(metrics.font(11, design: .monospaced))
                         .foregroundStyle(.white)
                         .onSubmit {
                             applyCustomModelDraft()
@@ -5803,16 +5886,16 @@ private struct PrismModelSwitcherPopover: View {
                             applyCustomModelDraft()
                         }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5.5)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                .padding(.horizontal, metrics.space(8))
+                .padding(.vertical, metrics.space(5.5))
+                .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
             }
 
             // 3. Effort / Thinking segmented pills
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: metrics.space(6)) {
                 sectionHeader("EFFORT / THINKING")
-                HStack(spacing: 4) {
+                HStack(spacing: metrics.space(4)) {
                     ForEach(PrismEffort.allCases) { effort in
                         let isSelected = activeProfile.effort == effort
                         Button {
@@ -5821,16 +5904,16 @@ private struct PrismModelSwitcherPopover: View {
                             session.setProfileOverride(updated)
                         } label: {
                             Text(shortEffortLabel(effort))
-                                .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
+                                .font(metrics.font(10.5, weight: isSelected ? .bold : .medium))
                                 .foregroundStyle(isSelected ? .white : .white.opacity(0.66))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
+                                .padding(.vertical, metrics.space(5))
                                 .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
                                         .fill(isSelected ? prismAccent.opacity(0.42) : Color.white.opacity(0.05))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
                                         .strokeBorder(isSelected ? prismAccent.opacity(0.75) : Color.white.opacity(0.09), lineWidth: 0.7)
                                 )
                         }
@@ -5842,7 +5925,7 @@ private struct PrismModelSwitcherPopover: View {
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
 
             // 4. Footer actions
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.space(6)) {
                 Button {
                     let tier = session.chatMode.routingTier
                     let current = session.resolvedExecutionProfile(for: tier)
@@ -5854,16 +5937,16 @@ private struct PrismModelSwitcherPopover: View {
                         accent: prismAccent
                     )
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: metrics.space(4)) {
                         Image(systemName: "star.fill")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: metrics.icon(9), weight: .semibold))
                         Text("Usar como padrão (\(session.chatMode.routingTier.shortLabel))")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(.white.opacity(0.88))
-                    .padding(.horizontal, 8.5)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, metrics.space(8.5))
+                    .padding(.vertical, metrics.space(5))
                     .background(Capsule().fill(Color.white.opacity(0.08)))
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65))
                 }
@@ -5876,16 +5959,16 @@ private struct PrismModelSwitcherPopover: View {
                     session.setProfileOverride(nil)
                     syncDraftsFromSession()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: metrics.space(4)) {
                         Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: metrics.icon(9), weight: .semibold))
                         Text("Padrão automático")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(session.profileOverride != nil ? prismAccent : .white.opacity(0.32))
-                    .padding(.horizontal, 8.5)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, metrics.space(8.5))
+                    .padding(.vertical, metrics.space(5))
                     .background(Capsule().fill(session.profileOverride != nil ? prismAccent.opacity(0.16) : Color.white.opacity(0.03)))
                     .overlay(Capsule().strokeBorder(session.profileOverride != nil ? prismAccent.opacity(0.45) : Color.white.opacity(0.06), lineWidth: 0.65))
                 }
@@ -5894,13 +5977,16 @@ private struct PrismModelSwitcherPopover: View {
                 .help("Voltar ao roteamento automático global por modo")
             }
         }
-        .padding(14)
+        .padding(metrics.space(14))
         .frame(width: 344)
         .onAppear {
             syncDraftsFromSession()
         }
         .onChange(of: session.profileOverride) { _, _ in
             syncDraftsFromSession()
+        }
+        .task(id: activeBackend) {
+            if activeBackend == .splashLocal { await splash.refresh() }
         }
         .task(id: refreshTaskIdentity) {
             guard activeBackend.usesHTTP else { return }
@@ -5915,6 +6001,39 @@ private struct PrismModelSwitcherPopover: View {
         .preferredColorScheme(.dark)
     }
 
+    private var splashSwitcher: some View {
+        VStack(alignment: .leading, spacing: metrics.space(5)) {
+            sectionHeader("TROCAR TIER LOCAL")
+            HStack(spacing: metrics.space(5)) {
+                ForEach(MiniBoxSplashTier.allCases) { tier in
+                    let active = splash.activeTier == tier && splash.switchingTo == nil
+                    let installed = splash.installedTiers.contains(tier)
+                    Button {
+                        session.switchSplash(to: tier)
+                    } label: {
+                        HStack(spacing: metrics.space(3)) {
+                            if splash.switchingTo == tier {
+                                ProgressView().controlSize(.mini)
+                            } else if active {
+                                Circle().fill(MiniBoxTheme.signalGreen).frame(width: 5, height: 5)
+                            }
+                            Text("\(tier.shortBadge) (:\(tier.port))")
+                                .font(metrics.font(10, weight: .semibold))
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(26))
+                        .background(Capsule().fill(active ? MiniBoxTheme.signalGreen.opacity(0.16) : Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!installed || splash.switchingTo != nil)
+                    .help(active ? "Ativo agora · \(tier.summary)" : installed ? tier.summary : "Não instalado")
+                }
+            }
+            Text(splash.statusMessage ?? "48 GB RAM · troca exclusiva automática")
+                .font(metrics.font(10)).foregroundStyle(.white.opacity(0.62))
+        }
+    }
+
     private var modelPickerBinding: Binding<String> {
         Binding(
             get: {
@@ -5924,6 +6043,11 @@ private struct PrismModelSwitcherPopover: View {
             set: { newModel in
                 var updated = activeProfile
                 updated.model = newModel
+                if let tier = MiniBoxSplashTier.from(profile: updated) {
+                    updated.endpointURL = tier.endpointURL
+                } else if newModel == "auto", MiniBoxSplashTier.from(profile: activeProfile) != nil {
+                    updated.endpointURL = activeBackend.defaultEndpointURL
+                }
                 customModelDraft = newModel
                 session.setProfileOverride(updated)
             }
@@ -5931,36 +6055,36 @@ private struct PrismModelSwitcherPopover: View {
     }
 
     private func backendGroupRow(label: String, backends: [MiniBoxAIBackend]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: metrics.space(4)) {
             Text(label)
-                .font(.system(size: 9.5, weight: .medium))
+                .font(metrics.font(9.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.42))
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 4)], spacing: 4) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: metrics.space(4))], spacing: metrics.space(4)) {
                 ForEach(backends) { backend in
                     let isSelected = activeBackend == backend
                     let indicator = backendStatusColor(backend)
                     Button {
                         selectBackend(backend)
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: metrics.space(4)) {
                             Circle()
                                 .fill(indicator)
                                 .frame(width: 5, height: 5)
                             Text(backend.shortName)
-                                .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
+                                .font(metrics.font(10.5, weight: isSelected ? .bold : .medium))
                                 .foregroundStyle(isSelected ? .white : .white.opacity(0.76))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, metrics.space(6))
+                        .padding(.vertical, metrics.space(5))
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
                                 .fill(isSelected ? prismAccent.opacity(0.32) : Color.white.opacity(0.05))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
                                 .strokeBorder(isSelected ? prismAccent.opacity(0.72) : Color.white.opacity(0.08), lineWidth: 0.7)
                         )
                     }
@@ -5977,7 +6101,7 @@ private struct PrismModelSwitcherPopover: View {
         if backend == activeBackend {
             nextModel = activeProfile.model
         } else {
-            nextModel = catalog.preferredDefaultModel(for: backend)
+            nextModel = backend == .splashLocal ? "auto" : catalog.preferredDefaultModel(for: backend)
         }
         let updated = PrismProfile(
             backend: backend,
@@ -6065,7 +6189,7 @@ private struct PrismModelSwitcherPopover: View {
 
     private func sectionHeader(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            .font(metrics.font(9.5, weight: .bold, design: .monospaced))
             .tracking(0.8)
             .foregroundStyle(.white.opacity(0.45))
     }
@@ -6074,6 +6198,7 @@ private struct PrismModelSwitcherPopover: View {
 // MARK: - Workspace / Project Context & Navigation Popover (⌘O)
 
 private struct PrismWorkspacePopover: View {
+    @Environment(\.miniboxScale) private var metrics
     @Bindable var session: PrismCardSession
     @Bindable private var store = PrismWorkspaceStore.shared
 
@@ -6095,7 +6220,7 @@ private struct PrismWorkspacePopover: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
             activeFolderHeader
 
             if activePath != nil {
@@ -6121,13 +6246,13 @@ private struct PrismWorkspacePopover: View {
 
             Toggle(isOn: $store.autoActivatePiOnFolderAttach) {
                 Text("Auto-ativar Pi Full Power ao anexar pasta")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(metrics.font(10.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.76))
             }
             .toggleStyle(.switch)
             .controlSize(.mini)
         }
-        .padding(14)
+        .padding(metrics.space(14))
         .frame(width: 360)
         .onAppear {
             isPiInstalled = PrismWorkspaceStore.isPiCLIInstalled()
@@ -6141,33 +6266,33 @@ private struct PrismWorkspacePopover: View {
     }
 
     private var activeFolderHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            HStack(alignment: .center, spacing: metrics.space(8)) {
                 Image(systemName: activePath != nil ? "folder.fill" : "folder.badge.plus")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: metrics.icon(13), weight: .semibold))
                     .foregroundStyle(
                         activePath != nil
                             ? (session.isFullPowerWorkspaceActive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
                             : prismAccent
                     )
 
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: metrics.space(1.5)) {
                     if let path = activePath {
                         Text(session.workspaceDisplayName ?? path)
-                            .font(.system(size: 12.5, weight: .bold))
+                            .font(metrics.font(12.5, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(PrismWorkspaceStore.shortDisplayPath(path))
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(metrics.font(10, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.50))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     } else {
                         Text("Pasta / Projeto")
-                            .font(.system(size: 12.5, weight: .bold))
+                            .font(metrics.font(12.5, weight: .bold))
                             .foregroundStyle(.white)
                         Text("Anexe uma pasta para navegar e ativar Pi Full Power")
-                            .font(.system(size: 10))
+                            .font(metrics.font(10))
                             .foregroundStyle(.white.opacity(0.50))
                             .lineLimit(1)
                     }
@@ -6183,10 +6308,10 @@ private struct PrismWorkspacePopover: View {
                         }
                     } label: {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: metrics.icon(10), weight: .bold))
                             .foregroundStyle(parent != nil ? .white.opacity(0.86) : .white.opacity(0.24))
                             .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .disabled(parent == nil)
@@ -6201,10 +6326,10 @@ private struct PrismWorkspacePopover: View {
                         }
                     } label: {
                         Image(systemName: pinned ? "star.fill" : "star")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: metrics.icon(10), weight: .semibold))
                             .foregroundStyle(pinned ? MiniBoxTheme.signalAmber : .white.opacity(0.75))
                             .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .help(pinned ? "Desafixar projeto" : "Fixar projeto (⭐)")
@@ -6213,29 +6338,29 @@ private struct PrismWorkspacePopover: View {
                         session.setWorkspacePath(nil)
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: metrics.icon(9.5), weight: .bold))
                             .foregroundStyle(.white.opacity(0.66))
                             .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.08)))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .help("Desanexar pasta desta conversa")
                 }
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.space(6)) {
                 Button {
                     chooseFolderViaPanel()
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: metrics.space(5)) {
                         Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: metrics.icon(10), weight: .semibold))
                         Text("Escolher…")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(metrics.font(11, weight: .semibold))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, metrics.space(10))
+                    .padding(.vertical, metrics.space(5))
                     .background(Capsule().fill(prismAccent.opacity(0.28)))
                     .overlay(Capsule().strokeBorder(prismAccent.opacity(0.60), lineWidth: 0.7))
                 }
@@ -6250,16 +6375,16 @@ private struct PrismWorkspacePopover: View {
                             store.pinProject(path: path)
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: metrics.space(4)) {
                             Image(systemName: pinned ? "star.fill" : "star")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: metrics.icon(9.5), weight: .semibold))
                                 .foregroundStyle(pinned ? MiniBoxTheme.signalAmber : .white.opacity(0.72))
                             Text(pinned ? "Fixado" : "Fixar")
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(metrics.font(10.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.86))
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, metrics.space(9))
+                        .padding(.vertical, metrics.space(5))
                         .background(Capsule().fill(Color.white.opacity(0.07)))
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65))
                     }
@@ -6274,37 +6399,37 @@ private struct PrismWorkspacePopover: View {
     private var modeBanner: some View {
         let isFullPower = session.isFullPowerWorkspaceActive
         let backend = session.effectiveProfile.backend
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: metrics.space(6)) {
             if isFullPower {
-                HStack(alignment: .top, spacing: 7) {
+                HStack(alignment: .top, spacing: metrics.space(7)) {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: metrics.icon(10.5), weight: .bold))
                         .foregroundStyle(MiniBoxTheme.signalGreen)
-                        .padding(.top, 1)
+                        .padding(.top, metrics.space(1))
                     Text("Full Power Ativo (\(backend.shortName)) — acesso real a read/bash/edit/write nesta pasta")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(metrics.font(10.5, weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.signalGreen.opacity(0.95))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 7)
+                .padding(.horizontal, metrics.space(9))
+                .padding(.vertical, metrics.space(7))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                         .fill(MiniBoxTheme.signalGreen.opacity(0.13))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                         .strokeBorder(MiniBoxTheme.signalGreen.opacity(0.36), lineWidth: 0.7)
                 )
             } else {
-                HStack(spacing: 8) {
-                    HStack(spacing: 5) {
+                HStack(spacing: metrics.space(8)) {
+                    HStack(spacing: metrics.space(5)) {
                         Image(systemName: "eye.fill")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
                             .foregroundStyle(MiniBoxTheme.signalAmber)
                         Text("Modo Leitura (HTTP)")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                             .foregroundStyle(MiniBoxTheme.signalAmber)
                     }
 
@@ -6313,16 +6438,16 @@ private struct PrismWorkspacePopover: View {
                     Button {
                         session.activatePiFullPower()
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: metrics.space(4)) {
                             Image(systemName: "bolt.fill")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: metrics.icon(9), weight: .bold))
                             Text("Ativar Pi Full Power (Qwen 4)")
-                                .font(.system(size: 10, weight: .bold))
+                                .font(metrics.font(10, weight: .bold))
                                 .lineLimit(1)
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 8.5)
-                        .padding(.vertical, 4.5)
+                        .padding(.horizontal, metrics.space(8.5))
+                        .padding(.vertical, metrics.space(4.5))
                         .background(Capsule().fill(MiniBoxTheme.signalGreen.opacity(isPiInstalled ? 0.34 : 0.14)))
                         .overlay(Capsule().strokeBorder(MiniBoxTheme.signalGreen.opacity(isPiInstalled ? 0.72 : 0.25), lineWidth: 0.7))
                     }
@@ -6332,15 +6457,15 @@ private struct PrismWorkspacePopover: View {
                         ? "Trocar sessão para Pi CLI (Qwen 4) com acesso real a ferramentas nesta pasta"
                         : "Instale o CLI `pi` em ~/.local/bin/pi para ativar Full Power")
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 7)
+                .padding(.horizontal, metrics.space(9))
+                .padding(.vertical, metrics.space(7))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                         .fill(MiniBoxTheme.signalAmber.opacity(0.11))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                         .strokeBorder(MiniBoxTheme.signalAmber.opacity(0.32), lineWidth: 0.7)
                 )
             }
@@ -6348,50 +6473,50 @@ private struct PrismWorkspacePopover: View {
     }
 
     private func explorerSection(for path: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
+            HStack(spacing: metrics.space(6)) {
                 sectionHeader("EXPLORAR PASTA")
                 Spacer()
                 Text("\(entries.count) itens · clique pasta p/ abrir · arquivo p/ @")
-                    .font(.system(size: 9, design: .monospaced))
+                    .font(metrics.font(9, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.40))
                     .lineLimit(1)
             }
 
             if entries.count > 10 {
-                HStack(spacing: 5) {
+                HStack(spacing: metrics.space(5)) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 9.5))
+                        .font(.system(size: metrics.icon(9.5)))
                         .foregroundStyle(.white.opacity(0.45))
                     TextField("Filtrar arquivos e subpastas…", text: $filterText)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 10.5))
+                        .font(metrics.font(10.5))
                         .foregroundStyle(.white)
                     if !filterText.isEmpty {
                         Button {
                             filterText = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 10))
+                                .font(.system(size: metrics.icon(10)))
                                 .foregroundStyle(.white.opacity(0.45))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4.5)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+                .padding(.horizontal, metrics.space(7))
+                .padding(.vertical, metrics.space(4.5))
+                .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
             }
 
             if filteredEntries.isEmpty {
                 Text(entries.isEmpty ? "Pasta vazia" : "Nenhum item corresponde ao filtro")
-                    .font(.system(size: 10.5))
+                    .font(metrics.font(10.5))
                     .foregroundStyle(.white.opacity(0.42))
-                    .padding(.vertical, 6)
+                    .padding(.vertical, metrics.space(6))
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: metrics.space(2)) {
                         ForEach(filteredEntries) { entry in
                             Button {
                                 if entry.isDirectory {
@@ -6400,14 +6525,14 @@ private struct PrismWorkspacePopover: View {
                                     onInsertFileMention(entry.relativePath)
                                 }
                             } label: {
-                                HStack(spacing: 7) {
+                                HStack(spacing: metrics.space(7)) {
                                     Image(systemName: entry.isDirectory ? "folder.fill" : "doc.text")
-                                        .font(.system(size: 10.5, weight: .medium))
+                                        .font(.system(size: metrics.icon(10.5), weight: .medium))
                                         .foregroundStyle(entry.isDirectory ? MiniBoxTheme.signalAmber.opacity(0.88) : .white.opacity(0.58))
-                                        .frame(width: 14)
+                                        .frame(width: metrics.icon(14))
 
                                     Text(entry.isDirectory ? "\(entry.name)/" : entry.name)
-                                        .font(.system(size: 11, weight: entry.isDirectory ? .semibold : .regular, design: .monospaced))
+                                        .font(metrics.font(11, weight: entry.isDirectory ? .semibold : .regular, design: .monospaced))
                                         .foregroundStyle(.white.opacity(entry.isDirectory ? 0.92 : 0.80))
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -6416,19 +6541,19 @@ private struct PrismWorkspacePopover: View {
 
                                     if entry.isDirectory {
                                         Image(systemName: "chevron.right")
-                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .font(.system(size: metrics.icon(8.5), weight: .semibold))
                                             .foregroundStyle(.white.opacity(0.36))
                                     } else {
                                         Text("@")
-                                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                            .font(metrics.font(9.5, weight: .bold, design: .monospaced))
                                             .foregroundStyle(prismAccent.opacity(0.82))
                                     }
                                 }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4.5)
+                                .padding(.horizontal, metrics.space(7))
+                                .padding(.vertical, metrics.space(4.5))
                                 .contentShape(Rectangle())
                                 .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous)
                                         .fill(Color.white.opacity(0.035))
                                 )
                             }
@@ -6442,26 +6567,26 @@ private struct PrismWorkspacePopover: View {
     }
 
     private var pinnedProjectsSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: metrics.space(5)) {
             sectionHeader("PROJETOS FIXADOS (⭐)")
             ForEach(store.savedProjects.prefix(6)) { project in
                 let isCurrent = activePath == project.path
-                HStack(spacing: 6) {
+                HStack(spacing: metrics.space(6)) {
                     Button {
                         session.setWorkspacePath(project.path)
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: metrics.space(6)) {
                             Image(systemName: isCurrent ? "checkmark.circle.fill" : "star.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: metrics.icon(9.5), weight: .semibold))
                                 .foregroundStyle(isCurrent ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
-                                .frame(width: 13)
+                                .frame(width: metrics.icon(13))
                             VStack(alignment: .leading, spacing: 0.5) {
                                 Text(project.name)
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(metrics.font(11, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.92))
                                     .lineLimit(1)
                                 Text(PrismWorkspaceStore.shortDisplayPath(project.path))
-                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .font(metrics.font(9.5, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.42))
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -6476,10 +6601,10 @@ private struct PrismWorkspacePopover: View {
                         onNewQuickChatInWorkspace(project.path)
                     } label: {
                         Image(systemName: "plus.bubble")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: metrics.icon(10), weight: .semibold))
                             .foregroundStyle(.white.opacity(0.70))
                             .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.07)))
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous).fill(Color.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
                     .help("Abrir um novo Quick Chat em \(project.name)")
@@ -6488,17 +6613,17 @@ private struct PrismWorkspacePopover: View {
                         store.unpinProject(path: project.path)
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .font(.system(size: metrics.icon(8.5), weight: .bold))
                             .foregroundStyle(.white.opacity(0.45))
-                            .frame(width: 18, height: 18)
+                            .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
                     }
                     .buttonStyle(.plain)
                     .help("Remover dos projetos fixados")
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .padding(.horizontal, metrics.space(6))
+                .padding(.vertical, metrics.space(4))
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
                         .fill(isCurrent ? MiniBoxTheme.signalGreen.opacity(0.11) : Color.white.opacity(0.04))
                 )
             }
@@ -6506,7 +6631,7 @@ private struct PrismWorkspacePopover: View {
     }
 
     private var recentFoldersSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: metrics.space(5)) {
             sectionHeader("PASTAS RECENTES")
             ForEach(store.recentFolders.prefix(5), id: \.self) { path in
                 let isCurrent = activePath == path
@@ -6514,27 +6639,27 @@ private struct PrismWorkspacePopover: View {
                 Button {
                     session.setWorkspacePath(path)
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: metrics.space(6)) {
                         Image(systemName: isCurrent ? "checkmark.circle.fill" : "clock")
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(.system(size: metrics.icon(9.5), weight: .medium))
                             .foregroundStyle(isCurrent ? MiniBoxTheme.signalGreen : .white.opacity(0.46))
-                            .frame(width: 13)
+                            .frame(width: metrics.icon(13))
                         Text(name.isEmpty ? "/" : name)
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(metrics.font(10.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.88))
                             .lineLimit(1)
                         Text(PrismWorkspaceStore.shortDisplayPath(path))
-                            .font(.system(size: 9.5, design: .monospaced))
+                            .font(metrics.font(9.5, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.40))
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer(minLength: 4)
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3.5)
+                    .padding(.horizontal, metrics.space(6))
+                    .padding(.vertical, metrics.space(3.5))
                     .contentShape(Rectangle())
                     .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous)
                             .fill(isCurrent ? MiniBoxTheme.signalGreen.opacity(0.09) : Color.white.opacity(0.03))
                     )
                 }
@@ -6570,7 +6695,7 @@ private struct PrismWorkspacePopover: View {
 
     private func sectionHeader(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+            .font(metrics.font(9.5, weight: .bold, design: .monospaced))
             .tracking(0.8)
             .foregroundStyle(.white.opacity(0.45))
     }
@@ -6579,6 +6704,7 @@ private struct PrismWorkspacePopover: View {
 // MARK: - Compact Prism & Stage Shortcuts Helper Popover
 
 struct PrismShortcutsHelperPopover: View {
+    @Environment(\.miniboxScale) private var metrics
     private struct ShortcutRow: Identifiable {
         let id: String
         let keys: [String]
@@ -6617,17 +6743,17 @@ struct PrismShortcutsHelperPopover: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: metrics.space(11)) {
+            HStack(spacing: metrics.space(6)) {
                 Image(systemName: "keyboard")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: metrics.icon(11), weight: .semibold))
                     .foregroundStyle(prismAccent)
                 Text("Atalhos Prism")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(metrics.font(12, weight: .bold))
                     .foregroundStyle(.white)
                 Spacer()
                 Text("?")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(metrics.font(10, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.45))
             }
 
@@ -6639,30 +6765,30 @@ struct PrismShortcutsHelperPopover: View {
 
             section(title: "No Prism / Stage", rows: Self.localShortcuts)
         }
-        .padding(13)
+        .padding(metrics.space(13))
         .frame(width: 280)
         .preferredColorScheme(.dark)
     }
 
     private func section(title: String, rows: [ShortcutRow]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
             Text(title.uppercased())
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .font(metrics.font(9.5, weight: .bold, design: .monospaced))
                 .tracking(0.8)
                 .foregroundStyle(.white.opacity(0.48))
 
             ForEach(rows) { row in
-                HStack(spacing: 8) {
+                HStack(spacing: metrics.space(8)) {
                     Text(row.label)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(metrics.font(11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.88))
                         .lineLimit(1)
                     Spacer(minLength: 6)
-                    HStack(spacing: 3) {
+                    HStack(spacing: metrics.space(3)) {
                         ForEach(Array(row.keys.enumerated()), id: \.offset) { idx, key in
                             if idx > 0 {
                                 Text("+")
-                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .font(metrics.font(9.5, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.35))
                             }
                             keycap(key)
@@ -6675,16 +6801,16 @@ struct PrismShortcutsHelperPopover: View {
 
     private func keycap(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .font(metrics.font(10, weight: .semibold, design: .monospaced))
             .foregroundStyle(.white.opacity(0.92))
-            .padding(.horizontal, 6)
-            .frame(height: 19)
+            .padding(.horizontal, metrics.space(6))
+            .frame(minHeight: metrics.controlHeight(19))
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous)
                     .fill(Color.white.opacity(0.09))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous)
                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.65)
             )
     }
@@ -6703,7 +6829,7 @@ private struct FlowWrapRow: Layout {
         var widestRow: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = subview.sizeThatFits(.init(width: maxWidth, height: nil))
             if rowWidth > 0 && rowWidth + spacing + size.width > maxWidth {
                 widestRow = max(widestRow, rowWidth)
                 totalHeight += rowHeight + spacing
@@ -6724,7 +6850,7 @@ private struct FlowWrapRow: Layout {
         var currentWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = subview.sizeThatFits(.init(width: bounds.width, height: nil))
             if !rows[rows.count - 1].isEmpty && currentWidth + spacing + size.width > bounds.width {
                 rows.append([(subview, size)])
                 currentWidth = size.width

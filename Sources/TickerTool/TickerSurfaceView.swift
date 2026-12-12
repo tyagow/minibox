@@ -1,0 +1,537 @@
+import AppKit
+import MiniBoxCore
+import SwiftUI
+
+struct TickerSurfaceView: View {
+    @Bindable var controller: TickerHUDController
+    let floating: Bool
+
+    var body: some View {
+        TickerSurfaceContent(controller: controller, floating: floating)
+            .miniBoxPinch(.ticker, store: controller.config.displayScale)
+            .miniBoxDisplay(.ticker, store: controller.config.displayScale, editing: controller.state.isUserEditing)
+    }
+}
+
+private struct TickerSurfaceContent: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Bindable var controller: TickerHUDController
+    let floating: Bool
+    @Environment(\.colorScheme) private var scheme
+    private var palette: TickerHUDPalette {
+        let config = controller.config
+        return .init(theme: config.appearanceTheme, opacity: config.opacity,
+                     accent: config.accentSwatch.color, colorScheme: scheme)
+    }
+    private let bus = MiniBoxUnifiedSurfaceBus.shared
+    private let context = MiniBoxAppContextStore.shared
+    private let engine = TickerAILayerEngine.shared
+    private var state: MiniBoxSurfaceState { controller.state }
+    private var store: TickerStore { controller.store }
+    private var items: [TickerItem] { controller.frozenItems ?? controller.visibleItems }
+    private var selected: TickerItem? { items.first { $0.id == state.selectedItemID } }
+    private var lead: TickerItem? { selected ?? items.first(where: \.hasPendingInteraction) ?? items.first }
+    @State private var preview = false
+    @State private var hovering = false
+    @State private var showApp = false
+    @State private var showViews = false
+    @State private var showWaiting = false
+    @State private var dropTarget = false
+    @State private var viewName = ""
+    @State private var dragFilter: MiniBoxSurfaceFilter?
+    @State private var host = TickerHostWindowBox()
+    @FocusState private var commandFocused: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let depth = MiniBoxSurfaceState.depth(width: proxy.size.width, height: proxy.size.height)
+            let compact = depth == .whisper
+            VStack(spacing: 0) {
+                header(compact: compact, width: proxy.size.width)
+                    .onChange(of: metrics, initial: true) { _, value in
+                        if floating && compact { controller.fitWhisper(value) }
+                    }
+                if !compact {
+                    if let offer = context.suggestion, proxy.size.height >= 155 {
+                        suggestion(offer).padding(.bottom, metrics.space(5))
+                    }
+                    if proxy.size.height >= metrics.controlHeight(42) + metrics.controlHeight(28) + 60 {
+                        filterStrip
+                    }
+                    Divider()
+                    if controller.commandOpen { commandBar }
+                    content(split: depth == .wideSplit, width: proxy.size.width)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .center : .top)
+            .background(compact ? palette.backdropTint : palette.cardBackdropTint)
+            .background(.ultraThinMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: floating ? (compact ? 23 : 17) : 0, style: .continuous))
+            .overlay {
+                if floating {
+                    RoundedRectangle(cornerRadius: compact ? 23 : 17, style: .continuous)
+                        .strokeBorder(.white.opacity(0.16)).allowsHitTesting(false)
+                    handles
+                }
+            }
+            .onChange(of: proxy.size, initial: true) { _, size in
+                state.width = size.width
+                state.height = size.height
+            }
+            .onHover { hovering = $0 }
+            .task(id: hovering && compact) {
+                endPreview()
+                guard compact, hovering else { return }
+                try? await Task.sleep(for: .milliseconds(360))
+                guard !Task.isCancelled, !state.isUserEditing, controller.outside.isEmpty else { return }
+                controller.frozenItems = controller.visibleItems
+                state.isUserEditing = true
+                preview = true
+            }
+        }
+        .background(TickerHostWindowBinder(box: host))
+        .onAppear {
+            if controller.focusedDecision != nil { state.isUserEditing = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: MiniBoxUnifiedSurfaceBus.stopObserverVoiceNotification)) { note in
+            if note.object == nil || (note.object as? NSWindow) === host.window {
+                if !floating && !state.detached { controller.endEditing() }
+            }
+        }
+        .onDisappear {
+            endPreview()
+            if !floating && !state.detached { controller.endEditing() }
+        }
+        .environment(\.colorScheme, palette.preferredColorScheme ?? scheme)
+        .buttonStyle(.plain)
+        .font(metrics.font(12, weight: .medium))
+    }
+
+    private func endPreview() {
+        guard preview else { return }
+        preview = false
+        if !controller.commandOpen && state.selectedItemID == nil { controller.resume() }
+    }
+
+    @ViewBuilder private var handles: some View {
+        ForEach([TickerResizeHandleKind.leading, .trailing, .bottom, .bottomLeading, .bottomTrailing], id: \.self) { edge in
+            let side = edge == .leading || edge == .trailing
+            let bottom = edge == .bottom
+            TickerSurfaceResizeHandle(handle: edge, spec: TickerHUDController.spec,
+                                      onBegin: controller.beginGesture, onEnd: controller.finishGesture)
+                .frame(width: bottom ? nil : (side ? 6 : 15), height: side ? nil : (bottom ? 6 : 15))
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: bottom ? .bottom : (edge == .leading || edge == .bottomLeading ? .bottomLeading : .bottomTrailing))
+        }
+    }
+
+    private func header(compact: Bool, width: CGFloat) -> some View {
+        let hidden = controller.outside.count
+        let pending = store.foregroundDecisions.count
+        let decisionVoice = controller.focusedDecision.map { _ in controller.decisionVoice }
+        let listening = (decisionVoice ?? controller.voice).state.isListening
+        return HStack(spacing: metrics.space(7)) {
+            if floating {
+                DragGripDots(color: .secondary).frame(width: 15, height: 30).overlay(TickerHeaderDragArea())
+            }
+            MiniBoxScaleButton(.ticker, store: controller.config.displayScale)
+            headerActions(compact: compact, hidden: hidden, pending: pending, listening: listening,
+                          decision: decisionVoice != nil, narrow: width < metrics.space(450) + 95 * (metrics.text - 1))
+        }
+        .padding(.horizontal, metrics.space(12))
+        .frame(height: metrics.controlHeight(42))
+        .contentShape(Rectangle())
+    }
+
+    private func headerActions(compact: Bool, hidden: Int, pending: Int, listening: Bool, decision: Bool, narrow: Bool) -> some View {
+        HStack(spacing: metrics.space(narrow ? 6 : 9)) {
+            Button { showApp.toggle() } label: {
+                HStack(spacing: metrics.space(4)) {
+                    Image(systemName: context.activeProfile?.symbolName ?? "app.dashed")
+                        .foregroundStyle(.mint)
+                    if !compact && !narrow && hidden == 0 {
+                        Text(context.lastExternalAppName.isEmpty ? "MiniBox" : context.lastExternalAppName).lineLimit(1)
+                    }
+                }
+            }
+            .help("Perfil do app ativo")
+            .popover(isPresented: $showApp) { appRule }
+            if hidden > 0 {
+                Button(narrow ? "+\(hidden)" : "+\(hidden) \(hidden == 1 ? "pendência" : "pendências") fora do filtro", action: controller.revealOutside)
+                    .help("Ver pendências fora do filtro")
+                    .font(metrics.font(.caption).bold()).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(5)).background(.orange, in: Capsule())
+            } else if compact {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    if let offer = context.suggestion { suggestion(offer) } else { whisper }
+                }
+            } else {
+                Label("\(pending)", systemImage: "bolt.fill").monospacedDigit()
+                    .font(metrics.font(.caption))
+                    .foregroundStyle(pending > 0 ? Color.orange : .secondary)
+                    .help("Decisões pendentes")
+                if let frozen = controller.frozenItems {
+                    let ids = Set(frozen.map(\.id))
+                    let count = controller.visibleItems.filter { !ids.contains($0.id) && (!$0.isRead || $0.hasPendingInteraction) }.count
+                    if count > 0 {
+                        Button("+\(count)", action: controller.closeDetail).monospacedDigit().foregroundStyle(.mint)
+                            .help("Ver novas mensagens")
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            if !compact && (selected != nil || controller.showingOutside) {
+                Button(action: controller.closeDetail) { Image(systemName: "chevron.backward.circle") }.help("Voltar à fila")
+            }
+            if compact && TickerHUDAssistantUndoStore.shared.canUndo {
+                Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
+            }
+            Button { controller.openCommand() } label: { Image(systemName: "command") }.help("Comando rápido")
+            Button(action: controller.toggleVoice) {
+                Image(systemName: listening ? "waveform" : "mic")
+                    .foregroundStyle(listening ? Color.orange : .primary)
+            }.help(!decision ? "Ditar comando" : "Preparar resposta por voz")
+            if floating && bus.isPrismAvailable {
+                Button { bus.dock() } label: { Image(systemName: "sidebar.right") }.help("Consolidar no Prism")
+            } else if !floating {
+                Button { bus.detach() } label: { Image(systemName: "arrow.up.right") }.help("Separar ↗")
+            }
+            Button {
+                if floating { controller.hideHUD() } else { controller.endEditing(); bus.toggle() }
+            } label: { Image(systemName: "xmark").foregroundStyle(.secondary) }.help("Ocultar painel")
+        }
+        .font(.system(size: metrics.icon(13), weight: .medium))
+        .frame(minHeight: metrics.controlHeight(42))
+    }
+
+    @ViewBuilder private var whisper: some View {
+        if let item = lead {
+            let headline = engine.cleanLayer1Title(for: item)
+            Button { controller.open(item) } label: {
+                HStack(spacing: metrics.space(5)) {
+                    Text("◉").foregroundStyle(item.hasPendingInteraction ? Color.orange : .mint)
+                    Text(preview ? engine.cleanLayer1Takeaway(for: item) :
+                         "\(item.source)\(item.hasPendingInteraction ? " precisa de você" : "") · \(headline)").font(metrics.font(.callout)).lineLimit(1)
+                    if items.count > 1 { Text("+\(items.count - 1)").foregroundStyle(.secondary) }
+                }
+            }.help(headline)
+            if preview {
+                if let interaction = item.interaction, item.hasPendingInteraction, item.streamID == nil {
+                    ForEach(interaction.actions.prefix(2)) { action in
+                        Button(action.label) {
+                            // Whisper never submits a hidden form or an unreviewed draft.
+                            let draft = store.decisions.draft(for: item)
+                            if action.requiresInput || !interaction.blocks.isEmpty || interaction.input != nil ||
+                                draft.hasUnconfirmedObserverDraft || !draft.inputText.isEmpty {
+                                controller.open(item)
+                                return
+                            }
+                            if case .committed = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) {
+                                controller.closeDetail()
+                            } else { controller.open(item) }
+                        }.foregroundStyle(.mint).lineLimit(1)
+                    }
+                } else {
+                    Button("Abrir") { controller.open(item) }.foregroundStyle(.mint)
+                }
+                Button("Fila") { controller.expand() }.foregroundStyle(.secondary)
+            }
+        } else {
+            Button("Fila em dia") { controller.expand() }.foregroundStyle(.secondary)
+        }
+    }
+
+    private var waitingDrawer: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: metrics.space(12)) {
+                ForEach(store.waitingItems) { item in
+                    Text("\(item.source) · \(item.text)").font(metrics.font(.headline)).lineLimit(2)
+                    if let matcher = store.returns.condition(for: item)?.matcher {
+                        Text("\(matcher.sourceContains) · \(matcher.kind.rawValue)").foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button("Trazer de volta agora") {
+                            store.returns.cancel(item.id)
+                            showWaiting = false
+                            controller.open(item)
+                        }.foregroundStyle(.mint)
+                        Spacer()
+                        Button("Cancelar espera") { store.returns.cancel(item.id) }
+                    }
+                    Divider()
+                }
+            }.padding(metrics.space(14))
+        }.frame(width: 320, height: min(320, CGFloat(store.waitingItems.count) * 130))
+    }
+
+    private var filterStrip: some View {
+        HStack(spacing: metrics.space(8)) {
+            ScrollView(.horizontal) {
+                HStack(spacing: metrics.space(6)) {
+                    if !store.waitingItems.isEmpty {
+                        Button("Aguardando condição (\(store.waitingItems.count))") { showWaiting.toggle() }
+                            .fixedSize().foregroundStyle(.secondary).popover(isPresented: $showWaiting) { waitingDrawer }
+                    }
+                    if state.pinnedFilters.isEmpty {
+                        Label("Fixe filtros aqui", systemImage: "pin").foregroundStyle(.secondary)
+                    }
+                    ForEach(state.pinnedFilters, id: \.self) { filter in
+                        Button { remove(filter) } label: {
+                            HStack(spacing: metrics.space(4)) { Text(filter.label); Image(systemName: "xmark").font(.system(size: metrics.icon(9))) }
+                                .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(4))
+                                .background(.mint.opacity(0.15), in: Capsule()).foregroundStyle(.mint)
+                        }
+                        .simultaneousGesture(DragGesture(minimumDistance: 5).onEnded { drag in
+                            if abs(drag.translation.height) > 20 { remove(filter) }
+                        })
+                    }
+                }.frame(minWidth: 120, minHeight: 24, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: metrics.controlHeight(32))
+            .contentShape(Rectangle())
+            .dropDestination(for: String.self) { payload, _ in
+                guard let filter = dragFilter, payload.first == filter.label else { return false }
+                controller.pin(filter)
+                dragFilter = nil
+                return true
+            }
+            Button {
+                controller.changeFilters(state.pinnedFilters, mute: !state.muteInformational)
+            } label: {
+                Image(systemName: state.muteInformational ? "bell.slash.fill" : "bell")
+            }.help("Silenciar informativos")
+            Button { showViews.toggle() } label: { Image(systemName: "bookmark") }
+                .popover(isPresented: $showViews) { presets }
+                .help("Filtros salvos")
+            if TickerHUDAssistantUndoStore.shared.canUndo {
+                Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
+            }
+        }
+        .font(metrics.font(.caption).weight(.medium)).padding(.horizontal, metrics.space(15)).padding(.bottom, metrics.space(6))
+    }
+
+    private func remove(_ filter: MiniBoxSurfaceFilter) {
+        controller.changeFilters(state.pinnedFilters.filter { $0 != filter })
+    }
+
+    private var presets: some View {
+        VStack(alignment: .leading, spacing: metrics.space(12)) {
+            Text("Filtros salvos").font(metrics.font(.headline))
+            HStack {
+                TextField("Nome da seleção", text: $viewName)
+                Button("Salvar") {
+                    state.savedFilterViews.append(.init(name: viewName, filters: state.pinnedFilters))
+                    viewName = ""
+                    showViews = false
+                }.disabled(viewName.trimmingCharacters(in: .whitespaces).isEmpty || state.pinnedFilters.isEmpty)
+            }
+            ScrollView {
+                VStack(spacing: metrics.space(10)) {
+                    ForEach(state.savedFilterViews) { view in
+                        HStack {
+                            Button(view.name) { controller.changeFilters(view.filters); showViews = false }
+                            Spacer()
+                            Button {
+                                if view.fromDeck { controller.deckStore.removeWidget(id: view.id) }
+                                else { state.savedFilterViews.removeAll { $0.id == view.id } }
+                            } label: { Image(systemName: "trash") }
+                        }
+                    }
+                }
+            }.frame(height: min(260, CGFloat(state.savedFilterViews.count) * 30))
+        }.padding(metrics.space(16)).frame(width: 270)
+    }
+
+    private var appRule: some View {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            Text(context.lastExternalAppName.isEmpty ? "MiniBox" : context.lastExternalAppName).font(metrics.font(.headline))
+            if let rule = context.activeProfile?.surfaceRule {
+                if let frame = rule.frame { Text("\(Int(frame.width)) × \(Int(frame.height)) · \(Int(frame.minX)), \(Int(frame.minY))") }
+                if let filters = rule.filters {
+                    Text(filters.isEmpty ? "Sem filtros" : filters.map(\.label).joined(separator: " · "))
+                }
+                if let mute = rule.mute {
+                    Text(mute ? "Informativos silenciados" : "Informativos ativos").foregroundStyle(.secondary)
+                }
+                if let text = rule.readingScale { Text("Texto · \(Int((text * 100).rounded()))%") }
+                if let density = rule.density { Text("Espaçamento · \(density.label)") }
+                Button("Limpar regra") { context.clearSurfaceRule(); showApp = false }
+            } else { Text("Sem regra salva").foregroundStyle(.secondary) }
+            Button("Usar configuração atual") {
+                context.suggestSurface(before: context.activeProfile?.surfaceRule ?? .init(),
+                                       after: controller.rule)
+                context.acceptSurface()
+                showApp = false
+            }.disabled(context.lastExternalBundleID.isEmpty)
+        }.padding(metrics.space(16)).frame(width: 240)
+    }
+
+    private func suggestion(_ offer: MiniBoxAppContextStore.SurfaceSuggestion) -> some View {
+        HStack(spacing: metrics.space(9)) {
+            Text(offer.savedID == nil ? "Manter assim no \(offer.name)?" : "Salvo para \(offer.name)").lineLimit(1)
+            if offer.savedID == nil { Button("Sim") { context.acceptSurface() }.foregroundStyle(.mint) }
+            Button("Desfazer") {
+                controller.undoExample()
+            }.foregroundStyle(.secondary)
+        }
+        .font(metrics.font(.caption))
+        .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(34)).background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.14))).shadow(radius: 6)
+    }
+
+    private var commandBar: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                TextField("Comando ou pergunta ao Prism…", text: $controller.command)
+                    .textFieldStyle(.plain).focused($commandFocused).onSubmit(controller.sendCommand)
+                    .onAppear { commandFocused = true }
+                Button(action: controller.sendCommand) { Image(systemName: "arrow.up.circle.fill").foregroundStyle(.mint) }
+                Button(action: controller.closeCommand) { Image(systemName: "xmark") }
+            }
+            if let message = controller.voice.state.errorMessage { Text(message).foregroundStyle(.orange) }
+        }.padding(metrics.space(12)).background(.white.opacity(0.05))
+    }
+
+    @ViewBuilder private func content(split: Bool, width: CGFloat) -> some View {
+        let available = max(0, width - 10)
+        let queueWidth = state.paneWidth(.queue, available: available, minimum: 230, otherMinimum: 360)
+        HStack(spacing: 0) {
+            if split || selected == nil {
+                feed.frame(width: split ? queueWidth : nil)
+            }
+            if split {
+                MiniBoxSplitDivider(state: state, split: .queue, available: available, minimum: 230, otherMinimum: 360)
+            }
+            if let item = selected {
+                let draft = store.decisions.draft(for: item)
+                if draft.isSuperseded && item.hasPendingInteraction {
+                    VStack {
+                        Button("Card atualizado · Recarregar") { controller.open(item) }
+                            .buttonStyle(.borderedProminent).padding(.top, metrics.space(10))
+                        detail(item, draft: draft, width: available - queueWidth).disabled(true)
+                    }
+                } else {
+                    detail(item, draft: draft, width: split ? available - queueWidth : width).id(item.id)
+                }
+            } else if split {
+                ContentUnavailableView("Selecione uma mensagem", systemImage: "text.alignleft")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+    }
+
+    private var feed: some View {
+        let queue = items
+        let groups = engine.buildSemanticClusters(for: queue)
+        let byID = Dictionary(queue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: metrics.space(8)) {
+                if queue.isEmpty { ContentUnavailableView("Fila em dia", systemImage: "tray") }
+                ForEach(groups) { group in
+                    Label(group.title, systemImage: group.symbolName)
+                        .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(group.hasPendingAction ? Color.orange : .secondary)
+                        .padding(.top, metrics.space(6))
+                    ForEach(group.itemIDs, id: \.self) { id in
+                        if let item = byID[id] { row(item) }
+                    }
+                }
+            }.padding(metrics.space(12))
+        }
+    }
+
+    private func row(_ item: TickerItem) -> some View {
+        let accent: Color = item.hasPendingInteraction ? .orange : .mint
+        return VStack(alignment: .leading, spacing: metrics.space(7)) {
+            TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(5)) {
+                badge(.source(item.source))
+                badge(.channel(item.channel))
+                badge(.status(TickerAILayerEngine.statusLabel(for: item))).foregroundStyle(accent)
+            }.font(metrics.font(10.5, weight: .semibold))
+            if let source = store.returns.condition(for: item)?.triggerSource {
+                Label("Agora dá para decidir · \(source) respondeu", systemImage: "checkmark.circle")
+                    .font(metrics.font(.caption).bold()).foregroundStyle(.mint)
+            }
+            Button { controller.open(item) } label: {
+                VStack(alignment: .leading, spacing: metrics.space(4)) {
+                    Text(engine.cleanLayer1Title(for: item))
+                        .font(metrics.font(controller.config.fontSize, weight: .semibold, design: controller.config.fontStyle.fontDesign))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(engine.cleanLayer1Takeaway(for: item)).font(metrics.font(.callout))
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+        }.padding(metrics.space(11))
+        .draggable("minibox.ticker.card.\(item.id.uuidString)")
+        .background((item.hasPendingInteraction ? accent : .white).opacity(0.07), in: RoundedRectangle(cornerRadius: metrics.corner(11)))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(11)).strokeBorder(accent.opacity(state.selectedItemID == item.id ? 0.6 : 0.1)))
+    }
+
+    private func badge(_ filter: MiniBoxSurfaceFilter) -> some View {
+        Button { controller.pin(filter) } label: {
+            HStack(spacing: metrics.space(3)) {
+                Text(filter.label).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "pin").font(.system(size: metrics.icon(8))).foregroundStyle(.secondary)
+            }
+        }.onDrag {
+            dragFilter = filter
+            return NSItemProvider(object: filter.label as NSString)
+        }.help("Fixar \(filter.label)")
+    }
+
+    private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft, width: CGFloat) -> some View {
+        let connected = TickerConnectedContext(references: draft.references, store: store)
+        let decision = item.hasPendingInteraction && item.streamID == nil
+        return ScrollView {
+            VStack(alignment: .leading, spacing: metrics.space(12)) {
+                if !controller.detailChanges.isEmpty { changes(item) }
+                Text(item.source + "  ·  #" + item.channel).foregroundStyle(.secondary)
+                Text(engine.cleanLayer1Title(for: item)).font(metrics.font(.headline)).textSelection(.enabled)
+                if decision {
+                    if let condition = store.returns.condition(for: item), let source = condition.triggerSource {
+                        VStack(alignment: .leading, spacing: metrics.space(5)) {
+                            Label("Agora dá para decidir · \(source) respondeu", systemImage: "checkmark.circle.fill")
+                                .font(metrics.font(.callout).bold()).foregroundStyle(.mint)
+                            if let trigger = connected.sources.first(where: { $0.id.itemID == condition.trigger?.itemID }) {
+                                Text(trigger.evidence)
+                                    .lineLimit(3).textSelection(.enabled)
+                            }
+                        }.padding(metrics.space(10)).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: metrics.corner(10)))
+                    }
+                    TickerContextPicker(item: item, store: store, draft: draft, context: connected)
+                }
+                TickerGenerativeDetailView(item: item, style: palette.visualStyle, accent: .mint,
+                                           onHeightChanged: nil, store: store,
+                                           onActionCommitted: { _, _ in controller.didRespond(to: item.id) },
+                                           sideBySide: width >= 740 * max(1, metrics.text), draft: draft,
+                                           context: decision ? connected.text : MiniBoxContextVault.shared.injection.text,
+                                           onDeferred: { controller.closeCommand(); controller.closeDetail() })
+            }.padding(metrics.space(15)).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(12)).strokeBorder(.mint.opacity(dropTarget && decision ? 0.8 : 0), lineWidth: 2).allowsHitTesting(false))
+        .dropDestination(for: String.self) { values, _ in
+            guard !draft.isSuperseded, decision, let payload = values.first, payload.hasPrefix("minibox.ticker.card."),
+                  let id = UUID(uuidString: String(payload.dropFirst("minibox.ticker.card.".count))),
+                  id != item.id, let card = store.activeItems.first(where: { $0.id == id }) else { return false }
+            draft.attach(TickerContextSource(card: card).id)
+            return true
+        } isTargeted: { dropTarget = $0 }
+    }
+
+    private func changes(_ item: TickerItem) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(9)) {
+            Label("O que mudou desde a última leitura", systemImage: "clock.arrow.circlepath").font(metrics.font(.headline))
+            ForEach(controller.detailChanges, id: \.label) { change in
+                Text(change.label).font(metrics.font(.caption).bold()).foregroundStyle(.secondary)
+                Text("Antes  \(change.before)").foregroundStyle(.secondary)
+                Text("Agora  \(change.after)").foregroundStyle(.mint)
+            }
+            DisclosureGroup("Ver original completo") {
+                Text([item.text, item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n\n"))
+                    .font(metrics.font(.body).monospaced()).textSelection(.enabled)
+            }
+        }.padding(metrics.space(12)).background(.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: metrics.corner(12)))
+    }
+}

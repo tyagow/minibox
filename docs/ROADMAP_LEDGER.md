@@ -12,7 +12,16 @@
 
 ---
 
-## 3.1.0 · Ready for release review
+## 4.0.0 · Local release candidate
+
+[Unified surface specification](specs/V4_0_UNIFIED_MINIBOX_SURFACE.md)
+
+- [x] Share the docked and floating decision session, expose saved views and compare changed reads.
+- [x] Attach local evidence, defer decisions until an exact match and prepare dictated replies for review.
+- [x] Separate transport confirmation from owner-reported processing and outcomes.
+- [ ] Coordinator review, signed build, installation, live voice and delivery checks, screenshots and ProMotion measurements.
+
+## 3.1.0 · Prior release
 
 [Unified Prism and Ticker specification](specs/V3_1_UNIFIED_PRISM_TICKER_OS.md)
 

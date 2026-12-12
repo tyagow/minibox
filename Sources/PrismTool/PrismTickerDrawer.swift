@@ -2,25 +2,26 @@ import MiniBoxCore
 import SwiftUI
 
 struct PrismTickerControls: View {
+    @Environment(\.miniboxScale) private var metrics
     private let bus = MiniBoxUnifiedSurfaceBus.shared
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: metrics.space(4)) {
             MiniBoxContextButton()
             if let bridge = bus.bridge {
                 TimelineView(.periodic(from: .now, by: 15)) { _ in
                     let count = bridge.feedSnapshot.pending
                     Button { bus.toggle() } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: metrics.space(5)) {
                             Image(systemName: "sidebar.right")
                             Text("Ticker")
                             if count > 0 {
                                 Text("\(count)").monospacedDigit().foregroundStyle(.black)
-                                    .padding(.horizontal, 5).background(.orange, in: Capsule())
+                                    .padding(.horizontal, metrics.space(5)).background(.orange, in: Capsule())
                             }
                         }
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 9).frame(height: 25)
+                        .font(metrics.font(11, weight: .semibold))
+                        .padding(.horizontal, metrics.space(9)).frame(minHeight: metrics.controlHeight(25))
                         .background(.primary.opacity(bus.expanded ? 0.14 : 0.06), in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -38,9 +39,11 @@ struct PrismTickerDrawer: ViewModifier {
 
     func body(content: Content) -> some View {
         GeometryReader { size in
-            let width = min(size.size.width, max(350, min(430, size.size.width * 0.38)))
-            // Only enter split mode when the remaining canvas strictly honors `minimumChatWidth`!
-            let split = (size.size.width - width) >= minimumChatWidth
+            let available = size.size.width
+            let split = available >= minimumChatWidth + 360
+            let width = split
+                ? bus.state.paneWidth(.rail, available: available, minimum: 360, otherMinimum: minimumChatWidth)
+                : min(available, max(360, available * bus.state.ratio(.rail)))
             let open = bus.expanded && bus.bridge != nil
             ZStack(alignment: .trailing) {
                 content
@@ -54,7 +57,12 @@ struct PrismTickerDrawer: ViewModifier {
                         .frame(width: width)
                         .frame(maxHeight: .infinity)
                         .background(Color(red: 0.085, green: 0.09, blue: 0.115))
-                        .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.1)).frame(width: 1) }
+                        .overlay(alignment: .leading) {
+                            if split {
+                                MiniBoxSplitDivider(state: bus.state, split: .rail, available: available,
+                                                    minimum: 360, otherMinimum: minimumChatWidth)
+                            }
+                        }
                         .environment(\.colorScheme, .dark)
                 }
             }

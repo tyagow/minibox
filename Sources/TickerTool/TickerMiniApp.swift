@@ -73,7 +73,7 @@ public final class TickerMiniApp: MiniApp {
                 hud.refreshLayout()
             },
             onIncomingItem: { item in
-                guard !TickerUrgencyStore.shared.dndEnabled,
+                guard !hud.state.isUserEditing, !TickerUrgencyStore.shared.dndEnabled,
                       !config.isChannelMuted(item.channel),
                       item.priority == .breaking else {
                     return
@@ -99,6 +99,8 @@ public final class TickerMiniApp: MiniApp {
 
         store.onItemPosted = { [weak self] item, _ in
             guard let self else { return }
+            guard !self.hudController.state.isUserEditing,
+                  !self.hudController.state.muteInformational || item.hasPendingInteraction || item.priority != .normal else { return }
             TickerLocalObserverEngine.prepare(item)
             let decision = TickerUrgencyStore.shared.evaluate(
                 item,
@@ -148,7 +150,7 @@ public final class TickerMiniApp: MiniApp {
             guard let self else { return [] }
             var signals: [MiniBoxRadarSignal] = []
 
-            let pendingActions = self.store.pendingActionItems
+            let pendingActions = self.store.foregroundDecisions
             if !pendingActions.isEmpty {
                 let count = pendingActions.count
                 let label = count == 1 ? "1 ação pendente · Ticker" : "\(count) ações pendentes · Ticker"
@@ -215,6 +217,7 @@ public final class TickerMiniApp: MiniApp {
         // Recover any persisted per-app override baseline from a prior session that quit inside a profiled app,
         // then start embedded services & subscribe to per-app Hover OS context with initial delivery enabled.
         if startServerAutomatically && NSApp != nil {
+            hud.migrateDeck()
             recoverPersistedAppContextBaseline()
             if config.mcpEnabled {
                 mcpServer.start(port: config.mcpPort, allowExternalBind: config.allowExternalBind)
@@ -328,6 +331,12 @@ public final class TickerMiniApp: MiniApp {
         urgencyStore: TickerUrgencyStore = .shared,
         modeStore: TickerHUDModeStore = .shared
     ) {
+        if hudController.state.isUserEditing {
+            hudController.deferredProfile = { [weak self] in
+                self?.applyAppContextSnapshot(snapshot, urgencyStore: urgencyStore, modeStore: modeStore)
+            }
+            return
+        }
         let activeProfile = snapshot.isContextEngineEnabled ? snapshot.profile : nil
 
         // Before applying the next profile's rules, detect any fields the user manually diverged from our
@@ -354,6 +363,9 @@ public final class TickerMiniApp: MiniApp {
         } else {
             restoreDNDIfUnmodified(urgencyStore: urgencyStore)
         }
+
+        let preserveFrame = hudController.hasProfileFrame || activeProfile?.surfaceRule?.frame != nil
+        hudController.applyProfile(activeProfile?.surfaceRule, forBundleID: activeProfile?.bundleIdentifier)
 
         // 2. Per-app Ticker HUD mode / auto-hide / visibility override (only when user explicitly opts in)
         let behavior: MiniBoxAppTickerBehavior = snapshot.autoSwitchTickerLayout
@@ -485,7 +497,7 @@ public final class TickerMiniApp: MiniApp {
         persistAppContextBaseline()
 
         if layoutDirty && NSApp != nil && config.isHUDVisible {
-            hudController.refreshLayout()
+            hudController.refreshLayout(preservingFrame: preserveFrame, appTransition: true)
         }
     }
 
@@ -773,9 +785,6 @@ public final class TickerMiniApp: MiniApp {
                 server: mcpServer,
                 feedPoller: feedPoller,
                 onToggleHUD: { [weak self] in self?.hudController.toggleHUD() },
-                onSelectViewMode: { [weak self] mode in
-                    self?.hudController.selectViewMode(mode, userInitiated: true)
-                },
                 onLayoutChanged: { [weak self] in self?.hudController.refreshLayout() },
                 onResetFloatingPosition: { [weak self] in self?.hudController.resetFloatingPosition() },
                 onRestartServer: { [weak self] in self?.restartServer() }

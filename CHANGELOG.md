@@ -3,6 +3,18 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.0.0] — 2026-12-11
+
+- Move the same decision between Prism and the floating Ticker. The layout follows the available space, preserving drafts, selections and filters. Reopen a card to see what changed.
+- Drop another card onto a decision or use **+ Contexto** to compare agent opinions, enabled skills and Prism previews with local Qwen.
+- Choose **Aguardar…** to bring a decision back with the matching evidence, or bring it back yourself from the waiting drawer.
+- Dictate a reply on device, edit its text and action, then click to send. Finishing dictation and keyboard shortcuts leave prepared replies unsent.
+- Distinguish a local save from transport delivery, an agent acknowledgment and a final result. Agents reporting a receipt through MCP or REST must include the current human response UUID in `response_id`.
+- **Dynamic Fluid Typography, Zoom & Adaptive Splits (`75%–200%`):** Instant `⌘+` / `⌘-` / `⌘0`, trackpad pinch, `⌘`+scroll, tactile `Aa` popover with 4 visual densities (`Compacto`, `Equilibrado`, `Amplo`, `XL`), optional window auto-fit, per-surface/per-app baselines with Undo, and draggable persisted split dividers across Prism ↔ Ticker and Wide Split Queue ↔ Detail.
+- **5-Layer 2-Way Agent Protocol:** Persistent principal-scoped `ticker_inbox` / `GET /api/inbox` surviving restarts and board eviction, hypermedia `next` + `guidance` on every 2-way MCP/REST response, single-source contract + `GET /api/v1/skill.md`, `APPROVAL_REQUIRES_EVIDENCE` ingress gate, `response_id` verification on `ticker_reply`, and local protocol health / 2-way handshake (`GET /api/v1/protocol-health`, `POST /api/v1/verify-2way`).
+- **1-Click Agent Skills Self-Installer:** Install/update/remove the canonical `minibox-2way` skill across Claude Code, Codex, Cursor, Antigravity, Pi, and custom project workspaces with symlink-safe atomic writes, SHA-256 drift detection, and 1-click *"Me responde pelo MiniBox"* prompt copy.
+- **Live Splash Loopback Auto-Discovery, 48 GB Dual-Tier Mutual-Exclusion Switcher & Trusted Local Signing:** Automatically discovers live local Splash instances across loopback ports, safely switches between Fast (`:8000` `Qwen4-35B-A3B`) and Deep (`:8001` `Qwen3.8-27B`) with serialized stop→start→`/ready` mutual exclusion and in-flight inference protection (plus 1-click `⌘M` switcher in Prism), and adds trusted code-signing verification with atomic `ditto` app installation to preserve macOS TCC permissions across rebuilds.
+
 ## [3.1.0] — 2026-12-11
 
 - Open Ticker inside Prism Quick Chat or the main window. Toggle the drawer with ⌘T, detach the HUD, or open a single card in its own window.

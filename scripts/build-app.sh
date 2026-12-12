@@ -137,17 +137,27 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 EOF
 
 SIGN_IDENTITY="${MINIBOX_SIGN_IDENTITY:-}"
+SIGN_TRUSTED=false
 if [[ -z "$SIGN_IDENTITY" ]]; then
-  if security find-identity -p codesigning "${HOME}/Library/Keychains/login.keychain-db" 2>/dev/null | grep -Fq '"MiniBox Local Dev"'; then
+  if security find-identity -v -p codesigning "${HOME}/Library/Keychains/login.keychain-db" 2>/dev/null | grep -Fq '"MiniBox Local Dev"'; then
     SIGN_IDENTITY="MiniBox Local Dev"
+    SIGN_TRUSTED=true
+  elif security find-identity -p codesigning "${HOME}/Library/Keychains/login.keychain-db" 2>/dev/null | grep -Fq '"MiniBox Local Dev"'; then
+    SIGN_IDENTITY="MiniBox Local Dev"
+    SIGN_TRUSTED=false
   fi
 fi
 
 if [[ -n "$SIGN_IDENTITY" ]]; then
-  echo "==> Code signing with stable identity '${SIGN_IDENTITY}'..."
+  if [[ "$SIGN_TRUSTED" == "true" ]]; then
+    echo "==> Code signing with trusted stable identity '${SIGN_IDENTITY}'..."
+  else
+    echo "⚠️  Code signing with '${SIGN_IDENTITY}', but it is NOT trusted for Code Signing (macOS TCC will re-prompt on reinstall)."
+    echo "    Fix once with: ./scripts/setup-signing.sh"
+  fi
   codesign --force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 else
-  echo "==> Ad-hoc code signing (tip: run ./scripts/setup-signing.sh once so macOS keeps Screen Recording permission across rebuilds)..."
+  echo "==> Ad-hoc code signing (tip: run ./scripts/setup-signing.sh once so macOS keeps permissions across rebuilds)..."
   codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 fi
 
@@ -166,8 +176,24 @@ if [[ "$CREATE_RELEASE_ZIP" == "true" ]]; then
 fi
 
 if [[ "$INSTALL_TO_APPLICATIONS" == "true" ]]; then
-  echo "==> Installing to /Applications/${APP_NAME}.app..."
-  rm -rf "/Applications/${APP_NAME}.app"
-  cp -R "$APP_BUNDLE" "/Applications/${APP_NAME}.app"
-  echo "==> Installed: /Applications/${APP_NAME}.app"
+  TARGET_APP="/Applications/${APP_NAME}.app"
+  STAGED_APP="/Applications/.${APP_NAME}.app.staging.$$"
+  echo "==> Installing atomically to ${TARGET_APP} (preserving macOS TCC bundle continuity)..."
+  rm -rf "$STAGED_APP"
+  ditto "$APP_BUNDLE" "$STAGED_APP"
+  if [[ -d "$TARGET_APP" ]]; then
+    BACKUP_APP="/Applications/.${APP_NAME}.app.prev.$$"
+    rm -rf "$BACKUP_APP"
+    mv "$TARGET_APP" "$BACKUP_APP"
+    if mv "$STAGED_APP" "$TARGET_APP"; then
+      rm -rf "$BACKUP_APP"
+    else
+      mv "$BACKUP_APP" "$TARGET_APP"
+      rm -rf "$STAGED_APP"
+      exit 1
+    fi
+  else
+    mv "$STAGED_APP" "$TARGET_APP"
+  fi
+  echo "==> Installed: ${TARGET_APP}"
 fi

@@ -713,7 +713,8 @@ public actor PrismHarnessRunner {
                 onPartial: onPartial
             )
         } catch let error as PrismRunnerError {
-            guard allowFallback,
+            try Task.checkCancellation()
+            guard allowFallback, MiniBoxSplashTier.from(profile: profile) == nil,
                   error.shouldTriggerFallback,
                   let fallback = MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend) else {
                 throw error
@@ -758,7 +759,7 @@ public actor PrismHarnessRunner {
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> PrismExecutionResult {
         var effectiveProfile = profile
-        if effectiveProfile.backend.usesHTTP && effectiveProfile.backend != .anthropic
+        if effectiveProfile.backend.usesHTTP && effectiveProfile.backend != .anthropic && effectiveProfile.backend != .splashLocal
             && (profile.model.isEmpty || profile.model == "auto") {
             if let detected = await probeSplashModel(endpointURL: effectiveProfile.resolvedEndpointURL) {
                 effectiveProfile.model = detected
@@ -797,6 +798,17 @@ public actor PrismHarnessRunner {
             }
         } else {
             effectiveSelectedText = selectedText
+        }
+
+        // Distillation above uses separate Core requests. Reserve only after those calls finish
+        // so a queued tier change cannot deadlock a nested inference.
+        let splash = profile.backend == .splashLocal
+        if splash {
+            try await MiniBoxSplashTierManager.shared.beginInference(for: MiniBoxSplashTier.from(profile: profile), onStatus: onStatus)
+        }
+        defer { if splash { Task { await MiniBoxSplashTierManager.shared.endInference() } } }
+        if splash {
+            effectiveProfile = try await MiniBoxAIRunner.shared.resolvedSplashProfile(profile)
         }
 
         // Keep system prompt stable across multi-turn chats on the same tier so prefix KV-cache stays hot.
@@ -1096,6 +1108,23 @@ public actor PrismHarnessRunner {
         bypassCache: Bool = false
     ) async -> String? {
         let base = endpointURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if let direct = await probeSingleSplashEndpoint(base, bypassCache: bypassCache) {
+            return direct
+        }
+        if base == MiniBoxAIBackend.splashLocal.defaultEndpointURL {
+            for candidate in MiniBoxAIBackend.discoveredSplashEndpoints() where candidate != base {
+                if let detected = await probeSingleSplashEndpoint(candidate, bypassCache: bypassCache) {
+                    return detected
+                }
+            }
+        }
+        return nil
+    }
+
+    private func probeSingleSplashEndpoint(
+        _ base: String,
+        bypassCache: Bool
+    ) async -> String? {
         if !bypassCache,
            let cached = modelProbeCache[base],
            ContinuousClock.now - cached.fetchedAt < modelProbeTTL {
@@ -1107,7 +1136,10 @@ public actor PrismHarnessRunner {
         }
         var req = URLRequest(url: url)
         req.timeoutInterval = 3
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+        let host = url.host?.lowercased() ?? ""
+        let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+        let session = isLoopback ? MiniBoxAIRunner.localNoRedirectSession : URLSession.shared
+        guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse,
               http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1130,6 +1162,8 @@ public actor PrismHarnessRunner {
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
         let base = profile.resolvedEndpointURL
+        var resolvedModel = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+
         guard !base.isEmpty, let url = URL(string: "\(base)/chat/completions") else {
             throw PrismRunnerError.serverUnreachable(base)
         }
@@ -1139,7 +1173,6 @@ public actor PrismHarnessRunner {
             throw PrismRunnerError.missingAPIKey(profile.backend.displayName)
         }
 
-        var resolvedModel = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
         if resolvedModel.isEmpty || resolvedModel == "auto" {
             if let detected = await probeSplashModel(endpointURL: base) {
                 resolvedModel = detected
@@ -1162,17 +1195,7 @@ public actor PrismHarnessRunner {
         let lowerModel = resolvedModel.lowercased()
         let isOpenAIReasoningModel = lowerModel.hasPrefix("o1") || lowerModel.hasPrefix("o3") || lowerModel.hasPrefix("o4") || lowerModel.hasPrefix("gpt-5")
         if profile.backend == .splashLocal {
-            switch profile.effort {
-            case .off:
-                payload["reasoning_effort"] = "low"
-                payload["chat_template_kwargs"] = ["enable_thinking": false]
-            case .low, .medium:
-                payload["reasoning_effort"] = "low"
-            case .high:
-                payload["reasoning_effort"] = "high"
-            case .xhigh:
-                payload["reasoning_effort"] = "xhigh"
-            }
+            MiniBoxSplashTier.applyEffort(profile, to: &payload)
         } else if isOpenAIReasoningModel && profile.effort != .off {
             payload["reasoning_effort"] = profile.effort == .xhigh ? "high" : profile.effort.rawValue
             payload.removeValue(forKey: "temperature")

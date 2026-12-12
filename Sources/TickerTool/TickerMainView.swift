@@ -9,11 +9,9 @@ public struct TickerMainView: View {
     @Bindable private var config: TickerConfigStore
     @Bindable private var urgencyStore: TickerUrgencyStore
     @Bindable private var principalStore: TickerPrincipalStore
-    @Bindable private var hudModeStore: TickerHUDModeStore
     let server: TickerMCPServer
     let feedPoller: TickerFeedPoller
     let onToggleHUD: () -> Void
-    let onSelectViewMode: (TickerHUDViewMode) -> Void
     let onLayoutChanged: () -> Void
     let onResetFloatingPosition: () -> Void
     let onRestartServer: () -> Void
@@ -109,11 +107,9 @@ public struct TickerMainView: View {
         config: TickerConfigStore = .shared,
         urgencyStore: TickerUrgencyStore = .shared,
         principalStore: TickerPrincipalStore = .shared,
-        hudModeStore: TickerHUDModeStore = .shared,
         server: TickerMCPServer,
         feedPoller: TickerFeedPoller,
         onToggleHUD: @escaping () -> Void,
-        onSelectViewMode: ((TickerHUDViewMode) -> Void)? = nil,
         onLayoutChanged: @escaping () -> Void,
         onResetFloatingPosition: @escaping () -> Void,
         onRestartServer: @escaping () -> Void
@@ -122,14 +118,9 @@ public struct TickerMainView: View {
         self.config = config
         self.urgencyStore = urgencyStore
         self.principalStore = principalStore
-        self.hudModeStore = hudModeStore
         self.server = server
         self.feedPoller = feedPoller
         self.onToggleHUD = onToggleHUD
-        self.onSelectViewMode = onSelectViewMode ?? { mode in
-            hudModeStore.viewMode = mode
-            onLayoutChanged()
-        }
         self.onLayoutChanged = onLayoutChanged
         self.onResetFloatingPosition = onResetFloatingPosition
         self.onRestartServer = onRestartServer
@@ -189,8 +180,7 @@ public struct TickerMainView: View {
             scrollable: false,
             showsHeaderDivider: true
         ) {
-            let isDelegatedToCapsule = hudModeStore.viewMode == .calmPill && MiniBoxAppContextStore.shared.universalWidgetEnabled
-            let showsAsOpen = config.isHUDVisible && !isDelegatedToCapsule
+            let showsAsOpen = config.isHUDVisible
             MiniAppActionButton(
                 showsAsOpen ? "Hide HUD" : "Show HUD",
                 symbolName: showsAsOpen ? "eye.slash" : "dot.radiowaves.left.and.right",
@@ -215,8 +205,8 @@ public struct TickerMainView: View {
                             .warRoom,
                             title: "War Room",
                             symbolName: "shield.lefthalf.filled",
-                            badge: !store.pendingActionItems.isEmpty
-                                ? "\(store.pendingActionItems.count)"
+                            badge: !store.foregroundDecisions.isEmpty
+                                ? "\(store.foregroundDecisions.count)"
                                 : (TickerRemoteStreamManager.shared.connectedStreamCount > 0
                                     ? "\(TickerRemoteStreamManager.shared.connectedStreamCount)"
                                     : nil)
@@ -1285,129 +1275,20 @@ public struct TickerMainView: View {
         }
     }
 
-    // MARK: - Tab 2: Design — Motion & Reading Mode
+    // MARK: - Tab 2: Design — Unified surface
 
     private var motionAndReadingSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
-            MiniAppSectionHeader("Motion & Reading Mode")
+            MiniAppSectionHeader("Unified surface")
 
             MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("HUD View Mode")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text("Alterne entre Billboard Strip, AI Inbox Stack interativo ou Calm Pill discreto.")
-                                .font(MiniBoxTheme.fontRowSubtitle)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { hudModeStore.viewMode },
-                            set: { newMode in
-                                onSelectViewMode(newMode)
-                            }
-                        )) {
-                            ForEach(TickerHUDViewMode.allCases) { mode in
-                                Text(mode.shortLabel).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 340)
-                    }
-
-                    hairline
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Display Mode")
-                                .font(MiniBoxTheme.fontRowTitle)
-                            Text("Continuous marquee scroll or distraction-free crossfade rotation.")
-                                .font(MiniBoxTheme.fontRowSubtitle)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Picker("", selection: $config.displayMode) {
-                            ForEach(TickerDisplayMode.allCases) { mode in
-                                Text(mode.displayName).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 340)
-                    }
-
-                    hairline
-
-                    if config.displayMode == .scroll {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Direction")
-                                    .font(MiniBoxTheme.fontRowTitle)
-                                Text("Horizontal scroll direction across the HUD.")
-                                    .font(MiniBoxTheme.fontRowSubtitle)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Picker("", selection: $config.direction) {
-                                ForEach(TickerDirection.allCases) { dir in
-                                    Text(dir.displayName).tag(dir)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(width: 230)
-                        }
-
-                        hairline
-
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Scroll Speed")
-                                    .font(MiniBoxTheme.fontRowTitle)
-                                Text("Marquee velocity (\(Int(config.speed.pointsPerSecond)) pt/s).")
-                                    .font(MiniBoxTheme.fontMonoCaption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Picker("", selection: $config.speed) {
-                                ForEach(TickerSpeed.allCases) { spd in
-                                    Text(spd.displayName).tag(spd)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(width: 230)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("Calm Fade Interval")
-                                    .font(MiniBoxTheme.fontRowTitle)
-                                Spacer()
-                                Text("\(Int(config.calmIntervalSeconds))s per headline")
-                                    .font(MiniBoxTheme.fontMonoCaption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Slider(value: $config.calmIntervalSeconds, in: 3...15, step: 1)
-                                .tint(TickerTheme.accent)
-                        }
-                    }
-
-                    hairline
-
-                    Toggle("Pause motion while hovering pointer over HUD", isOn: $config.pauseOnHover)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .font(MiniBoxTheme.fontRowTitle)
-
                     Toggle("Auto-show HUD on incoming MCP post", isOn: $config.autoShowOnIncoming)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(MiniBoxTheme.fontRowTitle)
 
-                    Toggle("Auto-dismiss Inspect Popover after responding to an AI card", isOn: $config.autoDismissInspectOnRespond)
+                    Toggle("Return to the queue after responding", isOn: $config.autoDismissInspectOnRespond)
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(MiniBoxTheme.fontRowTitle)
@@ -1774,6 +1655,7 @@ public struct TickerMainView: View {
 
     @ViewBuilder
     private var agentsTabContent: some View {
+        TickerAgentSkillCard(port: config.mcpPort)
         agentPresetsSection
         agentStandingInstructionsSection
         agentUrgencyRulesSection
@@ -3242,6 +3124,60 @@ public struct TickerMainView: View {
             symbolName: "doc.on.clipboard.fill",
             accent: MiniBoxTheme.signalGreen
         )
+    }
+}
+
+private struct TickerAgentSkillCard: View {
+    let port: Int
+    @State private var detected = Set<MiniBoxAgentTarget>()
+    @State private var selected = Set<MiniBoxAgentTarget>()
+    @State private var result: String?
+    private var installer: MiniBoxAgentSkillInstaller { .init(serverPort: port) }
+
+    var body: some View {
+        MiniAppSurface(padding: 14, elevated: true, accent: TickerTheme.accent) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Self-Install Skill nos Agentes", systemImage: "bubble.left.and.bubble.right.fill")
+                    .font(MiniBoxTheme.fontStageTitleCompact)
+                Text("Escolha onde instalar ou atualizar minibox-2way. A atualização substitui o SKILL.md local. Configure o MCP no cliente para conversar.")
+                    .font(MiniBoxTheme.fontRowSubtitle).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], spacing: 6) {
+                    ForEach(MiniBoxAgentTarget.agents, id: \.self) { target in
+                        Toggle(target.name, isOn: Binding(
+                            get: { selected.contains(target) },
+                            set: { enabled in
+                                if enabled { selected.insert(target) } else { selected.remove(target) }
+                            }
+                        ))
+                        .toggleStyle(.checkbox).disabled(!detected.contains(target))
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack { actions }
+                    VStack(alignment: .leading) { actions }
+                }
+                if let result { Text(result).font(MiniBoxTheme.fontRowSubtitle).textSelection(.enabled) }
+            }
+        }
+        .onAppear {
+            detected = Set(installer.detectedTargets())
+            selected = detected
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Instalar Skill nos Agentes (Self-Install)", systemImage: "arrow.down.circle") {
+            do {
+                let excluded = Set(MiniBoxAgentTarget.agents).subtracting(selected)
+                let count = try installer.installAllDetected(excluding: excluded)
+                result = count == 0 ? "Nenhuma alteração necessária." : "Instalações concluídas: \(count)."
+            } catch { result = error.localizedDescription }
+        }.buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+        Button("Copiar prompt: fala comigo pelo MiniBox", systemImage: "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            let copied = NSPasteboard.general.setString(MiniBoxAgentSkillInstaller.shortPrompt, forType: .string)
+            result = copied ? "✓ Copiado · \(MiniBoxAgentSkillInstaller.shortPrompt)" : "Não foi possível copiar."
+        }
     }
 }
 

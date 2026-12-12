@@ -1,0 +1,106 @@
+import Foundation
+import MiniBoxCore
+
+public enum TickerProtocolContract {
+    public static let initializeInstructions = """
+    Read minibox_agent_instructions for standing rules. Use ticker_post for a short human update. Put complete changes, risks and verification in full_content before approval. Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for dialogue. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. Delivery alone confirms no action. Never fake execution.
+    """
+
+    // Use the same port-specific bytes as the installer and its on-disk hash.
+    public static let skillMarkdown = MiniBoxAgentSkillInstaller.canonicalSkillMarkdown()
+
+    public static func skillMarkdown(serverPort: Int) -> String {
+        MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(serverPort: serverPort)
+    }
+
+    enum Tool {
+        static let instructions = "Read live standing rules, the minibox-2way skill, templates and available tools before posting."
+        static let post = "Send a brief informational update. Use dedupe_key to refresh it, full_content for evidence, or ticker_ask for a decision."
+        static let interactive = "Ask without waiting. Include full_content for approval, save interaction_id, then poll ticker_get_response or check ticker_inbox."
+        static let ask = "Ask and wait up to 25 seconds (15 by default). Include full_content for approvals. On timeout follow next without reposting."
+        static let poll = "Poll your interaction for up to 25000 ms. Acknowledge the returned response_id with ticker_update."
+        static let inbox = "Recover your unacknowledged human replies, oldest first. Reading leaves them pending. Use include_acknowledged for history and since for pagination."
+        static let reply = "Continue a multi_turn conversation using the current response_id and message. Set resolve=true to close after verified completion."
+        static let update = "Edit an item or confirm a human response. Supply id, response_id and agent_receipt_phase received, then completed or failed with agent_receipt_detail."
+        static let cancel = "Withdraw an open question when you no longer need an answer."
+        static let templates = "Choose a card template or save and delete custom templates."
+        static let heartbeat = "Signal that your session is listening for decisions."
+        static let list = "Inspect the visible board. Use ticker_inbox for durable replies."
+        static let dismiss = "Remove a single board item by id or dedupe_key."
+        static let clear = "Clear eligible board items. Human replies remain in ticker_inbox."
+        static let channels = "Find an existing channel for your update."
+        static let subscribe = "Subscribe the board to a feed for recurring updates."
+        static let visible = "Show or hide the Ticker HUD when requested."
+        static let layout = "Adjust the HUD layout when requested."
+        static let status = "Check HUD state and board activity before changing settings."
+    }
+
+    static let evidenceGuidance = "Include complete changes, risks, and verification evidence in full_content before requesting human approval."
+
+    static func isInsufficientEvidence(_ content: String?) -> Bool {
+        let compact = (content ?? "").lowercased().filter { !$0.isWhitespace }
+        return compact.count < 24 || compact.range(
+            of: #"^(?:todo|placeholder|option\d+|[.\-_*…])+$"#, options: .regularExpression
+        ) != nil
+    }
+
+    static func requiresEvidence(for item: TickerItem) -> Bool {
+        guard let interaction = item.interaction else { return false }
+        if interaction.requiresEvidence { return true }
+        let template = interaction.templateID?.lowercased()
+        if template == "approval" || template == "diff_review" { return true }
+        return interaction.actions.contains { action in
+            let id = action.id.lowercased()
+            let label = action.label.lowercased()
+            if id.hasPrefix("approve_") || label.hasPrefix("approve ") || label.hasPrefix("aprovar ") { return true }
+            if id == "approve", item.fullContent != nil { return true }
+            return action.style == .destructive && !["reject", "deny", "cancel", "decline"].contains(id)
+        }
+    }
+
+    static func requiresEvidence(_ args: [String: Any], actions: [TickerCardAction]) -> Bool {
+        let template = TickerInteractionRuntime.nonEmptyString(args["template"])?.lowercased()
+        let rawActions = (args["actions"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        return template == "approval" || template == "diff_review"
+            || TickerInteractionRuntime.parseBool(args["requires_evidence"]) == true
+            || rawActions.contains {
+                TickerInteractionRuntime.parseBool($0["requires_evidence"]) == true
+                    || ($0["style"] as? String)?.lowercased() == "approval"
+            }
+            || actions.contains { action in
+                let id = action.id.lowercased()
+                let label = action.label.lowercased()
+                // Bare approve/reject choices are also used for lightweight questions.
+                if id.hasPrefix("approve_") || label.hasPrefix("approve ") || label.hasPrefix("aprovar ") { return true }
+                if id == "approve", args["full_content"] != nil { return true }
+                return action.style == .destructive && !["reject", "deny", "cancel", "decline"].contains(id)
+            }
+    }
+
+    static func missingEvidence(_ args: [String: Any], content: String?, actions: [TickerCardAction]) -> Bool {
+        guard requiresEvidence(args, actions: actions) else { return false }
+        return isInsufficientEvidence(content)
+    }
+
+    static func guidance(interactionID: String, itemID: UUID, status: TickerInteractionStatus,
+                         responseID: UUID?, phase: String?, multiTurn: Bool) -> [String: Any] {
+        func step(_ tool: String, _ arguments: [String: Any], _ text: String) -> [String: Any] {
+            ["next": ["tool": tool, "arguments": arguments], "guidance": text]
+        }
+        if status.isOpen {
+            return step("ticker_get_response", ["interaction_id": interactionID, "wait_ms": 20000],
+                        "Wait for the human reply. If ending your turn, check ticker_inbox when resuming.")
+        }
+        guard status == .responded, let responseID, phase == nil || phase == "received" else {
+            return ["next": NSNull(), "guidance": "Closed (\(phase ?? status.rawValue)). No further action."]
+        }
+        if phase == "received", multiTurn {
+            return step("ticker_reply", ["interaction_id": interactionID, "response_id": responseID.uuidString],
+                        "Add a message to continue. Set resolve=true only after verified completion.")
+        }
+        return step("ticker_update", ["id": itemID.uuidString, "response_id": responseID.uuidString,
+                                      "agent_receipt_phase": phase == nil ? "received" : "completed"],
+                    phase == nil ? "Read the decision and explicitly confirm receipt."
+                        : "Confirm completion only after verification, or report failed with agent_receipt_detail.")
+    }
+}

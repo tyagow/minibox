@@ -81,7 +81,7 @@ public struct TickerHUDViewSpec: Sendable, Equatable {
 
 // MARK: - Pure, Deterministic Surface Geometry & Resize Math
 
-public enum TickerResizeHandleKind: Sendable, Equatable {
+public enum TickerResizeHandleKind: Sendable, Hashable {
     case leading
     case trailing
     case bottom
@@ -422,7 +422,7 @@ internal final class TickerSurfaceResizeNSView: NSView {
             in: visible
         )
         if nextFrame != window.frame {
-            window.setFrame(nextFrame, display: true, animate: false)
+            window.setFrame(nextFrame, display: false, animate: false)
         }
     }
 

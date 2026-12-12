@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
 /// Users can pick any running app, any installed app in `/Applications`, or any `.app` bundle via Finder.
 struct MiniBoxAppProfilesView: View {
     let onResetWidgetPosition: () -> Void
-    let onToggleWidgetVisibility: () -> Void
 
     @Bindable private var contextStore = MiniBoxAppContextStore.shared
     @State private var selectedProfileID: UUID?
@@ -72,7 +71,7 @@ struct MiniBoxAppProfilesView: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text("Hover Widget & Perfis por App")
+                        Text("MiniBox · Perfis por app")
                             .font(.system(size: 18, weight: .bold))
                             .tracking(-0.3)
 
@@ -84,7 +83,7 @@ struct MiniBoxAppProfilesView: View {
                             .background(Capsule().fill(MiniBoxTheme.signalAmber.opacity(0.14)))
                     }
 
-                    Text("Transforma o MiniBox no seu widget flutuante universal com auto-hide + hover e regras automáticas para qualquer aplicativo do macOS.")
+                    Text("Personalize filtros e posição direto no painel. Aqui você ajusta os atalhos, canais e projetos de cada app.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -110,30 +109,6 @@ struct MiniBoxAppProfilesView: View {
             }
 
             HStack(spacing: 10) {
-                Toggle(isOn: Binding(
-                    get: { contextStore.universalWidgetEnabled },
-                    set: { newValue in
-                        contextStore.universalWidgetEnabled = newValue
-                        onToggleWidgetVisibility()
-                    }
-                )) {
-                    Label("Widget Universal", systemImage: "macwindow.on.rectangle")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-
-                Divider().frame(height: 16)
-
-                Toggle(isOn: $contextStore.universalWidgetAutoHide) {
-                    Text("Auto-Hide (Hover)")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-
-                Divider().frame(height: 16)
-
                 Toggle(isOn: $contextStore.isContextEngineEnabled) {
                     Text("Automação por App")
                         .font(.system(size: 11.5, weight: .medium))
@@ -420,21 +395,6 @@ struct MiniBoxAppProfilesView: View {
                         }
                         .toggleStyle(.switch)
 
-                        Toggle(isOn: Binding(
-                            get: { profile.showUniversalWidget },
-                            set: { newVal in
-                                updateProfile(profile) { $0.showUniversalWidget = newVal }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Mostrar MiniBox Universal Hover Widget neste app")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                Text("Desative para apps em tela cheia onde você prefere zero overlays (ex.: apresentações ou vídeo).")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .toggleStyle(.switch)
                     }
 
                     // 3. Quick Chat Pi Workspace Binding
@@ -495,7 +455,7 @@ struct MiniBoxAppProfilesView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Prompt rápido sugerido no Hover Widget (envia como rascunho seguro para o ⚡ Pi)")
+                            Text("Prompt rápido sugerido no MiniBox (envia como rascunho seguro para o ⚡ Pi)")
                                 .font(.system(size: 11.5, weight: .medium))
                             TextField(
                                 "ex.: Revise o diff atual ou explique o erro neste repositório",
@@ -519,7 +479,7 @@ struct MiniBoxAppProfilesView: View {
                     .foregroundStyle(.secondary)
                 Text("Selecione ou adicione um aplicativo")
                     .font(.system(size: 14, weight: .semibold))
-                Text("Configure como o MiniBox Hover Widget, o Ticker HUD e o Quick Chat ⚡ Pi se comportam em cada app do seu Mac.")
+                Text("Configure como o painel MiniBox e o Quick Chat ⚡ Pi se comportam em cada app do seu Mac.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

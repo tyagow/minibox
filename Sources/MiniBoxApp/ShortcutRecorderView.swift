@@ -4,6 +4,7 @@ import MiniBoxCore
 import SwiftUI
 
 struct ShortcutRecorderView: View {
+    @Environment(\.miniboxScale) private var metrics
     let hotkey: HotkeyDescriptor?
     let defaultHotkey: HotkeyDescriptor?
     let conflictCheck: ((HotkeyDescriptor) -> String?)?
@@ -44,9 +45,9 @@ struct ShortcutRecorderView: View {
                     onReset()
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: metrics.icon(10), weight: .semibold))
                         .foregroundStyle(isHoveringReset ? Color.primary : Color.secondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: metrics.icon(22), height: metrics.icon(22))
                         .background(
                             RoundedRectangle(cornerRadius: MiniBoxTheme.radiusXS, style: .continuous)
                                 .fill(isHoveringReset ? MiniBoxTheme.subtleHover : MiniBoxTheme.subtleFill)
@@ -81,13 +82,13 @@ struct ShortcutRecorderView: View {
                             .opacity(recordingPulse ? 0.35 : 1.0)
                     }
                     Text(buttonLabel)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .lineLimit(1)
+                        .font(metrics.font(11, weight: .semibold, design: .monospaced))
+                        .fixedSize()
                 }
                 .foregroundStyle(pillForeground)
-                .frame(minWidth: 86)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4.5)
+                .frame(minWidth: metrics.space(86))
+                .padding(.horizontal, metrics.space(10))
+                .padding(.vertical, metrics.space(4.5))
                 .background(
                     RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM - 1, style: .continuous)
                         .fill(pillBackground)
@@ -122,9 +123,9 @@ struct ShortcutRecorderView: View {
                     onChange(nil)
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: metrics.icon(9), weight: .bold))
                         .foregroundStyle(isHoveringClear ? Color.primary : Color.secondary)
-                        .frame(width: 20, height: 20)
+                        .frame(width: metrics.icon(20), height: metrics.icon(20))
                         .background(
                             RoundedRectangle(cornerRadius: MiniBoxTheme.radiusXS, style: .continuous)
                                 .fill(isHoveringClear ? MiniBoxTheme.subtleHover : Color.clear)

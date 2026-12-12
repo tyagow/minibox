@@ -1069,27 +1069,46 @@ public enum TickerAgentReceiptPhase: String, CaseIterable, Codable, Equatable, S
 
 public struct TickerAgentReceipt: Codable, Equatable, Sendable {
     public let phase: TickerAgentReceiptPhase
+    public var declaredByAgent: Bool
+    var hasExplicitDeclaration: Bool
+
+    func allows(_ next: TickerAgentReceiptPhase) -> Bool {
+        phase == .received || phase == next
+    }
     public let detail: String?
     public let updatedAt: Date
 
+    public static func == (lhs: TickerAgentReceipt, rhs: TickerAgentReceipt) -> Bool {
+        lhs.phase == rhs.phase
+            && lhs.declaredByAgent == rhs.declaredByAgent
+            && lhs.detail == rhs.detail
+            && lhs.updatedAt == rhs.updatedAt
+    }
+
     public init(
         phase: TickerAgentReceiptPhase,
+        declaredByAgent: Bool = false,
         detail: String? = nil,
         updatedAt: Date = Date()
     ) {
         self.phase = phase
+        self.declaredByAgent = declaredByAgent
+        self.hasExplicitDeclaration = true
         let cleaned = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.detail = (cleaned?.isEmpty == false) ? cleaned : nil
         self.updatedAt = updatedAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case phase, detail, updatedAt, updated_at
+        case phase, declaredByAgent, detail, updatedAt, updated_at
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.phase = try c.decode(TickerAgentReceiptPhase.self, forKey: .phase)
+        let explicitDeclared = try c.decodeIfPresent(Bool.self, forKey: .declaredByAgent)
+        self.hasExplicitDeclaration = explicitDeclared != nil
+        self.declaredByAgent = explicitDeclared ?? false
         let rawDetail = try c.decodeIfPresent(String.self, forKey: .detail)
         let cleaned = rawDetail?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.detail = (cleaned?.isEmpty == false) ? cleaned : nil
@@ -1101,6 +1120,7 @@ public struct TickerAgentReceipt: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(phase, forKey: .phase)
+        try c.encode(declaredByAgent, forKey: .declaredByAgent)
         try c.encodeIfPresent(detail, forKey: .detail)
         try c.encode(updatedAt, forKey: .updatedAt)
     }
@@ -1108,6 +1128,7 @@ public struct TickerAgentReceipt: Codable, Equatable, Sendable {
     public func toDictionary() -> [String: Any] {
         var dict: [String: Any] = [
             "phase": phase.rawValue,
+            "declared_by_agent": declaredByAgent,
             "updated_at": TickerInteractionRuntime.iso8601String(from: updatedAt)
         ]
         if let detail { dict["detail"] = detail }
@@ -1198,6 +1219,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var deliveredVia: String?
     public var deliveryError: String?
     public var multiTurn: Bool
+    public var requiresEvidence: Bool
     public var threadMessages: [TickerThreadMessage]
     public var handledReplyRecords: [String: TickerReplyIdempotencyRecord]
 
@@ -1221,6 +1243,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         deliveredVia: String? = nil,
         deliveryError: String? = nil,
         multiTurn: Bool = false,
+        requiresEvidence: Bool = false,
         threadMessages: [TickerThreadMessage] = [],
         handledReplyRecords: [String: TickerReplyIdempotencyRecord] = [:]
     ) {
@@ -1251,6 +1274,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         let cleanedErr = deliveryError?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.deliveryError = (cleanedErr?.isEmpty == false) ? cleanedErr : nil
         self.multiTurn = multiTurn
+        self.requiresEvidence = requiresEvidence
         self.threadMessages = threadMessages
         self.handledReplyRecords = handledReplyRecords
     }
@@ -1259,7 +1283,23 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         case interactionID, status, templateID, provenance, ownerPrincipalID
         case idempotencyKey, payloadHash, expiresAt, viewedAt
         case actions, blocks, input, response, callbackURL, agentReceipt
-        case deliveredToAgentAt, deliveredVia, deliveryError, multiTurn, threadMessages, handledReplyRecords
+        case deliveredToAgentAt, deliveredVia, deliveryError, multiTurn, requiresEvidence, threadMessages, handledReplyRecords
+    }
+
+    private static let legacyTransportAutoAckDetails: Set<String> = [
+        "Agente recebeu sua resposta",
+        "Entregue via webhook callback",
+        "Agente buscou sua resposta via REST",
+        "Agente leu sua resposta via MCP",
+        "Agente recebeu sua resposta no ticker_ask",
+        "Agente recebeu ao vivo (SSE)"
+    ]
+
+    private static func isLegacyTransportAutoAckReceipt(_ receipt: TickerAgentReceipt, deliveredAt: Date) -> Bool {
+        guard receipt.phase == .received,
+              let detail = receipt.detail,
+              legacyTransportAutoAckDetails.contains(detail) else { return false }
+        return abs(receipt.updatedAt.timeIntervalSince(deliveredAt)) <= 1.0
     }
 
     public init(from decoder: Decoder) throws {
@@ -1279,11 +1319,28 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         self.input = try c.decodeIfPresent(TickerCardInputSpec.self, forKey: .input)
         self.response = try c.decodeIfPresent(TickerUserResponse.self, forKey: .response)
         self.callbackURL = try c.decodeIfPresent(String.self, forKey: .callbackURL)
-        self.agentReceipt = try c.decodeIfPresent(TickerAgentReceipt.self, forKey: .agentReceipt)
-        self.deliveredToAgentAt = try c.decodeIfPresent(Date.self, forKey: .deliveredToAgentAt)
+        var decodedReceipt = try c.decodeIfPresent(TickerAgentReceipt.self, forKey: .agentReceipt)
+        let decodedDeliveredAt = try c.decodeIfPresent(Date.self, forKey: .deliveredToAgentAt)
+        if var receipt = decodedReceipt, !receipt.hasExplicitDeclaration {
+            // Legacy v3 migration:
+            // - Terminal `.completed`/`.failed` receipts were always agent-declared.
+            // - `.received` without a transport timestamp, with custom agent text, or recorded after delivery
+            //   came from an explicit v3 agent report (`declaredByAgent = true`).
+            // - `.received` stamped alongside `deliveredToAgentAt` with a v3 transport auto-ACK message stays transport-only.
+            if let deliveredAt = decodedDeliveredAt,
+               Self.isLegacyTransportAutoAckReceipt(receipt, deliveredAt: deliveredAt) {
+                receipt.declaredByAgent = false
+            } else {
+                receipt.declaredByAgent = true
+            }
+            decodedReceipt = receipt
+        }
+        self.agentReceipt = decodedReceipt
+        self.deliveredToAgentAt = decodedDeliveredAt
         self.deliveredVia = try c.decodeIfPresent(String.self, forKey: .deliveredVia)
         self.deliveryError = try c.decodeIfPresent(String.self, forKey: .deliveryError)
         self.multiTurn = try c.decodeIfPresent(Bool.self, forKey: .multiTurn) ?? false
+        self.requiresEvidence = try c.decodeIfPresent(Bool.self, forKey: .requiresEvidence) ?? false
         self.threadMessages = try c.decodeIfPresent([TickerThreadMessage].self, forKey: .threadMessages) ?? []
         self.handledReplyRecords = try c.decodeIfPresent([String: TickerReplyIdempotencyRecord].self, forKey: .handledReplyRecords) ?? [:]
     }
@@ -2363,6 +2420,16 @@ public final class TickerResponseBroker {
         guard persisted != nil else {
             return .persistenceFailed(store.lastPersistenceError ?? "Falha ao salvar resposta no disco.")
         }
+        if item.streamID == nil {
+            do {
+                try TickerResponseInboxStore(board: store).record(
+                    .init(itemID: item.id, interaction: interaction, response: response)
+                )
+            } catch {
+                store.updateInteraction(interactionID: interactionID) { $0 = interaction }
+                return .persistenceFailed("Falha ao salvar resposta na caixa de entrada.")
+            }
+        }
         store.markRead(id: item.id, isRead: true)
 
         let outcome = TickerWaitOutcome(
@@ -2404,7 +2471,6 @@ public final class TickerResponseBroker {
                             interactionID: interactionID,
                             expectedResponseID: committedResponseID,
                             via: "webhook",
-                            receiptDetail: "Entregue via webhook callback",
                             store: store
                         )
                     }
@@ -2424,7 +2490,6 @@ public final class TickerResponseBroker {
                                 interactionID: interactionID,
                                 expectedResponseID: committedResponseID,
                                 via: "webhook",
-                                receiptDetail: "Entregue via webhook callback",
                                 store: store
                             )
                         case .failure(let err):
@@ -2451,28 +2516,22 @@ public final class TickerResponseBroker {
         interactionID: String,
         expectedResponseID: UUID,
         via: String,
-        receiptDetail: String? = nil,
         store: TickerStore = .shared
     ) {
         let now = Date()
+        // The board may have been cleared while the transport was sending.
+        try? TickerResponseInboxStore(board: store).markDelivered([expectedResponseID], via: via, at: now, interactionID: interactionID)
+        markBoardDelivery(interactionID: interactionID, expectedResponseID: expectedResponseID, via: via, at: now, store: store)
+    }
+
+    func markBoardDelivery(interactionID: String, expectedResponseID: UUID, via: String, at now: Date, store: TickerStore) {
+        guard let item = store.item(interactionID: interactionID), item.streamID == nil,
+              let interaction = item.interaction, interaction.status == .responded,
+              interaction.response?.id == expectedResponseID, interaction.deliveredToAgentAt == nil else { return }
         store.updateInteraction(interactionID: interactionID) { state in
-            guard state.status == .responded,
-                  let currentResponse = state.response,
-                  currentResponse.id == expectedResponseID else {
-                return
-            }
-            if state.deliveredToAgentAt == nil {
-                state.deliveredToAgentAt = now
-                state.deliveredVia = via
-            }
+            state.deliveredToAgentAt = now
+            state.deliveredVia = via
             state.deliveryError = nil
-            if state.agentReceipt == nil {
-                state.agentReceipt = TickerAgentReceipt(
-                    phase: .received,
-                    detail: receiptDetail ?? "Agente recebeu sua resposta",
-                    updatedAt: now
-                )
-            }
         }
     }
 
@@ -2492,6 +2551,7 @@ public final class TickerResponseBroker {
     private struct ReplyFingerprintPayload: Encodable {
         let author: String
         let message: String
+        let expectedResponseID: String?
         let fullContent: String?
         let blocks: [TickerWidgetBlock]?
         let actions: [TickerCardAction]?
@@ -2503,6 +2563,7 @@ public final class TickerResponseBroker {
     private static func computeReplyPayloadHash(
         author: String,
         message: String,
+        expectedResponseID: String?,
         fullContent: String?,
         blocks: [TickerWidgetBlock]?,
         actions: [TickerCardAction]?,
@@ -2513,6 +2574,7 @@ public final class TickerResponseBroker {
         let payload = ReplyFingerprintPayload(
             author: author,
             message: message,
+            expectedResponseID: expectedResponseID,
             fullContent: fullContent.flatMap(TickerItem.sanitizeFullContent),
             blocks: blocks,
             actions: actions,
@@ -2533,6 +2595,7 @@ public final class TickerResponseBroker {
     public func appendAgentReply(
         interactionID: String,
         principalID: String? = nil,
+        expectedResponseID: String? = nil,
         author: String? = nil,
         message: String,
         fullContent: String? = nil,
@@ -2579,9 +2642,11 @@ public final class TickerResponseBroker {
         let speaker = (author?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? author!.trimmingCharacters(in: .whitespacesAndNewlines)
             : interaction.provenance
+        let normalizedExpectedResponseID = expectedResponseID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let replyHash = Self.computeReplyPayloadHash(
             author: speaker,
             message: trimmedMessage,
+            expectedResponseID: normalizedExpectedResponseID,
             fullContent: fullContent,
             blocks: blocks,
             actions: actions,
@@ -2590,6 +2655,8 @@ public final class TickerResponseBroker {
             resolve: resolve
         )
 
+        // Check idempotency BEFORE turn-state validation so retrying an already-applied continuation
+        // with the exact same (idempotency_key, response_id) returns an idempotent replay instead of 409.
         let cleanReplyKey = idempotencyKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let key = cleanReplyKey, !key.isEmpty,
            let existingRecord = interaction.handledReplyRecords[key] {
@@ -2618,6 +2685,29 @@ public final class TickerResponseBroker {
                 forbidden: false,
                 conflict: false,
                 errorMessage: nil
+            )
+        }
+
+        // Enforce explicit response_id binding whenever replying to a responded human turn,
+        // and reject any supplied response_id that does not match an active human response.
+        if interaction.status == .responded {
+            guard let currentResponse = interaction.response,
+                  let suppliedID = normalizedExpectedResponseID,
+                  !suppliedID.isEmpty,
+                  UUID(uuidString: suppliedID) == currentResponse.id else {
+                return AgentReplyOutcome(
+                    itemID: item.id, interactionID: interactionID, status: interaction.effectiveStatus,
+                    turnCount: interaction.threadMessages.count, resolved: false, idempotentReplay: false,
+                    notFound: false, forbidden: false, conflict: true,
+                    errorMessage: "Conflict: 'response_id' is required and must match the current human response."
+                )
+            }
+        } else if normalizedExpectedResponseID != nil {
+            return AgentReplyOutcome(
+                itemID: item.id, interactionID: interactionID, status: interaction.effectiveStatus,
+                turnCount: interaction.threadMessages.count, resolved: false, idempotentReplay: false,
+                notFound: false, forbidden: false, conflict: true,
+                errorMessage: "Conflict: response_id does not match any active human response."
             )
         }
 
@@ -2673,7 +2763,7 @@ public final class TickerResponseBroker {
             )
         }
 
-        if interaction.agentReceipt?.phase == .completed {
+        if let phase = interaction.agentReceipt?.phase, phase != .received {
             return AgentReplyOutcome(
                 itemID: item.id,
                 interactionID: interactionID,
@@ -2684,7 +2774,7 @@ public final class TickerResponseBroker {
                 notFound: false,
                 forbidden: false,
                 conflict: true,
-                errorMessage: "Conflict: interaction '\(interactionID)' is already completed."
+                errorMessage: "Conflict: interaction '\(interactionID)' is already \(phase.rawValue)."
             )
         }
 
@@ -2738,7 +2828,7 @@ public final class TickerResponseBroker {
             if resolve {
                 if state.status == .responded && state.response != nil {
                     state.agentReceipt = TickerAgentReceipt(
-                        phase: .completed,
+                        phase: .completed, declaredByAgent: true,
                         detail: trimmedMessage,
                         updatedAt: now
                     )
@@ -2746,7 +2836,7 @@ public final class TickerResponseBroker {
                     // Closing an open card with no human response must transition to `.cancelled`, NEVER fake `.responded`!
                     state.status = .cancelled
                     state.agentReceipt = TickerAgentReceipt(
-                        phase: .completed,
+                        phase: .completed, declaredByAgent: true,
                         detail: trimmedMessage,
                         updatedAt: now
                     )
@@ -2807,6 +2897,19 @@ public final class TickerResponseBroker {
             )
         }
 
+        do {
+            try TickerResponseInboxStore(board: store).acknowledge(
+                item: item, phase: resolve ? "completed" : "continued", detail: trimmedMessage, date: now
+            )
+        } catch {
+            store.updateItemAndInteraction(interactionID: interactionID) { $0 = item; $1 = interaction }
+            return AgentReplyOutcome(
+                itemID: item.id, interactionID: interactionID, status: interaction.effectiveStatus,
+                turnCount: interaction.threadMessages.count, resolved: false, idempotentReplay: false,
+                notFound: false, forbidden: false, conflict: false,
+                errorMessage: "Persistence error saving inbox receipt."
+            )
+        }
         if let persistedItem { TickerLocalObserverEngine.prepare(persistedItem) }
         if closedOpenCardWithoutHumanResponse {
             let cancelOutcome = TickerWaitOutcome(

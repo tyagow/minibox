@@ -118,6 +118,7 @@ public struct VisualEffectBlur: NSViewRepresentable {
 
 /// Tactile macOS keycap pill (e.g. `⌘ ⇧ X`) with subtle physical bevel.
 public struct KeycapPill: View {
+    @Environment(\.miniboxScale) private var metrics
     public let text: String
     public var emphasized: Bool
     public var compact: Bool
@@ -138,10 +139,10 @@ public struct KeycapPill: View {
     public var body: some View {
         let radius = compact ? MiniBoxTheme.radiusXS : 5.5
         Text(Self.spacedSymbols(text))
-            .font(.system(size: compact ? 10 : 11, weight: .semibold, design: .monospaced))
+            .font(metrics.font(compact ? 10 : 11, weight: .semibold, design: .monospaced))
             .foregroundStyle(emphasized ? Color.white : Color.primary.opacity(0.82))
-            .padding(.horizontal, compact ? 5.5 : 7.5)
-            .padding(.vertical, compact ? 2 : 3)
+            .padding(.horizontal, metrics.space(compact ? 5.5 : 7.5))
+            .padding(.vertical, metrics.space(compact ? 2 : 3))
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(emphasized ? accent : Color.primary.opacity(0.065))
@@ -208,11 +209,18 @@ public struct MiniBoxLogoMark: View {
     }
 }
 
+private struct SectionLabelFont: ViewModifier {
+    @Environment(\.miniboxScale) private var metrics
+    func body(content: Content) -> some View {
+        content.font(metrics.font(.micro).weight(.semibold))
+    }
+}
+
 public extension View {
     /// Applies standard MiniBox tracked uppercase micro-header typography.
     func miniBoxSectionLabelStyle() -> some View {
         self
-            .font(MiniBoxTheme.fontSectionHeader)
+            .modifier(SectionLabelFont())
             .tracking(0.85)
             .textCase(.uppercase)
             .foregroundStyle(.secondary.opacity(0.82))
