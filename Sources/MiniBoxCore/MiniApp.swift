@@ -262,12 +262,10 @@ public protocol MiniApp: AnyObject {
 
     func triggerPrimaryAction()
     func makeMainView() -> AnyView?
-    func makeSettingsView() -> AnyView?
 }
 
 public extension MiniApp {
     var additionalShortcuts: [MiniAppShortcutAction] { [] }
     var supportsStandaloneWindow: Bool { makeMainView() != nil }
     func makeMainView() -> AnyView? { nil }
-    func makeSettingsView() -> AnyView? { nil }
 }

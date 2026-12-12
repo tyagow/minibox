@@ -402,17 +402,6 @@ public final class TickerMiniApp: MiniApp {
             )
         )
     }
-
-    public func makeSettingsView() -> AnyView? {
-        AnyView(
-            TickerSettingsView(
-                config: config,
-                server: mcpServer,
-                onResetFloatingPosition: { [weak self] in self?.hudController.resetFloatingPosition() },
-                onRestartServer: { [weak self] in self?.restartServer() }
-            )
-        )
-    }
 }
 
 extension TickerHUDController {
@@ -448,8 +437,7 @@ extension TickerHUDController {
         let rule = urgency.evaluate(item, mutedChannels: config.mutedChannels)
         guard !urgency.dndEnabled, !config.isChannelMuted(item.channel) else { return }
         let wake = rule.isUserChoice && !item.hasPendingInteraction ? rule.wakeHUD : needsUser ?? rule.wakeHUD
-        let sound = wake || rule.isUserChoice ? rule.sound : .none
-        if !isProtected { urgency.playSound(sound) }
+        if wake, !isProtected { urgency.playSound(urgency.needsYouSound) }
         if wake && config.autoShowOnIncoming { announce(item) }
     }
 

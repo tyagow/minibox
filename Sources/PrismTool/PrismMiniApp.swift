@@ -1007,15 +1007,6 @@ public final class PrismMiniApp: MiniApp {
             ChatHome(chat: chat) { [weak self] in self?.floating.moveToFloating() }
         )
     }
-
-    public func makeSettingsView() -> AnyView? {
-        AnyView(
-            PrismSettingsView(
-                audioConfig: audioConfig,
-                speechEngine: speechEngine
-            )
-        )
-    }
 }
 
 extension PrismMiniApp {

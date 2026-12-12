@@ -38,7 +38,6 @@ struct TickerTests {
         ))
         #expect(app.additionalShortcuts.contains(where: { $0.id == TickerMiniApp.quickPostActionID }))
         #expect(app.makeMainView() != nil)
-        #expect(app.makeSettingsView() != nil)
     }
 
     @Test("TickerStore persists items, orders pinned/breaking first, and prunes expired entries")
