@@ -3,6 +3,13 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.4.0] - 2026-12-12
+
+- **M5 Max over Tailscale** — Adjusted App Transport Security for local model connections and added a retry when the server is still starting.
+- **Prism** — Read Mermaid diagrams inline and view Obsidian-style Markdown tables directly in answers.
+- **Ticker** — The three-layer view separates headlines, visual summaries and original evidence. Quick filters stay visible on the HUD.
+- **Two-way enforcement** — MCP and REST reject decisions and diff reviews without evidence, preserve long headlines in `full_content`, and show each agent its outstanding replies until acknowledged. Protocol health and `ticker_status` report rejections, advisories and receipts.
+
 ## [4.3.1] - 2026-12-12
 
 - **Ticker archive and keyboard triage** — Move through the HUD with J/K or the arrow keys, archive with E or Delete, and undo with ⌘Z. Restore items from the archive or clear a group while leaving pending decisions in place.

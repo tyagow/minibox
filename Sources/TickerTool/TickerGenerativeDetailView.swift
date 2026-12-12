@@ -42,9 +42,7 @@ struct TickerDetailHeader: View {
     }
 }
 
-/// Layer 2 content shared by both hosts.
-/// Compiles raw dumps (`fullContent`, `details`, `visual`, `blocks`) into a cached,
-/// context-adaptive layout with a 1-click `⚡ Enxuto ↔ 📄 Completo` toggle and inline Co-Pilot.
+/// Shared HUD and docked detail. The response dock remains outside this scrollable content.
 internal struct TickerGenerativeDetailView: View {
     @Environment(\.miniboxScale) private var metrics
     let item: TickerItem
@@ -64,12 +62,16 @@ internal struct TickerGenerativeDetailView: View {
     }
     let onDeferred: () -> Void
     @State private var layerEngine = TickerAILayerEngine.shared
-    @State private var isCompactMode = false
-    @State private var showRawDump = false
-    @State private var showEvidenceDrawer = false
-    @State private var copiedEvidence = false
+    private enum Layer: String, CaseIterable {
+        case summary = "L1 · Resumo"
+        case blocks = "L2 · Visual & Blocos"
+        case raw = "Bruto"
+    }
+    @State private var selection: Layer?
+    private var layer: Layer {
+        selection ?? (item.interaction?.blocks.isEmpty == false || item.visual?.isEmpty == false ? .blocks : .summary)
+    }
     @State private var expandedSectionIDs: Set<String> = []
-    @State private var didSeedSections = false
     @State private var hostWindowBox = TickerHostWindowBox()
 
     private var blueprint: TickerDynamicBlueprint {
@@ -82,10 +84,6 @@ internal struct TickerGenerativeDetailView: View {
 
     private var effectiveAccent: Color {
         item.priority == .breaking ? TickerTheme.breaking : decisionArchetype.accentColor
-    }
-
-    private var decisionHighlights: [TickerDecisionHighlight] {
-        TickerAILayerEngine.extractDecisionHighlights(for: item, maxCount: 3)
     }
 
     private var contentHash: String {
@@ -108,140 +106,50 @@ internal struct TickerGenerativeDetailView: View {
         let bp = blueprint
         let archetype = decisionArchetype
         let activeAccent = effectiveAccent
-        let highlights = decisionHighlights
+        let structure = layerEngine.structuredView(for: item, hash: bp.contentHash)
 
-        VStack(alignment: .leading, spacing: metrics.space(15)) {
-            if !bp.executiveSummary.isEmpty && bp.executiveSummary != bp.humanTitle && bp.executiveSummary != item.text {
-                Text(bp.executiveSummary)
-                    .font(metrics.font(.headline).weight(.regular))
-                    .foregroundStyle(style.primaryText.opacity(0.80))
-                    .lineSpacing(metrics.space(3))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            if !bp.humanTakeaway.isEmpty && bp.humanTakeaway != bp.executiveSummary &&
-                (!item.hasPendingInteraction || bp.isAIRefined) {
-                Text(bp.humanTakeaway)
-                    .font(metrics.font(.callout).weight(.medium))
-                    .foregroundStyle(style.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !highlights.isEmpty { decisionHighlightsStrip(highlights) }
-
-            TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
-                HStack(spacing: metrics.space(4.5)) {
-                    Image(systemName: archetype.symbolName)
-                        .font(.system(size: metrics.icon(10), weight: .semibold))
-                        .foregroundStyle(activeAccent)
-                    Text(archetype.badgeLabel)
-                        .font(metrics.font(10, weight: .semibold))
-                        .foregroundStyle(style.primaryText)
-                }
-                .padding(.vertical, metrics.space(3.5))
-
-                if isRefining {
-                    HStack(spacing: metrics.space(4)) {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.75)
-                        Text("IA organizando…")
-                            .font(metrics.font(9.5, weight: .medium))
-                            .foregroundStyle(style.tertiaryText)
-                    }
-                } else if bp.isAIRefined {
-                    HStack(spacing: metrics.space(3.5)) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: metrics.icon(9), weight: .semibold))
-                        Text("IA · em cache")
-                            .font(metrics.font(9.5, weight: .semibold))
-                    }
-                    .foregroundStyle(MiniBoxTheme.signalGreen)
-                    .padding(.horizontal, metrics.space(7))
-                    .padding(.vertical, metrics.space(3))
-                    .background(Capsule().fill(MiniBoxTheme.signalGreen.opacity(0.12)))
-                }
-
-                // Universal 1-click Enxuto ↔ Completo toggle
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        showRawDump = false
-                        isCompactMode.toggle()
-                        onHeightChanged?()
-                    }
-                } label: {
-                    HStack(spacing: metrics.space(3.5)) {
-                        Image(systemName: isCompactMode ? "doc.text" : "bolt.fill")
-                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                        Text(isCompactMode ? "Completo" : "Enxuto")
-                            .font(metrics.font(10, weight: .semibold))
-                    }
-                    .foregroundStyle(isCompactMode ? activeAccent : style.secondaryText)
-                    .padding(.horizontal, metrics.space(8))
-                    .padding(.vertical, metrics.space(3.5))
-                }
-                .buttonStyle(.plain)
-                .help(isCompactMode ? "Expandir todas as seções e evidências" : "Reduzir para resumo mínimo de 1 frase")
-
-                if item.hasRichFullContent || item.details != nil {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            isCompactMode = false
-                            showRawDump.toggle()
-                            onHeightChanged?()
-                        }
-                    } label: {
-                        Text(showRawDump ? "Resumo" : "Original")
-                            .font(metrics.font(10.5, weight: .medium))
-                            .foregroundStyle(showRawDump ? activeAccent : style.tertiaryText)
-                            .padding(.horizontal, metrics.space(7))
-                            .padding(.vertical, metrics.space(3.5))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Alternar entre visualização dinâmica e texto bruto original")
-                }
-
-                Button {
-                    layerEngine.refineBlueprintIfNeeded(for: item, force: true)
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                        .foregroundStyle(style.tertiaryText)
-                        .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
-                }
-                .buttonStyle(.plain)
-                .help("Recompilar visão dinâmica com Qwen local")
+        VStack(alignment: .leading, spacing: metrics.space(12)) {
+            layerSwitcher
+            if layer == .raw {
+                rawDumpView
+            } else {
+                statusBar(archetype, activeAccent, bp)
+                if !structure.metrics.isEmpty { decisionHighlightsStrip(structure.metrics) }
+                if layer == .summary { summaryCard(structure, bp, activeAccent) }
             }
 
-            if showRawDump { rawDumpView }
-
-            let layout = sideBySide && item.interaction != nil
+            let layout = sideBySide && layer == .blocks && item.interaction != nil
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(18)))
-                : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(18)))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(14)))
             layout {
-                VStack(alignment: .leading, spacing: metrics.space(14)) {
+                VStack(alignment: .leading, spacing: metrics.space(12)) {
+                    // Keep every required input mounted even when the evidence is collapsed.
                     if item.interaction != nil { responseCard }
-                    if !isCompactMode && !showRawDump {
-                        if !bp.keyFacts.isEmpty { keyFactsGrid(bp.keyFacts) }
-                        if let content = item.fullContent, !content.isEmpty {
-                            collapsibleEvidenceDrawer(fullContent: content, sections: bp.sections, activeAccent: activeAccent)
-                        } else {
-                            ForEach(bp.sections) { section in
-                                collapsibleSectionCard(section, activeAccent: activeAccent)
-                            }
+                    if layer == .blocks {
+                        if item.interaction == nil, let visual = item.visual {
+                            TickerVisualEvidence(visual: visual, style: style, accent: activeAccent)
+                        }
+                        if !structure.blocks.isEmpty { automaticBlocks(structure) }
+                        ForEach(structure.sections) { section in
+                            collapsibleSectionCard(section, activeAccent: activeAccent)
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                inlineCoPilotPanel(suggestedQuestions: bp.suggestedQuestions, isAIRefined: bp.isAIRefined,
-                                   activeAccent: activeAccent).frame(maxWidth: .infinity)
+                if layer == .blocks {
+                    inlineCoPilotPanel(suggestedQuestions: bp.suggestedQuestions, isAIRefined: bp.isAIRefined,
+                                       activeAccent: activeAccent).frame(maxWidth: .infinity)
+                }
             }
+        }
+        .onChange(of: layer) { _, next in
+            if next != .blocks { voice.stopListening(commitFinal: false) }
+            onHeightChanged?()
         }
         .task(id: TickerLocalObserverEngine.key(item, context: context)) {
             TickerLocalObserverEngine.prepare(item, context: context, consent: consent)
         }
         .onChange(of: contentHash) { _, _ in
-            didSeedSections = false
-            showEvidenceDrawer = false
-            seedExpandedSectionsIfNeeded()
+            expandedSectionIDs.removeAll()
             layerEngine.refineBlueprintIfNeeded(for: item)
             draft.observerQuestion = ""
             voice.stopListening(commitFinal: false)
@@ -261,22 +169,79 @@ internal struct TickerGenerativeDetailView: View {
         }
         .onAppear {
             voice.onTranscript = { text, _ in draft.observerQuestion = text }
-            seedExpandedSectionsIfNeeded()
+            expandedSectionIDs.removeAll()
             layerEngine.refineBlueprintIfNeeded(for: item)
         }
         .onChange(of: item.id) { _, _ in
-            didSeedSections = false
-            showRawDump = false
-            showEvidenceDrawer = false
-            seedExpandedSectionsIfNeeded()
+            selection = nil
+            expandedSectionIDs.removeAll()
             layerEngine.refineBlueprintIfNeeded(for: item)
         }
     }
 
-    private func seedExpandedSectionsIfNeeded() {
-        guard !didSeedSections else { return }
-        didSeedSections = true
-        expandedSectionIDs = Set(blueprint.sections.filter(\.defaultExpanded).map(\.id))
+    private var layerSwitcher: some View {
+        HStack(spacing: 2) {
+            ForEach(Layer.allCases, id: \.self) { option in
+                let active = layer == option
+                Button { selection = option } label: {
+                    Text(option.rawValue)
+                        .font(metrics.font(11.5, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.65)
+                        .padding(.horizontal, 5)
+                        .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(27))
+                        .foregroundStyle(active ? Color.black : style.primaryText)
+                        .background(active ? Color.mint : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(3).background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(style.hairline))
+    }
+
+    private func statusBar(_ archetype: TickerDecisionArchetype, _ color: Color, _ bp: TickerDynamicBlueprint) -> some View {
+        HStack(spacing: metrics.space(6)) {
+            Label(archetype.badgeLabel, systemImage: archetype.symbolName)
+                .foregroundStyle(color).padding(.horizontal, 9).padding(.vertical, 5)
+                .background(color.opacity(0.12), in: Capsule())
+            Spacer(minLength: 0)
+            if isRefining { ProgressView().controlSize(.mini) }
+            else if bp.isAIRefined { Label("Qwen local", systemImage: "sparkles").foregroundStyle(.mint) }
+            Button { layerEngine.refineBlueprintIfNeeded(for: item, force: true) } label: {
+                Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
+            }.help("Recompilar visão dinâmica com Qwen local")
+        }.font(metrics.font(10.5, weight: .semibold))
+    }
+
+    private func summaryCard(_ view: TickerAILayerEngine.StructuredView, _ bp: TickerDynamicBlueprint,
+                             _ color: Color) -> some View {
+        var bullets = view.bullets
+        if bp.isAIRefined {
+            let line = TickerAILayerEngine.sanitizeHighlightText(bp.humanTakeaway, maxLength: 105)
+            if !line.isEmpty && !bullets.contains(line) { bullets.insert(line, at: 0) }
+        }
+        return VStack(alignment: .leading, spacing: metrics.space(9)) {
+            ForEach(bullets.prefix(3), id: \.self) { bullet in
+                HStack(alignment: .firstTextBaseline, spacing: metrics.space(9)) {
+                    Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(color)
+                    Text(verbatim: bullet).font(metrics.font(.body)).foregroundStyle(style.primaryText)
+                        .lineLimit(2).textSelection(.enabled)
+                }
+            }
+            if !view.blocks.isEmpty {
+                Button { selection = .blocks } label: {
+                    Label("Ver blocos extraídos (\(view.blocks.count))", systemImage: "rectangle.grid.1x2")
+                        .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(.mint)
+                }
+            }
+        }
+    }
+
+    private func automaticBlocks(_ view: TickerAILayerEngine.StructuredView) -> some View {
+        var card = TickerDynamicCardView(item: item, style: style, store: store)
+        card.inferredBlocks = view.blocks
+        return card
     }
 
     private func decisionHighlightsStrip(_ highlights: [TickerDecisionHighlight]) -> some View {
@@ -301,131 +266,6 @@ internal struct TickerGenerativeDetailView: View {
                 .background(
                     RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
                         .fill(highlight.tone == .neutral ? style.surface : highlight.tone.color.opacity(0.09))
-                )
-            }
-        }
-    }
-
-    private func collapsibleEvidenceDrawer(
-        fullContent: String,
-        sections: [TickerBlueprintSection],
-        activeAccent: Color
-    ) -> some View {
-        let lineCount = max(1, fullContent.components(separatedBy: .newlines).count)
-        let lineLabel = lineCount == 1 ? "1 linha" : "\(lineCount) linhas"
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
-
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: metrics.space(7)) {
-                Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        showEvidenceDrawer.toggle()
-                        onHeightChanged?()
-                    }
-                } label: {
-                    HStack(spacing: metrics.space(6.5)) {
-                        Image(systemName: showEvidenceDrawer ? "doc.text.fill" : "doc.plaintext")
-                            .font(.system(size: metrics.icon(10.5), weight: .semibold))
-                            .foregroundStyle(activeAccent)
-                        Text("Evidência completa · \(lineLabel)")
-                            .font(metrics.font(11.5, weight: .semibold))
-                            .foregroundStyle(style.primaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if sections.count > 1 {
-                            Text("\(sections.count) seções")
-                                .font(metrics.font(9.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(style.tertiaryText)
-                                .padding(.horizontal, metrics.space(6))
-                                .padding(.vertical, metrics.space(1.5))
-                                .background(Capsule().fill(Color.white.opacity(0.06)))
-                        }
-                        Spacer(minLength: 4)
-                        Image(systemName: showEvidenceDrawer ? "chevron.up" : "chevron.down")
-                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                            .foregroundStyle(style.tertiaryText)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    NSPasteboard.general.clearContents()
-                    copiedEvidence = NSPasteboard.general.setString(fullContent, forType: .string)
-                } label: {
-                    HStack(spacing: metrics.space(3.5)) {
-                        Image(systemName: copiedEvidence ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: metrics.icon(9), weight: .semibold))
-                        Text(copiedEvidence ? "Copiado" : "Copiar")
-                            .font(metrics.font(9.5, weight: .semibold))
-                    }
-                    .foregroundStyle(copiedEvidence ? MiniBoxTheme.signalGreen : style.secondaryText)
-                    .padding(.horizontal, metrics.space(7.5))
-                    .padding(.vertical, metrics.space(3))
-                    .background(Capsule().fill(Color.white.opacity(0.07)))
-                }
-                .buttonStyle(.plain)
-                .help("Copiar evidência completa")
-                .task(id: copiedEvidence) {
-                    guard copiedEvidence else { return }
-                    try? await Task.sleep(for: .milliseconds(1500))
-                    if !Task.isCancelled { copiedEvidence = false }
-                }
-            }
-            .padding(.horizontal, metrics.space(10.5))
-            .padding(.vertical, metrics.space(8))
-
-            if showEvidenceDrawer {
-                Rectangle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(height: 0.75)
-
-                if !sections.isEmpty {
-                    VStack(alignment: .leading, spacing: metrics.space(7)) {
-                        ForEach(sections) { section in
-                            collapsibleSectionCard(section, activeAccent: activeAccent)
-                        }
-                    }
-                    .padding(metrics.space(9))
-                } else {
-                    Text(fullContent)
-                        .font(metrics.font(.mono))
-                        .foregroundStyle(style.primaryText.opacity(0.92))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(metrics.space(10))
-                }
-            }
-        }
-        .background(shape.fill(style.surface))
-        .clipShape(shape)
-    }
-
-    private func keyFactsGrid(_ facts: [TickerBlueprintFact]) -> some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 130 * metrics.text), spacing: metrics.space(7))],
-            alignment: .leading,
-            spacing: metrics.space(7)
-        ) {
-            ForEach(facts) { fact in
-                VStack(alignment: .leading, spacing: metrics.space(2)) {
-                    Text(fact.label.uppercased())
-                        .font(metrics.font(8.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(style.tertiaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(fact.value)
-                        .font(metrics.font(11.5, weight: .semibold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(style.primaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-                .padding(.horizontal, metrics.space(9))
-                .padding(.vertical, metrics.space(7))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                        .fill(Color.black.opacity(0.14))
                 )
             }
         }
@@ -492,15 +332,19 @@ internal struct TickerGenerativeDetailView: View {
     }
 
     private var rawDumpView: some View {
-        let rawText = [
-            "TEXT: \(item.text)",
-            item.details.map { "\nDETAILS:\n\($0)" } ?? "",
-            item.fullContent.map { "\nFULL_CONTENT:\n\($0)" } ?? ""
-        ].joined()
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            if let full = item.fullContent { rawSource("full_content", full) }
+            if let details = item.details { rawSource("details", details) }
+            rawSource("text", item.text)
+        }
+    }
 
+    private func rawSource(_ field: String, _ rawText: String) -> some View {
+        let lines = rawText.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
             HStack {
-                Text("PAYLOAD BRUTO ORIGINAL")
+                Text(field).font(metrics.font(.mono).bold())
+                Text(lines == 1 ? "1 linha" : "\(lines) linhas")
                     .font(metrics.font(9, weight: .bold, design: .monospaced))
                     .foregroundStyle(style.tertiaryText)
                 Spacer()
@@ -514,7 +358,8 @@ internal struct TickerGenerativeDetailView: View {
                 }
                 .buttonStyle(.plain)
             }
-            Text(rawText)
+            Text(verbatim: rawText)
+                .fixedSize(horizontal: false, vertical: true)
                 .font(metrics.font(11, design: .monospaced))
                 .foregroundStyle(style.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -532,8 +377,8 @@ internal struct TickerGenerativeDetailView: View {
         form.embedded = true
         if item.hasPendingInteraction && item.streamID == nil {
             form.section = .evidence
-            form.fieldsOnly = isCompactMode || showRawDump
         }
+        form.fieldsOnly = layer != .blocks
         form.onDeferred = onDeferred
         return form
     }

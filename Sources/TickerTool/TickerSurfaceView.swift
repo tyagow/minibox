@@ -75,7 +75,6 @@ private struct TickerSurfaceContent: View {
     @State private var preview = false
     @State private var hovering = false
     @State private var showApp = false
-    @State private var showFilters: Bool?
     @State private var hoveredItem: UUID?
     @State private var hoveredGroup: String?
     @State private var showArchive = false
@@ -113,9 +112,6 @@ private struct TickerSurfaceContent: View {
                     if let offer = context.suggestion, proxy.size.height >= 155 {
                         suggestion(offer).padding(.bottom, metrics.space(5))
                     }
-                    if filtersVisible, proxy.size.height >= 160 {
-                        filterStrip.padding(.bottom, metrics.space(6))
-                    }
                     Rectangle().fill(palette.divider).frame(height: 0.75)
                     if controller.commandOpen { commandBar }
                     content(split: depth == .wideSplit, width: proxy.size.width)
@@ -138,8 +134,6 @@ private struct TickerSurfaceContent: View {
                 state.width = size.width
                 state.height = size.height
             }
-            .onChange(of: state.pinnedFilters) { showFilters = nil }
-            .onChange(of: store.waitingItems.count) { showFilters = nil }
             .onHover { hovering = $0 }
             .task(id: hovering && compact) {
                 endPreview()
@@ -188,10 +182,6 @@ private struct TickerSurfaceContent: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: horizontal ? (edge == .top ? .top : .bottom) : (edge == .leading || edge == .bottomLeading ? .bottomLeading : .bottomTrailing))
         }
-    }
-
-    private var filtersVisible: Bool {
-        showFilters ?? (!state.pinnedFilters.isEmpty || !store.waitingItems.isEmpty)
     }
 
     private func header(compact: Bool, narrow: Bool) -> some View {
@@ -276,11 +266,14 @@ private struct TickerSurfaceContent: View {
             }
             Spacer(minLength: 0)
             if !compact {
-                Button { showFilters = !filtersVisible } label: {
-                    Image(systemName: filtersVisible || state.muteInformational
-                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                Button {
+                    controller.changeFilters(state.pinnedFilters, mute: !state.muteInformational)
+                } label: {
+                    Image(systemName: state.muteInformational ? "bell.slash.fill" : "bell")
+                }.help("Silenciar informativos")
+                if TickerHUDAssistantUndoStore.shared.canUndo {
+                    Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
                 }
-                .help("Filtros, silêncio e seleções salvas")
             }
             Menu { archiveActions } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -441,31 +434,64 @@ private struct TickerSurfaceContent: View {
         }
     }
 
+    private func quickFilter(_ title: String, _ filters: [MiniBoxSurfaceFilter], color: Color = .mint) -> some View {
+        let active = !controller.showingOutside && state.pinnedFilters == filters
+        return Button {
+            controller.changeFilters(active ? [] : filters)
+        } label: {
+            Text(title).lineLimit(1).padding(.horizontal, 7).frame(height: 22)
+                .foregroundStyle(active ? Color.black : color)
+                .background(color.opacity(active ? 0.94 : 0.13), in: Capsule())
+                .contentShape(Capsule())
+        }.accessibilityAddTraits(active ? .isSelected : [])
+    }
+
     private var filterStrip: some View {
-        HStack(spacing: metrics.space(8)) {
-            ScrollView(.horizontal) {
-                HStack(spacing: metrics.space(6)) {
-                    if !store.waitingItems.isEmpty {
-                        Button("Aguardando condição (\(store.waitingItems.count))") { showWaiting.toggle() }
-                            .fixedSize().foregroundStyle(.secondary).popover(isPresented: $showWaiting) { waitingDrawer }
+        let config = controller.config
+        let queue = store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter,
+                                       appContextFocusChannels: config.appContextFocusChannels).filter {
+            !state.muteInformational || $0.hasPendingInteraction || $0.priority != .normal || $0.isPinned
+        }
+        let pending = queue.filter(\.hasPendingInteraction).count
+        let urgent = [MiniBoxSurfaceFilter.priority("urgent"), .priority("breaking")]
+        func top(_ values: [String]) -> [String] {
+            let counts = Dictionary(grouping: values, by: { $0 }).mapValues(\.count)
+            return counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3).map(\.key)
+        }
+        let agents = top(queue.map(\.source)).map(MiniBoxSurfaceFilter.source)
+        let channels = top(queue.map(\.channel)).map(MiniBoxSurfaceFilter.channel)
+        let pinned = state.pinnedFilters
+        let extras = Array(agents.prefix(2)) + channels + Array(agents.dropFirst(2))
+        let custom = pinned.count == 1 && pinned.contains(where: { extras.contains($0) }) ? [] : pinned
+        return HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    quickFilter("Tudo (\(queue.count))", [])
+                    quickFilter("⚡ Decisões (\(pending))", [.pending], color: pending > 0 ? .orange : .secondary)
+                    if queue.contains(where: { $0.priority != .normal }) || pinned == urgent {
+                        quickFilter("🔴 Urgentes", urgent, color: .red)
                     }
-                    if state.pinnedFilters.isEmpty && store.waitingItems.isEmpty {
-                        Label("Fixe filtros aqui", systemImage: "pin").foregroundStyle(.secondary)
-                    }
-                    ForEach(state.pinnedFilters, id: \.self) { filter in
-                        Button { remove(filter) } label: {
-                            HStack(spacing: metrics.space(4)) { Text(filter.label); Image(systemName: "xmark").font(.system(size: metrics.icon(9))) }
-                                .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(4))
-                                .background(.mint.opacity(0.15), in: Capsule()).foregroundStyle(.mint)
+                    if custom != [.pending] && custom != urgent {
+                        ForEach(custom, id: \.self) { filter in
+                            Button { remove(filter) } label: {
+                                HStack(spacing: 4) { Text(filter.label); Image(systemName: "xmark") }
+                                    .padding(.horizontal, 7).frame(height: 22)
+                                    .background(.mint.opacity(0.26), in: Capsule()).foregroundStyle(.mint)
+                            }
+                            .simultaneousGesture(DragGesture(minimumDistance: 5).onEnded { drag in
+                                if abs(drag.translation.height) > 20 { remove(filter) }
+                            })
                         }
-                        .simultaneousGesture(DragGesture(minimumDistance: 5).onEnded { drag in
-                            if abs(drag.translation.height) > 20 { remove(filter) }
-                        })
                     }
-                }.frame(minWidth: 120, minHeight: 24, alignment: .leading)
+                    if !store.waitingItems.isEmpty {
+                        Button("Em espera (\(store.waitingItems.count))") { showWaiting.toggle() }
+                            .popover(isPresented: $showWaiting) { waitingDrawer }
+                    }
+                    ForEach(extras, id: \.self) { filter in
+                        quickFilter(filter.label, [filter], color: pinned == [filter] ? .mint : palette.primaryText)
+                    }
+                }.fixedSize().frame(height: 28)
             }
-            .scrollIndicators(.hidden)
-            .frame(height: metrics.controlHeight(32))
             .contentShape(Rectangle())
             .dropDestination(for: String.self) { payload, _ in
                 guard let filter = dragFilter, payload.first == filter.label else { return false }
@@ -473,21 +499,14 @@ private struct TickerSurfaceContent: View {
                 dragFilter = nil
                 return true
             }
-            Button {
-                controller.changeFilters(state.pinnedFilters, mute: !state.muteInformational)
-            } label: {
-                Image(systemName: state.muteInformational ? "bell.slash.fill" : "bell")
-            }.help("Silenciar informativos")
-            Menu { archiveActions } label: { Image(systemName: "archivebox") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Arquivar e restaurar")
-            Button { showViews.toggle() } label: { Image(systemName: "bookmark") }
-                .popover(isPresented: $showViews) { presets }
-                .help("Filtros salvos")
-            if TickerHUDAssistantUndoStore.shared.canUndo {
-                Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
-            }
+            Button { showViews.toggle() } label: { Image(systemName: "bookmark").frame(width: 18, height: 24) }
+                .popover(isPresented: $showViews) { presets }.help("Filtros salvos")
+            Button { restoreFailed = false; showArchive = true } label: {
+                Image(systemName: "archivebox").frame(width: 18, height: 24)
+            }.help("Arquivadas (\(store.archivedItems.count))").accessibilityLabel("Arquivadas")
         }
-        .font(metrics.font(.caption).weight(.medium)).padding(.horizontal, metrics.space(15))
+        .font(.system(size: min(12, 11 * metrics.text), weight: .semibold))
+        .padding(.horizontal, 8).frame(height: 28)
     }
 
     private func remove(_ filter: MiniBoxSurfaceFilter) {
@@ -580,9 +599,12 @@ private struct TickerSurfaceContent: View {
         let queueWidth = state.paneWidth(.queue, available: available, minimum: queueMin, otherMinimum: detailMin)
         HStack(spacing: 0) {
             if split || selected == nil {
-                feed.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }
-                    .frame(width: split ? queueWidth : nil)
-                    .background(split ? palette.subtleSurface.opacity(0.48) : .clear)
+                VStack(spacing: 0) {
+                    filterStrip
+                    feed.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }
+                }
+                .frame(width: split ? queueWidth : nil)
+                .background(split ? palette.subtleSurface.opacity(0.48) : .clear)
             }
             if split {
                 MiniBoxSplitDivider(state: state, split: .queue, available: available, minimum: queueMin, otherMinimum: detailMin)
@@ -780,11 +802,20 @@ private struct TickerSurfaceContent: View {
             TickerDetailHeader(item: item, store: store, draft: draft, context: decision ? connected : nil) {
                 controller.archiveItem(item)
             }
-            Text(decision ? item.text : engine.cleanLayer1Title(for: item))
-                .font(metrics.font(max(20, controller.config.fontSize + 6), weight: .bold, design: controller.config.fontStyle.fontDesign))
-                .foregroundStyle(palette.primaryText.opacity(0.96))
-                .lineSpacing(metrics.space(2))
-                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            let title = engine.cleanLayer1Title(for: item)
+            if decision && title != item.text {
+                DisclosureGroup {
+                    Text(verbatim: item.text).textSelection(.enabled).font(metrics.font(.body))
+                } label: {
+                    Text(title).font(metrics.font(20, weight: .bold)).lineLimit(2)
+                }
+            } else {
+                Text(title)
+                    .font(metrics.font(max(20, controller.config.fontSize + 6), weight: .bold, design: controller.config.fontStyle.fontDesign))
+                    .foregroundStyle(palette.primaryText.opacity(0.96))
+                    .lineSpacing(metrics.space(2))
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
         }
         let inset = metrics.space(18)
         return VStack(spacing: 0) {

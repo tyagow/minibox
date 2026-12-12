@@ -62,6 +62,52 @@ struct PrismStageAndScrollTests {
         #expect(!follow.shouldFollow(enabled: false))
     }
 
+    @Test func richMarkdownKeepsBlockOrderAndExactCode() {
+        let markdown = """
+        **Rede**
+        | Servidor | Porta | Estado | Teste |
+        | :--- | ---: | --- | --- |
+        | api | 443 | OK | ping \\| curl |
+        | db | 5432 | | `a|b` |
+
+        ```mermaid
+        graph LR
+          A --> B
+        ```
+        ```swift
+            let a = 1  \n\tprint(a)
+
+        ```
+        Fim.
+        """
+        #expect(PrismRichMarkdownParser.parse(markdown) == [
+            .prose("**Rede**"),
+            .table(headers: ["Servidor", "Porta", "Estado", "Teste"],
+                   rows: [["api", "443", "OK", "ping | curl"], ["db", "5432", "", "`a|b`"]]),
+            .visual(.mermaid("graph LR\n  A --> B")),
+            .codeBlock(language: "swift", code: "    let a = 1  \n\tprint(a)\n"),
+            .prose("Fim.")
+        ])
+    }
+
+    @Test func streamingDiagramWaitsForFenceOrEndOfTurn() {
+        let partial = "Fluxo\n```mermaid\nflowchart LR\nA --> B"
+        let complete: [PrismMarkdownSegment] = [.prose("Fluxo"), .visual(.mermaid("flowchart LR\nA --> B"))]
+        #expect(PrismRichMarkdownParser.parse(partial) == [.prose("Fluxo"), .pendingMermaid])
+        #expect(PrismRichMarkdownParser.parse(partial + "\n```") == complete)
+        #expect(PrismRichMarkdownParser.parse(partial, isRunning: false) == complete)
+        let fixed = PrismRichMarkdownParser.replacingMermaid("flowchart LR\nA --> B", with: "graph LR; A-->C",
+                                                              in: partial + "\n```\nFim")
+        #expect(fixed == "Fluxo\n```mermaid\ngraph LR; A-->C\n```\nFim")
+    }
+
+    @Test func inlineSVGPreservesSurroundingProseAndCodeExamples() {
+        let svg = "<svg viewBox='0 0 80 40'>\n<circle r='20'/></svg>"
+        #expect(PrismRichMarkdownParser.parse("Antes \(svg) depois\n```xml\n\(svg)\n```") == [
+            .prose("Antes"), .visual(.svg(svg)), .prose("depois"), .codeBlock(language: "xml", code: svg)
+        ])
+    }
+
     @Test func nativeMarkdownHasOneAccurateCopyButtonPerFence() throws {
         let source = "```swift\n    let x = 1  \n```\nText\n```python\n\tpass\n\n```\n```\n  a\n```"
         let host = NSHostingView(rootView: SelectableMarkdownView(markdown: source))

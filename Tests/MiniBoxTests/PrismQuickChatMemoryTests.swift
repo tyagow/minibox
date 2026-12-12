@@ -1,10 +1,95 @@
 import Foundation
 import MiniBoxCore
-import PrismTool
+import os
+@testable import PrismTool
 import Testing
 
 @Suite("Prism Quick Chat Model/Harness Switcher & Long-Term Memory")
 struct PrismQuickChatMemoryTests {
+    @Test("The app plist permits local HTTP and the build script passes bash syntax validation")
+    func localHTTPPlist() throws {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("scripts/build-app.sh")
+        let bash = Process()
+        bash.executableURL = URL(fileURLWithPath: "/bin/bash")
+        bash.arguments = ["-n", script.path]
+        try bash.run()
+        bash.waitUntilExit()
+        #expect(bash.terminationStatus == 0)
+
+        let source = try String(contentsOf: script, encoding: .utf8)
+        let start = try #require(source.range(of: "<?xml"))
+        let end = try #require(source.range(of: "</plist>"))
+        let plist = try PropertyListSerialization.propertyList(
+            from: Data(source[start.lowerBound..<end.upperBound].utf8), format: nil
+        )
+        let ats = try #require((plist as? [String: Any])?["NSAppTransportSecurity"] as? [String: Bool])
+        #expect(ats["NSAllowsLocalNetworking"] == true)
+        #expect(ats["NSAllowsArbitraryLoads"] == true)
+    }
+
+    private final class FlashServer: URLProtocol, @unchecked Sendable {
+        static let attempts = OSAllocatedUnfairLock(initialState: 0)
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            guard let url = request.url else { return }
+            let cold = url.path.hasPrefix("/cold/") && Self.attempts.withLock {
+                $0 += 1
+                return $0 == 1
+            }
+            let stream = request.httpBodyStream ?? InputStream(data: request.httpBody ?? Data())
+            stream.open()
+            defer { stream.close() }
+            let payload = try? JSONSerialization.jsonObject(with: stream) as? [String: Any]
+            let effort = payload?["reasoning_effort"] as? String ?? "missing"
+            let key = request.value(forHTTPHeaderField: "Authorization") == nil ? "anonymous" : "authenticated"
+            let response = HTTPURLResponse(url: url, statusCode: cold ? 503 : 200, httpVersion: nil, headerFields: nil)!
+            let body = cold ? "loading model" : """
+            data: {"choices":[{"delta":{"content":"\(effort) \(key)"}}]}
+
+            data: [DONE]
+
+            """
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    private func flashRunner() -> PrismHarnessRunner {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FlashServer.self]
+        return PrismHarnessRunner(remoteSession: URLSession(configuration: configuration))
+    }
+
+    @Test("A cold HTTP 503 retries the same endpoint before fallback")
+    func coldStartRetry() async throws {
+        FlashServer.attempts.withLock { $0 = 0 }
+        let statuses = OSAllocatedUnfairLock(initialState: [String]())
+        let profile = PrismProfile(backend: .openAICompatible, model: "Qwen3.8-Flash", effort: .high,
+                                   endpointURL: "http://100.64.0.42:8001/cold/v1")
+        let result = try await flashRunner().run(
+            tier: .quickSummary, profile: profile, selectedText: "Test",
+            onStatus: { status in statuses.withLock { $0.append(status) } }
+        )
+        #expect(FlashServer.attempts.withLock { $0 } == 2)
+        #expect(statuses.withLock { $0 }.contains("Modelo aquecendo (tentativa 1/3)…"))
+        #expect(!result.usedFallback && result.fallbackReason == nil)
+        #expect(result.cleanedMarkdown == "high anonymous")
+    }
+
+    @Test("Raw chat sends xhigh reasoning effort to remote Qwen without a key")
+    func remoteFlashEffort() async throws {
+        let profile = PrismProfile(backend: .openAICompatible, model: "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF:IQ3_S",
+                                   effort: .xhigh, endpointURL: "http://100.64.0.42:8001/v1")
+        let result = try await flashRunner().runRawChat(
+            profile: profile, systemPrompt: "Test", userPrompt: "Hello", allowFallback: false
+        )
+        #expect(result.text == "xhigh anonymous")
+    }
+
     @Test("PrismSessionRecord persists and reloads profileOverride, and legacy JSON decodes with profileOverride == nil")
     @MainActor
     func profileOverridePersistenceAndLegacyDecode() throws {

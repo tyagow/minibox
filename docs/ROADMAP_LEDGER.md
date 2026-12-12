@@ -14,6 +14,12 @@
 
 ## Release ledger · 2026-12-11 – 2026-12-12
 
+### `v4.4.0` — Two-way enforcement, Ticker and Prism visuals, M5 Max connectivity
+- [x] **M5 Max** — Adjust App Transport Security for Tailscale and retry cold starts.
+- [x] **Prism** — Render Mermaid diagrams inline and support Obsidian-style tables.
+- [x] **Ticker HUD** — Show visible quick filters and three layers for headlines, visual summaries and source evidence.
+- [x] **Two-way protocol** — Require evidence for decisions and diff reviews, split long headlines, surface unacknowledged replies per agent, and expose enforcement counters over MCP and REST.
+
 ### `v4.3.1` — Ticker archive and two-way agent onboarding
 - [x] **Ticker HUD** — Persistent archive, group triage, restore and undo, plus keyboard navigation and archiving.
 - [x] **Agent setup** — Hub connection flow with file confirmation, automatic Codex and Cursor MCP setup, missing-skill prompt in AI Agents and runtime-specific storage labels.

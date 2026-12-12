@@ -2,6 +2,246 @@ import AppKit
 import MiniBoxCore
 import SwiftUI
 
+private struct PrismMarkdownFence {
+    let language: String?
+    let code: String
+    let bodyRange: Range<Int>
+    let closed: Bool
+    let next: Int
+
+    init?(_ lines: [String], at index: Int) {
+        let line = lines[index].trimmingCharacters(in: .whitespaces)
+        guard line.hasPrefix("```") || line.hasPrefix("~~~") else { return nil }
+        let marker = line.prefix { $0 == line.first }
+        language = line.dropFirst(marker.count).split(whereSeparator: \.isWhitespace).first.map(String.init)
+        let start = index + 1
+        var end = start
+        while end < lines.count {
+            let candidate = lines[end].trimmingCharacters(in: .whitespaces)
+            if candidate.hasPrefix(marker), candidate.allSatisfy({ $0 == marker.first }) { break }
+            end += 1
+        }
+        bodyRange = start..<end
+        code = lines[bodyRange].joined(separator: "\n")
+        closed = end < lines.count
+        next = closed ? end + 1 : end
+    }
+}
+
+enum PrismMarkdownSegment: Equatable, Sendable {
+    case prose(String)
+    case table(headers: [String], rows: [[String]])
+    case codeBlock(language: String?, code: String)
+    case visual(PrismVisualArtifact)
+    case pendingMermaid
+}
+
+enum PrismRichMarkdownParser {
+    static func parse(_ markdown: String, isRunning: Bool = true) -> [PrismMarkdownSegment] {
+        // Most turns are plain Markdown. Avoid splitting the whole thread on every streaming update.
+        guard markdown.contains("|") || markdown.contains("```") || markdown.contains("~~~")
+            || markdown.localizedCaseInsensitiveContains("<svg") else {
+            let text = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? [] : [.prose(text)]
+        }
+        let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        var result: [PrismMarkdownSegment] = []
+        var prose: [String] = []
+        func appendText(_ text: Substring) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { result.append(.prose(trimmed)) }
+        }
+        func flushProse() {
+            let text = prose.joined(separator: "\n")
+            prose.removeAll(keepingCapacity: true)
+            var start = text.startIndex
+            // Skip inline code examples. Fenced code never enters this buffer.
+            if text.localizedCaseInsensitiveContains("<svg") {
+                for match in text.matches(of: /(?is)`[^`\n]*`|<svg\b[^>]*>.*?<\/svg\s*>/) where match.0.first == "<" {
+                    appendText(text[start..<match.range.lowerBound])
+                    result.append(.visual(.svg(String(match.0))))
+                    start = match.range.upperBound
+                }
+            }
+            appendText(text[start...])
+        }
+
+        var index = 0
+        while index < lines.count {
+            if let fence = PrismMarkdownFence(lines, at: index) {
+                flushProse()
+                switch fence.language?.lowercased() {
+                case "mermaid" where isRunning && !fence.closed:
+                    result.append(.pendingMermaid)
+                case "mermaid":
+                    result.append(.visual(.mermaid(fence.code)))
+                case "svg" where fence.closed:
+                    result.append(.visual(.svg(fence.code)))
+                default:
+                    result.append(.codeBlock(language: fence.language, code: fence.code))
+                }
+                index = fence.next
+            } else if index + 1 < lines.count, lines[index].contains("|"), lines[index + 1].contains("-"),
+                      let headers = cells(lines[index]), let separator = cells(lines[index + 1]),
+                      separator.count == headers.count, separator.allSatisfy({ $0.wholeMatch(of: /:?-+:?/) != nil }) {
+                flushProse()
+                index += 2
+                var rows: [[String]] = []
+                while index < lines.count, let row = cells(lines[index]) {
+                    rows.append(row)
+                    index += 1
+                }
+                result.append(.table(headers: headers, rows: rows))
+            } else {
+                prose.append(lines[index])
+                index += 1
+            }
+        }
+        flushProse()
+        return result
+    }
+
+    // Repair only matching Mermaid fences, leaving examples in other languages
+    // and the surrounding answer intact for history, selection and copy.
+    static func replacingMermaid(_ source: String, with replacement: String, in markdown: String) -> String? {
+        var lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        var index = 0
+        var matches: [Range<Int>] = []
+        while index < lines.count {
+            guard let fence = PrismMarkdownFence(lines, at: index) else { index += 1; continue }
+            if fence.language?.lowercased() == "mermaid",
+               fence.code.trimmingCharacters(in: .whitespacesAndNewlines) == source {
+                matches.append(fence.bodyRange)
+            }
+            index = fence.next
+        }
+        guard !matches.isEmpty else { return nil }
+        for range in matches.reversed() { lines.replaceSubrange(range, with: [replacement]) }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func cells(_ line: String) -> [String]? {
+        guard line.contains("|") else { return nil }
+        let text = line.trimmingCharacters(in: .whitespaces)
+        guard !text.hasPrefix("```"), !text.hasPrefix("~~~") else { return nil }
+        var parts = [""]
+        var inCode = false
+        for char in text {
+            if char == "`" { inCode.toggle() }
+            if char == "|", parts[parts.count - 1].hasSuffix("\\") {
+                parts[parts.count - 1].removeLast()
+            } else if char == "|", !inCode {
+                parts.append("")
+                continue
+            }
+            parts[parts.count - 1].append(char)
+        }
+        guard parts.count > 1 else { return nil }
+        if parts.first == "" { parts.removeFirst() }
+        if parts.last == "" { parts.removeLast() }
+        return parts.isEmpty ? nil : parts.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
+struct PrismRichMarkdownView: View {
+    let segments: [PrismMarkdownSegment]
+    let isRunning: Bool
+    var isHealing = false
+    var onMermaidError: ((String, String) -> Void)?
+    @Environment(\.miniboxScale) private var metrics
+    @State private var cardWidth: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            ForEach(segments.indices, id: \.self) { index in
+                switch segments[index] {
+                case .prose(let text):
+                    SelectableMarkdownView(markdown: text)
+                case .pendingMermaid:
+                    HStack(spacing: metrics.space(9)) {
+                        ProgressView().controlSize(.small)
+                        Text("Desenhando diagrama Mermaid…").font(metrics.font(.callout))
+                    }
+                    .foregroundStyle(.white.opacity(0.78))
+                    .frame(maxWidth: .infinity, minHeight: metrics.space(72))
+                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
+                case .visual(let artifact):
+                    PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
+                                      onMermaidError: onMermaidError)
+                case .codeBlock(let language, let code):
+                    card(language ?? "Código", symbol: "chevron.left.forwardslash.chevron.right",
+                         copyTitle: "Copiar", source: code) {
+                        Text(verbatim: code)
+                            .font(metrics.font(.mono))
+                            .fixedSize()
+                            .padding(metrics.space(12))
+                            .textSelection(.enabled)
+                    }
+                case .table(let headers, let rows):
+                    let data = [headers] + rows
+                    let tsv = data.map { $0.joined(separator: "\t") }.joined(separator: "\n")
+                    card("Tabela", symbol: "tablecells", copyTitle: "Copiar tabela", source: tsv) {
+                        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                            ForEach(data.indices, id: \.self) { row in
+                                GridRow {
+                                    ForEach(data[row].indices, id: \.self) { column in
+                                        let value = data[row][column]
+                                        Text((try? AttributedString(markdown: value,
+                                            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value))
+                                            .font(metrics.font(12, weight: row == 0 ? .semibold : .regular))
+                                            .monospacedDigit()
+                                            .fixedSize()
+                                            .padding(.horizontal, metrics.space(12))
+                                            .padding(.vertical, metrics.space(7))
+                                            .frame(minWidth: cardWidth / CGFloat(headers.count),
+                                                   maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }
+                                .background(.white.opacity(row == 0 ? 0.085 : (row.isMultiple(of: 2) ? 0.035 : 0)))
+                            }
+                        }
+                        .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+    }
+
+    private func card(_ title: String, symbol: String, copyTitle: String, source: String,
+                      @ViewBuilder content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Label(title, systemImage: symbol)
+                    .foregroundStyle(Color(red: 0.65, green: 0.71, blue: 1))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(source, forType: .string)
+                    ToastHUD.shared.show(title: "Copiado", symbolName: "doc.on.clipboard.fill", accent: MiniBoxTheme.signalGreen)
+                } label: {
+                    Label(copyTitle, systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+            }
+            .font(metrics.font(11, weight: .medium))
+            .padding(.horizontal, metrics.space(12))
+            .padding(.vertical, metrics.space(7))
+            .background(.white.opacity(0.035))
+            ScrollView(.horizontal) {
+                content()
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { cardWidth = $0 }
+        }
+        .foregroundStyle(.white.opacity(0.9))
+        .background(Color(red: 11/255, green: 13/255, blue: 18/255))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.11), lineWidth: 0.75))
+    }
+}
+
 /// Builds a richly styled `NSAttributedString` from Markdown so macOS `NSTextView`
 /// provides native cross-paragraph text selection, Cmd+C copy, double/triple-click,
 /// right-click context menu, hanging-indent lists, headings, TL;DR callouts, and code blocks.
@@ -43,23 +283,12 @@ public enum PrismAttributedMarkdownBuilder {
             }
 
             // Use the same fence boundaries for display and copy, even while an answer streams.
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                let fence = trimmed.prefix { $0 == trimmed.first }
-                let language = trimmed.dropFirst(fence.count).split(whereSeparator: \.isWhitespace).first
-                let lang = language.map(String.init) ?? "Código"
-                idx += 1
-                let start = idx
-                while idx < lines.count {
-                    let line = lines[idx].trimmingCharacters(in: .whitespaces)
-                    if line.hasPrefix(fence), line.dropFirst(fence.count).allSatisfy({ $0 == fence.first }) { break }
-                    idx += 1
-                }
-                let codeStr = lines[start..<idx].joined(separator: "\n")
+            if let fence = PrismMarkdownFence(lines, at: idx) {
+                let lang = fence.language ?? "Código"
+                let codeStr = fence.code
+                idx = fence.next
                 appendNewlineIfNeeded()
-                if idx < lines.count {
-                    if !codeStr.isEmpty { onCodeBlock?(output.length, lang, codeStr) }
-                    idx += 1
-                }
+                if fence.closed, !codeStr.isEmpty { onCodeBlock?(output.length, lang, codeStr) }
                 let codePara = NSMutableParagraphStyle()
                 codePara.lineSpacing = 3
                 codePara.paragraphSpacingBefore = 6

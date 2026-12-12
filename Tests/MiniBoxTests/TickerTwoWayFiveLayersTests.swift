@@ -63,6 +63,68 @@ struct TickerTwoWayFiveLayersTests {
         return try #require(step["arguments"] as? JSON)
     }
 
+    @Test func decisionsRequireExplicitEvidenceAcrossTransports() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        for template in ["decision", "diff_review"] {
+            let args: JSON = ["template": template, "text": String(repeating: "Explain the choice. ", count: 20)]
+            let rejected = try f.rest("POST", "/api/interactions", args)
+            #expect(rejected.statusCode == 422)
+            #expect(try json(rejected)["code"] as? String == "DECISION_REQUIRES_EVIDENCE")
+            let error = try await f.mcp("ticker_post", args, error: true)
+            #expect((error["guidance"] as? String)?.contains("full_content") == true)
+        }
+        #expect(f.board.items.isEmpty)
+        let health = try json(f.rest("GET", "/api/v1/protocol-health"))
+        #expect(health["strict_enforcement_active"] as? Bool == true)
+        #expect(health["rejected_missing_evidence_count"] as? Int == 4)
+        #expect(try await f.mcp("ticker_status", other: true)["rejected_missing_evidence_count"] as? Int == 0)
+    }
+
+    @Test func postingSurfacesOnlyOwnRepliesUntilReceipt() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let args: JSON = ["text": "Read?", "actions": [["id": "ok", "label": "OK"]], "wait_ms": 0]
+        let card = try await f.mcp("ticker_post_interactive", args)
+        let id = try #require(card["interaction_id"] as? String)
+        guard case .committed(let response) = f.broker.commitResponse(
+            interactionID: id, actionID: "ok", inputText: "Only staging", store: f.board
+        ) else { Issue.record("Response failed"); return }
+        let info = ["text": "Progress"]
+        #expect(try await f.mcp("ticker_post", info, other: true)["pending_human_replies"] == nil)
+        let posts = [
+            try json(f.rest("POST", "/api/items", info)), try json(f.rest("POST", "/api/interactions", args)),
+            try await f.mcp("ticker_post", info), try await f.mcp("ticker_post_interactive", args),
+            try await f.mcp("ticker_ask", args)
+        ]
+        for post in posts {
+            let row = try #require((post["pending_human_replies"] as? [JSON])?.first)
+            #expect(row["response_id"] as? String == response.id.uuidString)
+            #expect(row["input_text"] as? String == "Only staging")
+            #expect((post["protocol_warning"] as? String)?.contains("ticker_update") == true)
+        }
+        #expect(try await f.mcp("ticker_status")["unacknowledged_human_replies"] as? Int == 1)
+        let item = try #require(card["item_id"] as? String)
+        _ = try await f.mcp("ticker_update", ["id": item, "response_id": response.id.uuidString, "agent_receipt_phase": "received"])
+        let clean = try await f.mcp("ticker_post", info)
+        #expect(clean["pending_human_replies"] == nil && clean["protocol_warning"] == nil)
+        let health = try json(f.rest("GET", "/api/v1/protocol-health"))
+        #expect(health["unacknowledged_human_replies"] as? Int == 0)
+        #expect(health["confirmed_receipts_count"] as? Int == 1)
+    }
+
+    @Test func longHeadlinePreservesContextAndCoachesAgent() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let dump = "Build ready\n" + String(repeating: "🚴", count: 321)
+        let post = try await f.mcp("ticker_post", ["text": dump])
+        let advisory = try #require(post["protocol_advisory"] as? JSON)
+        #expect((advisory["guidance"] as? String)?.contains("full_content") == true)
+        #expect(f.board.items.first?.text == "Build ready")
+        #expect(f.board.items.first?.fullContent == dump)
+        #expect(try await f.mcp("ticker_status")["advisories_emitted_count"] as? Int == 1)
+    }
+
     @Test func inboxSurvivesClearRestartAndOnlyDrainsOnBoundReceipt() async throws {
         let f = try Fixture()
         defer { f.cleanup() }

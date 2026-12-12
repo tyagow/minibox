@@ -193,6 +193,8 @@ public final class TickerMCPHandler {
     public static let serverName = "minibox-mcp-hub"
     public static let serverVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "4.0.1"
 
+    private let sessionStart = Date()
+    private var metrics: [String: TickerProtocolMetrics] = [:]
     private var breakingPosts: [String: [Date]] = [:]
     private let store: TickerStore
     private let config: TickerConfigStore
@@ -848,6 +850,7 @@ public final class TickerMCPHandler {
                 return .json(["error": "Cannot read inbox."], statusCode: 500, statusText: "Internal Server Error")
             }
             var payload = TickerResponseInboxStore.diagnostics(entries)
+            payload.merge(metrics[principal.id, default: .init()].payload(entries: entries, since: sessionStart)) { _, new in new }
             payload["ok"] = true
             payload["authenticated"] = authenticated
             payload["principal_id"] = principal.id
@@ -1267,13 +1270,11 @@ public final class TickerMCPHandler {
             )
             switch creation {
             case .failure(let err):
-                let resp = mcpToolJSONResponse(err.payload, isError: true)
+                let resp = mcpToolJSONResponse(postError(err, arguments, principal), isError: true)
                 config.recordMCPActivity(toolName: name, summary: err.summary, isError: true)
                 return AsyncNativeToolOutcome(result: resp)
 
             case .success(let created):
-                let advisories = postAdvisories(item: store.item(interactionID: created.interactionID),
-                                                principal: principal, replay: created.idempotentReplay)
                 let waitMs = Self.clampedWaitMs(intValue(arguments["wait_ms"]) ?? 15_000)
                 let outcome = await broker.waitForResponse(
                     interactionID: created.interactionID,
@@ -1286,6 +1287,8 @@ public final class TickerMCPHandler {
                     return AsyncNativeToolOutcome(result: [:], unauthorized: true)
                 }
                 var payload = waitPayload(outcome)
+                let advisories = postAdvisories(arguments, principal: principal, item: store.item(interactionID: created.interactionID),
+                                                replay: created.idempotentReplay)
                 payload.merge(advisories) { _, new in new }
                 payload["interaction_id"] = created.interactionID
                 payload["item_id"] = created.itemID.uuidString
@@ -1366,7 +1369,7 @@ public final class TickerMCPHandler {
             switch postResult {
             case .failure(let err):
                 config.recordMCPActivity(toolName: name, summary: err.summary, isError: true)
-                return mcpToolJSONResponse(err.payload, isError: true)
+                return mcpToolJSONResponse(postError(err, arguments, principal), isError: true)
             case .success(let posted):
                 var payload: [String: Any] = [
                     "posted": true,
@@ -1386,7 +1389,7 @@ public final class TickerMCPHandler {
                         payload["idempotent_replay"] = true
                     }
                 }
-                payload.merge(postAdvisories(item: posted.item, principal: principal, replay: posted.idempotentReplay)) { _, new in new }
+                payload.merge(postAdvisories(arguments, principal: principal, item: posted.item, replay: posted.idempotentReplay)) { _, new in new }
                 response = mcpToolJSONResponse(guided(payload, item: posted.item))
                 let verb = posted.wasUpdated ? "Updated" : "Posted"
                 activitySummary = "\(verb) [\(posted.item.priority.rawValue)] #\(posted.item.channel): \(truncatedSummary(posted.item.text))"
@@ -1404,9 +1407,9 @@ public final class TickerMCPHandler {
             switch creation {
             case .failure(let err):
                 config.recordMCPActivity(toolName: name, summary: err.summary, isError: true)
-                return mcpToolJSONResponse(err.payload, isError: true)
+                return mcpToolJSONResponse(postError(err, arguments, principal), isError: true)
             case .success(let created):
-                response = mcpToolJSONResponse(createdPayload(created, principal: principal))
+                response = mcpToolJSONResponse(createdPayload(created, arguments, principal: principal))
                 let verb = created.idempotentReplay ? "Replayed" : "Posted interactive"
                 activitySummary = "\(verb) \(created.interactionID): \(truncatedSummary(created.headline))"
             }
@@ -1874,7 +1877,11 @@ public final class TickerMCPHandler {
             activitySummary = planToApply.summary
 
         case "ticker_status":
-            response = mcpToolJSONResponse([
+            guard let entries = try? TickerResponseInboxStore(board: store).entries(for: principal) else {
+                return mcpFailure("Cannot read inbox.")
+            }
+            let health = metrics[principal.id, default: .init()].payload(entries: entries, since: sessionStart)
+            response = mcpToolJSONResponse(health.merging([
                 "service": Self.serverName,
                 "version": Self.serverVersion,
                 "hud_visible": config.isHUDVisible,
@@ -1899,7 +1906,7 @@ public final class TickerMCPHandler {
                 "principal_id": principal.id,
                 "principal_scope": principal.scope.rawValue,
                 "port": config.mcpPort
-            ])
+            ]) { _, new in new })
             activitySummary = "Read hub status"
 
         default:
@@ -1916,6 +1923,14 @@ public final class TickerMCPHandler {
     private func guided(_ payload: [String: Any], item: TickerItem?) -> [String: Any] {
         var result = payload
         guard let item, let state = item.interaction else {
+            if let pending = (payload["pending_human_replies"] as? [[String: Any]])?.first,
+               let id = pending["item_id"] as? String, let responseID = pending["response_id"] as? String {
+                result["next"] = ["tool": "ticker_update", "arguments": [
+                    "id": id, "response_id": responseID, "agent_receipt_phase": "received"
+                ]] as [String: Any]
+                result["guidance"] = payload["protocol_warning"]
+                return result
+            }
             result["next"] = NSNull()
             result["guidance"] = "No reply required."
             return result
@@ -1948,15 +1963,43 @@ public final class TickerMCPHandler {
         )) { _, new in new }
     }
 
-    private func createdPayload(_ created: CreatedInteractionResult, principal: TickerAuthenticatedPrincipal) -> [String: Any] {
+    private func createdPayload(_ created: CreatedInteractionResult, _ arguments: [String: Any], principal: TickerAuthenticatedPrincipal) -> [String: Any] {
         let item = store.item(interactionID: created.interactionID)
-        let advisories = postAdvisories(item: item, principal: principal, replay: created.idempotentReplay)
+        let advisories = postAdvisories(arguments, principal: principal, item: item, replay: created.idempotentReplay)
         return guided(created.toDictionary().merging(advisories) { _, new in new }, item: item)
     }
 
-    private func postAdvisories(item: TickerItem?, principal: TickerAuthenticatedPrincipal, replay: Bool) -> [String: Any] {
-        guard let item else { return [:] }
+    private func postError(_ error: CardCreationError, _ arguments: [String: Any], _ principal: TickerAuthenticatedPrincipal) -> [String: Any] {
+        error.payload.merging(postAdvisories(arguments, principal: principal)) { _, new in new }
+    }
+
+    private func postAdvisories(_ arguments: [String: Any], principal: TickerAuthenticatedPrincipal,
+                                item: TickerItem? = nil, replay: Bool = false) -> [String: Any] {
         var result: [String: Any] = [:]
+        if let entries = try? TickerResponseInboxStore(board: store).entries(for: principal) {
+            let pending = entries.filter { $0.acknowledgedAt == nil }
+            if !pending.isEmpty {
+                result["pending_human_replies"] = pending.map { entry -> [String: Any] in
+                    [
+                        "interaction_id": entry.interactionID, "item_id": entry.itemID.uuidString,
+                        "response_id": entry.responseID.uuidString, "action_id": entry.actionID,
+                        "action_label": entry.actionLabel, "input_text": entry.note as Any? ?? NSNull(),
+                        "responded_at": Self.iso8601String(entry.respondedAt)
+                    ]
+                }
+                result["protocol_warning"] = "You have \(pending.count) unacknowledged human reply(ies) from Tiago. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'|'completed')."
+            }
+        } else {
+            result["protocol_warning"] = "Cannot read pending human replies. Check ticker_inbox before continuing."
+        }
+        if TickerProtocolContract.headlineOverflow(arguments) != nil {
+            result["protocol_advisory"] = [
+                "code": "HEADLINE_TOO_LONG", "field": "text", "auto_split": item != nil,
+                "guidance": "Use one short, actionable line in text (Layer 1). Put the full context in full_content (Layer 2, up to 64 KiB)."
+            ] as [String: Any]
+            metrics[principal.id, default: .init()].advisoriesEmitted += 1
+        }
+        guard let item else { return result }
         if item.text.range(of: #"(?i)\b(?:inc|evt)_\w+|\[needs decision\]"#, options: .regularExpression) != nil {
             result["warnings"] = [["code": "TECHNICAL_HEADLINE", "field": "text",
                                    "guidance": "Use a short human headline. Move internal IDs and status tags into full_content."]]
@@ -1994,9 +2037,16 @@ public final class TickerMCPHandler {
         mcpToolJSONResponse(["error": message, "next": NSNull(), "guidance": message], isError: true)
     }
 
+    private func evidenceError(_ template: String?, principal: TickerAuthenticatedPrincipal) -> CardCreationError {
+        metrics[principal.id, default: .init()].rejectedMissingEvidence += 1
+        let code = TickerProtocolContract.isDecision(template) ? "DECISION_REQUIRES_EVIDENCE" : "APPROVAL_REQUIRES_EVIDENCE"
+        return CardCreationError(message: TickerProtocolContract.evidenceGuidance, summary: code,
+                                 httpStatusCode: 422, httpStatusText: "Unprocessable Entity")
+    }
+
     private struct CardCreationError: Error {
-        static let evidence = Self(message: TickerProtocolContract.evidenceGuidance, summary: "APPROVAL_REQUIRES_EVIDENCE",
-                                   httpStatusCode: 422, httpStatusText: "Unprocessable Entity")
+        static let overflow = Self(message: "Split the update into sections of at most 64 KiB each to preserve the entire text.",
+                                   summary: "Headline exceeds full_content capacity", httpStatusCode: 413, httpStatusText: "Payload Too Large")
         var payload: [String: Any] {
             var result: [String: Any] = ["error": message, "accepted": false, "guidance": message, "next": NSNull()]
             if httpStatusCode == 422 {
@@ -2113,7 +2163,7 @@ public final class TickerMCPHandler {
                 store: templateStore
             )
             if TickerProtocolContract.missingEvidence(arguments, content: fullContent, actions: compiled.actions) {
-                return .failure(.evidence)
+                return .failure(evidenceError(templateID, principal: principal))
             }
             resolvedDefaultPriority = compiled.defaultPriority
 
@@ -2232,21 +2282,30 @@ public final class TickerMCPHandler {
 
             if let dedupeKey,
                let existingItem = store.items.first(where: { $0.dedupeKey == dedupeKey }),
-               let existingInteraction = existingItem.interaction,
-               !Self.canPrincipal(principal, accessInteraction: existingInteraction) {
-                return .failure(CardCreationError(
-                    message: "Forbidden: dedupe_key '\(dedupeKey)' belongs to an interaction owned by another principal.",
-                    summary: "Forbidden dedupe_key upsert",
-                    httpStatusCode: 403,
-                    httpStatusText: "Forbidden"
-                ))
+               let existingInteraction = existingItem.interaction {
+                guard Self.canPrincipal(principal, accessInteraction: existingInteraction) else {
+                    return .failure(CardCreationError(
+                        message: "Forbidden: dedupe_key '\(dedupeKey)' belongs to an interaction owned by another principal.",
+                        summary: "Forbidden dedupe_key upsert",
+                        httpStatusCode: 403,
+                        httpStatusText: "Forbidden"
+                    ))
+                }
+                if existingInteraction.effectiveStatus.isOpen, TickerProtocolContract.requiresEvidence(for: existingItem),
+                   fullContent != nil || TickerProtocolContract.headlineOverflow(arguments) != nil,
+                   TickerProtocolContract.isInsufficientEvidence(fullContent) {
+                    return .failure(evidenceError(existingInteraction.templateID, principal: principal))
+                }
             }
         }
 
+        // Validate explicit evidence and hash the original request before moving any headline overflow.
+        let overflow = TickerProtocolContract.headlineOverflow(arguments)
+        if let overflow, overflow.utf8.count > TickerItem.maxFullContentLength { return .failure(.overflow) }
         guard let outcome = store.postWithOutcome(
-            text: rawText,
+            text: overflow.map { truncatedSummary(String($0.prefix { !$0.isNewline })) } ?? rawText,
             details: details,
-            fullContent: fullContent,
+            fullContent: fullContent ?? overflow,
             source: source,
             channel: channel,
             category: category,
@@ -2345,7 +2404,7 @@ public final class TickerMCPHandler {
             store: templateStore
         )
         if TickerProtocolContract.missingEvidence(arguments, content: fullContent, actions: compiled.actions) {
-            return .failure(.evidence)
+            return .failure(evidenceError(templateID, principal: principal))
         }
 
         var finalActions = compiled.actions
@@ -2509,10 +2568,13 @@ public final class TickerMCPHandler {
             requiresEvidence: TickerProtocolContract.requiresEvidence(arguments, actions: finalActions)
         )
 
+        // Validate explicit evidence and hash the original request before moving any headline overflow.
+        let overflow = TickerProtocolContract.headlineOverflow(arguments)
+        if let overflow, overflow.utf8.count > TickerItem.maxFullContentLength { return .failure(.overflow) }
         guard let outcome = store.postWithOutcome(
-            text: rawText,
+            text: overflow.map { truncatedSummary(String($0.prefix { !$0.isNewline })) } ?? rawText,
             details: details,
-            fullContent: fullContent,
+            fullContent: fullContent ?? overflow,
             source: source,
             channel: channel,
             category: category,
@@ -2608,7 +2670,7 @@ public final class TickerMCPHandler {
         switch executeTickerPost(arguments: json, principal: principal, defaultSource: "Webhook") {
         case .failure(let err):
             config.recordMCPActivity(toolName: "POST /api/items", summary: err.summary, isError: true)
-            return .json(err.payload, statusCode: err.httpStatusCode, statusText: err.httpStatusText)
+            return .json(postError(err, json, principal), statusCode: err.httpStatusCode, statusText: err.httpStatusText)
 
         case .success(let posted):
             config.recordMCPActivity(
@@ -2636,7 +2698,7 @@ public final class TickerMCPHandler {
                     payload["idempotent_replay"] = true
                 }
             }
-            payload.merge(postAdvisories(item: posted.item, principal: principal, replay: posted.idempotentReplay)) { _, new in new }
+            payload.merge(postAdvisories(json, principal: principal, item: posted.item, replay: posted.idempotentReplay)) { _, new in new }
             return .json(guided(payload, item: posted.item), statusCode: statusCode, statusText: statusText)
         }
     }
@@ -2663,7 +2725,7 @@ public final class TickerMCPHandler {
         ) {
         case .failure(let err):
             config.recordMCPActivity(toolName: "POST /api/interactions", summary: err.summary, isError: true)
-            return .json(err.payload, statusCode: err.httpStatusCode, statusText: err.httpStatusText)
+            return .json(postError(err, json, principal), statusCode: err.httpStatusCode, statusText: err.httpStatusText)
 
         case .success(let created):
             config.recordMCPActivity(
@@ -2673,7 +2735,7 @@ public final class TickerMCPHandler {
             )
             let statusCode = created.idempotentReplay ? 200 : 201
             let statusText = created.idempotentReplay ? "OK" : "Created"
-            return .json(createdPayload(created, principal: principal), statusCode: statusCode, statusText: statusText)
+            return .json(createdPayload(created, json, principal: principal), statusCode: statusCode, statusText: statusText)
         }
     }
 
@@ -2772,8 +2834,16 @@ public final class TickerMCPHandler {
         let updatedFullContent = Self.nonEmptyString(json["full_content"]) ?? Self.nonEmptyString(json["raw_dump"])
         let idempotencyKey = Self.nonEmptyString(json["idempotency_key"])
 
+        if !resolve, let item = store.item(interactionID: interactionID),
+           item.interaction?.ownerPrincipalID == principal.id,
+           TickerProtocolContract.requiresEvidence(for: item),
+           TickerProtocolContract.isInsufficientEvidence(updatedFullContent ?? item.fullContent) {
+            return .json(evidenceError(item.interaction?.templateID, principal: principal).payload,
+                         statusCode: 422, statusText: "Unprocessable Entity")
+        }
         if !resolve, TickerProtocolContract.missingEvidence(json, content: updatedFullContent, actions: actions ?? []) {
-            return .json(CardCreationError.evidence.payload, statusCode: 422, statusText: "Unprocessable Entity")
+            return .json(evidenceError(Self.nonEmptyString(json["template"]), principal: principal).payload,
+                         statusCode: 422, statusText: "Unprocessable Entity")
         }
         let outcome = broker.appendAgentReply(
             interactionID: interactionID,
@@ -3057,7 +3127,7 @@ public final class TickerMCPHandler {
            existing.interaction?.effectiveStatus.isOpen == true,
            TickerProtocolContract.requiresEvidence(for: existing),
            TickerProtocolContract.isInsufficientEvidence(fullContent) {
-            return .json(CardCreationError.evidence.payload, statusCode: 422, statusText: "Unprocessable Entity")
+            return .json(evidenceError(existing.interaction?.templateID, principal: principal).payload, statusCode: 422, statusText: "Unprocessable Entity")
         }
         let priority: TickerPriority? = (json["priority"] as? String).map {
             TickerPriority.normalized(from: $0)

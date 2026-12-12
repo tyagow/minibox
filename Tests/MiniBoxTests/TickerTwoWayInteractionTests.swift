@@ -907,6 +907,7 @@ struct TickerTwoWayInteractionTests {
             arguments: [
                 "text": "Which rollout plan should we execute?",
                 "template": "decision",
+                "full_content": "Option A rolls out to 100% immediately. Option B runs a 15-minute 10% canary with automatic rollback if 5xx exceeds 0.5%.",
                 "wait_ms": 5_000
             ]
         )

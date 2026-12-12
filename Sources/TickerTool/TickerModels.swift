@@ -2407,6 +2407,21 @@ public final class TickerConfigStore {
 
 // MARK: - Persistent Ticker Board + Feeds Store
 
+struct TickerProtocolMetrics {
+    var rejectedMissingEvidence = 0
+    var advisoriesEmitted = 0
+
+    func payload(entries: [TickerInboxResponseEntry], since start: Date) -> [String: Any] {
+        [
+            "strict_enforcement_active": true,
+            "rejected_missing_evidence_count": rejectedMissingEvidence,
+            "advisories_emitted_count": advisoriesEmitted,
+            "unacknowledged_human_replies": entries.count(where: { $0.acknowledgedAt == nil }),
+            "confirmed_receipts_count": entries.count(where: { ($0.acknowledgedAt ?? .distantPast) >= start })
+        ]
+    }
+}
+
 public struct TickerPostOutcome: Equatable, Sendable {
     public let item: TickerItem
     public let wasUpdated: Bool

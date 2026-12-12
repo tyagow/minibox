@@ -669,7 +669,10 @@ public actor PrismHarnessRunner {
     private var modelProbeCache: [String: CachedModel] = [:]
     private let modelProbeTTL: Duration = .seconds(60)
 
-    public init() {}
+    private let remoteSession: URLSession
+
+    public init() { remoteSession = .shared }
+    init(remoteSession: URLSession) { self.remoteSession = remoteSession }
 
     public func invalidateModelCache(for endpointURL: String) {
         let key = endpointURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -695,7 +698,8 @@ public actor PrismHarnessRunner {
         onStatus: (@Sendable (String) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> PrismExecutionResult {
-        do {
+        try await withRecovery(profile: profile, allowFallback: allowFallback,
+                               onSplashUnavailable: onSplashUnavailable, onStatus: onStatus) { profile, reason in
             return try await runSingleAttempt(
                 tier: tier,
                 profile: profile,
@@ -708,41 +712,82 @@ public actor PrismHarnessRunner {
                 customSystemContext: customSystemContext,
                 workspacePath: workspacePath,
                 calmMode: calmMode,
-                usedFallback: false,
-                fallbackReason: nil,
-                onStatus: onStatus,
-                onPartial: onPartial
-            )
-        } catch let error as PrismRunnerError {
-            try Task.checkCancellation()
-            // The resolver also auto-discovers cloud keys. Respect an explicit Splash opt-out first.
-            let canFallback = allowFallback && error.shouldTriggerFallback && MiniBoxSplashTier.from(profile: profile) == nil
-                && (profile.backend != .splashLocal || MiniBoxAIFallbackStore.activeFallbackProfile() != nil)
-            let fallback = canFallback ? MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend) : nil
-            if profile.backend == .splashLocal, case .serverUnreachable = error {
-                await onSplashUnavailable?(fallback?.badgeLabel)
-                try Task.checkCancellation()
-            }
-            guard let fallback else { throw error }
-            let reason = "\(profile.backend.shortName) offline → \(fallback.backend.shortName)"
-            onStatus?("\(profile.backend.shortName) offline — switching to \(fallback.backend.shortName)…")
-            return try await runSingleAttempt(
-                tier: tier,
-                profile: fallback,
-                selectedText: selectedText,
-                instruction: instruction,
-                priorTurns: priorTurns,
-                imagePNGData: imagePNGData,
-                itemMemoryBlock: itemMemoryBlock,
-                webSearchContext: webSearchContext,
-                customSystemContext: customSystemContext,
-                workspacePath: workspacePath,
-                calmMode: calmMode,
-                usedFallback: true,
+                usedFallback: reason != nil,
                 fallbackReason: reason,
                 onStatus: onStatus,
                 onPartial: onPartial
             )
+        }
+    }
+
+    private static func host(_ base: String) -> String {
+        guard let url = URL(string: base), let host = url.host else { return "HTTP" }
+        return host + (url.port.map { ":\($0)" } ?? "")
+    }
+
+    private func withRecovery<T: Sendable>(
+        profile: PrismProfile,
+        allowFallback: Bool,
+        onSplashUnavailable: (@MainActor @Sendable (String?) -> Void)? = nil,
+        onStatus: (@Sendable (String) -> Void)?,
+        attempt: (PrismProfile, String?) async throws -> T
+    ) async throws -> T {
+        var current = profile
+        var reason: String?
+        var triedStart = false
+        while true {
+            try Task.checkCancellation()
+            let failure: PrismRunnerError
+            do {
+                return try await attempt(current, reason)
+            } catch let connection as ConnectionFailure {
+                let error = connection.error
+                try Task.checkCancellation()
+                if error.code == .cancelled { throw CancellationError() }
+                let host = connection.host
+                let detail = error.code == .appTransportSecurityRequiresSecureConnection ? "ATS" : error.localizedDescription
+                failure = .serverUnreachable("\(host) (\(detail), \(error.errorCode))")
+                // The attempt must release its inference reservation before ensureTier can switch.
+                if !triedStart, current.backend == .splashLocal, current.model == "auto",
+                   error.code == .cannotConnectToHost,
+                   MiniBoxSplashTier.allCases.contains(where: { $0.endpointURL == current.resolvedEndpointURL }) {
+                    let installed = await MiniBoxSplashTierState.shared.installedTiers
+                    if !installed.isEmpty {
+                        triedStart = true
+                        onStatus?("Iniciando Splash local (~15s)…")
+                        do {
+                            try await MiniBoxSplashTierManager.shared.ensureTier(installed.contains(.fast) ? .fast : .deep)
+                            continue
+                        } catch {
+                            try Task.checkCancellation()
+                            onStatus?(error.localizedDescription)
+                        }
+                    }
+                }
+            } catch let error as PrismRunnerError {
+                failure = error
+            }
+
+            try Task.checkCancellation()
+            guard reason == nil else { throw failure }
+            let canFallback = allowFallback && failure.shouldTriggerFallback && MiniBoxSplashTier.from(profile: profile) == nil
+                && (profile.backend != .splashLocal || MiniBoxAIFallbackStore.activeFallbackProfile() != nil)
+            let fallback = canFallback ? MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend) : nil
+            if profile.backend == .splashLocal, case .serverUnreachable = failure {
+                await onSplashUnavailable?(fallback?.badgeLabel)
+                try Task.checkCancellation()
+            }
+            guard let fallback else { throw failure }
+            let cause: String
+            switch failure {
+            case .serverUnreachable(let detail): cause = detail
+            case .httpError(let code, _): cause = "\(Self.host(profile.resolvedEndpointURL)) (HTTP \(code))"
+            default: cause = failure.localizedDescription
+            }
+            let message = "\(cause) → \(fallback.backend.shortName) · \(fallback.model)"
+            onStatus?(message)
+            reason = message
+            current = fallback
         }
     }
 
@@ -764,13 +809,8 @@ public actor PrismHarnessRunner {
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> PrismExecutionResult {
         var effectiveProfile = profile
-        if effectiveProfile.backend.usesHTTP && effectiveProfile.backend != .anthropic && effectiveProfile.backend != .splashLocal
-            && (profile.model.isEmpty || profile.model == "auto") {
-            if let detected = await probeSplashModel(endpointURL: effectiveProfile.resolvedEndpointURL) {
-                effectiveProfile.model = detected
-            } else if effectiveProfile.backend.isLocal {
-                throw PrismRunnerError.serverUnreachable(effectiveProfile.resolvedEndpointURL)
-            }
+        if profile.backend.usesHTTP && profile.backend != .splashLocal {
+            effectiveProfile = try await resolveHTTPProfile(profile, onStatus: onStatus)
         }
 
         let hasImage = !(imagePNGData?.isEmpty ?? true)
@@ -813,7 +853,7 @@ public actor PrismHarnessRunner {
         }
         defer { if splash { Task { await MiniBoxSplashTierManager.shared.endInference() } } }
         if splash {
-            effectiveProfile = try await MiniBoxAIRunner.shared.resolvedSplashProfile(profile)
+            effectiveProfile = try await resolveHTTPProfile(profile, onStatus: onStatus)
             onStatus?("Conectando a \(effectiveProfile.badgeLabel)…")
         }
 
@@ -987,8 +1027,6 @@ public actor PrismHarnessRunner {
         )
     }
 
-    /// Runs a raw `(systemPrompt, userPrompt)` completion through ANY configured provider
-    /// via `MiniBoxCore.MiniBoxAIRunner` (with automatic Local → Cloud fallback).
     public func runRawChat(
         profile: PrismProfile,
         systemPrompt: String,
@@ -998,16 +1036,41 @@ public actor PrismHarnessRunner {
         allowFallback: Bool = true,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws -> (text: String, modelUsed: String) {
-        let res = try await MiniBoxAIRunner.shared.complete(
-            profile: profile,
-            systemPrompt: systemPrompt,
-            userPrompt: userPrompt,
-            temperature: temperature,
-            disableThinking: disableThinking,
-            allowFallback: allowFallback,
-            onStatus: onStatus
-        )
-        return (res.text, res.usedFallback ? "\(res.modelUsed) (fallback)" : res.modelUsed)
+        try await withRecovery(profile: profile, allowFallback: allowFallback, onStatus: onStatus) { profile, reason in
+            let suffix = reason == nil ? "" : " (fallback)"
+            guard profile.backend.usesHTTP else {
+                let result = try await MiniBoxAIRunner.shared.complete(
+                    profile: profile, systemPrompt: systemPrompt, userPrompt: userPrompt,
+                    temperature: temperature, disableThinking: disableThinking, allowFallback: false, onStatus: onStatus
+                )
+                return (result.text, result.modelUsed + suffix)
+            }
+
+            var effective = profile
+            if disableThinking, profile.backend.isLocal || profile.backend == .openAICompatible { effective.effort = .off }
+            let splash = profile.backend == .splashLocal
+            if splash {
+                try await MiniBoxSplashTierManager.shared.beginInference(for: MiniBoxSplashTier.from(profile: profile), onStatus: onStatus)
+            }
+            defer { if splash { Task { await MiniBoxSplashTierManager.shared.endInference() } } }
+            effective = try await resolveHTTPProfile(effective, onStatus: onStatus)
+            let raw: String
+            let user = ["role": "user", "content": userPrompt]
+            if effective.backend == .anthropic {
+                (raw, _) = try await runAnthropicStream(
+                    profile: effective, system: systemPrompt, messages: [user], temperature: temperature,
+                    startTime: .now, onStatus: onStatus, onPartial: nil
+                )
+            } else {
+                (raw, _) = try await runOpenAICompatibleStream(
+                    profile: effective, messages: [["role": "system", "content": systemPrompt], user],
+                    temperature: temperature, startTime: .now, onStatus: onStatus, onPartial: nil
+                )
+            }
+            let text = MiniBoxAIRunner.stripThinkBlocks(raw)
+            guard !text.isEmpty else { throw PrismRunnerError.emptyResponse }
+            return (text, "\(effective.backend.shortName) · \(effective.model)" + suffix)
+        }
     }
 
     private func distillLongInput(
@@ -1109,17 +1172,46 @@ public actor PrismHarnessRunner {
 
     // MARK: - Splash / OpenAI-Compatible SSE Streaming
 
+    private func resolveHTTPProfile(
+        _ profile: PrismProfile, onStatus: (@Sendable (String) -> Void)?
+    ) async throws -> PrismProfile {
+        var resolved = profile
+        if profile.backend == .splashLocal {
+            do {
+                return try await MiniBoxAIRunner.shared.resolvedSplashProfile(profile)
+            } catch PrismRunnerError.serverUnreachable(let endpoint) {
+                // Core's discovery uses try? for every candidate. Recheck the failed endpoint
+                // to distinguish a refused connection from a warming or ATS-blocked server.
+                resolved.endpointURL = endpoint
+                if endpoint != profile.resolvedEndpointURL {
+                    resolved.apiKey = ""
+                    resolved.apiKeyEnvVar = ""
+                }
+            }
+        }
+        guard profile.backend != .anthropic, profile.model.isEmpty || profile.model == "auto" else { return resolved }
+        let base = resolved.resolvedEndpointURL
+        if profile.backend.isLocal {
+            resolved.model = try await probeSingleSplashEndpoint(
+                base, bypassCache: profile.backend == .splashLocal, retry: true, onStatus: onStatus
+            )
+        } else {
+            resolved.model = await probeSplashModel(endpointURL: base) ?? profile.backend.defaultModel
+        }
+        return resolved
+    }
+
     public func probeSplashModel(
         endpointURL: String = "http://127.0.0.1:8000/v1",
         bypassCache: Bool = false
     ) async -> String? {
         let base = endpointURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if let direct = await probeSingleSplashEndpoint(base, bypassCache: bypassCache) {
+        if let direct = try? await probeSingleSplashEndpoint(base, bypassCache: bypassCache) {
             return direct
         }
         if base == MiniBoxAIBackend.splashLocal.defaultEndpointURL {
             for candidate in MiniBoxAIBackend.discoveredSplashEndpoints() where candidate != base {
-                if let detected = await probeSingleSplashEndpoint(candidate, bypassCache: bypassCache) {
+                if let detected = try? await probeSingleSplashEndpoint(candidate, bypassCache: bypassCache) {
                     return detected
                 }
             }
@@ -1129,34 +1221,77 @@ public actor PrismHarnessRunner {
 
     private func probeSingleSplashEndpoint(
         _ base: String,
-        bypassCache: Bool
-    ) async -> String? {
+        bypassCache: Bool,
+        retry: Bool = false,
+        onStatus: (@Sendable (String) -> Void)? = nil
+    ) async throws -> String {
         if !bypassCache,
            let cached = modelProbeCache[base],
            ContinuousClock.now - cached.fetchedAt < modelProbeTTL {
             return cached.modelID
         }
 
-        guard let url = URL(string: "\(base)/models") else {
-            return nil
-        }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 3
-        let host = url.host?.lowercased() ?? ""
-        let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
-        let session = isLoopback ? MiniBoxAIRunner.localNoRedirectSession : URLSession.shared
-        guard let (data, resp) = try? await session.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              http.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let url = URL(string: "\(base)/models") else { throw URLError(.badURL) }
+        let request = URLRequest(url: url, timeoutInterval: 3)
+        let bytes = try await responseBytes(request, base: base, retry: retry, onStatus: onStatus)
+        var data = Data()
+        for try await byte in bytes { data.append(byte) }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = json["data"] as? [[String: Any]],
               let firstID = list.first?["id"] as? String,
               !firstID.isEmpty else {
             modelProbeCache.removeValue(forKey: base)
-            return nil
+            throw PrismRunnerError.serverUnreachable("\(Self.host(base)) (sem modelo em /models)")
         }
         modelProbeCache[base] = CachedModel(modelID: firstID, fetchedAt: ContinuousClock.now)
         return firstID
+    }
+
+    // Only connection setup may trigger recovery. An interrupted response must never
+    // replay a partially streamed answer on another provider.
+    private struct ConnectionFailure: Error {
+        let host: String
+        let error: URLError
+    }
+
+    private func responseBytes(
+        _ request: URLRequest, base: String, local: Bool = false, retry: Bool = true,
+        onStatus: (@Sendable (String) -> Void)?
+    ) async throws -> URLSession.AsyncBytes {
+        let loopback = ["127.0.0.1", "localhost", "::1", "[::1]"].contains(request.url?.host?.lowercased() ?? "")
+        let session = local || loopback ? MiniBoxAIRunner.localNoRedirectSession : remoteSession
+        var retries = 0
+        do {
+            while true {
+                try Task.checkCancellation()
+                let (bytes, response) = try await session.bytes(for: request)
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                if http.statusCode == 200 { return bytes }
+                var body = ""
+                for try await line in bytes.lines {
+                    body += line
+                    if body.count >= 400 { break }
+                }
+                let loading = ["loading model", "model is loading", "model loading", "warming up"]
+                    .contains { body.localizedCaseInsensitiveContains($0) }
+                guard retry, http.statusCode == 502 || http.statusCode == 503 || loading else {
+                    throw PrismRunnerError.httpError(http.statusCode, body)
+                }
+                guard retries < 3 else {
+                    let detail = loading ? ", modelo carregando" : ""
+                    throw PrismRunnerError.serverUnreachable("\(Self.host(base)) (HTTP \(http.statusCode)\(detail))")
+                }
+                retries += 1
+                onStatus?("Modelo aquecendo (tentativa \(retries)/3)…")
+                try await Task.sleep(for: .seconds(2 * retries))
+            }
+        } catch {
+            invalidateModelCache(for: base)
+            if let error = error as? URLError {
+                throw ConnectionFailure(host: Self.host(base), error: error)
+            }
+            throw error
+        }
     }
 
     private func runOpenAICompatibleStream(
@@ -1168,25 +1303,15 @@ public actor PrismHarnessRunner {
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
         let base = profile.resolvedEndpointURL
-        var resolvedModel = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedModel = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !base.isEmpty, let url = URL(string: "\(base)/chat/completions") else {
-            throw PrismRunnerError.serverUnreachable(base)
+            throw PrismRunnerError.serverUnreachable("\(Self.host(base)) (URL inválida)")
         }
 
         let apiKey = profile.resolvedAPIKey()
         if profile.backend.requiresAPIKey && (apiKey == nil || apiKey?.isEmpty == true) {
             throw PrismRunnerError.missingAPIKey(profile.backend.displayName)
-        }
-
-        if resolvedModel.isEmpty || resolvedModel == "auto" {
-            if let detected = await probeSplashModel(endpointURL: base) {
-                resolvedModel = detected
-            } else if profile.backend.isLocal {
-                throw PrismRunnerError.serverUnreachable(base)
-            } else {
-                resolvedModel = profile.backend.defaultModel
-            }
         }
 
         var payload: [String: Any] = [
@@ -1202,6 +1327,9 @@ public actor PrismHarnessRunner {
         let isOpenAIReasoningModel = lowerModel.hasPrefix("o1") || lowerModel.hasPrefix("o3") || lowerModel.hasPrefix("o4") || lowerModel.hasPrefix("gpt-5")
         if profile.backend == .splashLocal {
             MiniBoxSplashTier.applyEffort(profile, to: &payload)
+        } else if profile.backend == .openAICompatible, profile.effort != .off,
+                  ["qwen", "splash", "reasoning"].contains(where: { lowerModel.contains($0) }) {
+            payload["reasoning_effort"] = profile.effort.rawValue
         } else if isOpenAIReasoningModel && profile.effort != .off {
             payload["reasoning_effort"] = profile.effort == .xhigh ? "high" : profile.effort.rawValue
             payload.removeValue(forKey: "temperature")
@@ -1220,31 +1348,7 @@ public actor PrismHarnessRunner {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let bytes: URLSession.AsyncBytes
-        let response: URLResponse
-        do {
-            let session = profile.backend.isLocal ? MiniBoxAIRunner.localNoRedirectSession : URLSession.shared
-            (bytes, response) = try await session.bytes(for: request)
-        } catch {
-            invalidateModelCache(for: base)
-            throw PrismRunnerError.serverUnreachable(base)
-        }
-
-        guard let http = response as? HTTPURLResponse else {
-            invalidateModelCache(for: base)
-            throw PrismRunnerError.serverUnreachable(base)
-        }
-
-        if http.statusCode != 200 {
-            invalidateModelCache(for: base)
-            var errBody = ""
-            for try await line in bytes.lines {
-                errBody += line
-                if errBody.count > 400 { break }
-            }
-            throw PrismRunnerError.httpError(http.statusCode, errBody)
-        }
-
+        let bytes = try await responseBytes(request, base: base, local: profile.backend.isLocal, onStatus: onStatus)
         var accumulated = ""
         var ttftMs: Int?
         var notifiedThinking = false
@@ -1312,7 +1416,7 @@ public actor PrismHarnessRunner {
         let base = profile.resolvedEndpointURL
         let endpoint = base.hasSuffix("/messages") ? base : "\(base)/messages"
         guard let url = URL(string: endpoint) else {
-            throw PrismRunnerError.serverUnreachable(base)
+            throw PrismRunnerError.serverUnreachable("\(Self.host(base)) (URL inválida)")
         }
 
         guard let apiKey = profile.resolvedAPIKey(), !apiKey.isEmpty else {
@@ -1340,27 +1444,7 @@ public actor PrismHarnessRunner {
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let bytes: URLSession.AsyncBytes
-        let response: URLResponse
-        do {
-            (bytes, response) = try await URLSession.shared.bytes(for: request)
-        } catch {
-            throw PrismRunnerError.serverUnreachable(base)
-        }
-
-        guard let http = response as? HTTPURLResponse else {
-            throw PrismRunnerError.serverUnreachable(base)
-        }
-
-        if http.statusCode != 200 {
-            var errBody = ""
-            for try await line in bytes.lines {
-                errBody += line
-                if errBody.count > 400 { break }
-            }
-            throw PrismRunnerError.httpError(http.statusCode, errBody)
-        }
-
+        let bytes = try await responseBytes(request, base: base, local: profile.backend.isLocal, onStatus: onStatus)
         var accumulated = ""
         var ttftMs: Int?
         let uiFlushInterval: Duration = .milliseconds(50)

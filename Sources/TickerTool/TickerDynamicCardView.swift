@@ -22,6 +22,7 @@ public struct TickerDynamicCardView: View {
     var section: Section = .all
     var embedded = false
     var fieldsOnly = false
+    var inferredBlocks: [TickerAILayerEngine.StructuredView.Block]?
     @Bindable private var draft: TickerDecisionSession.Draft
     @State private var showSaveTemplatePopover = false
     @State private var templateNameDraft = ""
@@ -111,7 +112,18 @@ public struct TickerDynamicCardView: View {
     }
 
     public var body: some View {
-        if let interaction = liveItem.interaction {
+        if let inferredBlocks {
+            ForEach(inferredBlocks.indices, id: \.self) { index in
+                switch inferredBlocks[index] {
+                case .widget(let block):
+                    widgetBlockView(block, isInteractive: false, accent: .mint)
+                case .flowchart(let source):
+                    TickerVisualEvidence(visual: .init(diagramMermaid: source), style: style, accent: .mint)
+                case .table(let rows):
+                    markdownTable(rows)
+                }
+            }
+        } else if let interaction = liveItem.interaction {
             let status = interaction.effectiveStatus
             let archetype = TickerDecisionArchetype.classify(for: liveItem)
             let shape = RoundedRectangle(cornerRadius: metrics.corner(compact ? 10 : 12), style: .continuous)
@@ -409,7 +421,7 @@ public struct TickerDynamicCardView: View {
                         .fixedSize()
                 }
 
-                if section == .all && interaction.blocks.contains(where: { !Self.isInteractiveInputBlock($0) }) {
+                if !embedded && section == .all && interaction.blocks.contains(where: { !Self.isInteractiveInputBlock($0) }) {
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) {
                             isCompactBlocks.toggle()
@@ -952,6 +964,34 @@ public struct TickerDynamicCardView: View {
         .padding(.horizontal, metrics.space(12))
         .padding(.vertical, metrics.space(10))
         .background(shape.fill(tone.color.opacity(0.085)))
+    }
+
+    private func markdownTable(_ rows: [[String]]) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            HStack {
+                Label("Tabela", systemImage: "tablecells").fontWeight(.semibold)
+                Spacer()
+                Button {
+                    let tsv = rows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(tsv, forType: .string)
+                } label: { Label("Copiar", systemImage: "doc.on.doc") }
+            }
+            ScrollView(.horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: metrics.space(20), verticalSpacing: metrics.space(7)) {
+                    ForEach(rows.indices, id: \.self) { row in
+                        GridRow {
+                            ForEach(rows[row].indices, id: \.self) { column in
+                                Text(verbatim: rows[row][column]).fontWeight(row == 0 ? .bold : .regular)
+                                    .foregroundStyle(row == 0 ? style.secondaryText : style.primaryText)
+                            }
+                        }
+                    }
+                }.textSelection(.enabled)
+            }
+        }
+        .font(metrics.font(.caption)).padding(metrics.space(10))
+        .background(style.surface, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
     }
 
     private func keyValueBlock(title: String?, rows: [TickerKeyValueRow], accent: Color) -> some View {

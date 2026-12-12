@@ -155,7 +155,8 @@ public final class PrismCardSession {
     public var systemContext: PrismSystemContext?
     public var audioFilePath: String?
     public var isDistillingMemory: Bool = false
-    private(set) var healingTurnIDs: Set<UUID> = []
+    private var healingSources: [UUID: Set<String>] = [:]
+    var healingTurnIDs: Set<UUID> { Set(healingSources.keys) }
     public var isHealingMermaid: Bool { !healingTurnIDs.isEmpty }
     public var loadedFromCache: Bool = false
     public var isTranslucent: Bool {
@@ -226,7 +227,7 @@ public final class PrismCardSession {
 
     private var activeTask: Task<Void, Never>?
     private var distillTask: Task<Void, Never>?
-    @ObservationIgnored private var attemptedMermaidRepairs: Set<UUID> = []
+    @ObservationIgnored private var attemptedMermaidRepairs: [UUID: Set<String>] = [:]
     private var hasDerivedAnswerTitle: Bool = false
     private var lastAutoDistilledTurnCount: Int = 0
 
@@ -574,7 +575,11 @@ public final class PrismCardSession {
         let memoryBlock = memory.promptBlock()
         let injection = includeVault ? MiniBoxContextVault.shared.injection : nil
         let allowProviderFallback = (injection?.text.isEmpty ?? true) && !isTickerDraft
-        let loadedSystemInstructions = injection?.merging(systemContext?.instructions) ?? systemContext?.instructions
+        var loadedSystemInstructions = injection?.merging(systemContext?.instructions) ?? systemContext?.instructions
+        if !hasOriginalSourceText, !ingested.hasImage, let feed = MiniBoxUnifiedSurfaceBus.shared.bridge?.feedSnapshot {
+            let note = "[MiniBox Live Context] Ticker ativo: \(feed.total) itens, \(feed.pending) decisões pendentes. Este resumo contém só contagens. Para detalhes, use Skills/Contexto."
+            loadedSystemInstructions = [loadedSystemInstructions, note].compactMap { $0 }.joined(separator: "\n\n")
+        }
         let activeWorkspacePath = workspacePath
         let shouldUseCalmMode = normalizedPrompt == nil
             && effectiveTier == .quickSummary
@@ -672,7 +677,7 @@ public final class PrismCardSession {
                 if let artifact = result.visualArtifact {
                     strongSelf.activeVisualArtifact = artifact
                     strongSelf.activeVisualTurnID = turnID
-                    strongSelf.showVisualTab = true
+                    strongSelf.showVisualTab = artifact.kind == .html
                 }
                 strongSelf.persistToStore()
                 let completedValidCount = strongSelf.turns.filter { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }.count
@@ -702,12 +707,12 @@ public final class PrismCardSession {
     /// Automatically repairs a broken Mermaid diagram at most once using the exact parser error from WKWebView.
     public func healMermaidIfNeeded(turnID: UUID, brokenSource: String, errorMessage: String) {
         let normalized = brokenSource.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty,
-              case .mermaid(let original) = turns.first(where: { $0.id == turnID })?.visualArtifact,
-              original.trimmingCharacters(in: .whitespacesAndNewlines) == normalized,
-              attemptedMermaidRepairs.insert(turnID).inserted else { return }
+        guard !normalized.isEmpty, let turn = turns.first(where: { $0.id == turnID }), !turn.isRunning,
+              turn.visualArtifact == .mermaid(normalized) ||
+                PrismRichMarkdownParser.parse(turn.markdown, isRunning: false).contains(.visual(.mermaid(brokenSource))),
+              attemptedMermaidRepairs[turnID, default: []].insert(normalized).inserted else { return }
 
-        healingTurnIDs.insert(turnID)
+        healingSources[turnID, default: []].insert(normalized)
         let profile = resolvedExecutionProfile(for: .visualCanvas)
 
         let repairInstruction = """
@@ -724,7 +729,10 @@ public final class PrismCardSession {
 
         Task { @MainActor [weak self] in
             guard let strongSelf = self else { return }
-            defer { strongSelf.healingTurnIDs.remove(turnID) }
+            defer {
+                strongSelf.healingSources[turnID]?.remove(normalized)
+                if strongSelf.healingSources[turnID]?.isEmpty == true { strongSelf.healingSources[turnID] = nil }
+            }
             do {
                 let result = try await PrismHarnessRunner.shared.run(
                     tier: .visualCanvas,
@@ -737,12 +745,18 @@ public final class PrismCardSession {
                     customSystemContext: nil,
                     allowFallback: !strongSelf.isTickerDraft
                 )
-                guard !Task.isCancelled, let repaired = result.visualArtifact,
-                      let index = strongSelf.turns.firstIndex(where: { $0.id == turnID }),
-                      strongSelf.turns[index].visualArtifact == .mermaid(original) else { return }
-                strongSelf.turns[index].visualArtifact = repaired
-                if strongSelf.activeVisualTurnID == turnID {
-                    strongSelf.activeVisualArtifact = repaired
+                guard !Task.isCancelled, case .mermaid(let fixed) = result.visualArtifact,
+                      let index = strongSelf.turns.firstIndex(where: { $0.id == turnID }) else { return }
+                let current = strongSelf.turns[index]
+                let updated = PrismRichMarkdownParser.replacingMermaid(normalized, with: fixed, in: current.markdown)
+                guard updated != nil || current.visualArtifact == .mermaid(normalized) else { return }
+                strongSelf.attemptedMermaidRepairs[turnID, default: []].insert(fixed)
+                if let updated { strongSelf.turns[index].markdown = updated }
+                if current.visualArtifact == .mermaid(normalized) {
+                    strongSelf.turns[index].visualArtifact = .mermaid(fixed)
+                    if strongSelf.activeVisualTurnID == turnID {
+                        strongSelf.activeVisualArtifact = .mermaid(fixed)
+                    }
                 }
                 strongSelf.persistToStore()
             } catch {
@@ -3992,6 +4006,8 @@ private struct PrismFloatingCardView: View {
     }
 
     private func turnCard(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
+        let segments = PrismRichMarkdownParser.parse(turn.markdown, isRunning: turn.isRunning)
+        let plain = segments.allSatisfy { if case .prose = $0 { true } else { false } }
         let isTurnHovered = hoveredTurnID == turn.id
         let showActionsOpacity: Double = isTurnHovered ? 1.0 : (isLatest ? 0.56 : 0.0)
 
@@ -4108,12 +4124,12 @@ private struct PrismFloatingCardView: View {
                                 .foregroundStyle(.white.opacity(0.60))
                         }
                         .padding(.vertical, metrics.space(6))
-                    } else if !turn.isRunning, let report = turn.deSlopReport {
+                    } else if !turn.isRunning, plain, let report = turn.deSlopReport {
                         PrismDeSlopView(report: report)
                     } else if !turn.isRunning,
                               !isPureQuickChat,
                               readingMode != .classic,
-                              !turn.markdown.contains("```"), !turn.markdown.contains("~~~"),
+                              plain,
                               turn.prompt == nil || turn.calmBrief != nil,
                               let brief = turn.calmBrief ?? PrismCalmBrief.fromMarkdown(turn.markdown) {
                         PrismCalmBriefView(
@@ -4122,7 +4138,10 @@ private struct PrismFloatingCardView: View {
                             accent: prismAccent
                         )
                     } else {
-                        SelectableMarkdownView(markdown: turn.markdown, accent: prismAccentNS)
+                        PrismRichMarkdownView(segments: segments, isRunning: turn.isRunning,
+                                              isHealing: session.healingTurnIDs.contains(turn.id)) { source, message in
+                            session.healMermaidIfNeeded(turnID: turn.id, brokenSource: source, errorMessage: message)
+                        }
                     }
 
                     // Quiet hover-revealed per-turn action bar

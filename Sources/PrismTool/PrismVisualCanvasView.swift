@@ -3,6 +3,39 @@ import MiniBoxCore
 import SwiftUI
 import WebKit
 
+struct PrismInlineVisual: View {
+    let artifact: PrismVisualArtifact
+    let isRunning: Bool
+    let isHealing: Bool
+    let onMermaidError: ((String, String) -> Void)?
+    @Environment(\.miniboxScale) private var metrics
+    @State private var expanded = false
+    @State private var pendingError: String?
+
+    var body: some View {
+        PrismVisualCanvasView(
+            artifact: artifact,
+            isHealing: isHealing && artifact.kind == .mermaid,
+            onMermaidError: { message in
+                // A closed fence may render before the provider finishes the rest
+                // of the turn. Wait for its final source before requesting repair.
+                if isRunning { pendingError = message }
+                else { onMermaidError?(artifact.rawSource, message) }
+            },
+            isExpanded: expanded,
+            onToggleExpand: { expanded.toggle() }
+        )
+        .frame(height: expanded ? 660 : min(420, max(300, metrics.space(320))))
+        .onChange(of: artifact) { pendingError = nil }
+        .onChange(of: isRunning) {
+            if !isRunning, let pendingError {
+                onMermaidError?(artifact.rawSource, pendingError)
+                self.pendingError = nil
+            }
+        }
+    }
+}
+
 /// Renders Mermaid diagrams, inline SVG, or self-contained HTML inside a clean macOS WebKit canvas.
 public struct PrismVisualCanvasView: View {
     public let artifact: PrismVisualArtifact
@@ -190,14 +223,19 @@ public struct PrismVisualCanvasView: View {
                 .replacingOccurrences(of: "<", with: "&lt;")
                 .replacingOccurrences(of: ">", with: "&gt;")
             diagram = """
-            <pre id="source">\(escaped)</pre>
+            <div id="loading">Desenhando diagrama Mermaid…</div>
+            <pre hidden id="source">\(escaped)</pre>
             <script type="module">
               const scene = document.getElementById('scene');
               const source = document.getElementById('source').textContent;
+              function showSource() {
+                document.getElementById('loading').remove();
+                document.getElementById('source').hidden = false;
+              }
               let mermaid;
               try {
                 mermaid = (await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs')).default;
-              } catch (_) { /* Keep readable source offline, without triggering a repair. */ }
+              } catch (_) { showSource(); }
               if (mermaid) {
                 try {
                   mermaid.initialize({
@@ -216,6 +254,7 @@ public struct PrismVisualCanvasView: View {
                   const rendered = await mermaid.render('prismDiagram', source);
                   scene.innerHTML = rendered.svg;
                 } catch (err) {
+                  showSource();
                   window.webkit.messageHandlers.miniboxMermaidError.postMessage({source, message:String(err.message || err)});
                 }
               }
@@ -232,6 +271,7 @@ public struct PrismVisualCanvasView: View {
           #scene { position:absolute; inset:12px; transform-origin:center; }
           #scene > svg { width:100% !important; height:100% !important; max-width:none !important;
             display:block; user-select:none; }
+          #loading { display:grid; height:100%; place-items:center; color:#adb7d4; }
           #source { margin:0; height:100%; overflow:auto; white-space:pre-wrap; font:12px/1.5 ui-monospace; }
         </style></head>
         <body><div id="surface"><div id="scene">\(diagram)</div></div></body></html>
@@ -279,6 +319,18 @@ private final class WeakWebViewBox {
     weak var webView: WKWebView?
 }
 
+// An inline canvas must not trap normal scrolling through the chat. Keep
+// pinch, toolbar and command-wheel zoom, and ordinary wheel zoom in Studio.
+private final class PrismCanvasWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) {
+        if let enclosingScrollView, !event.modifierFlags.contains(.command) {
+            enclosingScrollView.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
 private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     let html: String
     let artifact: PrismVisualArtifact
@@ -305,7 +357,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
             controller.add(context.coordinator, contentWorld: .defaultClient, name: "prismScale")
             context.coordinator.zoom = $zoom
         }
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = PrismCanvasWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         box.webView = webView

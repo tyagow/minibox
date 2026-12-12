@@ -285,7 +285,8 @@ public final class TickerAILayerEngine {
 
     /// Clean Layer 1 headline for calm scanning (zero raw `inc_...` / `entity:...` / snake_case noise).
     public func cleanLayer1Title(for item: TickerItem) -> String {
-        Self.humanizeHeadline(item.text)
+        let title = Self.sanitizeHighlightText(Self.humanizeHeadline(item.text), maxLength: 100)
+        return title.isEmpty ? "Atualização do agente" : title
     }
 
     /// Clean 1-line Layer 1 takeaway.
@@ -652,6 +653,142 @@ public final class TickerAILayerEngine {
         return (added, removed)
     }
 
+    struct StructuredView: Equatable, Sendable {
+        enum Block: Equatable, Sendable {
+            case widget(TickerWidgetBlock)
+            case table([[String]])
+            case flowchart(String)
+        }
+        var metrics: [TickerDecisionHighlight] = []
+        var bullets: [String] = []
+        var blocks: [Block] = []
+        var sections: [TickerBlueprintSection] = []
+    }
+
+    // Only the open detail needs this projection. Typing a reply must not reparse the log.
+    @ObservationIgnored private var lastStructure: (hash: String, value: StructuredView)?
+    func structuredView(for item: TickerItem, hash: String) -> StructuredView {
+        if let lastStructure, lastStructure.hash == hash { return lastStructure.value }
+        let value = Self.extractStructuredView(for: item)
+        lastStructure = (hash, value)
+        return value
+    }
+
+    private nonisolated static let metricPattern = try? NSRegularExpression(
+        pattern: #"(?i)(?<![\w.])(?:\+\d+\s*/\s*-\d+|v\d+(?:\.\d+){1,3}\b|\d+(?:[.,]\d+)?\s*(?:ms\b|%)|\d+/\d+\b|(?:\d{1,3}\.){3}\d{1,3}\b|(?:[a-z\d-]+\.)+[a-z]{2,}\b)"#
+    )
+
+    /// Synchronous, read-only projection. Inferred content can never create actions or fields.
+    nonisolated static func extractStructuredView(for item: TickerItem) -> StructuredView {
+        var view = StructuredView()
+        let source = structuredText([item.text, item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n"))
+        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let highlights = extractDecisionHighlights(for: item, maxCount: 6)
+        var labels = Set<String>()
+        func add(_ chip: TickerDecisionHighlight) {
+            guard view.metrics.count < 6, labels.insert(chip.label.lowercased()).inserted else { return }
+            view.metrics.append(chip)
+        }
+        for chip in highlights where chip.tone == .critical || chip.tone == .warning { add(chip) }
+        if let severity = lines.first(where: { $0.lowercased().hasPrefix("severity:") || $0.lowercased().hasPrefix("severidade:") }) {
+            let value = sanitizeHighlightText(String(severity.drop(while: { $0 != ":" }).dropFirst()), maxLength: 24)
+            if !value.isEmpty {
+                add(.init(label: "Severidade", value: value, symbolName: "exclamationmark.triangle.fill",
+                          tone: containsAny(value.lowercased(), ["crit", "high", "alta"]) ? .critical : .neutral))
+            }
+        }
+        let range = NSRange(source.startIndex..., in: source)
+        for match in metricPattern?.matches(in: source, range: range) ?? [] {
+            guard view.metrics.count < 6 else { break }
+            guard let r = Range(match.range, in: source) else { continue }
+            let value = String(source[r])
+            guard value.count <= 42 else { continue }
+            let label: String, symbol: String
+            if value.hasPrefix("+") { (label, symbol) = ("Diff", "plus.forwardslash.minus") }
+            else if value.hasSuffix("%") { (label, symbol) = ("Taxa", "percent") }
+            else if value.contains("/") { (label, symbol) = ("Contagem", "chart.bar") }
+            else if value.lowercased().hasSuffix("ms") { (label, symbol) = ("Latência", "timer") }
+            else if value.first?.isNumber == true {
+                guard looksLikeIPv4Nonisolated(value) else { continue }
+                (label, symbol) = ("IP Origem", "network")
+            } else if value.dropFirst().first?.isNumber == true && value.lowercased().hasPrefix("v") {
+                (label, symbol) = ("Versão", "shippingbox")
+            } else {
+                guard ![".swift", ".json", ".md", ".log", ".txt", ".py", ".js"].contains(where: value.lowercased().hasSuffix) else { continue }
+                (label, symbol) = ("Host", "server.rack")
+            }
+            add(.init(label: label, value: value, symbolName: symbol, tone: .accent))
+        }
+        for chip in highlights where !view.metrics.contains(where: { $0.value == chip.value }) { add(chip) }
+
+        var prose = [String]()
+        var rows = [TickerKeyValueRow]()
+        var candidates = [(score: Int, text: String)]()
+        func cells(_ line: String) -> [String] {
+            line.trimmingCharacters(in: CharacterSet(charactersIn: " |")).components(separatedBy: "|")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        var i = 0
+        while i < lines.count {
+            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            i += 1
+            if line.hasPrefix("```") {
+                let language = line.dropFirst(3).trimmingCharacters(in: .whitespaces).lowercased()
+                let start = i
+                while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") { i += 1 }
+                let body = lines[start..<i].joined(separator: "\n")
+                if i < lines.count { i += 1 }
+                guard !body.isEmpty else { continue }
+                if language == "mermaid" {
+                    view.blocks.append(.flowchart(body))
+                } else {
+                    view.blocks.append(.widget(.codeDiff(id: "code-\(start)", title: language == "diff" ? "Alterações" : "Código",
+                                                        language: language, snippet: body)))
+                }
+                continue
+            }
+            if line.contains("|"), i < lines.count, lines[i].contains("|") {
+                let header = cells(line), separator = cells(lines[i])
+                if header.count > 1, header.count == separator.count,
+                   separator.allSatisfy({ $0.wholeMatch(of: /:?-{2,}:?/) != nil }) {
+                    var table = [header]
+                    i += 1
+                    while i < lines.count && lines[i].contains("|") {
+                        let row = cells(lines[i])
+                        guard row.count == header.count else { break }
+                        table.append(row)
+                        i += 1
+                    }
+                    view.blocks.append(.table(table))
+                    continue
+                }
+            }
+            guard !line.isEmpty, !line.hasPrefix("#") else { prose.append(line); continue }
+            let pair = line.split(separator: ":", maxSplits: 1)
+            let field = pair.count == 2 && pair[0].count <= 30 && pair[0].first?.isLetter == true && !pair[1].hasPrefix("//")
+            if field {
+                let key = String(pair[0])
+                guard !isSensitiveFactKey(key), !["entity", "id", "rule"].contains(key.lowercased()) else { continue }
+                let row = TickerKeyValueRow(label: translateFactLabelNonisolated(key), value: String(pair[1]))
+                if !row.value.isEmpty { rows.append(row) }
+            } else if i != 1 { prose.append(line) }
+            guard i != 1 || item.text.count > 100, line.count >= 5, !line.hasPrefix("{"),
+                  !line.hasPrefix("[DEBUG"), !line.contains("[REDACTED]") else { continue }
+            let high = containsAny(line.lowercased(), ["risco", "risk", "falha", "erro", "impact", "bloque", "próximo", "ação:", "rollback", "decisão"])
+            let score = high ? 3 : field ? 1 : 2
+            if candidates.count == 3 && candidates[2].score >= score { continue }
+            let text = sanitizeHighlightText(line, maxLength: 105)
+            guard !text.isEmpty, !candidates.contains(where: { $0.text == text }) else { continue }
+            let index = candidates.firstIndex { $0.score < score } ?? candidates.count
+            candidates.insert((score, text), at: index)
+            if candidates.count > 3 { candidates.removeLast() }
+        }
+        if !rows.isEmpty { view.blocks.insert(.widget(.keyValue(id: "facts", title: "Evidências", rows: rows)), at: 0) }
+        view.bullets = candidates.map(\.text)
+        view.sections = parseMarkdownSections(prose.joined(separator: "\n"))
+        return view
+    }
+
     /// Smart Decision Summary Strip (Layer 1.5): pure 0ms extraction of up to `maxCount` (default 3)
     /// crisp, noise-free high-signal facts/metrics from structured blocks, visuals, details, and fullContent.
     public nonisolated static func extractDecisionHighlights(
@@ -894,8 +1031,8 @@ public final class TickerAILayerEngine {
         return Array(highlights.prefix(cap))
     }
 
-    private nonisolated static let opaqueIDToken = try? NSRegularExpression(pattern: #"\b(?:inc|case|evt|req|ix)_[A-Za-z0-9_-]{4,}\b"#)
-    private nonisolated static let entityToken = try? NSRegularExpression(pattern: #"\bentity:[A-Za-z0-9_-]{4,}\b"#)
+    private nonisolated static let opaqueIDToken = try? NSRegularExpression(pattern: #"(?i)\b(?:inc|case|evt|req|ix)_[A-Za-z0-9_-]+\b"#)
+    private nonisolated static let entityToken = try? NSRegularExpression(pattern: #"(?i)\bentity:[A-Za-z0-9_.:-]+\b"#)
     private nonisolated static let uuidToken = try? NSRegularExpression(pattern: #"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#)
     private nonisolated static let diffFileHeader = try? NSRegularExpression(pattern: #"(?m)^\+\+\+ b/([^\s]+)"#)
     private nonisolated static let nonisolatedEntityPatterns = [
@@ -956,12 +1093,7 @@ public final class TickerAILayerEngine {
 
     /// Strips opaque IDs (`inc_...`, `entity:...`, UUIDs), markdown tokens, secrets, and bounds length cleanly.
     public nonisolated static func sanitizeHighlightText(_ raw: String, maxLength: Int) -> String {
-        var s = redactLikelySecrets(raw)
-        s = replaceRegex(in: s, regex: alertPrefix, with: "")
-        s = replaceRegex(in: s, regex: opaqueID, with: "")
-        s = replaceRegex(in: s, regex: opaqueIDToken, with: "")
-        s = replaceRegex(in: s, regex: entityToken, with: "")
-        s = replaceRegex(in: s, regex: uuidToken, with: "")
+        var s = replaceRegex(in: structuredText(raw), regex: alertPrefix, with: "")
         s = humanizeSnakeCaseTokens(in: s)
         s = s
             .replacingOccurrences(of: "**", with: "")
@@ -976,6 +1108,14 @@ public final class TickerAILayerEngine {
         guard collapsed.count > maxLength else { return collapsed }
         guard maxLength > 1 else { return String(collapsed.prefix(maxLength)) }
         return String(collapsed.prefix(maxLength - 1)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+
+    private nonisolated static func structuredText(_ raw: String) -> String {
+        var s = redactLikelySecrets(raw)
+        s = replaceRegex(in: s, regex: opaqueID, with: "")
+        s = replaceRegex(in: s, regex: opaqueIDToken, with: "")
+        s = replaceRegex(in: s, regex: entityToken, with: "")
+        return replaceRegex(in: s, regex: uuidToken, with: "")
     }
 
     private nonisolated static let alertPrefix = try? NSRegularExpression(pattern: #"(?i)\[(?:NEEDS[\s_-]+DECISION|BREACH|INVESTIGATING|CONTAINED|MITIGATING|BLOCKED|DETECTED|RESOLVED|ADVISORY|ALERT|BREAKING|INFO|WARN|WARNING)\]\s*"#)
@@ -1149,7 +1289,7 @@ public final class TickerAILayerEngine {
 
     /// Parses Markdown headings (`##`, `###`) and fenced code blocks inside `fullContent`
     /// into calm, collapsible Layer 2 sections so long plans/dumps are effortless to navigate.
-    public static func parseMarkdownSections(_ markdown: String) -> [TickerBlueprintSection] {
+    public nonisolated static func parseMarkdownSections(_ markdown: String) -> [TickerBlueprintSection] {
         let lines = markdown.components(separatedBy: .newlines)
         var sections: [TickerBlueprintSection] = []
         var currentTitle = "Visão Geral"
@@ -1425,6 +1565,7 @@ public final class TickerAILayerEngine {
 
     /// Exposes cache clearing for tests or explicit user refresh.
     public func clearCache() {
+        lastStructure = nil
         blueprintsByHash.removeAll()
         lruOrder.removeAll()
         if let cacheURL {

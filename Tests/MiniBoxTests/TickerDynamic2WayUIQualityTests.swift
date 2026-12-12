@@ -1,9 +1,86 @@
 import Foundation
+import SwiftUI
+@testable import MiniBoxCore
 import Testing
 @testable import TickerTool
 
 @Suite("MiniBox — Dynamic 2-Way Decision UI & Adaptive Layer-2 Quality")
 struct TickerDynamic2WayUIQualityTests {
+
+    private let dump = """
+    [INFO] inc_98ff999 entity:ab23abcd
+    Versão: v4.3.1
+    Latência: 42ms
+    Testes: 32/32 · 100%
+    Alterações: +12/-4
+    Host: api.local
+    O canário passou pelas verificações de estabilidade.
+    Risco baixo para a próxima etapa.
+    Rollback disponível em um clique.
+    | Serviço | Resultado |
+    | --- | --- |
+    | API | OK |
+    ```diff
+    -count = 1
+    +count = 2
+    ```
+    ```mermaid
+    flowchart LR
+    A[Canário] --> B[Produção]
+    ```
+    """
+
+    @Test func rawLogBecomesSafeSummaryAndNativeBlocks() {
+        let item = TickerItem(text: "Publicação (inc_98ff999)", details: "Ambiente: produção", fullContent: dump)
+        let result = TickerAILayerEngine.extractStructuredView(for: item)
+        #expect(result == TickerAILayerEngine.extractStructuredView(for: item))
+        #expect(Set(result.metrics.map(\.value)) == ["42ms", "32/32", "100%", "v4.3.1", "+12/-4", "api.local"])
+        #expect(result.bullets.count == 3 && result.bullets.allSatisfy { $0.count <= 105 })
+        #expect(result.bullets.contains("Risco baixo para a próxima etapa."))
+        #expect(result.blocks.contains(.table([["Serviço", "Resultado"], ["API", "OK"]])))
+        #expect(result.blocks.contains(.flowchart("flowchart LR\nA[Canário] --> B[Produção]")))
+        #expect(result.blocks.contains { if case .widget(.codeDiff(_, _, "diff", _)) = $0 { true } else { false } })
+        #expect(result.blocks.contains { if case .widget(.keyValue(_, _, let rows)) = $0 { rows.first?.value == "produção" } else { false } })
+        #expect(!String(describing: result).contains("inc_"))
+        #expect(!String(describing: result).contains("entity:"))
+        #expect(item.fullContent == dump)
+    }
+
+    @Test @MainActor func tickerLayersXLPreview() throws {
+        _ = NSApplication.shared
+        let suite = "minibox.test.layers.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        }
+        let store = TickerStore(storageURL: url, defaults: defaults)
+        let hud = TickerHUDController(store: store, config: .init(defaults: defaults), modeStore: .init(defaults: defaults),
+                                      deckStore: .init(defaults: defaults), bus: .init(defaults: defaults), defaults: defaults)
+        hud.config.displayScale.set(.ticker, readingScale: 1.44, density: .xl, persist: false)
+        _ = store.post(text: "Sincronização concluída", source: "Codex", channel: "ops")
+        _ = store.post(text: "Revisão da fila concluída", source: "Codex", channel: "release")
+        _ = store.post(text: "Falha de conexão no ambiente de testes", source: "Antigravity", channel: "ops", priority: .breaking)
+        let decision = try #require(store.post(text: "Publicar a nova versão em produção?", fullContent: dump,
+                                               source: "Codex", channel: "release", priority: .urgent,
+                                               interaction: .init(actions: [.init(id: "yes", label: "Publicar", style: .primary),
+                                                                             .init(id: "no", label: "Aguardar")])))
+        hud.open(decision)
+        let frame = NSRect(x: 0, y: 0, width: 1570, height: 800)
+        let surface = TickerSurfaceView(controller: hud, floating: true)
+            .frame(width: frame.width, height: frame.height).environment(\.colorScheme, .dark)
+            .background(Color(white: 0.1))
+        let host = NSHostingView(rootView: surface)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        MiniBoxWindowDragInstaller.install(on: window)
+        host.layoutSubtreeIfNeeded()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: "/tmp/minibox44-ticker-layers-xl.png"), options: .atomic)
+    }
 
     @Test @MainActor func pendingProjectsStayDistinctAndEveryItemAppearsOnce() {
         let decision = TickerInteractionState(actions: [.init(id: "ok", label: "OK")])
