@@ -70,6 +70,18 @@ struct PrismVisualAndScrollTests {
         #expect(PrismStreamText.decodeSpeed(["stream_tokens_per_second": 81.0]) == 81)
     }
 
+    @Test("The user's own server is local, has a short name and is found by it")
+    func ownServerInModelList() {
+        typealias Search = PrismModelSwitcherSearch
+        var row = Search.Row(backend: .openAICompatible, model: .init(id: "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF:IQ3_S"))
+        #expect(row.category == .cloud)
+        row.isOwnServer = true
+        #expect(row.category == .local)
+        #expect(row.name == "Qwen3.8 Flash Next")
+        #expect(Search.filter([row], query: "m5").count == 1)
+        #expect(Search.filter([row], query: "flash", category: .local).count == 1)
+    }
+
     @Test func modelSwitcherRanksTiersHarnessesAndModels() {
         typealias Search = PrismModelSwitcherSearch
         let rows: [Search.Row] = [

@@ -4288,9 +4288,21 @@ enum PrismModelSwitcherSearch {
         var tier: MiniBoxSplashTier?
         var missingKey = false
         var isRecent = false
+        /// A server on another Mac of the user, such as the M5 Max. It is not a cloud.
+        var isOwnServer = false
 
         var id: String { "\(backend.rawValue):\(model.id)" }
-        var category: Category { backend.isLocal ? .local : backend.usesHTTP ? .cloud : .cli }
+        var category: Category { backend.isLocal || isOwnServer ? .local : backend.usesHTTP ? .cloud : .cli }
+        var provider: String { isOwnServer ? "M5 Max" : backend.shortName }
+        var name: String { isOwnServer ? Self.shortName(model.id) : model.displayName }
+
+        /// "org/Qwen3.8-Flash-Next-GSQ-…-GGUF:IQ3_S" reads as "Qwen3.8 Flash Next".
+        static func shortName(_ id: String) -> String {
+            let build: Set<String> = ["gsq", "rco", "gguf", "mlx", "mtp", "uncensored", "abliterated", "aggressive"]
+            let words = (id.split(separator: "/").last.map(String.init) ?? id).split(separator: ":").first.map(String.init) ?? id
+            let kept = words.split(separator: "-").prefix { !build.contains($0.lowercased()) }
+            return kept.isEmpty ? words : kept.joined(separator: " ")
+        }
 
         init(backend: MiniBoxAIBackend, model: MiniBoxModelOption, missingKey: Bool = false) {
             self.backend = backend
@@ -4310,7 +4322,7 @@ enum PrismModelSwitcherSearch {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !term.isEmpty else { return candidates }
         return candidates.compactMap { row -> (Int, Row)? in
-            let names = [row.tier?.rawValue ?? "", row.backend.shortName.lowercased(),
+            let names = [row.tier?.rawValue ?? "", row.provider.lowercased(),
                          row.model.displayName.lowercased(), row.model.id.lowercased()]
             if names.contains(term) { return (0, row) }
             if names.contains(where: { $0.hasPrefix(term) }) { return (1, row) }
@@ -4342,10 +4354,16 @@ private struct PrismModelCommandOverlay: View {
     @FocusState private var focus: Field?
 
     private var active: PrismProfile { session.effectiveProfile }
+    /// The user's own server stays in the list also while another model is active.
+    private let ownServer = MiniBoxPrivateEndpoint.preferredFlashProfile()
 
     private func profile(for backend: MiniBoxAIBackend) -> PrismProfile {
         if backend == active.backend {
             return session.resolvedExecutionProfile(for: session.chatMode.routingTier)
+        }
+        if backend == .openAICompatible, var server = ownServer {
+            server.effort = active.effort
+            return server
         }
         return PrismProfile(backend: backend, effort: active.effort)
     }
@@ -4364,15 +4382,16 @@ private struct PrismModelCommandOverlay: View {
 
     private var results: [Search.Row] {
         let providers: [MiniBoxAIBackend] = [
-            .splashLocal, .ollama, .lmStudio, .codexCLI, .claudeCLI, .piCLI, .customCLI,
-            .openAI, .anthropic, .gemini, .openRouter, .openAICompatible
+            .openAICompatible, .splashLocal, .ollama, .lmStudio, .codexCLI, .claudeCLI, .piCLI, .customCLI,
+            .openAI, .anthropic, .gemini, .openRouter
         ]
         var rows = MiniBoxSplashTier.allCases.filter { splash.installedTiers.contains($0) }.map(Search.Row.init(tier:))
         for backend in providers {
             let profile = profile(for: backend)
             let missing = backend.requiresAPIKey && profile.resolvedAPIKey() == nil
             var options = state(for: profile).models
-            if backend == active.backend, !profile.model.isEmpty, !options.contains(where: { $0.id == profile.model }) {
+            let isOwnServer = MiniBoxPrivateEndpoint.isRemote(profile)
+            if backend == active.backend || isOwnServer, !profile.model.isEmpty, !options.contains(where: { $0.id == profile.model }) {
                 options.insert(MiniBoxModelOption(id: profile.model), at: 0)
             }
             for model in options {
@@ -4381,7 +4400,9 @@ private struct PrismModelCommandOverlay: View {
                     candidate.model = model.id
                     if MiniBoxSplashTier.from(profile: candidate) != nil { continue }
                 }
-                rows.append(Search.Row(backend: backend, model: model, missingKey: missing))
+                var row = Search.Row(backend: backend, model: model, missingKey: missing)
+                row.isOwnServer = isOwnServer
+                rows.append(row)
             }
         }
         let filtered = Search.filter(rows, query: query, category: category)
@@ -4424,6 +4445,7 @@ private struct PrismModelCommandOverlay: View {
         .onDisappear { hostState.handleModelKey = nil }
         .task { await splash.refresh() }
         .task(id: active.backend) { await refresh(active.backend, force: false) }
+        .task { if ownServer != nil { await refresh(.openAICompatible, force: false) } }
         .onChange(of: query) { selection = nil; custom = nil }
         .onExitCommand(perform: dismiss)
     }
@@ -4523,7 +4545,7 @@ private struct PrismModelCommandOverlay: View {
             HStack(spacing: metrics.space(6)) {
                 ForEach(rows) { row in
                     let label = row.tier.map { $0 == .fast ? "Qwen4 Fast" : "Qwen3.8 Deep" }
-                        ?? "\(row.backend.shortName) · \(row.model.displayName)"
+                        ?? "\(row.provider) · \(row.name)"
                     Button { apply(row) } label: {
                         HStack(spacing: metrics.space(4)) {
                             Text(label).lineLimit(1).truncationMode(.middle)
@@ -4585,14 +4607,14 @@ private struct PrismModelCommandOverlay: View {
     private func modelRow(_ row: Search.Row, selected: Bool) -> some View {
         let backend = row.backend
         let current = backend == active.backend && row.model.id == active.model
-        let symbol = backend.isLocal ? "cpu" : backend.usesHTTP ? "cloud" : "terminal"
-        let badge = row.missingKey ? "Sem chave" : current ? "Ativo" : row.category == .cli ? "CLI" : row.category.rawValue
+        let symbol = row.isOwnServer ? "desktopcomputer" : backend.isLocal ? "cpu" : backend.usesHTTP ? "cloud" : "terminal"
+        let badge = row.missingKey ? "Sem chave" : current ? "Ativo" : row.isOwnServer ? "Sua rede" : row.category == .cli ? "CLI" : row.category.rawValue
         return HStack(spacing: metrics.space(6)) {
             Button { apply(row) } label: {
                 HStack(spacing: metrics.space(8)) {
                     Image(systemName: symbol).frame(width: metrics.icon(18)).foregroundStyle(.secondary)
-                    Text(backend.shortName).foregroundStyle(.secondary)
-                    Text(row.model.displayName).font(metrics.font(13, weight: .medium))
+                    Text(row.provider).foregroundStyle(.secondary)
+                    Text(row.name).font(metrics.font(13, weight: .medium))
                         .truncationMode(.middle).layoutPriority(1)
                     Spacer(minLength: 0)
                     if current { Image(systemName: "checkmark").foregroundStyle(.mint) }
@@ -4635,7 +4657,7 @@ private struct PrismModelCommandOverlay: View {
             var next = profile(for: row.backend)
             next.model = row.model.id
             if (row.backend == .customCLI && next.customCommand.isEmpty)
-                || (row.backend == .openAICompatible && active.backend != .openAICompatible) {
+                || (row.backend == .openAICompatible && active.backend != .openAICompatible && !row.isOwnServer) {
                 edit(next)
                 return
             }
