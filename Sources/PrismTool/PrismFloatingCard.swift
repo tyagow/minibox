@@ -11,15 +11,39 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let prompt: String?
     public let displayPrompt: String?
-    public var markdown: String
+    public var markdown: String {
+        didSet { segments = PrismRichMarkdownParser.parse(markdown, isRunning: isRunning) }
+    }
+    private(set) var segments: [PrismMarkdownSegment]
+    let promptSegments: [PrismMarkdownSegment]
     public var visualArtifact: PrismVisualArtifact?
     public var deSlopReport: DeSlopReport?
     public var calmBrief: PrismCalmBrief?
     public var webSources: [PrismWebSource]
+    // Transient provider output. Never put reasoning in history, context or handoffs.
+    var thinkingText = ""
+    var thinkingStarted: ContinuousClock.Instant?
+    var thinkingDurationMs: Int?
+    var tokensPerSecond: Double?
+    var speedLabel: String? { tokensPerSecond.map { String(format: "%.0f tok/s", $0) } }
+
+    mutating func receiveThinking(_ text: String, at now: ContinuousClock.Instant = .now) {
+        if thinkingStarted == nil { thinkingStarted = now }
+        thinkingText = text
+    }
+
+    mutating func finishThinking(at now: ContinuousClock.Instant = .now) {
+        guard let start = thinkingStarted, thinkingDurationMs == nil else { return }
+        let parts = (now - start).components
+        thinkingDurationMs = Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
+    }
+
     public var status: String
     public var metrics: String?
     public var error: String?
-    public var isRunning: Bool
+    public var isRunning: Bool {
+        didSet { if oldValue != isRunning { segments = PrismRichMarkdownParser.parse(markdown, isRunning: isRunning) } }
+    }
     public let tier: PrismTier
 
     public init(
@@ -40,7 +64,9 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.id = id
         self.prompt = prompt
         self.displayPrompt = displayPrompt
+        self.promptSegments = PrismRichMarkdownParser.parse(displayPrompt ?? prompt ?? "", isRunning: false)
         self.markdown = markdown
+        self.segments = PrismRichMarkdownParser.parse(markdown, isRunning: isRunning)
         self.visualArtifact = visualArtifact ?? PrismOutputParser.extractVisualArtifact(from: markdown)
         self.deSlopReport = deSlopReport
         self.calmBrief = calmBrief
@@ -56,7 +82,9 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.id = stored.id
         self.prompt = stored.prompt
         self.displayPrompt = stored.displayPrompt
+        self.promptSegments = PrismRichMarkdownParser.parse(stored.displayPrompt ?? stored.prompt ?? "", isRunning: false)
         self.markdown = stored.markdown
+        self.segments = PrismRichMarkdownParser.parse(stored.markdown, isRunning: false)
         self.visualArtifact = stored.visualArtifact ?? PrismOutputParser.extractVisualArtifact(from: stored.markdown)
         self.deSlopReport = stored.deSlopReport
         self.calmBrief = stored.calmBrief
@@ -139,6 +167,10 @@ public final class PrismCardSession {
     public var isTickerDraft = false
     public var workspacePath: String? = nil
     public var commandText: String = ""
+    var studioID: PrismChatArtifact.ID?
+    private var lastStreamedVisual: PrismChatArtifact.ID?
+    private var pendingDiagram: UUID?
+
     public var turns: [PrismConversationTurn] = []
     fileprivate var splashRecovery: String?
     public var activeVisualArtifact: PrismVisualArtifact?
@@ -522,17 +554,19 @@ public final class PrismCardSession {
         instruction: String? = nil,
         displayPrompt: String? = nil,
         useWebSearch: Bool = false,
-        includeVault: Bool = false
+        includeVault: Bool = false,
+        executionProfile: PrismProfile? = nil,
+        openDiagram: Bool = false
     ) {
         activeTask?.cancel()
         let effectiveTier = tier ?? chatMode.routingTier
         selectedTier = effectiveTier
-        if useWebSearch && effectiveTier == .quickSummary {
+        if executionProfile == nil, useWebSearch && effectiveTier == .quickSummary {
             chatMode = .web
-        } else if tier != nil {
+        } else if tier != nil && executionProfile == nil {
             chatMode = PrismChatMode(tier: effectiveTier)
         }
-        let profile = resolvedExecutionProfile(for: effectiveTier)
+        let profile = executionProfile ?? resolvedExecutionProfile(for: effectiveTier)
 
         let trimmedInstruction = instruction?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedPrompt = (trimmedInstruction?.isEmpty == false) ? trimmedInstruction : nil
@@ -566,6 +600,7 @@ public final class PrismCardSession {
             tier: effectiveTier
         )
         let turnID = newTurn.id
+        pendingDiagram = openDiagram ? turnID : nil
         splashRecovery = nil
         turns.append(newTurn)
         showVisualTab = false
@@ -625,7 +660,10 @@ public final class PrismCardSession {
                     for await text in partials {
                         guard !Task.isCancelled, strongSelf.turns.last?.id == turnID,
                               strongSelf.turns.last?.isRunning == true else { break }
-                        strongSelf.updateTurn(id: turnID) { $0.markdown = text }
+                        strongSelf.updateTurn(id: turnID) {
+                            if !text.isEmpty { $0.finishThinking() }
+                            $0.markdown = text
+                        }
                         try? await Task.sleep(for: .milliseconds(50))
                     }
                 }
@@ -657,10 +695,19 @@ public final class PrismCardSession {
                             strongSelf?.updateTurn(id: turnID) { $0.status = status }
                         }
                     },
+                    onThinkingPartial: { [weak strongSelf] text in
+                        guard !Task.isCancelled else { return }
+                        strongSelf?.updateTurn(id: turnID) { $0.receiveThinking(text) }
+                    },
+                    onTokensPerSecond: { [weak strongSelf] speed in
+                        guard !Task.isCancelled else { return }
+                        strongSelf?.updateTurn(id: turnID) { $0.tokensPerSecond = speed }
+                    },
                     onPartial: { partial in continuation.yield(partial) }
                 )
                 guard !Task.isCancelled else { return }
                 strongSelf.updateTurn(id: turnID) { turn in
+                    turn.finishThinking()
                     turn.markdown = result.cleanedMarkdown
                     turn.visualArtifact = result.visualArtifact
                     turn.deSlopReport = result.deSlopReport
@@ -671,13 +718,14 @@ public final class PrismCardSession {
                         guard let bundle = webBundle, !bundle.sources.isEmpty else { return "" }
                         return "🌐 \(bundle.sources.count) fontes (\(bundle.elapsedMs)ms) · "
                     }()
-                    turn.metrics = "\(webPrefix)\(fallbackPrefix)\(result.profile.badgeLabel) · TTFT \(result.ttftMs)ms · \(result.totalMs)ms"
+                    turn.metrics = "\(webPrefix)\(fallbackPrefix)\(result.profile.badgeLabel) · TTFT \(result.ttftMs)ms · \(turn.speedLabel ?? "\(result.totalMs)ms")"
                     turn.isRunning = false
                 }
                 if let artifact = result.visualArtifact {
                     strongSelf.activeVisualArtifact = artifact
                     strongSelf.activeVisualTurnID = turnID
-                    strongSelf.showVisualTab = artifact.kind == .html
+                    strongSelf.showVisualTab = artifact.kind == .html && strongSelf.studioID == nil && !openDiagram
+                        && (strongSelf.hasOriginalSourceText || strongSelf.ingested.hasImage)
                 }
                 strongSelf.persistToStore()
                 let completedValidCount = strongSelf.turns.filter { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }.count
@@ -693,6 +741,7 @@ public final class PrismCardSession {
                 guard !Task.isCancelled else { return }
                 strongSelf.updateTurn(id: turnID) { turn in
                     turn.status = ""
+                    turn.finishThinking()
                     turn.error = error.localizedDescription
                     turn.isRunning = false
                 }
@@ -1009,6 +1058,7 @@ public final class PrismCardSession {
     }
 
     public func retryTurn(_ turn: PrismConversationTurn) {
+        if studioID?.turn == turn.id { studioID = nil }
         turns.removeAll(where: { $0.id == turn.id })
         run(
             tier: turn.tier,
@@ -1026,6 +1076,7 @@ public final class PrismCardSession {
         distillTask = nil
         isDistillingMemory = false
         for i in turns.indices where turns[i].isRunning {
+            turns[i].finishThinking()
             turns[i].isRunning = false
             turns[i].status = ""
         }
@@ -1037,6 +1088,16 @@ public final class PrismCardSession {
     private func updateTurn(id: UUID, _ mutate: (inout PrismConversationTurn) -> Void) {
         guard let idx = turns.firstIndex(where: { $0.id == id }) else { return }
         mutate(&turns[idx])
+        guard turns[idx].error == nil, studioID != nil || pendingDiagram == id else { return }
+        let segments = turns[idx].segments
+        guard let index = segments.lastIndex(where: { if case .visual = $0 { true } else { false } }) else { return }
+        let latest = PrismChatArtifact.ID(turn: id, index: index)
+        if latest != lastStreamedVisual {
+            pendingDiagram = nil
+            lastStreamedVisual = latest
+            studioID = latest
+            showVisualTab = false
+        }
     }
 
     private static func parseDistilledMemory(from raw: String) -> DistilledMemoryPayload? {
@@ -1062,6 +1123,7 @@ final class PrismCardHostState {
     var historyQuery: String = ""
     var isHistorySearchFocused: Bool = false
     var showModelSwitcherPopover = false
+    @ObservationIgnored var handleChatKey: ((UInt16) -> Bool)?
     @ObservationIgnored var handleModelKey: ((UInt16) -> Bool)?
     var commandFocusTrigger: Int = 0
     var voiceStartTrigger: Int = 0
@@ -1331,6 +1393,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     /// Closes the card. Pass `cancelActiveSession: false` when handing the live session to another surface
     /// (e.g. Spatial Stage) so an in-flight turn keeps streaming and persisting.
     public func dismiss(cancelActiveSession: Bool) {
+        hostState?.handleChatKey = nil
         hostState?.activeSession.onTurnCompleted = nil
         if cancelActiveSession {
             hostState?.activeSession.cancel()
@@ -1409,6 +1472,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         if let closing = notification.object as? NSWindow {
             savePanelFrame(closing)
         }
+        hostState?.handleChatKey = nil
         hostState?.activeSession.onTurnCompleted = nil
         hostState?.activeSession.cancel()
         panel = nil
@@ -1843,6 +1907,32 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
                 frame.size.width = 720
                 cardPanel.setFrame(cardPanel.constrainFrameRect(frame, to: cardPanel.screen), display: true)
             },
+            onShowStudio: { [weak cardPanel] extra in
+                guard let panel = cardPanel, let visible = panel.screen?.visibleFrame,
+                      !panel.styleMask.contains(.fullScreen) else { return }
+                var frame = panel.frame
+                let target = min(visible.width, frame.width + extra)
+                guard target > frame.width else { return }
+                frame.size.width = target
+                frame.origin.x = min(frame.minX, visible.maxX - target)
+                panel.setFrame(frame, display: true, animate: true)
+            },
+            onOrbit: { [weak self] turn in
+                guard let self, let handler = self.onRequestSpatialStage else { return }
+                // The existing synchronous Stage handoff reads the preferred layout at presentation.
+                let previous = PrismStagePreferences.layoutMode()
+                if previous != .orbit { PrismStagePreferences.setLayoutMode(.orbit) }
+                defer { if previous != .orbit { PrismStagePreferences.setLayoutMode(previous) } }
+                if let turn {
+                    let focused = PrismCardSession(ingested: .init(text: turn.deSlopReport?.formattedMarkdown ?? turn.markdown,
+                        sourceAppName: "Prism", method: "Orbit"))
+                    focused.setProfileOverride(self.activeSession?.profileOverride)
+                    self.hideWindow()
+                    handler(focused)
+                } else {
+                    self.handOffToSpatialStage()
+                }
+            },
             onTogglePin: { [weak self, weak cardPanel] pinned in
                 self?.applyPinLevel(to: cardPanel, pinned: pinned)
             },
@@ -1951,6 +2041,10 @@ private final class PrismCardWindow: NSWindow {
                (firstResponder as? NSTextView)?.hasMarkedText() != true,
                hostState.handleModelKey?(event.keyCode) == true { return }
         }
+        if event.type == .keyDown, hostState?.showModelSwitcherPopover == false,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true,
+           hostState?.handleChatKey?(event.keyCode) == true { return }
         super.sendEvent(event)
     }
 
@@ -1970,6 +2064,210 @@ private final class PrismCardWindow: NSWindow {
         } else {
             onEscape?()
         }
+    }
+}
+
+enum PrismSlashCommand: String, CaseIterable, Identifiable {
+    case diagrama, tabela, deep, fast, web, orbit, ticker, audio
+    var id: String { "/" + rawValue }
+    var info: (icon: String, detail: String) {
+        switch self {
+        case .diagrama: ("point.3.connected.trianglepath.dotted", "Criar um diagrama Mermaid no Studio")
+        case .tabela: ("tablecells", "Comparar opções em uma tabela")
+        case .deep: ("brain", "Analisar em profundidade com o Deep")
+        case .fast: ("bolt", "Usar o Qwen4 Fast local")
+        case .web: ("globe", "Pesquisar na web ao vivo")
+        case .orbit: ("circle.dashed", "Abrir o contexto no Orbit 3D")
+        case .ticker: ("dot.radiowaves.left.and.right", "Enviar o resumo ao Ticker")
+        case .audio: ("waveform", "Ouvir a resposta em português")
+        }
+    }
+
+    static func matches(_ draft: String) -> [Self] {
+        guard draft.first == "/" else { return [] }
+        let prefix = draft.lowercased()
+        return allCases.filter { $0.id.hasPrefix(prefix) }
+    }
+}
+
+struct PrismChatArtifact: Identifiable {
+    struct ID: Hashable {
+        let turn: UUID
+        let index: Int
+        var inPrompt = false
+    }
+    let id: ID
+    let title: String
+    let segment: PrismMarkdownSegment
+
+    static func extract(_ turns: [PrismConversationTurn]) -> [Self] {
+        turns.flatMap { turn -> [Self] in
+            let prompt = collect(turn.promptSegments, turn: turn.id, title: "Sua mensagem", inPrompt: true)
+            let title = turn.promptSegments.count == 1 && prompt.isEmpty ? (turn.displayPrompt ?? turn.prompt) : nil
+            return prompt + collect(turn.segments, turn: turn.id, title: title ?? "Resposta", inPrompt: false)
+        }
+    }
+
+    private static func collect(_ segments: [PrismMarkdownSegment], turn: UUID, title: String, inPrompt: Bool) -> [Self] {
+        var title = title
+        return segments.enumerated().compactMap { index, segment in
+            switch segment {
+            case .prose(let text):
+                if let heading = text.split(separator: "\n").last(where: { $0.hasPrefix("#") }) {
+                    title = String(heading.drop(while: { $0 == "#" || $0 == " " }))
+                }
+                return nil
+            case .pendingMermaid: return nil
+            default: return Self(id: ID(turn: turn, index: index, inPrompt: inPrompt), title: title, segment: segment)
+            }
+        }
+    }
+
+    var badge: String {
+        switch segment {
+        case .visual(.mermaid): "Mermaid"
+        case .visual(.svg): "SVG"
+        case .visual(.html): "HTML"
+        case .table: "Tabela"
+        default: "Código"
+        }
+    }
+
+    var source: String {
+        switch segment {
+        case .visual(let artifact): return artifact.rawSource
+        case .codeBlock(_, let code): return code
+        case .table(let headers, let rows):
+            return ([headers, headers.map { _ in "---" }] + rows).map { row in
+                "| " + row.map { $0.replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |"
+            }.joined(separator: "\n")
+        default: return ""
+        }
+    }
+}
+
+private struct PrismArtifactStudioPane: View {
+    @Environment(\.miniboxScale) private var metrics
+    let session: PrismCardSession
+    let artifacts: [PrismChatArtifact]
+    let index: Int
+    let select: (PrismChatArtifact.ID?) -> Void
+    @State private var sourceMode = false
+
+    var body: some View {
+        let item = artifacts[index]
+        VStack(alignment: .leading, spacing: metrics.space(13)) {
+            HStack(spacing: metrics.space(8)) {
+                Image(systemName: "square.stack.3d.up").foregroundStyle(.indigo)
+                Text("Studio").font(metrics.font(14, weight: .semibold))
+                Spacer(minLength: 4)
+                if artifacts.count > 1 {
+                    Button { select(artifacts[index - 1].id) } label: { Image(systemName: "chevron.left") }
+                        .disabled(index == 0).help("Anterior")
+                    Text("\(index + 1) / \(artifacts.count)").monospacedDigit().fixedSize()
+                    Button { select(artifacts[index + 1].id) } label: { Image(systemName: "chevron.right") }
+                        .disabled(index + 1 == artifacts.count).help("Próximo")
+                    Divider().frame(height: 16)
+                }
+                Button { select(nil) } label: {
+                    Image(systemName: "xmark").frame(width: 25, height: 25).background(.white.opacity(0.07), in: Circle())
+                }.help("Fechar (Esc)").accessibilityLabel("Fechar (Esc)")
+            }
+            .font(metrics.font(11, weight: .medium)).buttonStyle(.plain)
+            .miniBoxWindowDragHandle()
+            HStack {
+                Text(item.title).font(metrics.font(17, weight: .semibold)).lineLimit(2)
+                Spacer(minLength: 0)
+                Text(item.badge).font(metrics.font(10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(red: 0.72, green: 0.77, blue: 1)).fixedSize()
+                    .padding(.horizontal, 9).padding(.vertical, 5).background(.indigo.opacity(0.18), in: Capsule())
+            }
+            HStack {
+                Picker("Exibição", selection: $sourceMode) {
+                    Text("Prévia").tag(false)
+                    Text("Código").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Spacer(minLength: 4)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(item.source, forType: .string)
+                    ToastHUD.shared.show(title: "Código copiado", symbolName: "doc.on.clipboard", accent: prismAccent)
+                } label: { Label("Copiar", systemImage: "doc.on.doc") }
+                    .buttonStyle(.plain).font(metrics.font(.caption)).fixedSize()
+            }
+            Group {
+                if sourceMode {
+                    ScrollView([.horizontal, .vertical]) {
+                        Text(verbatim: item.source).font(metrics.font(.mono)).textSelection(.enabled)
+                            .lineSpacing(4).fixedSize().padding(metrics.space(12))
+                    }
+                    .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
+                } else if case .visual(let artifact) = item.segment {
+                    PrismInlineVisual(artifact: artifact,
+                                      isRunning: !item.id.inPrompt && session.turns.first(where: { $0.id == item.id.turn })?.isRunning == true,
+                                      isHealing: session.healingTurnIDs.contains(item.id.turn),
+                                      onMermaidError: { source, message in
+                        guard !item.id.inPrompt else { return }
+                        session.healMermaidIfNeeded(turnID: item.id.turn, brokenSource: source, errorMessage: message)
+                    }, inStudio: true)
+                } else {
+                    ScrollView { PrismRichMarkdownView(segments: [item.segment], isRunning: false) }
+                }
+            }
+            .id(item.id)
+            .transition(.opacity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .padding(metrics.space(14))
+        .background(Color(red: 0.078, green: 0.085, blue: 0.111))
+        .onChange(of: item.id) { sourceMode = false }
+    }
+}
+
+private struct PrismThinkingDrawer: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let turn: PrismConversationTurn
+    @State private var expanded = false
+    private var active: Bool { turn.isRunning && turn.thinkingDurationMs == nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 7) {
+                    if active {
+                        TimelineView(.periodic(from: .now, by: 0.1)) { time in
+                            Circle().fill(.indigo).frame(width: 7, height: 7)
+                                .opacity(reduceMotion ? 1 : 0.7 + 0.3 * sin(time.date.timeIntervalSinceReferenceDate * 5))
+                            Text("Pensando… (\(seconds(PrismHarnessRunner.elapsedMs(since: turn.thinkingStarted ?? .now))))")
+                        }
+                    } else {
+                        Image(systemName: "sparkles")
+                        Text("Raciocínio · \(seconds(turn.thinkingDurationMs ?? 0)) · \(turn.thinkingText.split(whereSeparator: \.isWhitespace).count) palavras")
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").imageScale(.small)
+                }
+                .font(metrics.font(11, weight: .medium)).monospacedDigit()
+                .foregroundStyle(.white.opacity(0.69))
+                .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(5))
+                .background(.white.opacity(0.055), in: Capsule())
+            }.buttonStyle(.plain)
+            if expanded {
+                ScrollView {
+                    Text(verbatim: turn.thinkingText).font(metrics.font(.callout)).foregroundStyle(.secondary)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .defaultScrollAnchor(.bottom)
+                .frame(maxHeight: metrics.space(160))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 12).overlay(alignment: .leading) { Rectangle().fill(.indigo.opacity(0.5)).frame(width: 2) }
+            }
+        }
+        .onChange(of: active) { if !active { expanded = false } }
+    }
+
+    private func seconds(_ ms: Int) -> String {
+        String(format: "%.1fs", Double(ms) / 1000).replacingOccurrences(of: ".", with: ",")
     }
 }
 
@@ -2025,6 +2323,8 @@ private struct PrismFloatingCardView: View {
     @Environment(\.miniboxScale) private var metrics
     @Bindable var hostState: PrismCardHostState
     let onShowSplit: () -> Void
+    let onShowStudio: (CGFloat) -> Void
+    let onOrbit: (PrismConversationTurn?) -> Void
     let onTogglePin: (Bool) -> Void
     let onToggleZoom: () -> Void
     let onToggleSidebar: () -> Void
@@ -2062,6 +2362,10 @@ private struct PrismFloatingCardView: View {
     private var showModelSwitcherPopover: Bool { hostState.showModelSwitcherPopover }
     @State private var headerWidth: CGFloat = 0
     @State private var compactComposer = false
+    @State private var slashIndex = 0
+    @State private var slashDismissed = false
+    @State private var studioFraction: CGFloat = 0.49
+    @GestureState private var dividerDelta: CGFloat = 0
     @State private var showShortcutsPopover: Bool = false
     @State private var scratchInputText: String = ""
     @State private var hoverHint: PrismHoverHint?
@@ -2169,15 +2473,6 @@ private struct PrismFloatingCardView: View {
     /// Smart contextual follow-up chips tailored for pure Quick Chat sessions (no source document attached).
     private let chatQuickChips: [PrismQuickChip] = [
         PrismQuickChip(
-            id: "chat.diagram",
-            title: "Diagramar resposta",
-            symbol: "point.3.connected.trianglepath.dotted",
-            tier: .visualCanvas,
-            prompt: "Create a crisp, well-structured Mermaid diagram visualizing the concepts, architecture, or flow from our conversation above.",
-            displayPrompt: "✨ Diagramar resposta",
-            accent: MiniBoxTheme.signalAmber
-        ),
-        PrismQuickChip(
             id: "chat.webverify",
             title: "Conferir na Web",
             symbol: "globe.americas.fill",
@@ -2215,13 +2510,6 @@ private struct PrismFloatingCardView: View {
             accent: nil
         )
     ]
-
-    private var activeQuickChips: [PrismQuickChip] {
-        if !session.hasOriginalSourceText && !session.ingested.hasImage {
-            return chatQuickChips
-        }
-        return quickChips
-    }
 
     private var historyWidth: CGFloat { min(320, max(210, metrics.space(232) + (metrics.text - 1) * 64)) }
 
@@ -2298,6 +2586,71 @@ private struct PrismFloatingCardView: View {
         .preferredColorScheme(.dark)
     }
 
+    private var chatWorkspace: some View {
+        GeometryReader { geo in
+            let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns)
+            let index = items.firstIndex { $0.id == session.studioID }
+            let width = geo.size.width
+            let split = index != nil && width >= 760
+            let pane = split ? min(width - 380, max(360, width * studioFraction - dividerDelta)) : width
+            HStack(spacing: 0) {
+                if index == nil || split {
+                    chatColumn
+                        .frame(width: split ? width - pane : width)
+                        .clipped()
+                }
+                if let index {
+                    PrismArtifactStudioPane(session: session, artifacts: items, index: index) { id in
+                        session.studioID = id
+                        if id == nil { scheduleCommandFocus() }
+                    }
+                    .frame(width: pane)
+                    .overlay(alignment: .leading) {
+                        if split {
+                            Rectangle().fill(.white.opacity(0.12)).frame(width: 1)
+                                .overlay { Capsule().fill(.secondary).frame(width: 3, height: 32) }
+                                .frame(width: 10).contentShape(Rectangle())
+                                .gesture(DragGesture(coordinateSpace: .global)
+                                    .updating($dividerDelta) { drag, value, _ in value = drag.translation.width }
+                                    .onEnded { drag in
+                                        studioFraction = min(width - 380, max(360, width * studioFraction - drag.translation.width)) / width
+                                    })
+                                .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.studioID)
+            .onChange(of: session.studioID) { old, new in
+                if old == nil, new != nil, width < 960 {
+                    onShowStudio((960 - width) * (bus.paneMode == .split ? 1.6 : 1))
+                }
+            }
+        }
+    }
+
+    private var chatColumn: some View {
+        VStack(spacing: 0) {
+            if session.showSourcePreview {
+                sourceDrawer
+                Divider()
+            }
+            contentArea
+                .miniBoxPinch(.prism)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if !slashMatches.isEmpty {
+                        slashMenu
+                    } else if let hint = hoverHint, hint.placement == .bottom {
+                        hoverLabelPill(hint).padding(.bottom, metrics.space(10))
+                    }
+                }
+            if !isPureQuickChat && !session.isRunning && slashMatches.isEmpty { quickChipsBar }
+            commandBar.frame(maxWidth: isPureQuickChat ? 808 : .infinity)
+        }
+    }
+
     private var cardContent: some View {
         VStack(spacing: 0) {
             workspaceHeader
@@ -2323,33 +2676,7 @@ private struct PrismFloatingCardView: View {
                     Rectangle().fill(Color.white.opacity(0.10)).frame(width: 1)
                 }
 
-                VStack(spacing: 0) {
-                    if session.showSourcePreview {
-                        sourceDrawer
-                        Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-                    }
-
-                    contentArea
-                        .miniBoxPinch(.prism)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .bottom) {
-                            if let hint = hoverHint, hint.placement == .bottom {
-                                hoverLabelPill(hint)
-                                    .padding(.bottom, metrics.space(10))
-                                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
-                            }
-                        }
-
-                    if !isEmptyQuickChat {
-                        if !session.isRunning {
-                            quickChipsBar
-                                .frame(maxWidth: isPureQuickChat ? 808 : .infinity)
-                        }
-                        commandBar
-                            .frame(maxWidth: isPureQuickChat ? 808 : .infinity)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                chatWorkspace
             }
             .onGeometryChange(for: Bool.self) { [historyWidth] proxy in
                 proxy.size.width >= 320 + historyWidth
@@ -2407,12 +2734,15 @@ private struct PrismFloatingCardView: View {
             .accessibilityHidden(true)
         }
         .onAppear {
+            hostState.handleChatKey = handleChatKey
             bindVoiceTranscriptHandler()
             if isEmptyQuickChat {
                 scheduleCommandFocus()
             }
         }
+        .onChange(of: session.commandText) { slashIndex = 0; slashDismissed = false }
         .onDisappear {
+            hostState.handleChatKey = nil
             if voiceController.state.isListening || voiceController.state == .requestingPermission {
                 voiceController.stopListening(commitFinal: false)
             }
@@ -2435,6 +2765,8 @@ private struct PrismFloatingCardView: View {
         }
         .onChange(of: session.sessionID) { _, _ in
             hostState.showModelSwitcherPopover = false
+            slashDismissed = false
+            slashIndex = 0
             showManualContextComposer = false
             scratchInputText = session.ingested.text
             if isEmptyQuickChat {
@@ -3516,8 +3848,8 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    private func broadcastToTicker() {
-        let body = broadcastSourceText
+    private func broadcastToTicker(_ takeaway: String? = nil) {
+        let body = takeaway ?? broadcastSourceText
         guard !body.isEmpty else { return }
         let firstLine = body
             .components(separatedBy: .newlines)
@@ -3779,6 +4111,29 @@ private struct PrismFloatingCardView: View {
         .help("Conectar pasta \(path) com Pi Full Power")
     }
 
+    private func starter(_ title: String, _ caption: String, _ command: PrismSlashCommand, _ draft: String) -> some View {
+        Button {
+            session.commandText = draft
+            if command == .deep && session.workspacePath == nil { showWorkspacePopover = true }
+            else { scheduleCommandFocus() }
+        } label: {
+            HStack(spacing: metrics.space(10)) {
+                Image(systemName: command.info.icon).foregroundStyle(Color(red: 0.69, green: 0.73, blue: 1))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(metrics.font(12, weight: .medium))
+                    Text(caption).font(metrics.font(.micro)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.left").foregroundStyle(.secondary).imageScale(.small)
+            }
+            .padding(metrics.space(12)).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(hoveredControlID == title ? 0.11 : 0.045), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.1)))
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveredControlID = $0 ? title : nil }
+    }
+
     private var emptySessionArea: some View {
         Group {
             if isPureQuickChat {
@@ -3828,7 +4183,7 @@ private struct PrismFloatingCardView: View {
                                     }
                                 } else {
                                     VStack(spacing: metrics.space(4)) {
-                                        Text("Como posso ajudar?")
+                                        Text("O que vamos criar?")
                                             .font(metrics.font(18, weight: .semibold))
                                             .foregroundStyle(.white.opacity(0.92))
                                         Text(modelSubtitle(for: session.chatMode))
@@ -3839,9 +4194,13 @@ private struct PrismFloatingCardView: View {
                             }
                             .multilineTextAlignment(.center)
 
-                            // Hero Floating Composer centered right in the focal stack when empty
-                            commandBar
-                                .frame(maxWidth: 680)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: metrics.space(184)), spacing: 10)], spacing: 10) {
+                                starter("Explicar arquitetura", "Diagrama Mermaid", .diagrama, "/diagrama Explique a arquitetura de ")
+                                starter("Comparar opções", "Tabela de critérios", .tabela, "/tabela Compare ")
+                                starter("Pesquisar na web", "Fontes ao vivo", .web, "/web ")
+                                starter("Analisar código", "Pasta de trabalho", .deep, "Analise o código de ")
+                            }
+                            .frame(maxWidth: metrics.space(510))
 
                             // Single clean row of unobtrusive context triggers (Saved/Recent Projects + Clipboard + Texto/URL)
                             VStack(spacing: metrics.space(10)) {
@@ -4006,14 +4365,20 @@ private struct PrismFloatingCardView: View {
     }
 
     private func turnCard(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
-        let segments = PrismRichMarkdownParser.parse(turn.markdown, isRunning: turn.isRunning)
+        let segments = turn.segments
         let plain = segments.allSatisfy { if case .prose = $0 { true } else { false } }
         let isTurnHovered = hoveredTurnID == turn.id
-        let showActionsOpacity: Double = isTurnHovered ? 1.0 : (isLatest ? 0.56 : 0.0)
+        let selected = session.studioID
 
         return VStack(alignment: .leading, spacing: metrics.space(12)) {
             if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
-                if isPureQuickChat {
+                if turn.promptSegments.contains(where: { if case .prose = $0 { false } else { true } }) {
+                    PrismRichMarkdownView(segments: turn.promptSegments, isRunning: false,
+                                          onStudio: { session.studioID = .init(turn: turn.id, index: $0, inPrompt: true) },
+                                          selectedIndex: selected?.turn == turn.id && selected?.inPrompt == true ? selected?.index : nil)
+                        .padding(metrics.space(12))
+                        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: metrics.corner(12)))
+                } else if isPureQuickChat {
                     HStack(spacing: 0) {
                         Spacer(minLength: 56)
                         Text(visiblePrompt)
@@ -4026,8 +4391,10 @@ private struct PrismFloatingCardView: View {
                             .padding(.vertical, metrics.space(9.5))
                             .background(
                                 RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
-                                    .fill(Color.white.opacity(0.075))
+                                    .fill(Color.white.opacity(0.085))
                             )
+                            .overlay(RoundedRectangle(cornerRadius: metrics.corner(12)).strokeBorder(.white.opacity(0.13)))
+                            .padding(.top, metrics.space(6))
                             .frame(maxWidth: 540, alignment: .trailing)
                     }
                 } else {
@@ -4108,7 +4475,8 @@ private struct PrismFloatingCardView: View {
                         }
                     }
 
-                    if turn.isRunning && (turn.markdown.isEmpty || isStreamingDeSlopJSON(turn) || isStreamingCalmJSON(turn)) {
+                    if !turn.thinkingText.isEmpty { PrismThinkingDrawer(turn: turn) }
+                    if turn.isRunning && ((turn.markdown.isEmpty && turn.thinkingText.isEmpty) || isStreamingDeSlopJSON(turn) || isStreamingCalmJSON(turn)) {
                         HStack(spacing: metrics.space(9)) {
                             ProgressView()
                                 .controlSize(.small)
@@ -4139,86 +4507,20 @@ private struct PrismFloatingCardView: View {
                         )
                     } else {
                         PrismRichMarkdownView(segments: segments, isRunning: turn.isRunning,
-                                              isHealing: session.healingTurnIDs.contains(turn.id)) { source, message in
+                                              isHealing: session.healingTurnIDs.contains(turn.id),
+                                              onStudio: { session.studioID = .init(turn: turn.id, index: $0) },
+                                              selectedIndex: selected?.turn == turn.id && selected?.inPrompt == false ? selected?.index : nil) { source, message in
                             session.healMermaidIfNeeded(turnID: turn.id, brokenSource: source, errorMessage: message)
                         }
                     }
 
-                    // Quiet hover-revealed per-turn action bar
                     if !turn.isRunning && !turn.markdown.isEmpty {
-                        HStack(spacing: metrics.space(6)) {
-                            if let timing = turn.metrics {
-                                HStack(spacing: metrics.space(5)) {
-                                    Circle()
-                                        .fill(MiniBoxTheme.signalGreen.opacity(0.75))
-                                        .frame(width: 4.5, height: 4.5)
-                                    Text(timing)
-                                        .font(metrics.font(10, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(isTurnHovered ? 0.56 : 0.34))
-                                        .lineLimit(1)
-                                }
-                            }
-
-                            Spacer(minLength: 6)
-
-                            HStack(spacing: metrics.space(4)) {
-                                if let artifact = turn.visualArtifact {
-                                    turnActionPill("Visual", symbol: "sparkles.rectangle.stack") {
-                                        session.activeVisualArtifact = artifact
-                                        session.activeVisualTurnID = turn.id
-                                        session.showVisualTab = true
-                                    }
-                                }
-
-                                if canTriggerAudioBrief() {
-                                    turnActionIconPill(
-                                        id: "turn.audio.\(turn.id.uuidString)",
-                                        symbol: "waveform",
-                                        label: "Ouvir esta resposta",
-                                        detail: "Audio Brief só deste turno",
-                                        accent: AudioBriefTheme.accent
-                                    ) {
-                                        let speakable = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
-                                        triggerAudioBrief(text: speakable)
-                                    }
-                                }
-
-                                turnActionIconPill(
-                                    id: "turn.memory.\(turn.id.uuidString)",
-                                    symbol: "bookmark",
-                                    label: "Salvar na memória",
-                                    detail: "Guardar ponto-chave na memória longa do chat",
-                                    accent: prismAccent
-                                ) {
-                                    if let snippet = turn.extractMemorySnippet() {
-                                        session.addMemoryNote(snippet)
-                                        ToastHUD.shared.show(
-                                            title: "Salvo na memória",
-                                            subtitle: String(snippet.prefix(64)),
-                                            symbolName: "bookmark.fill",
-                                            accent: prismAccent
-                                        )
-                                    }
-                                }
-
-                                turnActionIconPill(
-                                    id: "turn.retry.\(turn.id.uuidString)",
-                                    symbol: "arrow.clockwise",
-                                    label: "Refazer turno",
-                                    detail: "Gerar nova resposta para esta pergunta",
-                                    accent: prismAccent
-                                ) {
-                                    session.retryTurn(turn)
-                                }
-
-                                turnActionPill("Copiar", symbol: "doc.on.doc") {
-                                    copyText(turn.deSlopReport?.formattedMarkdown ?? turn.markdown, title: "Resposta copiada")
-                                }
-                            }
-                            .opacity(showActionsOpacity)
-                            .animation(.easeOut(duration: 0.14), value: showActionsOpacity)
-                        }
-                        .padding(.top, metrics.space(3))
+                        transformBar(turn, isLatest: isLatest).opacity(isTurnHovered ? 1 : 0.61)
+                            .animation(.easeOut(duration: 0.14), value: isTurnHovered)
+                    }
+                    if let timing = turn.metrics ?? turn.speedLabel {
+                        Text(timing).font(metrics.font(10, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.43)).textSelection(.enabled)
                     }
                 }
                 .padding(.horizontal, isPureQuickChat ? 4 : 14)
@@ -4252,52 +4554,44 @@ private struct PrismFloatingCardView: View {
         }
     }
 
-    private func turnActionPill(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: metrics.space(4)) {
-                Image(systemName: symbol)
-                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                Text(title)
-                    .font(metrics.font(10.5, weight: .medium))
-            }
-            .foregroundStyle(.white.opacity(0.78))
-            .padding(.horizontal, metrics.space(8))
-            .padding(.vertical, metrics.space(3.5))
-            .background(Capsule().fill(Color.white.opacity(0.08)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+    private func transformBar(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
+        let text = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
+        return FlowWrapRow(spacing: metrics.space(12)) {
+            Button { transform(.diagrama, text: text) } label: { Label("Diagrama", systemImage: "point.3.connected.trianglepath.dotted") }
+                .disabled(session.isRunning)
+            Button { onOrbit(turn) } label: { Label("Orbit", systemImage: "circle.dashed") }
+                .disabled(!canOpenSpatialStage())
+            Button { listen(text) } label: { Label("Ouvir", systemImage: "waveform") }
+                .disabled(!canTriggerAudioBrief())
+            Button { sendTakeaway(turn) } label: { Label("Ticker", systemImage: "dot.radiowaves.left.and.right") }
+            Button { copyText(text, title: "Resposta copiada") } label: { Label("Copiar", systemImage: "doc.on.doc") }
+            Menu {
+                Button("Salvar na memória") {
+                    if let snippet = turn.extractMemorySnippet() {
+                        session.addMemoryNote(snippet)
+                        ToastHUD.shared.show(title: "Salvo na memória", symbolName: "bookmark.fill", accent: prismAccent)
+                    }
+                }
+                Button("Refazer turno") { session.retryTurn(turn) }.disabled(session.isRunning)
+                if isLatest && isPureQuickChat {
+                    Menu("Mais ações") {
+                        ForEach(chatQuickChips) { chip in
+                            Button { runQuickChip(chip) } label: { Label(chip.title, systemImage: chip.symbol) }
+                        }
+                    }
+                }
+                if let artifact = turn.visualArtifact {
+                    Button("Ver em tela cheia") {
+                        session.activeVisualArtifact = artifact
+                        session.activeVisualTurnID = turn.id
+                        session.showVisualTab = true
+                    }
+                }
+            } label: { Image(systemName: "ellipsis") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
-        .buttonStyle(.plain)
-    }
-
-    private func turnActionIconPill(
-        id: String,
-        symbol: String,
-        label: String,
-        detail: String,
-        accent: Color = prismAccent,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isHovered = hoveredControlID == id
-        return Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: metrics.icon(10), weight: .semibold))
-                .foregroundStyle(isHovered ? .white : .white.opacity(0.80))
-                .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(21))
-                .background(Capsule().fill(isHovered ? accent.opacity(0.28) : Color.white.opacity(0.08)))
-                .overlay(Capsule().strokeBorder(isHovered ? accent.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 0.6))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            setHover(
-                hovering,
-                id: id,
-                title: label,
-                detail: detail,
-                symbol: symbol,
-                accent: accent,
-                placement: .bottom
-            )
-        }
+        .buttonStyle(.plain).font(metrics.font(11, weight: .medium)).foregroundStyle(.white)
+        .padding(.top, metrics.space(3))
     }
 
     private func isStreamingDeSlopJSON(_ turn: PrismConversationTurn) -> Bool {
@@ -4316,7 +4610,7 @@ private struct PrismFloatingCardView: View {
 
     private var quickChipsBar: some View {
         ViewThatFits(in: .horizontal) {
-            quickChips(limit: activeQuickChips.count)
+            quickChips(limit: quickChips.count)
             quickChips(limit: 2)
             quickChips(limit: 1)
             quickChips(limit: 0)
@@ -4341,7 +4635,7 @@ private struct PrismFloatingCardView: View {
 
     private func quickChips(limit: Int) -> some View {
         HStack(spacing: metrics.space(6)) {
-            ForEach(activeQuickChips.prefix(limit)) { chip in
+            ForEach(quickChips.prefix(limit)) { chip in
                 let isHovered = hoveredControlID == "chip.\(chip.id)"
                 Button { runQuickChip(chip) } label: {
                     HStack(spacing: metrics.space(4.5)) {
@@ -4375,9 +4669,9 @@ private struct PrismFloatingCardView: View {
                     )
                 }
             }
-            if limit < activeQuickChips.count {
+            if limit < quickChips.count {
                 Menu {
-                    ForEach(activeQuickChips.dropFirst(limit)) { chip in
+                    ForEach(quickChips.dropFirst(limit)) { chip in
                         Button { runQuickChip(chip) } label: { Label(chip.title, systemImage: chip.symbol) }
                     }
                 } label: {
@@ -4412,7 +4706,7 @@ private struct PrismFloatingCardView: View {
             }
             return session.hasOriginalSourceText || session.ingested.hasImage
                 ? "Pergunte sobre o contexto…"
-                : "Pergunte qualquer coisa…"
+                : "Pergunte ou digite / para ver comandos…"
         }
     }
 
@@ -4948,9 +5242,9 @@ private struct PrismFloatingCardView: View {
             .animation(.easeOut(duration: 0.14), value: isListening)
             .animation(.easeOut(duration: 0.14), value: isCommandFocused)
         }
-        .padding(.horizontal, isEmptyQuickChat ? 0 : 14)
-        .padding(.top, isEmptyQuickChat ? 0 : 6)
-        .padding(.bottom, isEmptyQuickChat ? 0 : 14)
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 14)
     }
 
     private func applyScratchInputIfNeeded() {
@@ -4994,6 +5288,160 @@ private struct PrismFloatingCardView: View {
         }
     }
 
+    private var slashMatches: [PrismSlashCommand] {
+        guard !slashDismissed, !session.isRunning, !tickerOnly else { return [] }
+        return PrismSlashCommand.matches(session.commandText)
+    }
+
+    private var slashMenu: some View {
+        let matches = slashMatches
+        return VStack(spacing: 0) {
+            HStack {
+                Text("COMANDOS").tracking(1.2)
+                Spacer()
+                Text("↑ ↓   ↵   Tab   Esc")
+            }
+            .font(metrics.font(10, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
+            .padding(metrics.space(11))
+            Divider()
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(matches.indices, id: \.self) { index in
+                            let command = matches[index]
+                            let selected = index == slashIndex
+                            Button { selectSlash(command) } label: {
+                                HStack(spacing: metrics.space(10)) {
+                                    Image(systemName: command.info.icon).frame(width: metrics.space(20))
+                                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                                    Text(command.id).font(metrics.font(12, weight: .semibold, design: .monospaced))
+                                        .frame(width: metrics.text * 74, alignment: .leading)
+                                    Text(command.info.detail).font(metrics.font(12)).foregroundStyle(.white.opacity(0.72))
+                                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 0)
+                                    if selected { Image(systemName: "return").imageScale(.small) }
+                                }
+                                .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(9))
+                                .background(selected ? Color.indigo.opacity(0.28) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).id(index)
+                            .onHover { if $0 { slashIndex = index } }
+                        }
+                    }.padding(6)
+                }
+                .frame(maxHeight: CGFloat(matches.count) * (metrics.space(18) + metrics.text * 15 + 2) + 12)
+                .onChange(of: slashIndex) { reader.scrollTo(slashIndex) }
+            }
+        }
+        .frame(maxWidth: 780)
+        .background(Color(red: 0.105, green: 0.114, blue: 0.148), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.16)))
+        .shadow(color: .black.opacity(0.42), radius: 16, y: 6)
+        .padding(.horizontal, 14).padding(.vertical, 6)
+    }
+
+    private func handleChatKey(_ code: UInt16) -> Bool {
+        guard !tickerOnly else { return false }
+        let matches = slashMatches
+        if !matches.isEmpty && (isCommandFocused || code == 53) && !bus.state.isUserEditing {
+            switch code {
+            case 125: slashIndex = (slashIndex + 1) % matches.count
+            case 126: slashIndex = (slashIndex + matches.count - 1) % matches.count
+            case 36, 48, 76: selectSlash(matches[min(slashIndex, matches.count - 1)])
+            case 53: slashDismissed = true
+            default: return false
+            }
+            return true
+        }
+        if code == 53, session.studioID != nil, !isHistorySearchFocused, !bus.state.isUserEditing {
+            session.studioID = nil
+            scheduleCommandFocus()
+            return true
+        }
+        return false
+    }
+
+    private func selectSlash(_ command: PrismSlashCommand) {
+        session.commandText = command.id
+        submitCommand()
+        scheduleCommandFocus()
+    }
+
+    private func listen(_ text: String) {
+        // AudioBrief snapshots the language synchronously before starting generation.
+        let audio = AudioBriefConfigStore.shared
+        let previous = audio.languageMode
+        audio.languageMode = .portugueseBR
+        defer { audio.languageMode = previous }
+        triggerAudioBrief(text: text)
+    }
+
+    private func sendTakeaway(_ turn: PrismConversationTurn) {
+        broadcastToTicker(turn.extractMemorySnippet() ?? String(turn.markdown.prefix(180)))
+    }
+
+    private func transform(_ command: PrismSlashCommand, text: String, prompt: String? = nil) {
+        let diagram = command == .diagrama
+        let instruction = diagram
+            ? "Explique em um diagrama Mermaid claro. Responda com um título e um bloco fechado de código mermaid."
+            : "Organize as informações em uma tabela Markdown com cabeçalho, separador e critérios claros."
+        session.run(tier: diagram ? .visualCanvas : .quickSummary, instruction: instruction + "\n\n" + text,
+                    displayPrompt: prompt ?? (diagram ? "Criar diagrama" : "Organizar em tabela"), includeVault: true,
+                    executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier),
+                    openDiagram: diagram)
+    }
+
+    private func performSlash(_ command: PrismSlashCommand, argument: String) {
+        let answer = session.turns.last { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }
+        session.commandText = ""
+        switch command {
+        case .diagrama, .tabela:
+            if argument.isEmpty && answer == nil && !session.hasOriginalSourceText && !session.ingested.hasImage {
+                session.commandText = command.id + " "
+            } else {
+                transform(command, text: argument.isEmpty ? "Use o contexto da conversa e o texto fornecido." : argument,
+                          prompt: argument.isEmpty ? nil : command.id + " " + argument)
+            }
+        case .deep, .fast:
+            let tier: MiniBoxSplashTier = command == .deep ? .deep : .fast
+            let mode: PrismChatMode = command == .deep ? .deep : .fast
+            let active = session.resolvedExecutionProfile(for: mode.routingTier)
+            let remote = (active.backend == .splashLocal || active.backend == .openAICompatible)
+                && !MiniBoxSplashTier.allCases.contains { $0.endpointURL == active.resolvedEndpointURL }
+                && (active.backend == .splashLocal || active.model.localizedCaseInsensitiveContains("qwen"))
+            if tier == .deep && remote {
+                if argument.isEmpty { switchChatMode(mode) }
+                else { session.run(tier: mode.routingTier, instruction: argument, includeVault: true, executionProfile: active) }
+            } else if argument.isEmpty {
+                if splash.installedTiers.contains(tier) {
+                    switchChatMode(mode)
+                    session.switchSplash(to: tier)
+                } else {
+                    session.commandText = command.id + " "
+                    ToastHUD.shared.show(title: "Controle local indisponível", symbolName: "externaldrive", accent: prismAccent)
+                }
+            } else {
+                let profile = PrismProfile(backend: .splashLocal, model: tier.defaultModelID, effort: active.effort,
+                                           endpointURL: tier.endpointURL, timeoutSeconds: active.timeoutSeconds)
+                session.run(tier: mode.routingTier, instruction: argument, includeVault: true, executionProfile: profile)
+            }
+        case .web:
+            if argument.isEmpty { switchChatMode(.web) }
+            else { session.run(tier: .quickSummary, instruction: argument, useWebSearch: true, includeVault: true) }
+        case .orbit:
+            if answer != nil || session.hasOriginalSourceText || session.ingested.hasImage { onOrbit(nil) }
+            else { ToastHUD.shared.show(title: "Adicione contexto para abrir o Orbit", symbolName: "circle.dashed", accent: prismAccent) }
+        case .ticker, .audio:
+            guard let answer else {
+                ToastHUD.shared.show(title: "Ainda não há uma resposta", symbolName: "text.bubble", accent: prismAccent)
+                return
+            }
+            if command == .ticker { sendTakeaway(answer) }
+            else { listen(answer.deSlopReport?.formattedMarkdown ?? answer.markdown) }
+        }
+    }
+
     private func submitCommand() {
         if voiceController.state.isListening || voiceController.state == .requestingPermission {
             voiceController.stopListening(commitFinal: true)
@@ -5001,6 +5449,13 @@ private struct PrismFloatingCardView: View {
         applyScratchInputIfNeeded()
         let rawPrompt = session.commandText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawPrompt.isEmpty else { return }
+
+        let parts = rawPrompt.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+        if let name = parts.first, let command = PrismSlashCommand.allCases.first(where: { $0.id == name.lowercased() }),
+           parts.count == 1 || ![.ticker, .audio, .orbit].contains(command) {
+            performSlash(command, argument: parts.count > 1 ? String(parts[1]) : "")
+            return
+        }
 
         let parsed = PrismParsedCommand.parse(rawPrompt)
 

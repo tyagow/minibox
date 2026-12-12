@@ -38,11 +38,15 @@ enum PrismMarkdownSegment: Equatable, Sendable {
 
 enum PrismRichMarkdownParser {
     static func parse(_ markdown: String, isRunning: Bool = true) -> [PrismMarkdownSegment] {
+        let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = trimmed.prefix(15).lowercased()
+        if prefix.hasPrefix("<html") || prefix.hasPrefix("<!doctype html") {
+            if !isRunning || trimmed.localizedCaseInsensitiveContains("</html>") { return [.visual(.html(trimmed))] }
+        }
         // Most turns are plain Markdown. Avoid splitting the whole thread on every streaming update.
         guard markdown.contains("|") || markdown.contains("```") || markdown.contains("~~~")
             || markdown.localizedCaseInsensitiveContains("<svg") else {
-            let text = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? [] : [.prose(text)]
+            return trimmed.isEmpty ? [] : [.prose(trimmed)]
         }
         let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var result: [PrismMarkdownSegment] = []
@@ -75,7 +79,9 @@ enum PrismRichMarkdownParser {
                     result.append(.pendingMermaid)
                 case "mermaid":
                     result.append(.visual(.mermaid(fence.code)))
-                case "svg" where fence.closed:
+                case "html" where fence.closed || !isRunning:
+                    result.append(.visual(.html(fence.code)))
+                case "svg" where fence.closed || !isRunning:
                     result.append(.visual(.svg(fence.code)))
                 default:
                     result.append(.codeBlock(language: fence.language, code: fence.code))
@@ -147,6 +153,8 @@ struct PrismRichMarkdownView: View {
     let segments: [PrismMarkdownSegment]
     let isRunning: Bool
     var isHealing = false
+    var onStudio: ((Int) -> Void)?
+    var selectedIndex: Int?
     var onMermaidError: ((String, String) -> Void)?
     @Environment(\.miniboxScale) private var metrics
     @State private var cardWidth: CGFloat = 0
@@ -166,11 +174,25 @@ struct PrismRichMarkdownView: View {
                     .frame(maxWidth: .infinity, minHeight: metrics.space(72))
                     .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
                 case .visual(let artifact):
-                    PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
-                                      onMermaidError: onMermaidError)
+                    if selectedIndex == index {
+                        HStack(spacing: metrics.space(10)) {
+                            Image(systemName: "rectangle.split.2x1")
+                            Text(artifact.kind == .mermaid ? "Mermaid" : artifact.kind.rawValue.uppercased()).fontWeight(.semibold)
+                            Spacer()
+                            Label("Aberto no Studio", systemImage: "arrow.up.right")
+                        }
+                        .font(metrics.font(.callout))
+                        .foregroundStyle(Color(red: 0.72, green: 0.77, blue: 1))
+                        .padding(metrics.space(12))
+                        .background(Color.indigo.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.indigo.opacity(0.35)))
+                    } else {
+                        PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
+                                          onMermaidError: onMermaidError, onStudio: onStudio.map { open in { open(index) } })
+                    }
                 case .codeBlock(let language, let code):
                     card(language ?? "Código", symbol: "chevron.left.forwardslash.chevron.right",
-                         copyTitle: "Copiar", source: code) {
+                         copyTitle: "Copiar", source: code, index: index) {
                         Text(verbatim: code)
                             .font(metrics.font(.mono))
                             .fixedSize()
@@ -180,7 +202,7 @@ struct PrismRichMarkdownView: View {
                 case .table(let headers, let rows):
                     let data = [headers] + rows
                     let tsv = data.map { $0.joined(separator: "\t") }.joined(separator: "\n")
-                    card("Tabela", symbol: "tablecells", copyTitle: "Copiar tabela", source: tsv) {
+                    card("Tabela", symbol: "tablecells", copyTitle: "Copiar tabela", source: tsv, index: index) {
                         Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                             ForEach(data.indices, id: \.self) { row in
                                 GridRow {
@@ -207,7 +229,7 @@ struct PrismRichMarkdownView: View {
         }
     }
 
-    private func card(_ title: String, symbol: String, copyTitle: String, source: String,
+    private func card(_ title: String, symbol: String, copyTitle: String, source: String, index: Int,
                       @ViewBuilder content: () -> some View) -> some View {
         VStack(spacing: 0) {
             HStack {
@@ -215,12 +237,16 @@ struct PrismRichMarkdownView: View {
                     .foregroundStyle(Color(red: 0.65, green: 0.71, blue: 1))
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                if let onStudio {
+                    Button { onStudio(index) } label: { Label("Studio", systemImage: "arrow.up.left.and.arrow.down.right") }
+                        .buttonStyle(.plain).fixedSize()
+                }
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(source, forType: .string)
                     ToastHUD.shared.show(title: "Copiado", symbolName: "doc.on.clipboard.fill", accent: MiniBoxTheme.signalGreen)
                 } label: {
-                    Label(copyTitle, systemImage: "doc.on.doc")
+                    Label(onStudio == nil ? copyTitle : "Copiar", systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.plain)
                 .fixedSize()

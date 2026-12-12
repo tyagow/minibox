@@ -7,6 +7,69 @@ import WebKit
 
 @MainActor
 struct PrismStageAndScrollTests {
+    @Test func slashCommandsOnlyMatchLeadingPrefixes() {
+        #expect(PrismSlashCommand.matches("/") == PrismSlashCommand.allCases)
+        #expect(PrismSlashCommand.matches("/dia") == [.diagrama])
+        #expect(PrismSlashCommand.matches("/deep") == [.deep])
+        #expect(PrismSlashCommand.matches("/tab") == [.tabela])
+        #expect(PrismSlashCommand.matches("/orb") == [.orbit])
+        #expect(PrismSlashCommand.matches("texto /dia").isEmpty)
+        #expect(PrismSlashCommand.matches("/web assunto").isEmpty)
+    }
+
+    @Test func studioKeepsTurnAndSegmentOrder() {
+        let first = PrismConversationTurn(prompt: "Fluxo", markdown: """
+        ## Rede
+        ```mermaid
+        graph LR; A-->B
+        ```
+        <svg></svg>
+        """, isRunning: false, tier: .quickSummary)
+        let next = PrismConversationTurn(prompt: "Dados", markdown: """
+        | A | B |
+        | --- | --- |
+        | x | y |
+        ```swift
+          let a = 1
+        ```
+        ```html
+        <p>OK</p>
+        ```
+        ```mermaid
+        flowchart LR
+        """, tier: .quickSummary)
+        let items = PrismChatArtifact.extract([first, next])
+        #expect(items.map(\.badge) == ["Mermaid", "SVG", "Tabela", "Código", "HTML"])
+        #expect(items.map(\.id.turn) == [first.id, first.id, next.id, next.id, next.id])
+        #expect(items.map(\.id.index) == [1, 2, 0, 1, 2])
+        #expect(items[3].source == "  let a = 1")
+        let pasted = PrismConversationTurn(prompt: "```swift\nfoo()\n```", markdown: "```swift\nbar()\n```", tier: .quickSummary)
+        let pair = PrismChatArtifact.extract([pasted])
+        #expect(pair.map(\.id.inPrompt) == [true, false])
+        #expect(pair.map(\.source) == ["foo()", "bar()"])
+    }
+
+    @Test func streamedThinkingStaysOutOfMarkdownAndStopsAtFirstAnswer() {
+        var stream = PrismStreamText()
+        var turn = PrismConversationTurn(prompt: "Teste", tier: .quickSummary)
+        let start = ContinuousClock.now
+        stream.append(reasoning: "Um ", content: "<thi")
+        turn.receiveThinking(stream.thinking, at: start)
+        #expect(turn.thinkingText == "Um " && stream.answer.isEmpty)
+        stream.append(content: "nk>dois</thi")
+        turn.receiveThinking(stream.thinking)
+        #expect(turn.thinkingText == "Um dois" && stream.answer.isEmpty)
+        stream.append(content: "nk>Fim")
+        stream.finish()
+        turn.markdown = stream.answer
+        turn.finishThinking(at: start + .milliseconds(1260))
+        turn.finishThinking(at: start + .seconds(5))
+        #expect(turn.thinkingDurationMs == 1260)
+        #expect(turn.toStoredTurn().markdown == "Fim")
+        #expect(PrismStreamText.decodeSpeed(["timings": ["predicted_per_second": 172.5]]) == 172.5)
+        #expect(PrismStreamText.decodeSpeed(["stream_tokens_per_second": 81.0]) == 81)
+    }
+
     @Test func modelSwitcherRanksTiersHarnessesAndModels() {
         typealias Search = PrismModelSwitcherSearch
         let rows: [Search.Row] = [

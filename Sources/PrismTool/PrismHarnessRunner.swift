@@ -658,6 +658,49 @@ public enum PrismPromptBuilder {
     }
 }
 
+/// Providers may split either delimiter at any byte boundary between SSE events.
+struct PrismStreamText {
+    private(set) var thinking = ""
+    private(set) var answer = ""
+    private var pending = ""
+    private var inside = false
+
+    mutating func append(reasoning: String = "", content: String) {
+        thinking += reasoning
+        pending += content
+        while !pending.isEmpty {
+            let marker = inside ? "</think>" : "<think>"
+            if let range = pending.range(of: marker) {
+                if inside { thinking += pending[..<range.lowerBound] }
+                else { answer += pending[..<range.lowerBound] }
+                pending.removeSubrange(..<range.upperBound)
+                inside.toggle()
+            } else {
+                var held = min(pending.utf8.count, marker.count - 1)
+                while held > 0 && !pending.hasSuffix(marker.prefix(held)) { held -= 1 }
+                if inside { thinking += pending.dropLast(held) }
+                else { answer += pending.dropLast(held) }
+                pending = String(pending.suffix(held))
+                break
+            }
+        }
+    }
+
+    mutating func finish() {
+        if !inside { answer += pending }
+        pending = ""
+    }
+
+    static func decodeSpeed(_ event: [String: Any]) -> Double? {
+        let timings = event["timings"] as? [String: Any]
+        let usage = event["usage"] as? [String: Any]
+        let speed = event["stream_tokens_per_second"] ?? timings?["predicted_per_second"]
+            ?? timings?["stream_tokens_per_second"] ?? usage?["stream_tokens_per_second"]
+        guard let value = speed as? Double, value.isFinite, value > 0 else { return nil }
+        return value
+    }
+}
+
 public actor PrismHarnessRunner {
     public static let shared = PrismHarnessRunner()
 
@@ -696,6 +739,8 @@ public actor PrismHarnessRunner {
         allowFallback: Bool = true,
         onSplashUnavailable: (@MainActor @Sendable (_ fallbackLabel: String?) -> Void)? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
+        onThinkingPartial: (@MainActor @Sendable (String) -> Void)? = nil,
+        onTokensPerSecond: (@MainActor @Sendable (Double) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> PrismExecutionResult {
         try await withRecovery(profile: profile, allowFallback: allowFallback,
@@ -715,6 +760,8 @@ public actor PrismHarnessRunner {
                 usedFallback: reason != nil,
                 fallbackReason: reason,
                 onStatus: onStatus,
+                onThinkingPartial: onThinkingPartial,
+                onTokensPerSecond: onTokensPerSecond,
                 onPartial: onPartial
             )
         }
@@ -806,6 +853,8 @@ public actor PrismHarnessRunner {
         usedFallback: Bool,
         fallbackReason: String?,
         onStatus: (@Sendable (String) -> Void)?,
+        onThinkingPartial: (@MainActor @Sendable (String) -> Void)? = nil,
+        onTokensPerSecond: (@MainActor @Sendable (Double) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> PrismExecutionResult {
         var effectiveProfile = profile
@@ -913,6 +962,8 @@ public actor PrismHarnessRunner {
                 messages: messages,
                 startTime: startTime,
                 onStatus: onStatus,
+                onThinkingPartial: onThinkingPartial,
+                onTokensPerSecond: onTokensPerSecond,
                 onPartial: onPartial
             )
 
@@ -932,6 +983,8 @@ public actor PrismHarnessRunner {
                 messages: messages,
                 startTime: startTime,
                 onStatus: onStatus,
+                onThinkingPartial: onThinkingPartial,
+                onTokensPerSecond: onTokensPerSecond,
                 onPartial: onPartial
             )
 
@@ -1300,6 +1353,8 @@ public actor PrismHarnessRunner {
         temperature: Double = 0.3,
         startTime: ContinuousClock.Instant,
         onStatus: (@Sendable (String) -> Void)?,
+        onThinkingPartial: (@MainActor @Sendable (String) -> Void)? = nil,
+        onTokensPerSecond: (@MainActor @Sendable (Double) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
         let base = profile.resolvedEndpointURL
@@ -1349,57 +1404,9 @@ public actor PrismHarnessRunner {
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let bytes = try await responseBytes(request, base: base, local: profile.backend.isLocal, onStatus: onStatus)
-        var accumulated = ""
-        var ttftMs: Int?
-        var notifiedThinking = false
-        let uiFlushInterval: Duration = .milliseconds(50)
-        var lastPartialFlush: ContinuousClock.Instant?
-        var hasUnflushedDelta = false
-
-        for try await line in bytes.lines {
-            try Task.checkCancellation()
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.hasPrefix("data:") else { continue }
-            let jsonPart = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            if jsonPart == "[DONE]" { break }
-            guard let data = jsonPart.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let choices = obj["choices"] as? [[String: Any]],
-                  let delta = choices.first?["delta"] as? [String: Any] else {
-                continue
-            }
-
-            if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty, accumulated.isEmpty, !notifiedThinking {
-                notifiedThinking = true
-                onStatus?("Thinking (\(profile.badgeLabel))…")
-            }
-
-            guard let content = delta["content"] as? String, !content.isEmpty else {
-                continue
-            }
-
-            let now = ContinuousClock.now
-            if ttftMs == nil {
-                ttftMs = Self.elapsedMs(since: startTime)
-                onStatus?("")
-            }
-            accumulated += content
-            hasUnflushedDelta = true
-
-            // Flush immediately on the first visible token, then throttle to ~20 Hz (every 50ms)
-            // so fast local streaming doesn't rebuild NSAttributedString 100x/sec on the main thread.
-            if lastPartialFlush == nil || (now - lastPartialFlush!) >= uiFlushInterval {
-                onPartial?(PrismOutputParser.stripThinkBlocks(accumulated))
-                lastPartialFlush = now
-                hasUnflushedDelta = false
-            }
-        }
-
-        if hasUnflushedDelta {
-            onPartial?(PrismOutputParser.stripThinkBlocks(accumulated))
-        }
-
-        return (accumulated, ttftMs ?? Self.elapsedMs(since: startTime))
+        return try await readStream(bytes, startTime: startTime, onStatus: onStatus,
+                                    onThinkingPartial: onThinkingPartial, onTokensPerSecond: onTokensPerSecond,
+                                    onPartial: onPartial)
     }
 
     // MARK: - Anthropic Messages API Streaming Adapter
@@ -1411,6 +1418,8 @@ public actor PrismHarnessRunner {
         temperature: Double = 0.3,
         startTime: ContinuousClock.Instant,
         onStatus: (@Sendable (String) -> Void)?,
+        onThinkingPartial: (@MainActor @Sendable (String) -> Void)? = nil,
+        onTokensPerSecond: (@MainActor @Sendable (Double) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> (String, Int) {
         let base = profile.resolvedEndpointURL
@@ -1445,49 +1454,64 @@ public actor PrismHarnessRunner {
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let bytes = try await responseBytes(request, base: base, local: profile.backend.isLocal, onStatus: onStatus)
-        var accumulated = ""
-        var ttftMs: Int?
-        let uiFlushInterval: Duration = .milliseconds(50)
-        var lastPartialFlush: ContinuousClock.Instant?
-        var hasUnflushedDelta = false
+        return try await readStream(bytes, startTime: startTime, onStatus: onStatus,
+                                    onThinkingPartial: onThinkingPartial, onTokensPerSecond: onTokensPerSecond,
+                                    onPartial: onPartial)
+    }
 
+    private func readStream(
+        _ bytes: URLSession.AsyncBytes, startTime: ContinuousClock.Instant,
+        onStatus: (@Sendable (String) -> Void)?,
+        onThinkingPartial: (@MainActor @Sendable (String) -> Void)?,
+        onTokensPerSecond: (@MainActor @Sendable (Double) -> Void)?,
+        onPartial: (@Sendable (String) -> Void)?
+    ) async throws -> (String, Int) {
+        var stream = PrismStreamText()
+        var ttft: Int?
+        var lastFlush: ContinuousClock.Instant?
+        var lastSpeed: Double?
+        var sentThinking = 0
+        var sentAnswer = 0
         for try await line in bytes.lines {
             try Task.checkCancellation()
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("data:") else { continue }
-            let jsonPart = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            guard let data = jsonPart.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let type = obj["type"] as? String else {
-                continue
+            let json = trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            if json == "[DONE]" { break }
+            guard let event = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { continue }
+            if event["type"] as? String == "message_stop" { break }
+            // The final timings event often has no choices.
+            if let speed = PrismStreamText.decodeSpeed(event) { lastSpeed = speed }
+            let choices = event["choices"] as? [[String: Any]]
+            let delta = (choices?.first?["delta"] ?? event["delta"]) as? [String: Any]
+            let reasoning = (delta?["reasoning_content"] ?? delta?["thinking"]) as? String ?? ""
+            let content = (delta?["content"] ?? delta?["text"]) as? String ?? ""
+            guard !content.isEmpty || !reasoning.isEmpty else { continue }
+            stream.append(reasoning: reasoning, content: content)
+            let first = ttft == nil && stream.answer.contains(where: { !$0.isWhitespace })
+            if first {
+                ttft = Self.elapsedMs(since: startTime)
+                onStatus?("")
             }
-
-            if type == "content_block_delta",
-               let delta = obj["delta"] as? [String: Any],
-               let text = delta["text"] as? String,
-               !text.isEmpty {
-                let now = ContinuousClock.now
-                if ttftMs == nil {
-                    ttftMs = Self.elapsedMs(since: startTime)
-                    onStatus?("")
-                }
-                accumulated += text
-                hasUnflushedDelta = true
-                if lastPartialFlush == nil || (now - lastPartialFlush!) >= uiFlushInterval {
-                    onPartial?(PrismOutputParser.stripThinkBlocks(accumulated))
-                    lastPartialFlush = now
-                    hasUnflushedDelta = false
-                }
-            } else if type == "message_stop" {
-                break
+            // Coalesce snapshots at 20 Hz, except for the first visible token.
+            let now = ContinuousClock.now
+            if !first, let lastFlush, now - lastFlush < .milliseconds(50) { continue }
+            if stream.thinking.utf8.count != sentThinking {
+                await onThinkingPartial?(stream.thinking)
+                sentThinking = stream.thinking.utf8.count
             }
+            if ttft != nil, stream.answer.utf8.count != sentAnswer {
+                onPartial?(stream.answer)
+                sentAnswer = stream.answer.utf8.count
+            }
+            if let speed = lastSpeed { await onTokensPerSecond?(speed); lastSpeed = nil }
+            lastFlush = now
         }
-
-        if hasUnflushedDelta {
-            onPartial?(PrismOutputParser.stripThinkBlocks(accumulated))
-        }
-
-        return (accumulated, ttftMs ?? Self.elapsedMs(since: startTime))
+        stream.finish()
+        if stream.thinking.utf8.count != sentThinking { await onThinkingPartial?(stream.thinking) }
+        if let speed = lastSpeed { await onTokensPerSecond?(speed) }
+        if stream.answer.utf8.count != sentAnswer { onPartial?(stream.answer) }
+        return (stream.answer, ttft ?? Self.elapsedMs(since: startTime))
     }
 
     // MARK: - Codex CLI Adapter

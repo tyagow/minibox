@@ -8,6 +8,8 @@ struct PrismInlineVisual: View {
     let isRunning: Bool
     let isHealing: Bool
     let onMermaidError: ((String, String) -> Void)?
+    var onStudio: (() -> Void)?
+    var inStudio = false
     @Environment(\.miniboxScale) private var metrics
     @State private var expanded = false
     @State private var pendingError: String?
@@ -23,9 +25,9 @@ struct PrismInlineVisual: View {
                 else { onMermaidError?(artifact.rawSource, message) }
             },
             isExpanded: expanded,
-            onToggleExpand: { expanded.toggle() }
+            onToggleExpand: inStudio ? nil : { expanded.toggle() }, onStudio: onStudio, inStudio: inStudio
         )
-        .frame(height: expanded ? 660 : min(420, max(300, metrics.space(320))))
+        .frame(height: inStudio ? nil : (expanded ? 660 : min(420, max(300, metrics.space(320)))))
         .onChange(of: artifact) { pendingError = nil }
         .onChange(of: isRunning) {
             if !isRunning, let pendingError {
@@ -43,6 +45,8 @@ public struct PrismVisualCanvasView: View {
     public let onMermaidError: (@MainActor (String) -> Void)?
 
     private let isExpanded: Bool
+    private let onStudio: (() -> Void)?
+    private let inStudio: Bool
     private let onToggleExpand: (() -> Void)?
     @Environment(\.miniboxScale) private var metrics
     @State private var webViewRef = WeakWebViewBox()
@@ -53,53 +57,26 @@ public struct PrismVisualCanvasView: View {
         isHealing: Bool = false,
         onMermaidError: (@MainActor (String) -> Void)? = nil,
         isExpanded: Bool = false,
-        onToggleExpand: (() -> Void)? = nil
+        onToggleExpand: (() -> Void)? = nil,
+        onStudio: (() -> Void)? = nil,
+        inStudio: Bool = false
     ) {
         self.artifact = artifact
         self.isHealing = isHealing
         self.onMermaidError = onMermaidError
         self.isExpanded = isExpanded
         self.onToggleExpand = onToggleExpand
+        self.onStudio = onStudio
+        self.inStudio = inStudio
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: metrics.space(4)) {
-                if isHealing {
-                    ProgressView().controlSize(.mini).help("Corrigindo sintaxe…")
-                }
-                Text(isHealing ? "Corrigindo…" : badge)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(1)
-                    .padding(.leading, metrics.space(4))
-                Spacer(minLength: 0)
-                HStack(spacing: 0) {
-                    control("minus", "Reduzir") { adjust(0.8) }
-                    Button("\(zoom)%") { adjust(0) }
-                        .monospacedDigit()
-                        .fixedSize()
-                        .help("Restaurar zoom")
-                    control("plus", "Ampliar") { adjust(1.25) }
-                }
-                .background(Capsule().fill(.white.opacity(0.055)))
-                ViewThatFits(in: .horizontal) {
-                    Button("Ajustar") { adjust(0) }
-                        .fixedSize()
-                        .padding(.horizontal, metrics.space(6))
-                    control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
-                }
-                control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
-                control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
-                if let onToggleExpand {
-                    control(isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                            isExpanded ? "Recolher Canvas" : "Expandir Canvas", onToggleExpand)
-                }
+            ViewThatFits(in: .horizontal) {
+                toolbar
+                ScrollView(.horizontal, showsIndicators: false) { toolbar }
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.plain)
-            .font(metrics.font(11, weight: .medium))
-            .foregroundStyle(.white.opacity(0.86))
-            .padding(.horizontal, metrics.space(8))
-            .padding(.vertical, metrics.space(5))
 
             PrismWebCanvasRepresentable(
                 html: Self.wrappedHTML(for: artifact),
@@ -118,6 +95,57 @@ public struct PrismVisualCanvasView: View {
         .background(Color(red: 11/255, green: 13/255, blue: 18/255))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.11), lineWidth: 0.75))
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: metrics.space(4)) {
+            if isHealing {
+                ProgressView().controlSize(.mini).help("Corrigindo sintaxe…")
+            }
+            if !inStudio {
+                Text(isHealing ? "Corrigindo…" : badge)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+                    .padding(.leading, metrics.space(4))
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 0) {
+                control("minus", "Reduzir") { adjust(0.8) }
+                Button("\(zoom)%") { adjust(0) }
+                    .monospacedDigit()
+                    .fixedSize()
+                    .help("Restaurar zoom")
+                control("plus", "Ampliar") { adjust(1.25) }
+            }
+            .background(Capsule().fill(.white.opacity(0.055)))
+            ViewThatFits(in: .horizontal) {
+                Button("Ajustar") { adjust(0) }
+                    .fixedSize()
+                    .padding(.horizontal, metrics.space(6))
+                control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
+            }
+            if inStudio {
+                Spacer(minLength: 0)
+                Button(action: snapshotToClipboard) { Label("Copiar PNG", systemImage: "photo") }.fixedSize()
+            } else {
+                control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
+                control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
+            }
+            if let onStudio {
+                Button(action: onStudio) { Label("Studio", systemImage: "arrow.up.left.and.arrow.down.right") }
+                    .fixedSize().padding(.horizontal, 6).padding(.vertical, 4)
+                    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
+            }
+            if let onToggleExpand {
+                control(isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                        isExpanded ? "Recolher Canvas" : "Expandir Canvas", onToggleExpand)
+            }
+        }
+        .buttonStyle(.plain)
+        .font(metrics.font(11, weight: .medium))
+        .foregroundStyle(.white.opacity(0.86))
+        .padding(.horizontal, metrics.space(8))
+        .padding(.vertical, metrics.space(5))
     }
 
     private var badge: String {

@@ -3,6 +3,12 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.5.0] - 2026-12-12
+
+- **Prism Studio** — Open diagrams, SVG, HTML, tables and code beside the conversation. Resize the pane, browse artifacts, switch between preview and source, or copy a visual as PNG.
+- **Quick Chat** — Type `/` for eight keyboard commands. Turn a specific answer into a diagram, explore it in Orbit, listen in Portuguese, send a takeaway to Ticker or copy Markdown.
+- **Streaming** — Expand the reasoning drawer when the provider shares reasoning. Decode speed appears when the server reports it.
+
 ## [4.4.0] - 2026-12-12
 
 - **M5 Max over Tailscale** — Adjusted App Transport Security for local model connections and added a retry when the server is still starting.

@@ -14,6 +14,11 @@
 
 ## Release ledger · 2026-12-11 – 2026-12-12
 
+### `v4.5.0` — Prism Artifact Studio
+- [x] Browse conversation artifacts in a resizable preview and source pane inside Prism, alongside the existing Ticker dock.
+- [x] Show transient provider reasoning, elapsed time and reported decode speed.
+- [x] Add keyboard slash commands, starter cards and per-answer actions for diagrams, Orbit, AudioBrief, Ticker and Markdown copy.
+
 ### `v4.4.0` — Two-way enforcement, Ticker and Prism visuals, M5 Max connectivity
 - [x] **M5 Max** — Adjust App Transport Security for Tailscale and retry cold starts.
 - [x] **Prism** — Render Mermaid diagrams inline and support Obsidian-style tables.
