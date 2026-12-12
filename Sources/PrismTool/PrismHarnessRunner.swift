@@ -380,7 +380,8 @@ public enum PrismPromptBuilder {
         hasSourceText: Bool = true,
         hasWebSearchContext: Bool = false,
         customSystemContext: String? = nil,
-        calmMode: Bool = false
+        calmMode: Bool = false,
+        hasNativeTools: Bool = false
     ) -> String {
         let identityLine = activeModelLabel.map {
             "Runtime identity (only mention if the user asks): You are running inside MiniBox Prism via \($0)."
@@ -428,10 +429,10 @@ public enum PrismPromptBuilder {
                 """
             case .agentAction:
                 chatPrompt = """
-                You are Prism Research, a fast, thorough AI research assistant inside MiniBox with live web search and tools.
+                You are Prism Research, a fast, thorough AI research assistant inside MiniBox.
                 \(identityLine)
                 Answer the user's question directly and accurately in the SAME language as the user's message.
-                Use web search whenever up-to-date facts, versions, prices, release dates, documentation, or verification are helpful.
+                \(hasNativeTools ? "Use web search whenever up-to-date facts, versions, prices, release dates, documentation, or verification are helpful." : "Say when a fact may be out of date.")
                 Lead with the crisp answer first, follow with concise structured bullets, and include clean Markdown source links [Title](url) when citing web findings. No filler.\(webGroundingNote)
                 """
             }
@@ -510,7 +511,7 @@ public enum PrismPromptBuilder {
             basePrompt = """
             You are a focused AI agent invoked by MiniBox Prism on \(hasImage ? "a screenshot" : "selected text") from the user's screen.
             \(identityLine)
-            Execute the user's requested action concisely and accurately in the user's language. Use available MCP tools when genuinely needed.
+            Execute the user's requested action concisely and accurately in the user's language.\(hasNativeTools ? " Use available MCP tools when genuinely needed." : "")
             Return clean Markdown with the result (and if a diagram or visual helps, include a fenced ```mermaid or ```html block).
             """
         }
@@ -964,7 +965,8 @@ public actor PrismHarnessRunner {
             hasSourceText: hasSourceText,
             hasWebSearchContext: hasWebContext,
             customSystemContext: effectiveCustomSystemContext,
-            calmMode: calmMode && (hasSourceText || hasImage)
+            calmMode: calmMode && (hasSourceText || hasImage),
+            hasNativeTools: !effectiveProfile.backend.usesHTTP
         )
         let user = PrismPromptBuilder.userPrompt(
             selectedText: effectiveSelectedText,
@@ -1508,6 +1510,7 @@ public actor PrismHarnessRunner {
         var lastSpeed: Double?
         var sentThinking = 0
         var sentAnswer = 0
+        var toolCalls: [Int: (name: String, arguments: String)] = [:]
         for try await line in bytes.lines {
             try Task.checkCancellation()
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1522,6 +1525,13 @@ public actor PrismHarnessRunner {
             let delta = (choices?.first?["delta"] ?? event["delta"]) as? [String: Any]
             let reasoning = (delta?["reasoning_content"] ?? delta?["thinking"]) as? String ?? ""
             let content = (delta?["content"] ?? delta?["text"]) as? String ?? ""
+            // Some servers take the tool request out of the text. Keep it, so Prism can answer it.
+            for call in delta?["tool_calls"] as? [[String: Any]] ?? [] {
+                let function = call["function"] as? [String: Any]
+                let index = call["index"] as? Int ?? 0
+                toolCalls[index, default: ("", "")].name += function?["name"] as? String ?? ""
+                toolCalls[index, default: ("", "")].arguments += function?["arguments"] as? String ?? ""
+            }
             guard !content.isEmpty || !reasoning.isEmpty else { continue }
             stream.append(reasoning: reasoning, content: content)
             let first = ttft == nil && stream.answer.contains(where: { !$0.isWhitespace })
@@ -1544,6 +1554,10 @@ public actor PrismHarnessRunner {
             lastFlush = now
         }
         stream.finish()
+        for (_, call) in toolCalls.sorted(by: { $0.key < $1.key }) {
+            stream.append(content: "<tool_call>{\"name\": \"\(call.name)\", \"arguments\": \(call.arguments.isEmpty ? "{}" : call.arguments)}</tool_call>")
+            stream.finish()
+        }
         if stream.thinking.utf8.count != sentThinking { await onThinkingPartial?(stream.thinking) }
         if let speed = lastSpeed { await onTokensPerSecond?(speed) }
         if stream.answer.utf8.count != sentAnswer { onPartial?(stream.answer) }

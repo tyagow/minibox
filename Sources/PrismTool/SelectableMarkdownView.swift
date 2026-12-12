@@ -489,7 +489,25 @@ public enum PrismAttributedMarkdownBuilder {
         return output
     }
 
-    /// Lightweight inline Markdown parser supporting **bold**, *italic*, and `inline code`.
+    /// The `[title](url)` at the start of `text`. Only web addresses become links.
+    private static func link(in text: Substring) -> (title: String, url: URL, end: String.Index)? {
+        guard text.first == "[", let middle = text.range(of: "]("), middle.lowerBound > text.index(after: text.startIndex) else { return nil }
+        let title = text[text.index(after: text.startIndex)..<middle.lowerBound]
+        guard !title.contains("\n") else { return nil }
+        var depth = 1
+        var index = middle.upperBound
+        while index < text.endIndex, !text[index].isWhitespace {
+            if text[index] == "(" { depth += 1 }
+            if text[index] == ")" { depth -= 1 }
+            if depth == 0 { break }
+            index = text.index(after: index)
+        }
+        guard depth == 0, let url = URL(string: String(text[middle.upperBound..<index])), url.host() != nil,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return (String(title), url, text.index(after: index))
+    }
+
+    /// Lightweight inline Markdown parser supporting **bold**, *italic*, `inline code`, and [links](url).
     private static func parseInline(
         _ text: String,
         baseFont: NSFont,
@@ -522,15 +540,23 @@ public enum PrismAttributedMarkdownBuilder {
                 continue
             }
 
+            if let link = link(in: text[cursor...]) {
+                var attrs = baseAttrs
+                attrs[.link] = link.url
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.toolTip] = link.url.absoluteString
+                result.append(NSAttributedString(string: link.title, attributes: attrs))
+                cursor = link.end
+                continue
+            }
+
             // Bold **...**
             if text[cursor...].hasPrefix("**"),
                let startInner = text.index(cursor, offsetBy: 2, limitedBy: text.endIndex),
                let closeRange = text.range(of: "**", range: startInner..<text.endIndex) {
                 let inner = String(text[startInner..<closeRange.lowerBound])
-                var attrs = baseAttrs
-                attrs[.font] = boldFont
-                attrs[.foregroundColor] = NSColor.white
-                result.append(NSAttributedString(string: inner, attributes: attrs))
+                result.append(parseInline(inner, baseFont: boldFont, boldFont: boldFont, italicFont: italicFont, monoFont: monoFont,
+                                          color: .white, codeBg: codeBg, paragraphStyle: paragraphStyle))
                 cursor = closeRange.upperBound
                 continue
             }
@@ -551,7 +577,7 @@ public enum PrismAttributedMarkdownBuilder {
 
             // Plain character run up to next special delimiter
             var nextSpecial = text.index(after: cursor)
-            while nextSpecial < text.endIndex && text[nextSpecial] != "`" && text[nextSpecial] != "*" {
+            while nextSpecial < text.endIndex && !"`*[".contains(text[nextSpecial]) {
                 nextSpecial = text.index(after: nextSpecial)
             }
             result.append(NSAttributedString(string: String(text[cursor..<nextSpecial]), attributes: baseAttrs))
@@ -584,6 +610,7 @@ struct SelectableMarkdownView: NSViewRepresentable {
             .backgroundColor: accent.withAlphaComponent(0.38),
             .foregroundColor: NSColor.white
         ]
+        tv.linkTextAttributes = [.cursor: NSCursor.pointingHand]
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.setContentHuggingPriority(.required, for: .vertical)
         return tv

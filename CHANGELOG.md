@@ -5,6 +5,12 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-12
+
+- **Prism finishes what the model asks for** — When a model asks for a web search or a page, Prism does it, gives the result back and the model answers. Before, the raw request appeared in the chat and nothing happened. You see each search while it runs, and the sources after it. The limit is 3 rounds with 3 requests each. Prism opens only public addresses, and a model gets no web access in a chat that has context from your vault, unless you choose Web.
+- **Old unfinished answers** — An old answer that stopped at such a request now shows “Tentar de novo”.
+- **Links in answers** — A link shows its title and opens with a click. “Fontes” lists each site once.
+
 ## [5.1.0] - 2026-12-12
 
 MiniBox now reads what your AIs write and shows you only what matters.
