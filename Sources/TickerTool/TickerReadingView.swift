@@ -45,6 +45,21 @@ struct TickerReadingView: View {
                 (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).lineLimit(1)
                     .foregroundStyle(palette.secondaryText).help("#" + item.channel)
                 Spacer(minLength: 0)
+                if !isQuestion && reader.placement(item) == .goodToKnow {
+                    Button {
+                        let rule = reader.filterSimilar(to: item)
+                        ToastHUD.shared.show(
+                            title: "Regra salva no filtro",
+                            subtitle: rule.text,
+                            symbolName: "line.3.horizontal.decrease.circle",
+                            accent: MiniBoxTheme.signalAmber
+                        )
+                    } label: {
+                        Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")
+                    }
+                    .foregroundStyle(palette.secondaryText)
+                    .help("Cria uma regra visível em Ajustes → Radar")
+                }
                 Button { controller.archiveItem(item) } label: { Label("Arquivar", systemImage: "archivebox") }
                     .foregroundStyle(palette.secondaryText).help("Arquivar (E)")
             }

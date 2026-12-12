@@ -26,7 +26,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         ToastHUD.shared.show(title: "Comando não enviado", subtitle: reason,
                              symbolName: "exclamationmark.triangle", accent: MiniBoxTheme.signalAmber)
     }
-    let reader: TickerReader
+    public let reader: TickerReader
     var engine = TickerAILayerEngine.shared
     var command = ""
     var commandOpen = false
@@ -120,7 +120,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     func archiveItem(_ item: TickerItem) {
         let order = queueOrder
+        let wasRead = item.isRead
         guard let archived = store.archive(id: item.id) else { return }
+        reader.recordArchived(archived, wasRead: wasRead)
         didArchive([archived], order: order)
     }
 
@@ -243,6 +245,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     /// An arrival never opens a card, grows the window, moves it or takes the keyboard. It only becomes visible.
     func announce(_ item: TickerItem) {
+        reader.recordShown(item)
         if state.selectedItemID != item.id { incomingDecisionID = item.id }
         guard !isVisible else { return }
         wokeItself = true

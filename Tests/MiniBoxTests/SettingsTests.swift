@@ -56,6 +56,7 @@ final class SettingsDesk {
             computers: TickerPrincipalStore(defaults: defaults),
             teamServers: TickerRemoteStreamManager(store: store, tokenStore: MemoryTokens(), storageURL: home.appendingPathComponent("streams.json")),
             urgency: TickerUrgencyStore(defaults: defaults),
+            reader: TickerReader(cacheURL: home.appendingPathComponent("readings.json")),
             captures: SnapShotStorage(defaults: defaults, customFolder: home.appendingPathComponent("Imagens/Capturas")),
             scale: config.displayScale, updater: MiniBoxUpdater(defaults: defaults, currentVersion: .init(major: 5, minor: 2, patch: 0)),
             loginItem: .init(isOn: { false }, set: { _ in }), shortcutWorks: { !taken.contains($0) }))

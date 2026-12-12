@@ -279,9 +279,39 @@ extension SettingsContext {
                 if sound != .none { urgency.playSound(sound) }
             })])
         ]
+        entries += filterEntries
         entries += channels.map(channelEntry)
         entries += feedEntries
         return entries
+    }
+
+    private var filterEntries: [SettingEntry] {
+        let group = "Filtro do Radar"
+        let stats = reader.filterStats
+        let statsState: SettingState = stats.usedOutOfTen.map { $0 >= 7 ? .good(stats.summarySentence) : .plain(stats.summarySentence) }
+            ?? .plain(stats.summarySentence)
+        let activeRules = reader.rules
+        let learnedCount = activeRules.filter { $0.origin == .learned }.count
+        let rulesText: String
+        if activeRules.isEmpty {
+            rulesText = "Nenhuma regra pessoal ainda. Diga no Radar ou escreva uma regra aqui."
+        } else {
+            let total = activeRules.count == 1 ? "1 regra ativa" : "\(activeRules.count) regras ativas"
+            let learned = learnedCount == 0 ? "" : learnedCount == 1 ? " (1 aprendida)" : " (\(learnedCount) aprendidas)"
+            rulesText = total + learned + ". Nunca esconde perguntas abertas."
+        }
+        let quality = SettingEntry(
+            id: "radar-filter-stats", pane: .radar, group: group, title: "Qualidade do filtro",
+            words: "filtro utilidade metrica qualidade ruido aprendeu meta",
+            state: statsState, controls: []
+        )
+        let rules = SettingEntry(
+            id: "radar-filter-rules", pane: .radar, group: group, title: "Regras do filtro",
+            words: "regra filtro aprender esconder mostrar ruido voz silencio",
+            state: activeRules.isEmpty ? .off(rulesText) : .good(rulesText),
+            controls: [.disclose(open: "Ver regras", close: "Fechar")]
+        ) { [self] in AnyView(FilterRulesEditor(context: self)) }
+        return [quality, rules]
     }
 
     private func rule(_ channel: String) -> TickerUrgencyRule? {
