@@ -75,6 +75,15 @@ extension TickerHUDController {
         if !commandOpen { finishEditing() }
     }
 
+    /// The open list is frozen to protect what the user is writing. Once a card is answered there is nothing to protect,
+    /// so the agent's next message appears in place instead of behind the old one.
+    func refreshAnswered(_ item: TickerItem) {
+        guard let index = frozenItems?.firstIndex(where: { $0.id == item.id }),
+              frozenItems?[index].hasPendingInteraction == false else { return }
+        frozenItems?[index] = item
+        if state.selectedItemID == item.id, focusedDecision != nil { state.isUserEditing = true }
+    }
+
     func closeDetail() {
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)

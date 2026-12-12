@@ -2859,7 +2859,8 @@ public final class TickerResponseBroker {
                     let clamped = min(max(expiresInSeconds, 30), 86_400)
                     state.expiresAt = now.addingTimeInterval(TimeInterval(clamped))
                 } else {
-                    state.expiresAt = now.addingTimeInterval(1_800)
+                    // A follow-up gives the user more time, never less than the question already had.
+                    state.expiresAt = state.expiresAt.map { max($0, now.addingTimeInterval(1_800)) }
                 }
             }
             finalStatus = state.status

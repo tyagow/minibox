@@ -183,7 +183,8 @@ struct TickerTwoWayFiveLayersTests {
     @Test func approvalAndThreadGovernance() async throws {
         let f = try Fixture()
         defer { f.cleanup() }
-        var args: JSON = ["text": "[NEEDS DECISION] inc_123", "template": "approval", "multi_turn": true, "wait_ms": 0]
+        var args: JSON = ["text": "[NEEDS DECISION] inc_123", "template": "approval", "multi_turn": true, "wait_ms": 0,
+                          "expires_in_seconds": 80_000]
         let rejected = try f.rest("POST", "/api/interactions", args)
         #expect(rejected.statusCode == 422)
         #expect(try json(rejected)["code"] as? String == "APPROVAL_REQUIRES_EVIDENCE")
@@ -203,7 +204,11 @@ struct TickerTwoWayFiveLayersTests {
         var reply = try next(received, "ticker_reply")
         reply["message"] = "Which environment?"
         #expect(reply["response_id"] as? String == first.id.uuidString)
+        let before = try #require(f.board.item(interactionID: id)?.interaction?.expiresAt)
         let reopened = try await f.mcp("ticker_reply", reply)
+        let current = try #require(f.board.item(interactionID: id))
+        #expect(try #require(current.interaction?.expiresAt) >= before)
+        #expect(TickerAILayerEngine.shared.cleanLayer1Title(for: current) == "Which environment?")
         _ = try next(reopened, "ticker_get_response")
         #expect(try json(f.rest("GET", "/api/inbox"))["count"] as? Int == 0)
         guard case .committed(let second) = f.broker.commitResponse(interactionID: id, actionID: action, store: f.board)

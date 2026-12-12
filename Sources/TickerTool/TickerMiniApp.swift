@@ -419,6 +419,7 @@ extension TickerHUDController {
     @discardableResult
     func receiveIncoming(_ item: TickerItem, patience: Double = 20) -> Task<Void, Never>? {
         reader.read(item)
+        refreshAnswered(item)
         guard !(item.hasPendingInteraction && item.streamID == nil) else {
             alert(item, config.autoPromoteInteractiveToInbox ? true : nil)
             return nil

@@ -271,7 +271,7 @@ struct TickerDynamicCardView: View {
             ForEach(messages.suffix(6)) { message in
                 let human = message.role == .human
                 VStack(alignment: .leading, spacing: metrics.space(2)) {
-                    Text([human ? "Você" : message.author, message.actionLabel ?? "", relativeResponseTime(message.timestamp)]
+                    Text([human ? "Você" : message.author == item.interaction?.provenance ? item.source : message.author, message.actionLabel ?? "", relativeResponseTime(message.timestamp)]
                         .filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(metrics.font(.caption)).foregroundStyle(style.secondaryText)
                     Text(message.text).font(metrics.font(.callout)).foregroundStyle(style.primaryText)

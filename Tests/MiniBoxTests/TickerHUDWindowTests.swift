@@ -195,6 +195,25 @@ struct TickerHUDWindowTests {
         }
     }
 
+    @Test func agentReplyReplacesTheAnsweredCardButNeverAnUnansweredOne() throws {
+        try isolated { hud, _ in
+            let item = try #require(hud.store.post(text: "Apagar?", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
+            hud.open(item)
+            var next = try #require(hud.store.items.first)
+            next.text = "Outra pergunta"
+            hud.receiveIncoming(next)
+            #expect(hud.frozenItems?.first?.text == "Apagar?")
+
+            let id = try #require(item.interaction?.interactionID)
+            guard case .committed = TickerResponseBroker.shared.commitResponse(
+                interactionID: id, actionID: "ok", store: hud.store) else { Issue.record("Expected a saved answer"); return }
+            hud.didRespond(to: item.id)
+            #expect(hud.focusedDecision == nil && !hud.state.isUserEditing)
+            hud.receiveIncoming(next)
+            #expect(hud.focusedDecision?.text == "Outra pergunta" && hud.state.isUserEditing)
+        }
+    }
+
     @Test func closingAutoWakeRestoresDockWithoutRevealingPrism() throws {
         try isolated { hud, defaults in
             let bridge = Bridge()

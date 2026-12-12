@@ -46,7 +46,12 @@ public final class TickerAILayerEngine {
 
     /// Clean Layer 1 headline for calm scanning (zero raw `inc_...` / `entity:...` / snake_case noise).
     public func cleanLayer1Title(for item: TickerItem) -> String {
-        let title = Self.sanitizeHighlightText(Self.humanizeHeadline(item.text), maxLength: 100)
+        // In a conversation, the buttons answer the agent's latest question, so that question is the title.
+        let thread = item.interaction?.threadMessages ?? []
+        let latest = item.hasPendingInteraction && thread.contains { $0.role == .human }
+            ? thread.last { $0.role == .agent }?.text : nil
+        let text = latest.flatMap { $0.count <= 160 ? $0 : nil } ?? item.text
+        let title = Self.sanitizeHighlightText(Self.humanizeHeadline(text), maxLength: latest == nil ? 100 : 160)
         return title.isEmpty ? "Atualização do agente" : title
     }
 
