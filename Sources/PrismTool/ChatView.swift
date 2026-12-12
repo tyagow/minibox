@@ -32,6 +32,8 @@ struct ChatView: View {
     @State var voiceController = MiniBoxVoiceDictationController()
     @State var voiceBaseCommandText: String = ""
     @State private var width: CGFloat = 900
+    /// False until the first layout, so a window never opens in the middle of an animation.
+    @State private var isSettled = false
     let splash = MiniBoxSplashTierState.shared
 
     var isMain: Bool { window.place == .main }
@@ -61,7 +63,7 @@ struct ChatView: View {
             }
             ChatIconButton("theatermasks", "Conversa anônima (⌘⇧N)", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: openAnonymous)
             ChatIconButton("plus", "Nova conversa (⌘N)", title: "Nova", action: newChat)
-            menu
+            ChatIconButton("eye.slash", "Esconder (⌥⌘E)", action: onHide)
         }
         .buttonStyle(.plain)
         .padding(.leading, 84).padding(.trailing, metrics.space(10))
@@ -84,24 +86,6 @@ struct ChatView: View {
                 Image(systemName: session.showSourcePreview ? "chevron.up" : "chevron.down").imageScale(.small)
             }.foregroundStyle(.white.opacity(0.84)).contentShape(Rectangle())
         }.buttonStyle(.plain).help("Ver o original: " + sourceLabel)
-    }
-
-    private var menu: some View {
-        Menu {
-            Toggle("Fundo transparente", isOn: $window.isTranslucent)
-            let scale = MiniBoxDisplayScale.shared
-            Button("Texto maior (⌘+)") { scale.set(readingScale: scale.metrics.text + 0.1) }
-            Button("Texto menor (⌘−)") { scale.set(readingScale: scale.metrics.text - 0.1) }
-            Button("Atalhos…") { panel = .shortcuts }
-            Button("Esconder (⌥⌘E)", action: onHide)
-        } label: {
-            Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold))
-                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Janela").accessibilityLabel("Janela")
-        .popover(isPresented: .init(get: { panel == .shortcuts }, set: { if !$0 { panel = nil } }), arrowEdge: .bottom) {
-            panelContent(.shortcuts)
-        }
     }
 
     // MARK: - Dock
@@ -132,6 +116,7 @@ struct ChatView: View {
             MiniBoxDockItem(id: "clipboard", symbol: "doc.on.clipboard", title: "Usar o texto copiado", action: useClipboard),
             MiniBoxDockItem(id: "file", symbol: "paperclip", title: "Abrir arquivo", action: openDocumentFromCard)
         ]
+        sources.append(.init(id: "shortcuts", symbol: "keyboard", title: "Atalhos e tamanho do texto") { panel = .shortcuts })
         // A capture is saved in the gallery.
         if MiniBoxHandoff.shared.canCaptureScreen, !session.isEphemeral {
             sources.append(.init(id: "capture", symbol: "camera.viewfinder", title: "Capturar a tela") {
@@ -148,14 +133,14 @@ struct ChatView: View {
             MiniBoxToolDock(groups: dockGroups, hovered: $window.hoveredTool, size: 30, showsActiveTitle: false)
             MiniBoxToolDock(groups: dockGroups, hovered: $window.hoveredTool, size: 24, showsActiveTitle: false)
         }
-        .popover(isPresented: .init(get: { panel != nil && panel != .shortcuts }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
+        .popover(isPresented: .init(get: { panel != nil }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
             if let panel { panelContent(panel) }
         }
     }
 
     @ViewBuilder func panelContent(_ panel: Panel) -> some View {
         switch panel {
-        case .shortcuts: PrismShortcutsHelperPopover()
+        case .shortcuts: PrismShortcutsHelperPopover(window: window)
         case .memory: PrismItemMemoryPopover(session: session)
         case .context: MiniBoxContextPanel(inPopover: true)
         case .instructions:
@@ -215,8 +200,6 @@ struct ChatView: View {
 
     // MARK: - Layout
 
-    // MARK: - Layout
-
     var body: some View {
         GeometryReader { proxy in
             ZStack {
@@ -228,6 +211,10 @@ struct ChatView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .task {
+            try? await Task.sleep(for: .milliseconds(300))
+            isSettled = true
+        }
         .animation(.easeOut(duration: 0.16), value: window.showModelSwitcherPopover)
         .environment(\.prismAsk) { question in
             session.run(tier: .quickSummary, instruction: question, includeVault: true,
@@ -312,8 +299,8 @@ struct ChatView: View {
                 workspace
             }
             .overlay(alignment: .leading) { drawer }
-            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: showsInlineList)
-            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: window.isDrawerOpen)
+            .animation(spring, value: showsInlineList)
+            .animation(spring, value: window.isDrawerOpen)
         }
         .background { background.ignoresSafeArea() }
         .task(id: session.workspacePath) {
@@ -321,6 +308,8 @@ struct ChatView: View {
             MiniBoxContextVault.shared.refresh(workspaces: projects + [session.workspacePath].compactMap { $0 })
         }
     }
+
+    private var spring: Animation? { reduceMotion || !isSettled ? nil : .spring(response: 0.3, dampingFraction: 0.86) }
 
     private var background: some View {
         let isGlass = !isMain && window.isTranslucent
@@ -370,8 +359,8 @@ struct ChatView: View {
                     .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88), value: session.studioID)
-            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88), value: window.isArtifactWide)
+            .animation(spring, value: session.studioID)
+            .animation(spring, value: window.isArtifactWide)
             .onChange(of: session.studioID) { old, new in
                 if old == nil, new != nil, width < 960 { onShowArtifact(960 - width) }
             }

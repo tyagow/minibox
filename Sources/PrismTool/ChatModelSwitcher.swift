@@ -511,11 +511,7 @@ struct PrismModelCommandOverlay: View {
             } label: { Image(systemName: "star") }
             .disabled(custom != nil)
             .help("Salvar como padrão para \(session.chatMode.routingTier.shortLabel)")
-            Button(action: finish) {
-                Text("Concluído").fontWeight(.semibold)
-                    .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(7))
-                    .background(prismAccent.opacity(0.8), in: Capsule())
-            }.help("Concluído (⌘M / Esc)")
+            Button("Concluído", action: finish).buttonStyle(ChatPrimaryButton()).help("Concluído (⌘M / Esc)")
         }
         .font(metrics.font(12, weight: .medium))
         .lineLimit(1).minimumScaleFactor(0.5)

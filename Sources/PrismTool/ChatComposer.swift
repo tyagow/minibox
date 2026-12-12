@@ -92,7 +92,8 @@ extension ChatView {
         let resident = managed && profile.model == "auto" ? splash.activeTier : nil
         // Gray means that the private model on this Mac is not loaded yet.
         let ready = !managed || splash.activeTier != nil && (pinned ?? resident) == splash.activeTier
-        let badge = resident.map { "\($0.shortBadge) · \(profile.effort.label)" } ?? profile.badgeLabel
+        let label = resident.map { "\($0.shortBadge) · \(profile.effort.label)" } ?? profile.badgeLabel
+        let badge = String(label.drop { !$0.isLetter && !$0.isNumber })
         return Button { window.showModelSwitcherPopover.toggle() } label: {
             HStack(spacing: metrics.space(6)) {
                 if changing { ProgressView().controlSize(.mini) }

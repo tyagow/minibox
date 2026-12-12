@@ -32,9 +32,9 @@ struct ChatPreviewTests {
 
     private func seed() -> [UUID] {
         let rows: [(String, String, Double, Bool)] = [
-            ("Plano da mudança para a casa nova", "Quick Chat", 70, true), ("Onde hospedar o site", "Quick Chat", 0.02, false),
+            ("Plano da mudança para a casa nova", "Quick Chat", 70, true), ("Ideias para o jardim", "Quick Chat", 0.02, false),
             ("Resumo do contrato de aluguel", "Pré-Visualização", 0.15, false), ("Receita de pão sem sova", "Quick Chat", 1, false),
-            ("Como a entrada no app funciona", "Quick Chat", 1.1, false), ("Comparar três bicicletas de estrada", "Safari", 4, false),
+            ("Trocar o óleo do carro", "Quick Chat", 1.1, false), ("Comparar três bicicletas de estrada", "Safari", 4, false),
             ("Lista para a viagem de inverno", "Notas", 6, false), ("Ideias de nome para o café", "Quick Chat", 15, false)
         ]
         return rows.map { title, app, days, isPinned in
@@ -76,7 +76,10 @@ struct ChatPreviewTests {
             for (label, session) in screens {
                 if label == "4-diagrama" { session.studioID = .init(turn: drawn.id, index: 1) }
                 if label == "5-documento" { session.studioID = .document(plan.id) }
+                session.persistToStore()
+                defer { PrismSessionStore.shared.deleteSession(id: session.sessionID) }
                 let desk = ChatCoordinator()
+                desk.speak = { _, _, _ in }
                 desk.main.showsList = true
                 desk.show(session, in: desk.main)
                 let home = ChatHome(chat: desk, onFloat: {}).environment(\.miniboxScale, scale.metrics)
@@ -84,6 +87,7 @@ struct ChatPreviewTests {
                 try await SurfacePreviewTests.write(home, NSSize(width: 860, height: 590), "chat-\(name)-\(label)-minimo")
                 guard ["1-vazio", "2-conversa", "4-diagrama", "6-anonima"].contains(label) else { continue }
                 let panel = ChatCoordinator()
+                panel.speak = { _, _, _ in }
                 let window = panel.openFloating(with: session)
                 let card = ChatView(chat: panel, window: window, onMove: {}).environment(\.miniboxScale, scale.metrics)
                 try await SurfacePreviewTests.write(card, NSSize(width: 820, height: 620), "flutuante-\(name)-\(label)")
@@ -93,5 +97,34 @@ struct ChatPreviewTests {
                 }
             }
         }
+    }
+
+    @Test func details() async throws {
+        let ids = seed()
+        defer { ids.forEach { PrismSessionStore.shared.deleteSession(id: $0) } }
+        let suite = "minibox.test.preview.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scale = MiniBoxDisplayScale(defaults: defaults)
+        scale.set(readingScale: 1.25, density: .balanced, persist: false)
+        let desk = ChatCoordinator()
+        desk.main.showsList = true
+        let home = ChatHome(chat: desk, onFloat: {}).environment(\.miniboxScale, scale.metrics)
+        let size = NSSize(width: 1180, height: 760)
+
+        let shared = talk("Onde hospedar o site", [turn("Compare duas opções em uma tabela", Self.table)])
+        desk.show(shared, in: desk.main)
+        _ = desk.openFloating(with: shared)
+        try await SurfacePreviewTests.write(home, size, "detalhe-1-aberta-na-flutuante")
+        desk.closeFloating()
+        desk.delete(ids[1])
+        try await SurfacePreviewTests.write(home, size, "detalhe-2-desfazer")
+        desk.main.query = "viagem"
+        try await SurfacePreviewTests.write(home, size, "detalhe-3-busca")
+        desk.main.query = ""
+        desk.main.showModelSwitcherPopover = true
+        try await SurfacePreviewTests.write(home, size, "detalhe-4-modelos")
+        let shortcuts = PrismShortcutsHelperPopover(window: desk.main).environment(\.miniboxScale, scale.metrics)
+        try await SurfacePreviewTests.write(shortcuts, NSSize(width: 460, height: 900), "detalhe-5-atalhos")
     }
 }

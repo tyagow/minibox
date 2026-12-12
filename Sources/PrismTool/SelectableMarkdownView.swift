@@ -236,11 +236,11 @@ struct PrismRichMarkdownView: View {
         VStack(spacing: 0) {
             HStack {
                 Label(title, systemImage: symbol)
-                    .foregroundStyle(Color(red: 0.65, green: 0.71, blue: 1))
+                    .foregroundStyle(prismAccent)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let onStudio {
-                    Button { onStudio(index) } label: { Label("Studio", systemImage: "arrow.up.left.and.arrow.down.right") }
+                    Button { onStudio(index) } label: { Label("Abrir ao lado", systemImage: "rectangle.righthalf.inset.filled") }
                         .buttonStyle(.plain).fixedSize()
                 }
                 Button {
@@ -277,7 +277,7 @@ struct PrismRichMarkdownView: View {
 public enum PrismAttributedMarkdownBuilder {
     public static func build(
         from markdown: String,
-        accent: NSColor = NSColor(srgbRed: 0.36, green: 0.44, blue: 0.96, alpha: 1),
+        accent: NSColor = NSColor(srgbRed: 0.733, green: 0.667, blue: 1, alpha: 1),
         fontScale: CGFloat = 1,
         onCodeBlock: ((_ headerOffset: Int, _ language: String, _ code: String) -> Void)? = nil
     ) -> NSAttributedString {
@@ -594,7 +594,7 @@ public enum PrismAttributedMarkdownBuilder {
 struct SelectableMarkdownView: NSViewRepresentable {
     @Environment(\.miniboxScale) private var metrics
     let markdown: String
-    var accent: NSColor = NSColor(srgbRed: 0.36, green: 0.44, blue: 0.96, alpha: 1)
+    var accent: NSColor = NSColor(srgbRed: 0.733, green: 0.667, blue: 1, alpha: 1)
 
     func makeNSView(context: Context) -> AutoSizingTextView {
         let tv = AutoSizingTextView()

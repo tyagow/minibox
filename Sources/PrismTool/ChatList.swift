@@ -213,7 +213,10 @@ struct ChatList: View {
         if let removed = chat.removed {
             let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
             HStack(spacing: metrics.space(8)) {
-                Text("Apagada: \(PrismCardSession.displayTitle(removed.title))").lineLimit(1).foregroundStyle(.white.opacity(0.86))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Apagada").foregroundStyle(.white)
+                    Text(PrismCardSession.displayTitle(removed.title)).font(metrics.font(.caption)).foregroundStyle(.white.opacity(0.72))
+                }.lineLimit(1)
                 Spacer(minLength: 0)
                 Button("Desfazer", action: chat.undoDelete).buttonStyle(ChatActionButton(role: .warning)).fixedSize().help("Desfazer (⌘Z)")
             }

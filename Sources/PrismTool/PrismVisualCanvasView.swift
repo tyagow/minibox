@@ -155,7 +155,7 @@ public struct PrismVisualCanvasView: View {
                 control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
             }
             if let onStudio {
-                Button(action: onStudio) { Label("Studio", systemImage: "arrow.up.left.and.arrow.down.right") }
+                Button(action: onStudio) { Label("Abrir ao lado", systemImage: "rectangle.righthalf.inset.filled") }
                     .fixedSize().padding(.horizontal, 6).padding(.vertical, 4)
                     .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
             }

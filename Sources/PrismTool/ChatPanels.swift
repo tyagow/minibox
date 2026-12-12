@@ -148,9 +148,7 @@ struct PrismSystemContextPopover: View {
                                 )
                                 onSelect(ctx)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(prismAccent)
-                            .controlSize(.small)
+                            .buttonStyle(ChatPrimaryButton())
                             .disabled(customInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
@@ -363,9 +361,7 @@ struct PrismItemMemoryPopover: View {
                 Button("Salvar") {
                     addNewNote()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(prismAccent)
-                .controlSize(.small)
+                .buttonStyle(ChatPrimaryButton())
                 .disabled(newNoteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -392,6 +388,7 @@ struct PrismItemMemoryPopover: View {
 
 struct PrismShortcutsHelperPopover: View {
     @Environment(\.miniboxScale) private var metrics
+    @Bindable var window: ChatWindowState
     private struct ShortcutRow: Identifiable {
         let id: String
         let keys: [String]
@@ -425,7 +422,10 @@ struct PrismShortcutsHelperPopover: View {
         ShortcutRow(id: "l.folder", keys: ["⌘O"], label: "Pasta de trabalho"),
         ShortcutRow(id: "l.model", keys: ["⌘M"], label: "Trocar modelo"),
         ShortcutRow(id: "l.new", keys: ["⌘N"], label: "Nova conversa"),
-        ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar histórico"),
+        ShortcutRow(id: "l.anonymous", keys: ["⌘⇧N"], label: "Conversa anônima"),
+        ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar conversas"),
+        ShortcutRow(id: "l.list", keys: ["⌃⌘S"], label: "Mostrar ou esconder a lista"),
+        ShortcutRow(id: "l.step", keys: ["⌥⌘↑", "⌥⌘↓"], label: "Conversa anterior / próxima"),
         ShortcutRow(id: "l.esc", keys: ["Esc"], label: "Limpar / Fechar"),
         ShortcutRow(id: "l.focus", keys: ["Tab", "⌘C"], label: "Focar / Copiar")
     ]
@@ -434,10 +434,28 @@ struct PrismShortcutsHelperPopover: View {
         MiniBoxPopoverShell(size: .compact) {
             MiniBoxPopoverHeader(icon: "keyboard", accent: prismAccent, title: "Atalhos",
                                  subtitle: "Em qualquer programa e no Chat", badge: "?")
+            MiniBoxPopoverSection(title: "Aparência") {
+                HStack(spacing: metrics.space(8)) {
+                    Text("Tamanho do texto").font(metrics.font(12, weight: .medium)).foregroundStyle(.white.opacity(0.88))
+                    Spacer(minLength: 6)
+                    ChatIconButton("textformat.size.smaller", "Texto menor (⌘−)") { resize(-0.1) }
+                    ChatIconButton("textformat.size.larger", "Texto maior (⌘+)") { resize(0.1) }
+                }
+                if window.place == .floating {
+                    Toggle("Fundo transparente", isOn: $window.isTranslucent).toggleStyle(.switch).controlSize(.small)
+                        .font(metrics.font(12, weight: .medium)).foregroundStyle(.white.opacity(0.88))
+                }
+            }
+            Divider()
             section(title: "Global", rows: Self.globalShortcuts)
             Divider()
             section(title: "No Chat", rows: Self.localShortcuts)
         }
+    }
+
+    private func resize(_ step: Double) {
+        let scale = MiniBoxDisplayScale.shared
+        scale.set(readingScale: scale.metrics.text + step)
     }
 
     private func section(title: String, rows: [ShortcutRow]) -> some View {
@@ -450,14 +468,7 @@ struct PrismShortcutsHelperPopover: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 6)
                     HStack(spacing: metrics.space(3)) {
-                        ForEach(Array(row.keys.enumerated()), id: \.offset) { idx, key in
-                            if idx > 0 {
-                                Text("+")
-                                    .font(metrics.font(11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.35))
-                            }
-                            keycap(key).fixedSize()
-                        }
+                        ForEach(row.keys, id: \.self) { keycap($0).fixedSize() }
                     }
                 }
             }

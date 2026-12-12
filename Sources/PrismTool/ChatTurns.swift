@@ -213,7 +213,7 @@ extension ChatView {
                 }
                 if turn.isInterrupted { retryButton("Interrompido. Tentar de novo", turn) }
                 if !turn.isRunning && !turn.markdown.isEmpty {
-                    answerActions(turn, isLatest: isLatest).opacity(isLatest || hoveredTurnID == turn.id ? 1 : 0)
+                    answerActions(turn, isLatest: isLatest).opacity(isLatest || hoveredTurnID == turn.id ? 1 : 0.6)
                 }
             }
         }
@@ -310,7 +310,7 @@ extension ChatView {
                 MiniBoxToolDock(groups: [actions, reading].filter { !$0.isEmpty }, hovered: $window.hoveredTool, size: 30, isFramed: false)
                 if isLatest { followUps }
             }
-            if turn.fallbackNotice == nil, let timing = turn.metrics ?? turn.speedLabel {
+            if isLatest, turn.fallbackNotice == nil, let timing = turn.metrics ?? turn.speedLabel {
                 Text(timing).font(metrics.font(.caption)).foregroundStyle(.white.opacity(0.58)).lineLimit(1)
             }
             if session.loadedFromCache, isLatest {
