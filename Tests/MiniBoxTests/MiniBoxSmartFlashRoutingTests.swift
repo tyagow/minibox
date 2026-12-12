@@ -391,3 +391,12 @@ struct MiniBoxSmartFlashRoutingTests {
         #expect((m5.chats.last?.body["max_tokens"] as? Int ?? 0) >= 4096)
     }
 }
+
+@Suite("Model names are readable") struct MiniBoxModelNameTests {
+    @Test("Packaging details are dropped; names without them stay as they are")
+    func shortName() {
+        #expect(MiniBoxAIProfile.shortName("org/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF:IQ3_S") == "Qwen3.8 Flash Next")
+        #expect(MiniBoxAIProfile.shortName("GGUF-model:Q4") == "GGUF-model:Q4")
+        #expect(MiniBoxAIProfile.shortName("claude-opus-5-5") == "claude-opus-5-5")
+    }
+}

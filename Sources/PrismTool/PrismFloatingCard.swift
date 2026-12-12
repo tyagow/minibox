@@ -377,7 +377,8 @@ public final class PrismCardSession {
             || title.hasPrefix("Prism Note ·")
             || title.hasPrefix("Vision Capture ·")
         if let firstAnswerTurn = turns.first(where: { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }) {
-            let answerMarkdown = firstAnswerTurn.deSlopReport?.formattedMarkdown ?? firstAnswerTurn.markdown
+            let answerMarkdown = firstAnswerTurn.calmBrief?.onlyThingThatMatters
+                ?? firstAnswerTurn.deSlopReport?.formattedMarkdown ?? firstAnswerTurn.markdown
             if !hasDerivedAnswerTitle || isDefaultTitle {
                 let firstQuestion = (storedTurns.first?.prompt ?? storedTurns.first?.displayPrompt ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1225,19 +1226,15 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         })
     }
 
-    /// Smoothly brings a temporarily hidden Prism window back on screen with its exact live session intact.
+    /// Brings a temporarily hidden Prism window back on screen with its exact live session intact.
     public func showWindow() {
         guard let currentPanel = panel else { return }
         visibilityGeneration &+= 1
         movePanelToActiveScreenIfNeeded(currentPanel)
         applyPinLevel(to: currentPanel, pinned: hostState?.activeSession.isPinned ?? false)
-        currentPanel.alphaValue = 0
+        // No fade: animations do not run while the screen is locked, and the window would stay invisible.
+        currentPanel.alphaValue = 1
         bringPanelToFront(currentPanel)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.14
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            currentPanel.animator().alphaValue = 1
-        }
     }
 
     public var isVisible: Bool {
@@ -1837,13 +1834,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         MiniBoxWindowDragInstaller.install(on: cardPanel)
         self.panel = cardPanel
 
-        cardPanel.alphaValue = 0
         bringPanelToFront(cardPanel)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            cardPanel.animator().alphaValue = 1
-        }
 
         if shouldAutoRun {
             newSession.run(tier: .quickSummary, instruction: autoRunInstruction)

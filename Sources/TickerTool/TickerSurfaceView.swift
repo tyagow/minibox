@@ -131,8 +131,8 @@ private struct TickerSurfaceContent: View {
     private var bar: some View {
         let waiting = items.filter { reader.placement($0) == .needsYou }
         let incoming = controller.incomingDecision
-        // A known need comes before a message nobody has read yet.
-        let lead = incoming.flatMap { reader.placement($0) == .needsYou ? $0 : nil } ?? waiting.first ?? incoming
+        // A question that blocks an agent comes first, then known needs, then a message nobody has read yet.
+        let lead = incoming.flatMap { $0.hasPendingInteraction ? $0 : nil } ?? waiting.first ?? incoming
         let answered = lead == nil ? store.items.first { $0.id == controller.answeredID } : nil
         let unread = items.filter { !$0.isRead && reader.placement($0) == .goodToKnow }.count
         return HStack(spacing: metrics.space(9)) {

@@ -284,8 +284,19 @@ public struct MiniBoxAIProfile: Codable, Equatable, Hashable, Sendable, Identifi
         if let tier = MiniBoxSplashTier.from(profile: self) {
             return "\(tier.shortBadge) · \(effort.label)"
         }
-        let modelShort = model == "auto" ? (backend.isLocal ? "Local" : "Auto") : (model.split(separator: "/").last.map(String.init) ?? model)
-        return "\(backend.shortName) · \(modelShort) · \(effort.label)"
+        let modelShort = model == "auto" ? (backend.isLocal ? "Local" : "Auto") : Self.shortName(model)
+        // A model on the user's own server needs no transport name.
+        return MiniBoxPrivateEndpoint.isPrivate(self) ? "\(modelShort) · \(effort.label)"
+            : "\(backend.shortName) · \(modelShort) · \(effort.label)"
+    }
+
+    /// "org/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF:IQ3_S" reads "Qwen3.8 Flash Next". Packaging details help nobody.
+    static func shortName(_ model: String) -> String {
+        let file = model.split(separator: "/").last.map(String.init) ?? model
+        guard file.localizedCaseInsensitiveContains("gguf") else { return file }
+        let packaging: Set<String> = ["gguf", "gsq", "rco", "mtp", "abliterated", "uncensored", "instruct", "aggressive"]
+        let words = file.prefix { $0 != ":" }.split(separator: "-").prefix { !packaging.contains($0.lowercased()) }
+        return words.isEmpty ? file : words.joined(separator: " ")
     }
 }
 
