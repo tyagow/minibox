@@ -272,4 +272,24 @@ struct CenterTests {
             try await save(places[3].1, "muda-\(index)")
         }
     }
+
+    @Test("Screen OCR keeps multi-column table rows intact and ordered top-to-bottom")
+    func tableRowsStayIntact() {
+        let pieces: [CenterGlance.RecognizedPiece] = [
+            .init(box: CGRect(x: 0.55, y: 0.80, width: 0.15, height: 0.025), text: "Score"),
+            .init(box: CGRect(x: 0.10, y: 0.802, width: 0.20, height: 0.025), text: "Model"),
+            .init(box: CGRect(x: 0.80, y: 0.799, width: 0.12, height: 0.025), text: "Speed"),
+            .init(box: CGRect(x: 0.10, y: 0.70, width: 0.25, height: 0.025), text: "Qwen3.8-Flash"),
+            .init(box: CGRect(x: 0.80, y: 0.702, width: 0.12, height: 0.025), text: "147 tok/s"),
+            .init(box: CGRect(x: 0.55, y: 0.698, width: 0.15, height: 0.025), text: "84.2%"),
+            .init(box: CGRect(x: 0.10, y: 0.60, width: 0.25, height: 0.025), text: "Qwen4-35B"),
+            .init(box: CGRect(x: 0.55, y: 0.601, width: 0.15, height: 0.025), text: "79.1%")
+        ]
+        let assembled = CenterGlance.assembleRows(pieces, nearY: 0.70, limit: 1_000)
+        #expect(assembled == """
+        Model | Score | Speed
+        Qwen3.8-Flash | 84.2% | 147 tok/s
+        Qwen4-35B | 79.1%
+        """)
+    }
 }

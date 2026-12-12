@@ -131,10 +131,13 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
         session.setProfileOverride(profile)
         if draws { session.setChatMode(.visual) }
         present(session)
+        let sourceHint = ingested.hasImage
+            ? "Use a imagem da tela e o texto lido dela."
+            : "Use o texto fornecido, que veio da minha tela."
         if draws {
-            session.transform(.diagrama, text: "\(request). Use o texto fornecido.")
+            session.transform(.diagrama, text: "\(request). \(sourceHint)")
         } else {
-            session.run(tier: .quickSummary, instruction: "\(request). Use o texto fornecido, que veio da minha tela.")
+            session.run(tier: .quickSummary, instruction: "\(request). \(sourceHint)")
         }
     }
 

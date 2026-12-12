@@ -604,9 +604,23 @@ public final class PrismMiniApp: MiniApp {
     }
 
     /// Does one thing with a text the center read from the screen. It stays on the model that read it, never another one.
-    public func act(on text: String, from app: String, request: String, draws: Bool, with profile: PrismProfile) {
+    public func act(
+        on text: String,
+        from app: String,
+        request: String,
+        draws: Bool,
+        with profile: PrismProfile,
+        imagePNGData: Data? = nil,
+        imagePixelSize: CGSize? = nil
+    ) {
         launchToken &+= 1
-        let source = IngestedText(text: text, sourceAppName: app, method: "Tela")
+        let source = IngestedText(
+            text: text,
+            sourceAppName: app,
+            method: "Tela",
+            imagePNGData: imagePNGData,
+            imagePixelSize: imagePixelSize
+        )
         floating.present(ingested: source, request: request, draws: draws, profile: profile)
     }
 

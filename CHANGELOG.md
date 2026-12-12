@@ -5,6 +5,9 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
+- **Crisper screen reading & native Vision in the Center (`⌥⇧Space`)** — Switched screen OCR from `.fast` (no language correction) to `.accurate` with language correction and row-preserving table grouping (` | ` between columns), and passes the captured window image directly to Vision models (M5 Max Qwen3.8-Flash) when you click a suggestion so benchmark charts and tables are read directly without OCR distortion.
+- **Adaptive Radar filter (learns from use + voice/personal rules)** — Rescuing a filtered item or quickly archiving 3 unread routine updates learns a visible, removable filter rule; say or type `"filtrar …"` / `"sempre mostrar …"` in the Radar bar (with 1-click Undo), click `"Filtrar parecidos"` on any update, or manage all rules and the live `X/10` usefulness metric in **Ajustes → Radar**. Open decisions are never hidden by any rule.
+
 ## [5.2.0] - 2026-12-12
 
 - **Veto: Radar and Chat** — Ticker is now **Radar**, where your AIs call you. Prism is now **Chat**, where you ask. Together they are **Veto**. MCP tool names, links, settings and data stay the same, so connected AIs keep working.

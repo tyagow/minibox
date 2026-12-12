@@ -14,6 +14,11 @@ struct CenterGlance: Sendable {
     var window = ""
     var selection = ""
     var screen = ""
+    /// Full-window accurate OCR text kept in memory only until the user picks an action.
+    var fullScreen = ""
+    /// Captured window screenshot kept in memory only so Vision models read charts & tables directly on click.
+    var imagePNGData: Data?
+    var imagePixelSize: CGSize?
 
     static let count = 3
     static let log = Logger(subsystem: "com.tiago.minibox", category: "center")
@@ -24,9 +29,13 @@ struct CenterGlance: Sendable {
     Responda só 3 linhas. Cada linha: um tipo (TEXTO, DIAGRAMA ou RESPOSTA), um espaço, e o título de 2 a 5 palavras em português, começando com verbo.
     """
 
-    var evidence: String {
+    var evidence: String { buildEvidence(screenText: screen) }
+    /// Richer evidence passed to Chat when the user clicks an action (complete table rows, up to 8k chars).
+    var fullEvidence: String { buildEvidence(screenText: fullScreen.isEmpty ? screen : fullScreen) }
+
+    private func buildEvidence(screenText: String) -> String {
         let parts = ["App: \(app)" + (window.isEmpty ? "" : " · \(window)"), selection.isEmpty ? "" : "Texto marcado:\n\(selection)",
-                     screen.isEmpty ? "" : "Texto na tela:\n\(screen)"]
+                     screenText.isEmpty ? "" : "Texto na tela:\n\(screenText)"]
         return redactLikelySecrets(parts.filter { !$0.isEmpty }.joined(separator: "\n\n"))
     }
     var isUseful: Bool { selection.count + screen.count >= 24 }
@@ -73,7 +82,13 @@ struct CenterGlance: Sendable {
         async let words = Task.detached { accessible(pid) }.value
         async let seen = capture(pid, pointer: CGPoint(x: pointer.x, y: top - pointer.y))
         (glance.window, glance.selection) = await words
-        if let seen = await seen { glance.screen = await Task.detached { text(seen.image, near: seen.pointer) }.value }
+        if let seen = await seen {
+            let extracted = await Task.detached { extract(seen.image, near: seen.pointer) }.value
+            glance.screen = extracted.near
+            glance.fullScreen = extracted.full
+            glance.imagePNGData = extracted.pngData
+            glance.imagePixelSize = CGSize(width: seen.image.width, height: seen.image.height)
+        }
         return glance
     }
 
@@ -110,7 +125,7 @@ struct CenterGlance: Sendable {
         guard let window = windows.first(where: { $0.frame.contains(pointer) })
                 ?? windows.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else { return nil }
         let config = SCStreamConfiguration()
-        let scale = min(2, 2_400 / window.frame.width)
+        let scale = min(2, 2_800 / window.frame.width)
         config.width = Int(window.frame.width * scale)
         config.height = Int(window.frame.height * scale)
         config.showsCursor = false
@@ -120,22 +135,95 @@ struct CenterGlance: Sendable {
                                                       y: 1 - (pointer.y - window.frame.minY) / window.frame.height))
     }
 
-    /// The text nearest the pointer wins when there is too much, then the reading order comes back.
-    private nonisolated static func text(_ image: CGImage, near pointer: CGPoint, limit: Int = 1_600) -> String {
+    struct RecognizedPiece: Equatable, Sendable {
+        let box: CGRect
+        let text: String
+    }
+
+    private struct ExtractedScreen: Sendable {
+        let near: String
+        let full: String
+        let pngData: Data?
+    }
+
+    /// Uses Apple Vision `.accurate` + language correction and preserves horizontal table rows.
+    private nonisolated static func extract(_ image: CGImage, near pointer: CGPoint) -> ExtractedScreen {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
+        request.recognitionLevel = .accurate
         request.recognitionLanguages = ["pt-BR", "en-US"]
-        request.usesLanguageCorrection = false
-        guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return "" }
-        let lines = (request.results ?? []).compactMap { line in line.topCandidates(1).first.map { (box: line.boundingBox, text: $0.string) } }
-        var left = limit
-        let near = lines.sorted { hypot($0.box.midX - pointer.x, $0.box.midY - pointer.y) < hypot($1.box.midX - pointer.x, $1.box.midY - pointer.y) }
-            .prefix { line in
-                left -= line.text.count + 1
-                return left > 0
+        request.automaticallyDetectsLanguage = true
+        request.usesLanguageCorrection = true
+        let pieces: [RecognizedPiece]
+        if (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil {
+            pieces = (request.results ?? []).compactMap { obs in
+                obs.topCandidates(1).first.map { RecognizedPiece(box: obs.boundingBox, text: $0.string) }
             }
-        return near.sorted { abs($0.box.midY - $1.box.midY) > 0.008 ? $0.box.midY > $1.box.midY : $0.box.minX < $1.box.minX }
-            .map(\.text).joined(separator: "\n")
+        } else {
+            pieces = []
+        }
+        let near = assembleRows(pieces, nearY: pointer.y, limit: 2_400)
+        let full = assembleRows(pieces, nearY: pointer.y, limit: 8_000)
+        return ExtractedScreen(near: near, full: full, pngData: pngData(for: image))
+    }
+
+    /// Groups observations on the same visual line into intact horizontal rows (`" | "` between columns),
+    /// picks complete rows closest to `nearY` within `limit`, then restores top-to-bottom reading order.
+    nonisolated static func assembleRows(_ pieces: [RecognizedPiece], nearY: CGFloat, limit: Int) -> String {
+        guard !pieces.isEmpty else { return "" }
+        let sortedByY = pieces.sorted { $0.box.midY > $1.box.midY }
+        var rows: [(midY: CGFloat, height: CGFloat, cells: [RecognizedPiece])] = []
+        for piece in sortedByY {
+            if let index = rows.firstIndex(where: { abs($0.midY - piece.box.midY) <= max(0.008, max($0.height, piece.box.height) * 0.55) }) {
+                rows[index].cells.append(piece)
+                let count = CGFloat(rows[index].cells.count)
+                rows[index].midY = ((rows[index].midY * (count - 1)) + piece.box.midY) / count
+                rows[index].height = max(rows[index].height, piece.box.height)
+            } else {
+                rows.append((midY: piece.box.midY, height: piece.box.height, cells: [piece]))
+            }
+        }
+        let formatted: [(midY: CGFloat, line: String)] = rows.map { row in
+            let line = row.cells
+                .sorted { $0.box.minX < $1.box.minX }
+                .map(\.text)
+                .joined(separator: " | ")
+            return (midY: row.midY, line: line)
+        }
+        var remaining = limit
+        let picked = formatted
+            .sorted { abs($0.midY - nearY) < abs($1.midY - nearY) }
+            .prefix { row in
+                remaining -= row.line.count + 1
+                return remaining > 0
+            }
+        return picked
+            .sorted { $0.midY > $1.midY }
+            .map(\.line)
+            .joined(separator: "\n")
+    }
+
+    /// Encodes the captured window as a compact PNG (max 1600px on the long edge) for Vision models.
+    private nonisolated static func pngData(for image: CGImage) -> Data? {
+        let maxSide: CGFloat = 1_600
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        let target: CGImage
+        if max(width, height) > maxSide {
+            let ratio = maxSide / max(width, height)
+            let w = max(1, Int((width * ratio).rounded()))
+            let h = max(1, Int((height * ratio).rounded()))
+            guard let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+                  let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return nil
+            }
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            target = ctx.makeImage() ?? image
+        } else {
+            target = image
+        }
+        let rep = NSBitmapImageRep(cgImage: target)
+        return rep.representation(using: .png, properties: [:])
     }
 }
 
@@ -178,7 +266,15 @@ extension MiniBoxCatalog {
                             key: Character("\(shown)"), symbol: idea.draws ? "point.3.connected.trianglepath.dotted" : "sparkles",
                             color: .mint, shortcut: "\(shown)"
                         ) { [weak chat] in
-                            chat?.act(on: glance.evidence, from: glance.app, request: idea.title, draws: idea.draws, with: server)
+                            chat?.act(
+                                on: glance.fullEvidence,
+                                from: glance.app,
+                                request: idea.title,
+                                draws: idea.draws,
+                                with: server,
+                                imagePNGData: glance.imagePNGData,
+                                imagePixelSize: glance.imagePixelSize
+                            )
                         })
                     }
                 }
