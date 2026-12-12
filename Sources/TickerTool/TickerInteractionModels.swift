@@ -3633,6 +3633,7 @@ public protocol TickerPrincipalSecretStore: Sendable {
 }
 
 struct TickerSecretStorage: Sendable {
+    static let displayName = useKeychain ? "macOS Keychain" : "Armazenamento local protegido (0600)"
     let service: String
     private let testStore = TickerInteractionRuntime.isRunningTests ? TickerInMemoryPrincipalSecretStore() : nil
     private static let useKeychain = MiniBoxProtectedSecretStore.hasAppleTeamSignedRuntime()

@@ -1010,8 +1010,10 @@ struct TickerTests {
 
         let actionMatches = MiniBoxCommandSearch.shared.search(query: "AI Agents Studio")
         let studioAction = try #require(actionMatches.first(where: { $0.id == "ticker.action.open-agents-studio" }))
+        var opened = false
+        app.onOpenConnections = { opened = true }
         studioAction.perform()
-        #expect(app.config.activeTab == .agents)
+        #expect(opened)
     }
 
     @MainActor

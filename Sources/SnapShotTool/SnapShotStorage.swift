@@ -58,6 +58,16 @@ public struct SavedScreenshot: Identifiable, Equatable, Sendable {
     public var fileSizeLabel: String {
         ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
     }
+
+    /// "há 2 horas", in the language of the app on every Mac.
+    public var ageLabel: String {
+        createdAt.formatted(Date.RelativeFormatStyle(presentation: .named, locale: Locale(identifier: "pt_BR")))
+    }
+
+    /// "Captura de 8 de dezembro às 15:02".
+    public var momentLabel: String {
+        "Captura de " + createdAt.formatted(Date.FormatStyle(locale: Locale(identifier: "pt_BR")).day().month(.wide).hour().minute())
+    }
 }
 
 @MainActor
@@ -92,16 +102,6 @@ public final class SnapShotStorage {
         return items.filter {
             $0.filename.lowercased().contains(needle) || $0.dimensionsLabel.lowercased().contains(needle)
         }
-    }
-
-    /// Pure selection resolver: keeps `current` when it is still visible (matched by `id` or `url`),
-    /// otherwise falls back to the first visible item, or nil when nothing is visible.
-    nonisolated public static func resolvedSelection(
-        current: SavedScreenshot?,
-        in visibleItems: [SavedScreenshot]
-    ) -> SavedScreenshot? {
-        guard let current else { return visibleItems.first }
-        return visibleItems.first(where: { $0.id == current.id || $0.url == current.url }) ?? visibleItems.first
     }
 
     public static func defaultLibraryFolder(fileManager: FileManager = .default) -> URL {
@@ -230,27 +230,39 @@ public final class SnapShotStorage {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
-    public func loadThumbnail(for item: SavedScreenshot, maxPixelSize: Int = 480) -> NSImage? {
-        guard let source = CGImageSourceCreateWithURL(item.url as CFURL, nil) else { return nil }
+    nonisolated static func thumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
-        guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
-        return NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+    /// Where the last deleted capture is now, and where it was.
+    private var deleted: (now: URL, before: URL)?
+    public var canUndoDelete: Bool { deleted != nil }
+
     public func delete(_ item: SavedScreenshot) {
+        var trashed: NSURL?
         do {
-            try fileManager.trashItem(at: item.url, resultingItemURL: nil)
+            try fileManager.trashItem(at: item.url, resultingItemURL: &trashed)
+            deleted = trashed.map { ($0 as URL, item.url) }
         } catch {
             try? fileManager.removeItem(at: item.url)
         }
         reload()
     }
+
+    public func undoDelete() {
+        guard let deleted else { return }
+        try? fileManager.moveItem(at: deleted.now, to: deleted.before)
+        forgetDeleted()
+        reload()
+    }
+
+    public func forgetDeleted() { deleted = nil }
 
     public func openFolderInFinder() {
         ensureFolderExists()

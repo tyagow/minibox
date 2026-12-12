@@ -4,9 +4,11 @@ import SwiftUI
 
 struct TickerSurfaceView: View {
     @Bindable var controller: TickerHUDController
+    /// The Radar inside the main window shows and hides the floating one.
+    var floatingRadar: TickerHUDController?
 
     var body: some View {
-        TickerSurfaceContent(controller: controller)
+        TickerSurfaceContent(controller: controller, floatingRadar: floatingRadar)
             .miniBoxPinch(store: controller.config.displayScale)
             .miniBoxDisplay(store: controller.config.displayScale, editing: controller.state.isUserEditing,
                             showsToast: controller.place == .floating)
@@ -17,6 +19,7 @@ struct TickerSurfaceView: View {
 private struct TickerSurfaceContent: View {
     @Environment(\.miniboxScale) private var metrics
     @Bindable var controller: TickerHUDController
+    let floatingRadar: TickerHUDController?
     @State private var showArchive = false
     @State private var showOptions = false
     @State private var restoreFailed = false
@@ -51,7 +54,7 @@ private struct TickerSurfaceContent: View {
             VStack(spacing: 0) {
                 if compact { bar } else {
                     header(split: split)
-                    Rectangle().fill(palette.divider).frame(height: 0.75)
+                    if floating { Rectangle().fill(palette.divider).frame(height: 0.75) }
                     if controller.commandOpen { commandBar }
                     if selected == nil || split || isStage { viewStrip(width: proxy.size.width) }
                     content(split: split, width: proxy.size.width)
@@ -170,18 +173,16 @@ private struct TickerSurfaceContent: View {
 
     // MARK: - Header
 
-    private func header(split: Bool) -> some View {
-        // An empty list already offers the same button in the middle.
+    @ViewBuilder private func header(split: Bool) -> some View {
         let isCard = selected != nil && !split && !isStage
-        let offersConnect = !(items.isEmpty && state.pinnedFilters.isEmpty)
-        let tools = offersConnect ? [connectTool] + tools : tools
         let count = items.filter { reader.placement($0) == .needsYou }.count
-        let outside = controller.outside.count
-        let fresh = controller.frozenItems.map { frozen in
-            let known = Set(frozen.map(\.id))
-            return controller.visibleItems.filter { !known.contains($0.id) && !$0.isRead && reader.placement($0) != .filtered }.count
-        } ?? 0
-        return HStack(spacing: metrics.space(8)) {
+        Group {
+            if floating { floatingHeader(isCard: isCard, count: count) } else { placeBar(isCard: isCard, count: count) }
+        }.zIndex(1)
+    }
+
+    private func floatingHeader(isCard: Bool, count: Int) -> some View {
+        HStack(spacing: metrics.space(8)) {
             if controller.showingOutside || isCard {
                 icon("chevron.backward", "Voltar à lista", action: controller.closeDetail)
             }
@@ -191,38 +192,78 @@ private struct TickerSurfaceContent: View {
             }
             Text(count == 0 ? "Tudo em dia" : TickerPlacement.needsYou.label(count))
                 .font(metrics.font(14, weight: .semibold)).foregroundStyle(palette.primaryText).lineLimit(1)
-            ForEach(state.pinnedFilters, id: \.self) { filter in
-                chip(filter.label + "  ×", help: "Tirar o filtro") {
-                    controller.changeFilters(state.pinnedFilters.filter { $0 != filter })
-                }
-            }
-            if outside > 0 { chip("+\(outside) fora do filtro", help: "Ver decisões fora do filtro", action: controller.revealOutside) }
-            if let item = controller.incomingDecision, selected != nil, !isStage {
-                chip("Nova de \(item.source)", help: "Abrir") { controller.open(item) }
-            } else if fresh > 0, !isStage {
-                chip(fresh == 1 ? "1 nova" : "\(fresh) novas", help: "Atualizar a lista", action: controller.closeDetail)
-            }
+            notices
             Spacer(minLength: 0)
             // An open message has no list to filter, so the tools of the list leave.
-            if !isCard {
-                MiniBoxToolDock(groups: [tools], hovered: $hoveredTool, size: 28, isFramed: false, labelEdge: .bottom)
-                    .popover(isPresented: $showArchive) { archiveDrawer }
-                Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold)) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Mais")
-            }
-            if floating {
-                if isCard {
-                    icon(controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                         controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Aumentar (⌘⇧F)", action: controller.toggleMaximize)
-                }
-                icon("chevron.up", "Recolher para a barra", action: controller.collapse)
-                icon("xmark", "Esconder") { controller.hideHUD() }
-            }
+            if isCard {
+                icon(controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                     controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Aumentar (⌘⇧F)", action: controller.toggleMaximize)
+            } else { listTools }
+            icon("chevron.up", "Recolher para a barra", action: controller.collapse)
+            icon("xmark", "Esconder") { controller.hideHUD() }
         }
         .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8))
         .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(44))
         .miniBoxWindowDragHandle()
-        .zIndex(1)
+    }
+
+    /// In the main window this header is the bar of the window.
+    private func placeBar(isCard: Bool, count: Int) -> some View {
+        let phrase = count == 0 ? "as IAs chamam você" : TickerPlacement.needsYou.label(count)
+        let back: (() -> Void)? = controller.showingOutside || isCard ? { controller.closeDetail() } : nil
+        return MiniBoxPlaceBar(symbol: "dot.radiowaves.left.and.right", name: "Radar", phrase: phrase, color: TickerTheme.radar,
+                               isCalling: count > 0, onBack: back) {
+            HStack(spacing: metrics.space(8)) {
+                notices
+                if !isCard { listTools }
+                floatButton
+            }
+        }
+    }
+
+    @ViewBuilder private var floatButton: some View {
+        if let floatingRadar {
+            let isOut = controller.config.isHUDVisible
+            let help = isOut ? "Esconder a janela flutuante" : "Mostrar também sobre os outros apps"
+            MiniBoxBarButton("Flutuar", symbol: isOut ? "pip.fill" : "pip", help: help, color: TickerTheme.radar, isOn: isOut) {
+                floatingRadar.toggleHUD()
+            }
+        }
+    }
+
+    @ViewBuilder private var notices: some View {
+        let outside = controller.outside.count
+        let fresh = controller.frozenItems.map { frozen in
+            let known = Set(frozen.map(\.id))
+            return controller.visibleItems.filter { !known.contains($0.id) && !$0.isRead && reader.placement($0) != .filtered }.count
+        } ?? 0
+        ForEach(state.pinnedFilters, id: \.self) { filter in
+            chip(filter.label + "  ×", help: "Tirar o filtro") {
+                controller.changeFilters(state.pinnedFilters.filter { $0 != filter })
+            }
+        }
+        if outside > 0 { chip("+\(outside) fora do filtro", help: "Ver decisões fora do filtro", action: controller.revealOutside) }
+        if let item = controller.incomingDecision, selected != nil, !isStage {
+            chip("Nova de \(item.source)", help: "Abrir") { controller.open(item) }
+        } else if fresh > 0, !isStage {
+            chip(fresh == 1 ? "1 nova" : "\(fresh) novas", help: "Atualizar a lista", action: controller.closeDetail)
+        }
+    }
+
+    @ViewBuilder private var listTools: some View {
+        // An empty list already offers the same button in the middle.
+        let offersConnect = !(items.isEmpty && state.pinnedFilters.isEmpty)
+        let all = (offersConnect ? [connectTool] : []) + tools + (floatingRadar == nil ? [] : [silenceTool])
+        MiniBoxToolDock(groups: [all], hovered: $hoveredTool, size: floating ? 28 : 32, isFramed: false, labelEdge: .bottom)
+            .popover(isPresented: $showArchive) { archiveDrawer }
+        Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold)) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Mais")
+    }
+
+    private var silenceTool: MiniBoxDockItem {
+        let isSilent = controller.urgency.dndEnabled
+        return MiniBoxDockItem(id: "silence", symbol: isSilent ? "bell.slash.fill" : "bell", title: isSilent ? "Em silêncio" : "Silenciar",
+                               color: MiniBoxTheme.signalAmber, isOn: isSilent) { controller.urgency.dndEnabled.toggle() }
     }
 
     /// Every view is in sight, with its name. A thin window keeps the icons.

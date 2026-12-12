@@ -10,14 +10,15 @@ public final class SnapShotMiniApp: MiniApp {
 
     public let id = "snapshot"
     public let name = "SnapShot"
-    public let tagline = "Flameshot-style region capture, annotations, pixelate redaction, auto-save gallery & clipboard copy."
+    public let tagline = "Marque uma área da tela, desenhe em cima e use a captura em qualquer app."
     public let symbolName = "viewfinder.rectangular"
     public let accentColor = Color(red: 1.0, green: 0.34, blue: 0.25)
     public let category: MiniAppCategory = .capture
     public let defaultHotkey: HotkeyDescriptor? = .cmdShiftX
 
     private let overlayController = CaptureOverlayController()
-    private var galleryWindow: NSWindow?
+    /// The app shows the page with the captures.
+    public var onOpenGallery: (@MainActor () -> Void)?
     private var lastCapturedImage: CGImage?
     private var hasPromptedAccessibilityThisSession = false
 
@@ -78,7 +79,7 @@ public final class SnapShotMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.galleryActionID,
-                title: "Abrir a galeria de capturas",
+                title: "Abrir as capturas",
                 symbolName: "photo.stack.fill",
                 defaultHotkey: .ctrlShiftG
             ) { [weak self] in
@@ -88,11 +89,10 @@ public final class SnapShotMiniApp: MiniApp {
     }
 
     public var menuActions: [MiniAppMenuAction] {
-        let count = SnapShotStorage.shared.items.count
-        return [
+        [
             MiniAppMenuAction(
                 id: "snapshot.region",
-                title: "Capturar e desenhar",
+                title: "Capturar a tela",
                 symbolName: "crop"
             ) { [weak self] in
                 self?.captureRegion()
@@ -106,7 +106,7 @@ public final class SnapShotMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.galleryActionID,
-                title: count > 0 ? "Galeria de capturas (\(count))" : "Galeria de capturas",
+                title: "Abrir as capturas",
                 symbolName: "photo.stack"
             ) { [weak self] in
                 self?.openGallery()
@@ -193,8 +193,8 @@ public final class SnapShotMiniApp: MiniApp {
                 _ = Permissions.requestAccessibilityPermission()
             }
             ToastHUD.shared.show(
-                title: "Última captura copiada. Aperte ⌘V",
-                subtitle: "Com a permissão de Acessibilidade, ela é colada sozinha",
+                title: "Captura copiada. Aperte ⌘V",
+                subtitle: "Com a permissão de Acessibilidade, o MiniBox cola sozinho",
                 symbolName: "doc.on.clipboard.fill",
                 accent: .blue,
                 duration: 2.6
@@ -204,7 +204,6 @@ public final class SnapShotMiniApp: MiniApp {
 
     public func annotateExisting(_ item: SavedScreenshot) {
         guard let cg = SnapShotStorage.shared.loadCGImage(for: item) else { return }
-        galleryWindow?.orderOut(nil)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
             self?.syncOverlaySettings()
@@ -212,47 +211,18 @@ public final class SnapShotMiniApp: MiniApp {
         }
     }
 
-    public func openGallery() {
-        SnapShotStorage.shared.reload()
-        if let existing = galleryWindow {
-            existing.showHere()
-            return
-        }
+    public func openGallery() { onOpenGallery?() }
 
-        let view = SnapShotGalleryView(
+    public let supportsStandaloneWindow = false
+
+    public func makeMainView() -> AnyView? {
+        AnyView(SnapShotPage(
             storage: .shared,
-            onNewCapture: { [weak self] in
-                self?.galleryWindow?.orderOut(nil)
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(160))
-                    self?.captureRegion()
-                }
-            },
-            onReannotate: { [weak self] item in
-                guard let self, let cg = SnapShotStorage.shared.loadCGImage(for: item) else { return }
-                self.galleryWindow?.orderOut(nil)
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(120))
-                    self?.syncOverlaySettings()
-                    self?.overlayController.beginAnnotating(existingImage: cg)
-                }
-            }
-        )
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 560),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Capturas"
-        window.isReleasedWhenClosed = false
-        window.center()
-        window.contentView = NSHostingView(rootView: view)
-        MiniBoxWindowDragInstaller.install(on: window)
-
-        self.galleryWindow = window
-        window.showHere()
+            shortcut: MiniAppRegistry.persistedHotkeyDisplayString(forActionID: id, defaultHotkey: defaultHotkey) ?? "",
+            onCapture: { [weak self] in self?.captureRegion() },
+            onCaptureScreen: { [weak self] in self?.captureFullScreen() },
+            onAnnotate: { [weak self] in self?.annotateExisting($0) }
+        ))
     }
 
     private func syncOverlaySettings() {

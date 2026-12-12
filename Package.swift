@@ -98,6 +98,7 @@ let package = Package(
             name: "MiniBoxTests",
             dependencies: [
                 "QuietTestDesk",
+                "MiniBoxApp",
                 "MiniBoxCore",
                 "MiniBoxCatalog",
                 "MiniBoxApp",
