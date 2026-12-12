@@ -3,7 +3,7 @@ import Testing
 @testable import MiniBoxCore
 @testable import TickerTool
 
-@MainActor @Suite("Unified surface 4.0 · Connected decisions")
+@MainActor @Suite("Unified surface 4.0 · Connected decisions", .serialized)
 struct UnifiedSurfaceV4Wave3Tests {
     private func isolated(_ run: @MainActor (TickerStore, UserDefaults, TickerItem) async throws -> Void) async throws {
         let suite = "minibox.test.wave3.\(UUID())"

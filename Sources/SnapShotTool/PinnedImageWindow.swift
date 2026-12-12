@@ -32,7 +32,6 @@ public final class PinnedImageManager {
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.minSize = NSSize(width: 80, height: 60)
 
@@ -52,6 +51,7 @@ public final class PinnedImageManager {
         )
 
         panel.contentView = NSHostingView(rootView: view)
+        MiniBoxWindowDragInstaller.install(on: panel)
         panel.orderFrontRegardless()
         panels[id] = panel
     }
@@ -117,6 +117,7 @@ private struct PinnedImageView: View {
                 .transition(.opacity)
             }
         }
+        .miniBoxWindowDragHandle()
         .onHover { isHovering in
             withAnimation(.easeInOut(duration: 0.14)) {
                 hovering = isHovering

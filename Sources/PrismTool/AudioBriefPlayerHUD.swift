@@ -390,7 +390,6 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         hudPanel.backgroundColor = .clear
         hudPanel.hasShadow = false
         hudPanel.level = .floating
-        hudPanel.isMovableByWindowBackground = true
         hudPanel.hidesOnDeactivate = false
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hudPanel.delegate = self
@@ -418,6 +417,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         )
 
         hudPanel.contentView = NSHostingView(rootView: rootView)
+        MiniBoxWindowDragInstaller.install(on: hudPanel)
         hudPanel.alphaValue = 0
         hudPanel.orderFrontRegardless()
 
@@ -512,7 +512,7 @@ private struct AudioBriefPlayerHUDView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            headerRow
+            headerRow.miniBoxWindowDragHandle()
 
             switch state.phase {
             case .idle:
@@ -545,6 +545,7 @@ private struct AudioBriefPlayerHUDView: View {
             showsDragHandle: true,
             darkChrome: true
         )
+        .miniBoxWindowDragHandle()
         .preferredColorScheme(.dark)
         .padding(shadowInset)
     }

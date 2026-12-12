@@ -424,7 +424,6 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         created.isOpaque = false
         created.backgroundColor = .clear
         created.hasShadow = true
-        created.isMovableByWindowBackground = true
         created.hidesOnDeactivate = false
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         created.delegate = self
@@ -442,6 +441,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         created.contentView = hostingView
+        MiniBoxWindowDragInstaller.install(on: created)
 
         self.panel = created
         return created
@@ -538,7 +538,7 @@ struct CommandPaletteView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchHeader
+            searchHeader.miniBoxWindowDragHandle()
 
             Rectangle()
                 .fill(MiniBoxTheme.hudHairline)
@@ -558,7 +558,7 @@ struct CommandPaletteView: View {
                 .fill(MiniBoxTheme.hudHairline.opacity(0.85))
                 .frame(height: 1)
 
-            footerBar
+            footerBar.miniBoxWindowDragHandle()
         }
         .frame(width: 580, height: 412)
         .background(

@@ -60,6 +60,7 @@ public enum PrismStageTransform {
 
 final class PrismStagePanel: NSPanel {
     var role: PrismStagePanelRole?
+    var isDraggingCard = false
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -70,6 +71,13 @@ final class PrismStagePanel: NSPanel {
 
 final class PrismStageHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        // The original pill backgrounds drag immediately on mouseDown. Route those pixels
+        // through the same threshold and drag lifecycle as the rest of the header.
+        return hit is PrismStageDragHandle.DragView ? self : hit
+    }
 }
 
 /// Observable per-panel 3D motion state driven cleanly through SwiftUI `.rotation3DEffect`
@@ -91,7 +99,7 @@ final class PrismStageCardContainerView: NSView {
     var onHoverChanged: ((Bool) -> Void)?
 
     let motion = PrismStagePanelMotionState()
-    private let hostingView: PrismStageHostingView<PrismStagePanelRootView>
+    private let hostingView: NSView
     private var trackingArea: NSTrackingArea?
     private var entranceTask: Task<Void, Never>?
     private var exitTask: Task<Void, Never>?
@@ -105,14 +113,17 @@ final class PrismStageCardContainerView: NSView {
 
     init(frame: NSRect, role: PrismStagePanelRole, model: PrismStageModel) {
         let motionState = motion
-        hostingView = PrismStageHostingView(
+        // The Stage lock guards Esc only. Keep the header, pills and empty glass draggable.
+        let host = PrismStageHostingView(
             rootView: PrismStagePanelRootView(role: role, model: model, motion: motionState)
+                .miniBoxWindowDragHandle()
         )
+        host.sizingOptions = []
+        hostingView = host
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
-        hostingView.sizingOptions = []
         hostingView.frame = NSRect(origin: .zero, size: frame.size)
         hostingView.autoresizingMask = [.width, .height]
         addSubview(hostingView)
@@ -288,6 +299,7 @@ final class PrismStageZenDimmerController {
         if let existing = panel {
             backdrop = existing
         } else {
+            // minibox-audit:ignore APPKIT-004 -- Full-screen click-through backdrop dimmer
             backdrop = NSPanel(
                 contentRect: frame,
                 styleMask: [.borderless, .nonactivatingPanel],
@@ -396,12 +408,36 @@ protocol PrismStageActions: AnyObject {
     func speakCard(_ card: PrismStageInsightCard, role: PrismStagePanelRole)
     func speakReply(_ turn: PrismConversationTurn)
     func setAssistantExpanded(_ expanded: Bool)
+    func selectAssistantView(_ view: PrismStageModel.AssistantView)
+    func toggleCanvas()
     func stepAssistant(by delta: Int)
     func retryTurn(_ turn: PrismConversationTurn)
     func copyToClipboard(_ text: String, label: String)
 }
 
 // MARK: - Stage Controller
+
+/// User placement is in global screen coordinates. A different monitor or an overlap with a
+/// generated slot is intentional. Only explicitly resized cards override adaptive dimensions.
+struct PrismStagePanelOverrides {
+    var origins: [PrismStagePanelRole: CGPoint] = [:]
+    var sizes: [PrismStagePanelRole: CGSize] = [:]
+
+    func frame(for role: PrismStagePanelRole, proposed: CGRect) -> CGRect {
+        var result = proposed
+        if let origin = origins[role] { result.origin = origin }
+        if let size = sizes[role] {
+            result.size.width = size.width
+            if role != .dock { result.size.height = size.height }
+        }
+        return result
+    }
+
+    mutating func reset() {
+        origins.removeAll()
+        sizes.removeAll()
+    }
+}
 
 /// Orchestrates Prism Spatial Stage: four floating 3D glass panels + luminous tether overlay +
 /// procedural sound + neural narration + a live assistant running on a real, persisted `PrismCardSession`.
@@ -422,7 +458,10 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     let audioConfig: AudioBriefConfigStore
     private let defaults: UserDefaults
     let sound: PrismStageSoundEngine
-    private let overlay = PrismStageConnectorOverlayController()
+    private var overlays: [NSScreen: PrismStageConnectorOverlayController] = [:]
+    private var narratedRole: PrismStagePanelRole? {
+        didSet { overlays.values.forEach { $0.model.narratedRole = narratedRole } }
+    }
     private let zenDimmer = PrismStageZenDimmerController()
 
     private(set) var model: PrismStageModel?
@@ -432,8 +471,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     private var currentLayout: PrismStageLayout?
     private var stageScreen: NSScreen?
     private var hasContextSatellite = false
-    private var userMovedRoles: Set<PrismStagePanelRole> = []
-    private var userResizedRoles: Set<PrismStagePanelRole> = []
+    private var overrides = PrismStagePanelOverrides()
     private var isApplyingProgrammaticLayout = false
     private var planTask: Task<Void, Never>?
     private var turnWatchTask: Task<Void, Never>?
@@ -464,7 +502,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             if priorOwner == nil || priorOwner == model.speechOwnerID {
                 if !model.isPreparingVoice {
                     model.narration = nil
-                    self.overlay.model.narratedRole = nil
+                    self.narratedRole = nil
                 }
             }
         }
@@ -489,7 +527,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             panel.orderFront(nil)
         }
         panels[.dock]?.makeKey()
-        overlay.orderBelow(orderedStageWindows)
+        overlays.values.forEach { $0.orderBelow(orderedStageWindows) }
     }
 
     /// Temporarily hides all Spatial Stage windows WITHOUT cancelling the live session, plan, or narration.
@@ -498,7 +536,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         isHidden = true
         visibilityGeneration &+= 1
         let gen = visibilityGeneration
-        overlay.hide(animated: true)
+        overlays.values.forEach { $0.hide(animated: true) }
         zenDimmer.hide(animated: true, reduceMotion: model?.reduceMotion ?? false)
         let currentPanels = Array(panels.values)
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -529,9 +567,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             panel.orderFront(nil)
         }
         panels[.dock]?.makeKey()
-        if let model, model.showConnectors, let screen = activeScreen() {
-            overlay.show(on: screen, below: ordered, animated: true)
-        }
+        syncConnectorScreens(frames: currentFramesFromWindows(), animated: true)
         syncZenDimmer(animated: true)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
@@ -613,8 +649,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
 
         presentationGeneration &+= 1
         stageScreen = screen
-        userMovedRoles = []
-        userResizedRoles = []
+        overrides.reset()
         hasContextSatellite = PrismStageContextPolicy.hasContextSatellite(
             hasImage: session.ingested.hasImage,
             captureMethod: session.ingested.method,
@@ -645,6 +680,10 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         if !followUpTurns.isEmpty {
             model.assistantTurnIDs = followUpTurns.map(\.id)
             model.assistantCursor = followUpTurns.count - 1
+            if let turn = followUpTurns.last {
+                model.assistantView = .preferred(for: turn)
+                model.isAssistantExpanded = turn.visualArtifact != nil
+            }
             if let running = followUpTurns.last(where: \.isRunning) {
                 model.isAssistantExpanded = true
                 watchTurn(running.id)
@@ -675,9 +714,8 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         currentLayout = layoutResult
         model.visibleRoles = Set(layoutResult.roles)
 
-        let resolved = resolveSavedFrames(for: layoutResult, on: screen, isAssistantExpanded: model.isAssistantExpanded)
-        userMovedRoles = resolved.restoredRoles
-        userResizedRoles = resolved.restoredRoles
+        var resolved = resolveSavedFrames(for: layoutResult, on: screen, isAssistantExpanded: model.isAssistantExpanded)
+        sizeVisualDock(&resolved, on: screen)
 
         sound.isEnabled = model.soundEnabled
         sound.prewarm()
@@ -685,7 +723,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         NSApp?.activate(ignoringOtherApps: true)
         isApplyingProgrammaticLayout = true
         for placement in layoutResult.placements {
-            let cardFrame = resolved.frames[placement.role] ?? placement.frame
+            let cardFrame = resolved[placement.role] ?? placement.frame
             let effectivePlacement = PrismStagePanelPlacement(
                 role: placement.role,
                 frame: cardFrame,
@@ -701,13 +739,8 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         isApplyingProgrammaticLayout = false
         panels[.dock]?.makeKey()
 
-        overlay.model.reduceMotion = reduceMotion
-        overlay.model.highlightedRole = nil
-        overlay.model.narratedRole = nil
-        overlay.model.morph(to: resolved.frames, connectors: layoutResult.connectors, animated: false)
-        if model.showConnectors {
-            overlay.show(on: screen, below: Array(panels.values), animated: true)
-        }
+        narratedRole = nil
+        syncConnectorScreens(frames: resolved, animated: true)
         syncZenDimmer(animated: true)
 
         for placement in layoutResult.placements {
@@ -784,7 +817,6 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         panel.isFloatingPanel = false
         panel.level = .floating
         panel.becomesKeyOnlyIfNeeded = false
-        panel.isMovableByWindowBackground = true
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.delegate = self
@@ -806,6 +838,15 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         let restPitch = role == .dock ? 0 : placement.pitchDegrees
         container.setRestingTilt(yaw: restYaw, pitch: restPitch)
         panel.contentView = container
+        MiniBoxWindowDragInstaller.install(on: panel, policy: .init(
+            onBegin: { [weak panel] in panel?.isDraggingCard = true },
+            onEnd: { [weak self] window in
+                guard let panel = window as? PrismStagePanel else { return }
+                self?.recordMove(of: panel)
+                panel.isDraggingCard = false
+                self?.savePlacement(of: panel)
+            }
+        ))
         containers[role] = container
         panel.setFrame(frame, display: false)
         return panel
@@ -816,77 +857,74 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
     }
 
     private func activeScreen() -> NSScreen? {
-        panels[.dock]?.screen ?? panels.values.first?.screen ?? stageScreen ?? NSScreen.main
+        // Moving a single card (even the dock) must not migrate the whole formation.
+        if let stageScreen, NSScreen.screens.contains(stageScreen) { return stageScreen }
+        return panels[.dock]?.screen ?? panels.values.first?.screen ?? NSScreen.main
     }
 
     private func displayKey(for screen: NSScreen) -> String {
         "\(Int(screen.visibleFrame.width))x\(Int(screen.visibleFrame.height))"
     }
 
-    /// Resolves persisted per-layout panel frames for `(layout.mode, screen)` only when they fit cleanly
-    /// inside `screen.visibleFrame`, satisfy min/max dimensions, and never overlap another panel.
     private func resolveSavedFrames(
         for layout: PrismStageLayout,
         on screen: NSScreen,
         isAssistantExpanded: Bool
-    ) -> (frames: [PrismStagePanelRole: CGRect], restoredRoles: Set<PrismStagePanelRole>) {
+    ) -> [PrismStagePanelRole: CGRect] {
         let saved = PrismStagePreferences.savedFrames(
             for: layout.mode,
             displayKey: displayKey(for: screen),
             defaults: defaults
         )
-        guard !saved.isEmpty else { return (layout.frames, []) }
-
-        let bounds = screen.visibleFrame
-        var validCandidates: [PrismStagePanelRole: CGRect] = [:]
-        for role in layout.roles {
-            guard let raw = saved[role], let base = layout.frame(for: role) else { continue }
+        var frames = layout.frames
+        for (role, raw) in saved {
+            guard let base = frames[role] else { continue }
             let minSize = PrismStageMetrics.minCardSize(for: role)
             let maxSize = PrismStageMetrics.maxCardSize(for: role)
-            let width = raw.width
-            let height = (role == .dock && isAssistantExpanded) ? max(raw.height, base.height) : raw.height
-            guard width >= minSize.width - 1, width <= maxSize.width + 1,
-                  height >= minSize.height - 1, height <= maxSize.height + 1 else { continue }
-            let candidate = CGRect(x: raw.minX, y: raw.minY, width: width, height: height)
-            guard bounds.contains(candidate) else { continue }
-            validCandidates[role] = candidate
+            var card = raw
+            if role == .dock && isAssistantExpanded { card.size.height = max(raw.height, base.height) }
+            guard card.width >= minSize.width - 1, card.width <= maxSize.width + 1,
+                  card.height >= minSize.height - 1, card.height <= maxSize.height + 1,
+                  Self.hasVisibleHeader(card) else { continue }
+            frames[role] = card
+            overrides.origins[role] = card.origin
+            overrides.sizes[role] = card.size
         }
-        guard !validCandidates.isEmpty else { return (layout.frames, []) }
+        return frames
+    }
 
-        // First try applying all valid saved frames together so mutually moved pairs stay intact.
-        var combined = layout.frames
-        for (role, frame) in validCandidates {
-            combined[role] = frame
-        }
-        let roles = Array(combined.keys)
-        var hasAnyOverlap = false
-        outer: for i in 0..<roles.count {
-            for j in (i + 1)..<roles.count {
-                if let a = combined[roles[i]], let b = combined[roles[j]],
-                   a.intersects(b.insetBy(dx: 4, dy: 4)) {
-                    hasAnyOverlap = true
-                    break outer
-                }
-            }
-        }
-        if !hasAnyOverlap {
-            return (combined, Set(validCandidates.keys))
-        }
+    private static func hasVisibleHeader(_ frame: CGRect) -> Bool {
+        let header = CGRect(x: frame.minX, y: frame.maxY - 44, width: frame.width, height: 44)
+        return NSScreen.screens.contains { $0.visibleFrame.intersects(header) }
+    }
 
-        // Fall back to greedy per-role acceptance when part of the saved set collides.
-        var greedy = layout.frames
-        var restored: Set<PrismStagePanelRole> = []
-        for role in layout.roles {
-            guard let candidate = validCandidates[role] else { continue }
-            let collides = greedy.contains { otherRole, otherFrame in
-                otherRole != role && candidate.intersects(otherFrame.insetBy(dx: 4, dy: 4))
-            }
-            if !collides {
-                greedy[role] = candidate
-                restored.insert(role)
+    /// A full-screen overlay clips at its display boundary. Use the same global curves on
+    /// each display spanned by the cards, with a local canvas origin for each screen.
+    private func syncConnectorScreens(
+        frames: [PrismStagePanelRole: CGRect], animated: Bool, live: Bool = false
+    ) {
+        guard let model, model.showConnectors, !isHidden, let layout = currentLayout else { return }
+        let extent = frames.values.reduce(CGRect.null) { $0.union($1) }
+        let screens = NSScreen.screens.filter { $0.frame.intersects(extent) }
+        for screen in overlays.keys where !screens.contains(screen) {
+            overlays.removeValue(forKey: screen)?.close()
+        }
+        for screen in screens {
+            if live, overlays[screen] != nil { continue }
+            let overlay = overlays[screen] ?? PrismStageConnectorOverlayController()
+            overlays[screen] = overlay
+            overlay.model.reduceMotion = model.reduceMotion
+            overlay.model.highlightedRole = model.hoveredRole ?? model.keyboardFocusedRole
+            overlay.model.narratedRole = narratedRole
+            let visible = overlay.isShown && overlay.model.isVisible
+            overlay.model.morph(to: frames, connectors: layout.connectors, animated: visible && animated)
+            if visible {
+                overlay.syncScreen(screen)
+                overlay.orderBelow(orderedStageWindows)
+            } else {
+                overlay.show(on: screen, below: orderedStageWindows, animated: animated)
             }
         }
-        return (greedy, restored)
     }
 
     private func syncZenDimmer(animated: Bool) {
@@ -897,6 +935,17 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             return
         }
         zenDimmer.show(on: screen, animated: animated, reduceMotion: model.reduceMotion)
+    }
+
+    private func sizeVisualDock(_ frames: inout [PrismStagePanelRole: CGRect], on screen: NSScreen) {
+        guard let model, model.isAssistantExpanded, model.assistantView == .visual,
+              let card = frames[.dock], panels[.dock]?.isDraggingCard != true,
+              panels[.dock]?.inLiveResize != true else { return }
+        let display = panels[.dock]?.screen ?? NSScreen.screens.first { $0.visibleFrame.contains(card.origin) } ?? screen
+        frames[.dock] = PrismStageMetrics.visualDockFrame(
+            card, in: display.visibleFrame, theater: model.theaterCanvas,
+            manualSize: overrides.sizes[.dock], moved: overrides.origins[.dock] != nil
+        )
     }
 
     /// Computes the current formation and morphs every panel (frames + resting tilt + tethers).
@@ -919,7 +968,6 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         model.visibleRoles = Set(layout.roles)
         if let focused = model.keyboardFocusedRole, !model.visibleRoles.contains(focused) {
             model.keyboardFocusedRole = nil
-            overlay.model.highlightedRole = model.hoveredRole
         }
         let reduceMotion = model.reduceMotion
         let duration = (animated && !reduceMotion) ? PrismStageMetrics.morphDuration : 0
@@ -927,37 +975,27 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
 
         var targetFrames = layout.frames
         if respectUserMoves {
-            let customRoles = userMovedRoles.union(userResizedRoles)
-            for role in customRoles {
-                guard let panel = panels[role], let target = layout.frame(for: role) else { continue }
-                let current = PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)
-                let keepW = userResizedRoles.contains(role) ? current.width : target.width
-                let keepH = (userResizedRoles.contains(role) && role != .dock) ? current.height : target.height
-                let keepX = userMovedRoles.contains(role) ? current.minX : target.minX
-                let keepY = userMovedRoles.contains(role) ? current.minY : target.minY
-                var kept = CGRect(x: keepX, y: keepY, width: keepW, height: keepH)
-                let bounds = screen.visibleFrame
-                if kept.maxY > bounds.maxY { kept.origin.y = bounds.maxY - kept.height }
-                if kept.maxX > bounds.maxX { kept.origin.x = bounds.maxX - kept.width }
-                kept.origin.x = max(bounds.minX, kept.origin.x)
-                kept.origin.y = max(bounds.minY, kept.origin.y)
-                let collides = targetFrames.contains { otherRole, otherFrame in
-                    otherRole != role && kept.intersects(otherFrame.insetBy(dx: 4, dy: 4))
-                }
-                if !collides {
-                    targetFrames[role] = kept
+            for placement in layout.placements {
+                let role = placement.role
+                if let panel = panels[role], panel.isDraggingCard {
+                    targetFrames[role] = PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)
+                } else {
+                    var card = overrides.frame(for: role, proposed: placement.frame)
+                    // Keep a newly expanded dock's header reachable without losing its saved origin.
+                    if !Self.hasVisibleHeader(card), let bounds = panels[role]?.screen?.visibleFrame {
+                        card.origin.y = bounds.maxY - card.height
+                    }
+                    targetFrames[role] = card
                 }
             }
         } else {
-            userMovedRoles.removeAll()
-            userResizedRoles.removeAll()
+            overrides.reset()
             if loadSavedFrames {
-                let resolved = resolveSavedFrames(for: layout, on: screen, isAssistantExpanded: model.isAssistantExpanded)
-                targetFrames = resolved.frames
-                userMovedRoles = resolved.restoredRoles
-                userResizedRoles = resolved.restoredRoles
+                targetFrames = resolveSavedFrames(for: layout, on: screen, isAssistantExpanded: model.isAssistantExpanded)
             }
         }
+
+        sizeVisualDock(&targetFrames, on: screen)
 
         // Existing panels morph in place.
         if duration > 0 {
@@ -968,9 +1006,9 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
                     ? CAMediaTimingFunction(controlPoints: 0.32, 1.28, 0.52, 1)
                     : CAMediaTimingFunction(name: .easeInEaseOut)
                 for placement in layout.placements {
-                    guard let panel = panels[placement.role], let card = targetFrames[placement.role] else { continue }
+                    guard let panel = panels[placement.role], !panel.isDraggingCard, !panel.inLiveResize, let card = targetFrames[placement.role] else { continue }
                     let windowFrame = PrismStageMetrics.windowFrame(forCardFrame: card)
-                    panel.animator().setFrame(windowFrame, display: true)
+                    if panel.frame != windowFrame { panel.animator().setFrame(windowFrame, display: true) }
                 }
             }, completionHandler: { [weak self] in
                 Task { @MainActor [weak self] in
@@ -979,7 +1017,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             })
         } else {
             for placement in layout.placements {
-                guard let panel = panels[placement.role], let card = targetFrames[placement.role] else { continue }
+                guard let panel = panels[placement.role], !panel.isDraggingCard, !panel.inLiveResize, let card = targetFrames[placement.role] else { continue }
                 let windowFrame = PrismStageMetrics.windowFrame(forCardFrame: card)
                 panel.setFrame(windowFrame, display: true)
             }
@@ -1034,9 +1072,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
             }
         }
 
-        overlay.syncScreen(screen)
-        overlay.model.morph(to: targetFrames, connectors: layout.connectors, animated: duration > 0)
-        overlay.orderBelow(orderedStageWindows)
+        syncConnectorScreens(frames: targetFrames, animated: duration > 0)
         syncZenDimmer(animated: animated)
     }
 
@@ -1047,7 +1083,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         } else if model.hoveredRole == role {
             model.hoveredRole = nil
         }
-        overlay.model.highlightedRole = model.hoveredRole ?? model.keyboardFocusedRole
+        overlays.values.forEach { $0.model.highlightedRole = model.hoveredRole ?? model.keyboardFocusedRole }
         containers[role]?.setHoverFlattened(hovering)
     }
 
@@ -1082,9 +1118,8 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         isHidden = false
         visibilityGeneration &+= 1
         isApplyingProgrammaticLayout = false
-        overlay.model.highlightedRole = nil
-        overlay.model.narratedRole = nil
-        overlay.hide(animated: animated)
+        narratedRole = nil
+        overlays.values.forEach { $0.hide(animated: animated) }
         if animated {
             zenDimmer.hide(animated: true, reduceMotion: reduceMotion)
         } else {
@@ -1128,49 +1163,51 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
 
     public func windowDidMove(_ notification: Notification) {
         guard let panel = notification.object as? PrismStagePanel,
-              let role = panel.role,
-              panels[role] === panel else { return }
-        guard !isApplyingProgrammaticLayout else { return }
-        userMovedRoles.insert(role)
-        if let movedScreen = panel.screen, role == .dock {
-            stageScreen = movedScreen
-            overlay.syncScreen(movedScreen)
-            zenDimmer.syncScreen(movedScreen)
+              panel.isDraggingCard || !isApplyingProgrammaticLayout else { return }
+        recordMove(of: panel)
+        if !panel.isDraggingCard && !panel.inLiveResize { savePlacement(of: panel) }
+    }
+
+    private func recordMove(of panel: PrismStagePanel) {
+        guard let role = panel.role, panels[role] === panel else { return }
+        let card = PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)
+        overrides.origins[role] = card.origin
+        // Add the next canvas as soon as the card straddles a display boundary.
+        if !overlays.keys.contains(where: { $0.frame.contains(card) }) {
+            syncConnectorScreens(frames: currentFramesFromWindows(), animated: false, live: true)
         }
-        let cardFrame = PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)
-        overlay.model.setLiveFrame(cardFrame, for: role)
-        if let model, let screen = panel.screen ?? activeScreen() {
-            PrismStagePreferences.saveFrame(
-                cardFrame,
-                for: role,
-                mode: model.layoutMode,
-                displayKey: displayKey(for: screen),
-                defaults: defaults
-            )
-        }
+        overlays.values.forEach { $0.model.setLiveFrame(card, for: role) }
     }
 
     public func windowDidResize(_ notification: Notification) {
         guard let panel = notification.object as? PrismStagePanel,
-              let role = panel.role,
-              panels[role] === panel else { return }
-        guard !isApplyingProgrammaticLayout else { return }
-        userResizedRoles.insert(role)
-        let cardFrame = PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)
-        overlay.model.setLiveFrame(cardFrame, for: role)
-        if let model, let screen = panel.screen ?? activeScreen() {
-            PrismStagePreferences.saveFrame(
-                cardFrame,
-                for: role,
-                mode: model.layoutMode,
-                displayKey: displayKey(for: screen),
-                defaults: defaults
-            )
+              let role = panel.role, panels[role] === panel, !isApplyingProgrammaticLayout else { return }
+        let card = PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)
+        overrides.sizes[role] = card.size
+        recordMove(of: panel)
+        if !panel.inLiveResize { savePlacement(of: panel) }
+    }
+
+    public func windowDidEndLiveResize(_ notification: Notification) {
+        if let panel = notification.object as? PrismStagePanel { savePlacement(of: panel) }
+    }
+
+    private func savePlacement(of panel: PrismStagePanel) {
+        guard let role = panel.role, panels[role] === panel, let model, let screen = activeScreen() else { return }
+        if overlays.count > 1 {
+            syncConnectorScreens(frames: currentFramesFromWindows(), animated: false, live: true)
         }
+        PrismStagePreferences.saveFrame(
+            PrismStageMetrics.cardFrame(forWindowFrame: panel.frame),
+            for: role,
+            mode: model.layoutMode,
+            displayKey: displayKey(for: screen),
+            defaults: defaults
+        )
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {
-        overlay.orderBelow(orderedStageWindows)
+        overlays.values.forEach { $0.orderBelow(orderedStageWindows) }
     }
 
     // MARK: Keyboard
@@ -1248,7 +1285,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
                 nextRole = backward ? orderedRoles[orderedRoles.count - 1] : orderedRoles[0]
             }
             model.keyboardFocusedRole = nextRole
-            overlay.model.highlightedRole = nextRole
+            overlays.values.forEach { $0.model.highlightedRole = nextRole }
             sound.play(.cardSelect, pan: pan(for: nextRole))
             return nil
         }
@@ -1344,7 +1381,12 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isPresented else { return }
-                self.applyLayout(animated: true, respectUserMoves: false, loadSavedFrames: true)
+                for (role, panel) in self.panels {
+                    if !Self.hasVisibleHeader(PrismStageMetrics.cardFrame(forWindowFrame: panel.frame)) {
+                        self.overrides.origins[role] = nil
+                    }
+                }
+                self.applyLayout(animated: true, respectUserMoves: true)
             }
         }
     }
@@ -1461,10 +1503,13 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         turnWatchTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(160))
-                guard let self, let model = self.model else { return }
+                guard !Task.isCancelled, let self, let model = self.model else { return }
                 guard let turn = model.session.turns.first(where: { $0.id == id }) else { return }
                 if !turn.isRunning {
                     if turn.error == nil {
+                        if model.activeAssistantTurn?.id == id {
+                            self.selectAssistantView(.preferred(for: turn))
+                        }
                         self.sound.play(.assistantReady, pan: self.pan(for: .dock))
                         let preview = [turn.displayPrompt, turn.prompt, model.plan?.headline]
                             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1497,11 +1542,11 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         model.narrationText = spoken
         switch target {
         case .brief:
-            overlay.model.narratedRole = .signal
+            narratedRole = .signal
         case .card:
-            overlay.model.narratedRole = .insights
+            narratedRole = .insights
         case .reply:
-            overlay.model.narratedRole = .dock
+            narratedRole = .dock
         }
 
         // Only adapt the spoken script when the user explicitly forced a different output language
@@ -1624,7 +1669,7 @@ extension PrismStageController: PrismStageActions {
         if let turn = session.turns.last {
             model.assistantTurnIDs.append(turn.id)
             model.assistantCursor = model.assistantTurnIDs.count - 1
-            model.assistantView = .answer
+            selectAssistantView(.preferred(for: turn))
             watchTurn(turn.id)
         }
         if !model.isAssistantExpanded {
@@ -1656,11 +1701,10 @@ extension PrismStageController: PrismStageActions {
         model.showConnectors.toggle()
         defaults.set(model.showConnectors, forKey: PrismStagePreferences.showConnectorsKey)
         sound.play(.cardSelect)
-        if model.showConnectors, let screen = activeScreen() {
-            overlay.model.morph(to: currentFramesFromWindows(), connectors: currentLayout?.connectors ?? [], animated: false)
-            overlay.show(on: screen, below: orderedStageWindows, animated: true)
+        if model.showConnectors {
+            syncConnectorScreens(frames: currentFramesFromWindows(), animated: true)
         } else {
-            overlay.hide(animated: true)
+            overlays.values.forEach { $0.hide(animated: true) }
         }
     }
 
@@ -1806,7 +1850,7 @@ extension PrismStageController: PrismStageActions {
             voicePreparationTask = nil
             model.isPreparingVoice = false
             model.narration = nil
-            overlay.model.narratedRole = nil
+            narratedRole = nil
             return
         }
         if model.narration == .brief, model.isStageSpeechActive {
@@ -1825,7 +1869,7 @@ extension PrismStageController: PrismStageActions {
             voicePreparationTask = nil
             model.isPreparingVoice = false
             model.narration = nil
-            overlay.model.narratedRole = nil
+            narratedRole = nil
             return
         }
         if model.isStageSpeechActive {
@@ -1848,7 +1892,7 @@ extension PrismStageController: PrismStageActions {
             voicePreparationTask = nil
             model.isPreparingVoice = false
             model.narration = nil
-            overlay.model.narratedRole = nil
+            narratedRole = nil
             return
         }
         if model.narration == .card(card.id), model.isStageSpeechActive {
@@ -1866,7 +1910,7 @@ extension PrismStageController: PrismStageActions {
             voicePreparationTask = nil
             model.isPreparingVoice = false
             model.narration = nil
-            overlay.model.narratedRole = nil
+            narratedRole = nil
             return
         }
         if model.narration == .reply(turn.id), model.isStageSpeechActive {
@@ -1875,6 +1919,19 @@ extension PrismStageController: PrismStageActions {
         }
         let text = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
         speak(text: text, target: .reply(turn.id))
+    }
+
+    func selectAssistantView(_ view: PrismStageModel.AssistantView) {
+        guard let model, model.assistantView != view else { return }
+        model.assistantView = view
+        model.theaterCanvas = false
+        if model.isAssistantExpanded { applyLayout(animated: true, respectUserMoves: true) }
+    }
+
+    func toggleCanvas() {
+        guard let model, model.assistantView == .visual else { return }
+        model.theaterCanvas.toggle()
+        applyLayout(animated: true, respectUserMoves: true)
     }
 
     func setAssistantExpanded(_ expanded: Bool) {
@@ -1888,6 +1945,7 @@ extension PrismStageController: PrismStageActions {
         let next = max(0, min(model.assistantTurnIDs.count - 1, model.assistantCursor + delta))
         guard next != model.assistantCursor else { return }
         model.assistantCursor = next
+        if let turn = model.activeAssistantTurn { selectAssistantView(.preferred(for: turn)) }
         sound.play(.cardSelect, pan: pan(for: .dock))
     }
 

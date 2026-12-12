@@ -248,6 +248,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         let host = NSHostingView(rootView: TickerSurfaceView(controller: self, floating: true))
         host.sizingOptions = []
         panel.contentView = host
+        MiniBoxWindowDragInstaller.install(on: panel, policy: .init(
+            onBegin: { [weak self] in self?.beginGesture() },
+            onEnd: { [weak self] window in self?.finishGesture(window.frame) }
+        ))
         panel.orderFrontRegardless()
         if state.selectedItemID != nil || commandOpen { expand() }
     }
@@ -360,11 +364,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     func finishGesture(_ frame: NSRect) {
         guard let previous = frameBeforeGesture else { return }
         frameBeforeGesture = nil
-        let final = clamped(frame)
+        // Native moves may deliberately straddle two displays. Only constrain custom resizes.
+        let final = previous.size == frame.size ? frame : clamped(frame)
         guard previous != final else { return }
         var before = rule
         before.frame = previous
-        hudPanel?.setFrame(final, display: true)
+        if hudPanel?.frame != final { hudPanel?.setFrame(final, display: true) }
         if baseline?.frame == nil { saveFrame(final) }
         MiniBoxAppContextStore.shared.suggestSurface(before: before, after: rule)
     }
@@ -505,7 +510,6 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         panel.hasShadow = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.onEscape = { [weak self] in self?.dismissQuickPost() }
 
@@ -533,6 +537,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             onCancel: { [weak self] in self?.dismissQuickPost() }
         )
         panel.contentView = NSHostingView(rootView: view)
+        MiniBoxWindowDragInstaller.install(on: panel)
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
 
@@ -804,6 +809,7 @@ private struct TickerQuickPostView: View {
                 }
                 .buttonStyle(.plain)
             }
+            .miniBoxWindowDragHandle()
 
             // Headline
             TextField("Headline, update, or reminder…", text: $headline)
@@ -865,6 +871,7 @@ private struct TickerQuickPostView: View {
         }
         .padding(16)
         .frame(width: 468)
+        .miniBoxWindowDragHandle(headerHeight: 44)
         .background(
             ZStack {
                 VisualEffectBackdrop(
@@ -990,23 +997,6 @@ private func extractLocalWorkspaceDirectory(from item: TickerItem) -> String? {
     return nil
 }
 
-// MARK: - Drag Grip Visual & Native Window Drag / Resize Helpers
-
-internal struct DragGripDots: View {
-    let color: Color
-
-    var body: some View {
-        VStack(spacing: 2.2) {
-            ForEach(0..<3, id: \.self) { _ in
-                HStack(spacing: 2.2) {
-                    Circle().fill(color).frame(width: 2, height: 2)
-                    Circle().fill(color).frame(width: 2, height: 2)
-                }
-            }
-        }
-    }
-}
-
 /// Captures the hosting `NSWindow` weakly so non-activating floating panels can focus inline inputs
 /// via `makeKeyAndOrderFront(nil)` without calling `NSApp.activate` or switching macOS Spaces.
 @MainActor
@@ -1042,88 +1032,7 @@ internal final class TickerHostWindowTrackingNSView: NSView {
     }
 }
 
-/// Reusable transparent native AppKit drag surface for all TickerTool floating headers.
-/// Uses non-blocking `mouseDown` / `mouseDragged` / `mouseUp` responder tracking so dragging
-/// works 100% reliably on `.nonactivatingPanel` AND regular `NSPanel` at 120Hz with zero freeze.
-internal struct TickerHeaderDragArea: NSViewRepresentable {
-    func makeNSView(context: Context) -> TickerHeaderDragNSView {
-        TickerHeaderDragNSView()
-    }
-
-    func updateNSView(_ nsView: TickerHeaderDragNSView, context: Context) {}
-}
-
-internal final class TickerHeaderDragNSView: NSView {
-    private var dragStartMouse: NSPoint?
-    private var dragStartOrigin: NSPoint?
-    private var didMove = false
-    private var pushedClosedHand = false
-
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard let window else {
-            super.mouseDown(with: event)
-            return
-        }
-        dragStartMouse = NSEvent.mouseLocation
-        dragStartOrigin = window.frame.origin
-        didMove = false
-        if !pushedClosedHand {
-            NSCursor.closedHand.push()
-            pushedClosedHand = true
-        }
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let window,
-              let startMouse = dragStartMouse,
-              let startOrigin = dragStartOrigin else {
-            super.mouseDragged(with: event)
-            return
-        }
-        let currentMouse = NSEvent.mouseLocation
-        let dx = currentMouse.x - startMouse.x
-        let dy = currentMouse.y - startMouse.y
-        if !didMove {
-            guard hypot(dx, dy) >= 2.0 else { return }
-            didMove = true
-            (window.delegate as? TickerHUDController)?.beginGesture()
-        }
-        window.setFrameOrigin(NSPoint(x: round(startOrigin.x + dx), y: round(startOrigin.y + dy)))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let moved = didMove
-        let targetWindow = window
-        endDragSession()
-        if moved, let targetWindow {
-            (targetWindow.delegate as? TickerHUDController)?.finishGesture(targetWindow.frame)
-        }
-    }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil {
-            endDragSession()
-        }
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    private func endDragSession() {
-        if pushedClosedHand {
-            NSCursor.pop()
-            pushedClosedHand = false
-        }
-        dragStartMouse = nil
-        dragStartOrigin = nil
-        didMove = false
-    }
-}
+typealias TickerHeaderDragArea = MiniBoxWindowDragRegion
 
 struct VisualEffectBackdrop: NSViewRepresentable {
     let material: NSVisualEffectView.Material

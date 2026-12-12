@@ -250,6 +250,7 @@ public final class SnapShotMiniApp: MiniApp {
         window.isReleasedWhenClosed = false
         window.center()
         window.contentView = NSHostingView(rootView: view)
+        MiniBoxWindowDragInstaller.install(on: window)
 
         self.galleryWindow = window
         NSApp.activate(ignoringOtherApps: true)

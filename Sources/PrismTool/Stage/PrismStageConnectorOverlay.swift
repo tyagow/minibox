@@ -217,6 +217,7 @@ final class PrismStageConnectorOverlayController {
         if let existing = panel {
             overlay = existing
         } else {
+            // minibox-audit:ignore APPKIT-004 -- Click-through connector overlay follows the Stage display
             overlay = NSPanel(
                 contentRect: frame,
                 styleMask: [.borderless, .nonactivatingPanel],

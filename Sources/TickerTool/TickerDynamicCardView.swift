@@ -1496,6 +1496,13 @@ public struct TickerDynamicCardView: View {
 
     // MARK: - Committed Receipt & Closed Banners
 
+    private func savedReplyTitle(_ interaction: TickerInteractionState) -> String {
+        let recipient = liveItem.authenticatedSource
+            ?? TickerPrincipalStore.shared.principals.first { $0.id == interaction.ownerPrincipalID }?.name
+            ?? "o agente"
+        return "Resposta salva · aguardando \(recipient) retomar"
+    }
+
     private func committedReceiptCard(
         interaction: TickerInteractionState,
         response: TickerUserResponse
@@ -1505,7 +1512,7 @@ public struct TickerDynamicCardView: View {
 
         let (accent, iconName, status) = receiptStatus(interaction)
         let isAwaitingPickup = receipt == nil && interaction.deliveredToAgentAt == nil
-        let headlineText = isAwaitingPickup ? "Salvo · aguardando retirada" : status
+        let headlineText = isAwaitingPickup ? savedReplyTitle(interaction) : status
         let detail = receipt?.detail ?? (isAwaitingPickup ? interaction.deliveryError : nil)
         let timeReference = receipt?.updatedAt ?? interaction.deliveredToAgentAt ?? response.respondedAt
 
@@ -1526,33 +1533,35 @@ public struct TickerDynamicCardView: View {
 
                 Spacer()
 
-                if isAwaitingPickup {
-                    Button {
-                        let summary = "[\(response.actionLabel)] \(response.inputText ?? "")".trimmingCharacters(in: .whitespacesAndNewlines)
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(summary, forType: .string)
-                        copiedReplyConfirmation = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                            copiedReplyConfirmation = false
-                        }
-                    } label: {
-                        HStack(spacing: metrics.space(3.5)) {
-                            Image(systemName: copiedReplyConfirmation ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                            Text(copiedReplyConfirmation ? "Copiado!" : "Copiar")
-                                .font(metrics.font(10, weight: .semibold))
-                        }
-                        .foregroundStyle(style.primaryText)
-                        .padding(.horizontal, metrics.space(7.5))
-                        .padding(.vertical, metrics.space(3))
-                        .background(Capsule().fill(Color.white.opacity(0.09)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Copiar sua resposta para colar diretamente no agente se ele estiver offline")
-                } else {
+                if !isAwaitingPickup {
                     Text(response.responder)
                         .font(metrics.font(10.5, weight: .medium))
                         .foregroundStyle(style.tertiaryText)
+                }
+            }
+
+            if isAwaitingPickup {
+                Button {
+                    var summary = "[MiniBox 2-Way Reply] interaction_id=\(interaction.interactionID) response_id=\(response.id.uuidString) action=\(response.actionID) note=\(response.inputText ?? "")"
+                    if !response.formValues.isEmpty || !response.selectedChoices.isEmpty || !response.checkedIDs.isEmpty {
+                        let fields = response.toDictionary().filter { ["form_values", "selected_choices", "checked_ids"].contains($0.key) }
+                        if let data = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys) {
+                            summary += "\n" + String(decoding: data, as: UTF8.self)
+                        }
+                    }
+                    NSPasteboard.general.clearContents()
+                    copiedReplyConfirmation = NSPasteboard.general.setString(summary, forType: .string)
+                } label: {
+                    Label(copiedReplyConfirmation ? "Copiado ✓" : "Copiar resposta", systemImage: "doc.on.doc")
+                        .font(metrics.font(11, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Copiar a resposta com os identificadores da interação e da resposta")
+                .task(id: copiedReplyConfirmation) {
+                    guard copiedReplyConfirmation else { return }
+                    try? await Task.sleep(for: .milliseconds(1600))
+                    if !Task.isCancelled { copiedReplyConfirmation = false }
                 }
             }
 
@@ -1683,7 +1692,7 @@ public struct TickerDynamicCardView: View {
             draft.hasUnconfirmedObserverDraft = false
             let toastTitle = isLive
                 ? "✓ Resposta salva · enviando ao agente · \(response.actionLabel)"
-                : "✓ Resposta salva · aguardando agente buscar · \(response.actionLabel)"
+                : "✓ \(savedReplyTitle(interaction)) · \(response.actionLabel)"
             ToastHUD.shared.show(
                 title: toastTitle,
                 subtitle: response.inputText ?? liveItem.text,

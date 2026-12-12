@@ -364,6 +364,7 @@ public final class DigestMiniApp: MiniApp {
         window.isReleasedWhenClosed = false
         window.center()
         window.contentView = NSHostingView(rootView: view)
+        MiniBoxWindowDragInstaller.install(on: window)
 
         self.digestWindow = window
         NSApp.activate(ignoringOtherApps: true)

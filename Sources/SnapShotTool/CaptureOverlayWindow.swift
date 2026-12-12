@@ -318,6 +318,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
     }
 }
 
+// minibox-audit:ignore APPKIT-004 -- Full-screen capture overlay reserves dragging for region selection
 private final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }

@@ -789,12 +789,12 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         window.title = "MiniBox"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 980, height: 640)
         window.center()
         window.setFrameAutosaveName("MiniBoxHubWindowV2")
-        window.contentView = NSHostingView(rootView: view.miniBoxDisplay(.hub))
+        window.contentView = NSHostingView(rootView: view.miniBoxDisplay(.hub).miniBoxWindowDragHandle(headerHeight: 44))
+        MiniBoxWindowDragInstaller.install(on: window)
 
         self.hubWindow = window
         NSApp.activate(ignoringOtherApps: true)
@@ -844,6 +844,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         window.minSize = NSSize(width: 660, height: 520)
         window.center()
         window.contentView = NSHostingView(rootView: view)
+        MiniBoxWindowDragInstaller.install(on: window)
 
         self.settingsWindow = window
         NSApp.activate(ignoringOtherApps: true)
@@ -874,6 +875,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         window.minSize = NSSize(width: 820, height: 560)
         window.center()
         window.contentView = NSHostingView(rootView: view)
+        MiniBoxWindowDragInstaller.install(on: window)
 
         standaloneWindows[app.id] = window
         NSApp.activate(ignoringOtherApps: true)
@@ -907,6 +909,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             window?.close()
         }
         window.contentView = NSHostingView(rootView: view)
+        MiniBoxWindowDragInstaller.install(on: window)
 
         self.changelogWindow = window
         NSApp.activate(ignoringOtherApps: true)

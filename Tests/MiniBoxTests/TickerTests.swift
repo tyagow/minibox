@@ -860,14 +860,16 @@ struct TickerTests {
         #expect(curlNoAuth.contains("dedupe_key"))
         #expect(!curlNoAuth.contains("Authorization: Bearer"))
 
-        // Enable Bearer auth -> curl & MCP JSON automatically include Bearer token header
+        // Enable Bearer auth -> curl & MCP JSON reference MINIBOX_TOKEN without embedding raw secrets
         config.requireAuthToken = true
         let curlWithAuth = TickerInstructionPackBuilder.curlUrgentExample(config: config)
-        #expect(curlWithAuth.contains("Authorization: Bearer \(config.authToken)"))
+        #expect(curlWithAuth.contains("Authorization: Bearer ${MINIBOX_TOKEN:?}"))
+        #expect(!curlWithAuth.contains(config.authToken))
 
         let mcpJSON = TickerInstructionPackBuilder.mcpConfigJSON(config: config)
         #expect(mcpJSON.contains("minibox-mcp-hub"))
-        #expect(mcpJSON.contains("Bearer \(config.authToken)"))
+        #expect(mcpJSON.contains("Bearer ${env:MINIBOX_TOKEN}"))
+        #expect(!mcpJSON.contains(config.authToken))
     }
 
     @Test("TickerMCPHandler exposes minibox_agent_instructions and dynamically bridges MiniBoxMCPRegistry tools")

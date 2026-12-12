@@ -41,7 +41,7 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.prompt = prompt
         self.displayPrompt = displayPrompt
         self.markdown = markdown
-        self.visualArtifact = visualArtifact
+        self.visualArtifact = visualArtifact ?? PrismOutputParser.extractVisualArtifact(from: markdown)
         self.deSlopReport = deSlopReport
         self.calmBrief = calmBrief
         self.webSources = webSources
@@ -57,7 +57,7 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.prompt = stored.prompt
         self.displayPrompt = stored.displayPrompt
         self.markdown = stored.markdown
-        self.visualArtifact = stored.visualArtifact
+        self.visualArtifact = stored.visualArtifact ?? PrismOutputParser.extractVisualArtifact(from: stored.markdown)
         self.deSlopReport = stored.deSlopReport
         self.calmBrief = stored.calmBrief
         self.webSources = stored.webSources ?? []
@@ -449,7 +449,7 @@ public final class PrismCardSession {
 
     fileprivate func switchSplash(to tier: MiniBoxSplashTier) {
         let state = MiniBoxSplashTierState.shared
-        guard effectiveProfile.backend == .splashLocal, state.switchingTo == nil else { return }
+        guard state.installedTiers.contains(tier), state.switchingTo == nil else { return }
         let previous = profileOverride
         let next = PrismProfile(backend: .splashLocal, model: tier.defaultModelID, effort: effectiveProfile.effort,
                                 endpointURL: tier.endpointURL, timeoutSeconds: effectiveProfile.timeoutSeconds)
@@ -1062,6 +1062,8 @@ final class PrismCardHostState {
     var showHistorySidebar: Bool = false
     var historyQuery: String = ""
     var isHistorySearchFocused: Bool = false
+    var showModelSwitcherPopover = false
+    @ObservationIgnored var handleModelKey: ((UInt16) -> Bool)?
     var commandFocusTrigger: Int = 0
     var voiceStartTrigger: Int = 0
     var historyStack: [UUID] = []
@@ -1801,11 +1803,9 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         cardPanel.hasShadow = true
         cardPanel.isReleasedWhenClosed = false
         applyPinLevel(to: cardPanel, pinned: newSession.isPinned)
-        // CRITICAL: Keep false so dragging over text ALWAYS selects text cleanly!
-        // Window dragging is handled explicitly by WindowDragHandleView in the top titlebar.
-        cardPanel.isMovableByWindowBackground = false
         cardPanel.minSize = NSSize(width: 560, height: 440)
         cardPanel.delegate = self
+        cardPanel.hostState = host
         cardPanel.onClearHistorySearchIfFocused = { [weak self] in
             guard let host = self?.hostState,
                   host.isHistorySearchFocused,
@@ -1906,6 +1906,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         let hosting = NSHostingView(rootView: rootView.miniBoxDisplay(.prism))
         hosting.sizingOptions = []
         cardPanel.contentView = hosting
+        MiniBoxWindowDragInstaller.install(on: cardPanel)
         self.panel = cardPanel
 
         cardPanel.alphaValue = 0
@@ -1923,13 +1924,32 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 }
 
 private final class PrismCardWindow: NSWindow {
+    weak var hostState: PrismCardHostState?
     var onEscape: (() -> Void)?
     var onClearHistorySearchIfFocused: (() -> Bool)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    // AppKit's field editor consumes Escape and vertical arrows before SwiftUI sees them.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, let hostState, hostState.showModelSwitcherPopover {
+            if event.keyCode == 53 {
+                cancelOperation(nil)
+                return
+            }
+            if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+               (firstResponder as? NSTextView)?.hasMarkedText() != true,
+               hostState.handleModelKey?(event.keyCode) == true { return }
+        }
+        super.sendEvent(event)
+    }
+
     override func cancelOperation(_ sender: Any?) {
+        if let hostState, hostState.showModelSwitcherPopover {
+            hostState.showModelSwitcherPopover = false
+            return
+        }
         if let onClearHistorySearchIfFocused, onClearHistorySearchIfFocused() {
             if firstResponder is NSTextView {
                 makeFirstResponder(nil)
@@ -2014,7 +2034,6 @@ private struct PrismFloatingCardView: View {
     let onHideWindow: () -> Void
     let onReRunFresh: () -> Void
 
-    @AppStorage(PrismCardSession.autoScrollDefaultsKey) private var autoScrollOnFinish: Bool = true
     @AppStorage(PrismReadingMode.defaultsKey) private var readingModeRaw: String = PrismReadingMode.relief.rawValue
     @State private var historyFilter: PrismSessionFilter = .all
     @State private var isDropTargeted: Bool = false
@@ -2030,7 +2049,8 @@ private struct PrismFloatingCardView: View {
     @State private var showModePopover: Bool = false
     @State private var showWorkspacePopover: Bool = false
     private let splash = MiniBoxSplashTierState.shared
-    @State private var showModelSwitcherPopover: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var showModelSwitcherPopover: Bool { hostState.showModelSwitcherPopover }
     @State private var showShortcutsPopover: Bool = false
     @State private var scratchInputText: String = ""
     @State private var hoverHint: PrismHoverHint?
@@ -2228,10 +2248,45 @@ private struct PrismFloatingCardView: View {
         .font(.system(size: 13, weight: .medium))
         .padding(.leading, 88).padding(.trailing, 12)
         .frame(height: max(44, metrics.controlHeight(38)))
-        .background(WindowDragHandleView())
+        .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
     var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                cardContent
+                    .disabled(showModelSwitcherPopover)
+                    .allowsHitTesting(!showModelSwitcherPopover)
+                    .accessibilityHidden(showModelSwitcherPopover)
+                if showModelSwitcherPopover {
+                    Button { hostState.showModelSwitcherPopover = false } label: {
+                        Color.black.opacity(0.42).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .accessibilityHidden(true)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    PrismModelCommandOverlay(hostState: hostState)
+                        .frame(width: max(0, min(540, proxy.size.width - 32)),
+                               height: max(0, min(560, proxy.size.height - 40)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: showModelSwitcherPopover)
+        .background {
+            Button("") { hostState.showModelSwitcherPopover.toggle() }
+                .keyboardShortcut("m", modifiers: .command)
+                .disabled(tickerOnly)
+                .frame(width: 0, height: 0)
+                .opacity(0.001)
+                .accessibilityHidden(true)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var cardContent: some View {
         VStack(spacing: 0) {
             workspaceHeader
             Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
@@ -2329,11 +2384,6 @@ private struct PrismFloatingCardView: View {
                 .keyboardShortcut("4", modifiers: .command)
 
                 Button("") {
-                    showModelSwitcherPopover.toggle()
-                }
-                .keyboardShortcut("m", modifiers: .command)
-
-                Button("") {
                     showWorkspacePopover.toggle()
                 }
                 .keyboardShortcut("o", modifiers: .command)
@@ -2359,6 +2409,7 @@ private struct PrismFloatingCardView: View {
         }
         .onChange(of: tickerOnly) { _, hidden in
             if hidden {
+                hostState.showModelSwitcherPopover = false
                 clearHover()
                 voiceController.stopListening(commitFinal: false)
             }
@@ -2370,6 +2421,7 @@ private struct PrismFloatingCardView: View {
             startVoiceDictation()
         }
         .onChange(of: session.sessionID) { _, _ in
+            hostState.showModelSwitcherPopover = false
             showManualContextComposer = false
             scratchInputText = session.ingested.text
             if isEmptyQuickChat {
@@ -2381,7 +2433,9 @@ private struct PrismFloatingCardView: View {
         }
         .onChange(of: showModePopover) { _, open in if open { clearHover() } }
         .onChange(of: showWorkspacePopover) { _, open in if open { clearHover() } }
-        .onChange(of: showModelSwitcherPopover) { _, open in if open { clearHover() } }
+        .onChange(of: showModelSwitcherPopover) { _, open in
+            if open { clearHover() } else { scheduleCommandFocus() }
+        }
         .onChange(of: showShortcutsPopover) { _, open in if open { clearHover() } }
         .onChange(of: showMemoryPopover) { _, open in if open { clearHover() } }
         .onChange(of: showSystemPopover) { _, open in if open { clearHover() } }
@@ -2423,10 +2477,9 @@ private struct PrismFloatingCardView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $isDropTargeted) { providers in
-            !tickerOnly && handleDroppedProviders(providers)
+            !showModelSwitcherPopover && !tickerOnly && handleDroppedProviders(providers)
         }
         .animation(.easeOut(duration: 0.12), value: hoverHint)
-        .preferredColorScheme(.dark)
     }
 
     private func hoverLabelPill(_ hint: PrismHoverHint) -> some View {
@@ -2538,7 +2591,7 @@ private struct PrismFloatingCardView: View {
     private func scheduleCommandFocus() {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(35))
-            guard !tickerOnly, !bus.expanded || !bus.state.isUserEditing else { return }
+            guard !showModelSwitcherPopover, !tickerOnly, !bus.expanded || !bus.state.isUserEditing else { return }
             isCommandFocused = true
         }
     }
@@ -2896,7 +2949,7 @@ private struct PrismFloatingCardView: View {
         }
         .padding(.trailing, metrics.space(12))
         .frame(minHeight: metrics.controlHeight(38))
-        .background(WindowDragHandleView())
+        .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
     private func headerActionPill(
@@ -3587,108 +3640,21 @@ private struct PrismFloatingCardView: View {
         } else if session.turns.isEmpty && !session.isRunning {
             emptySessionArea
         } else {
-            ScrollViewReader { proxy in
-                VStack(spacing: 0) {
-                    if !isPureQuickChat {
-                        calmReadingModeStrip
-                        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
-                    }
-
-                    ZStack(alignment: .bottomTrailing) {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: metrics.space(20)) {
-                                ForEach(session.turns) { turn in
-                                    turnCard(turn, isLatest: turn.id == session.turns.last?.id)
-                                        .id(turn.id)
-                                }
-                                Color.clear
-                                    .frame(height: 1)
-                                    .id("prism-thread-bottom")
-                            }
-                            .frame(maxWidth: isPureQuickChat ? 780 : .infinity, alignment: .leading)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.horizontal, isPureQuickChat ? 22 : 18)
-                            .padding(.top, metrics.space(18))
-                            .padding(.bottom, metrics.space(26))
-                        }
-
-                        // Subtle Scroll-to-Bottom pill only when thread has multiple turns
-                        if session.turns.count > 1 {
-                            HStack(spacing: metrics.space(4)) {
-                                Button {
-                                    autoScrollOnFinish.toggle()
-                                } label: {
-                                    Image(systemName: autoScrollOnFinish ? "arrow.down.to.line.circle.fill" : "arrow.down.to.line.circle")
-                                        .font(.system(size: metrics.icon(11.5), weight: .semibold))
-                                        .foregroundStyle(autoScrollOnFinish ? prismAccent : .white.opacity(0.54))
-                                        .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
-                                }
-                                .buttonStyle(.plain)
-                                .onHover { hovering in
-                                    setHover(
-                                        hovering,
-                                        id: "thread.autoscroll",
-                                        title: autoScrollOnFinish ? "Auto-Scroll: On" : "Auto-Scroll: Off",
-                                        detail: autoScrollOnFinish
-                                            ? "Desce automaticamente ao terminar resposta"
-                                            : "Mantém posição de leitura",
-                                        symbol: "arrow.down.to.line.circle",
-                                        accent: prismAccent,
-                                        placement: .bottom
-                                    )
-                                }
-
-                                Rectangle()
-                                    .fill(Color.white.opacity(0.12))
-                                    .frame(width: 1, height: 12)
-
-                                Button {
-                                    scrollToBottom(proxy: proxy, animated: true)
-                                } label: {
-                                    Image(systemName: "arrow.down")
-                                        .font(.system(size: metrics.icon(10.5), weight: .bold))
-                                        .foregroundStyle(.white.opacity(hoveredControlID == "thread.bottom" ? 1.0 : 0.78))
-                                        .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
-                                }
-                                .buttonStyle(.plain)
-                                .onHover { hovering in
-                                    setHover(
-                                        hovering,
-                                        id: "thread.bottom",
-                                        title: "Ir para o final",
-                                        detail: "Rolar direto para a última resposta",
-                                        symbol: "arrow.down",
-                                        accent: prismAccent,
-                                        placement: .bottom
-                                    )
-                                }
-                            }
-                            .padding(.horizontal, metrics.space(4))
-                            .padding(.vertical, metrics.space(2))
-                            .background(
-                                Capsule()
-                                    .fill(Color(red: 0.08, green: 0.085, blue: 0.11).opacity(0.90))
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
-                            )
-                            .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
-                            .padding(.trailing, metrics.space(16))
-                            .padding(.bottom, metrics.space(10))
+            VStack(spacing: 0) {
+                if !isPureQuickChat {
+                    calmReadingModeStrip
+                    Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.75)
+                }
+                PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count) {
+                    VStack(alignment: .leading, spacing: metrics.space(24)) {
+                        ForEach(session.turns) { turn in
+                            turnCard(turn, isLatest: turn.id == session.turns.last?.id)
                         }
                     }
-                    .onChange(of: session.turns.count) { _, _ in
-                        guard autoScrollOnFinish else { return }
-                        scrollToBottom(proxy: proxy, animated: true)
-                    }
-                    .onChange(of: session.isRunning) { wasRunning, isRunning in
-                        guard wasRunning && !isRunning && autoScrollOnFinish else { return }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(50))
-                            scrollToBottom(proxy: proxy, animated: true)
-                        }
-                    }
+                    .frame(maxWidth: isPureQuickChat ? 780 : .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, metrics.space(isPureQuickChat ? 22 : 18))
+                    .padding(.vertical, metrics.space(20))
                 }
             }
         }
@@ -3735,16 +3701,6 @@ private struct PrismFloatingCardView: View {
         }
         .padding(.horizontal, metrics.space(18))
         .padding(.vertical, metrics.space(7))
-    }
-
-    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
-        if animated {
-            withAnimation(.easeOut(duration: 0.22)) {
-                proxy.scrollTo("prism-thread-bottom", anchor: .bottom)
-            }
-        } else {
-            proxy.scrollTo("prism-thread-bottom", anchor: .bottom)
-        }
     }
 
     private var quickProjectSuggestions: [(name: String, path: String)] {
@@ -4035,7 +3991,6 @@ private struct PrismFloatingCardView: View {
         return VStack(alignment: .leading, spacing: metrics.space(12)) {
             if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
                 if isPureQuickChat {
-                    // Clean right-aligned obsidian user bubble (hugs text width naturally, selectable, zero bonequinho)
                     HStack(spacing: 0) {
                         Spacer(minLength: 56)
                         Text(visiblePrompt)
@@ -4047,12 +4002,8 @@ private struct PrismFloatingCardView: View {
                             .padding(.horizontal, metrics.space(14))
                             .padding(.vertical, metrics.space(9.5))
                             .background(
-                                RoundedRectangle(cornerRadius: metrics.corner(15), style: .continuous)
-                                    .fill(Color.white.opacity(0.085))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: metrics.corner(15), style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
+                                RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
+                                    .fill(Color.white.opacity(0.075))
                             )
                             .frame(maxWidth: 540, alignment: .trailing)
                     }
@@ -4546,7 +4497,7 @@ private struct PrismFloatingCardView: View {
         let isActive = splash.activeTier != nil && (pinned ?? resident) == splash.activeTier
         let badge = resident.map { "\($0.shortBadge) · \(activeProfile.effort.label)" } ?? activeProfile.badgeLabel
         return Button {
-            showModelSwitcherPopover.toggle()
+            hostState.showModelSwitcherPopover.toggle()
         } label: {
             HStack(spacing: metrics.space(5)) {
                 if changing {
@@ -4586,9 +4537,6 @@ private struct PrismFloatingCardView: View {
         .buttonStyle(.plain)
         .task(id: local && !session.isRunning) {
             if local && !session.isRunning { await splash.refresh() }
-        }
-        .popover(isPresented: $showModelSwitcherPopover, arrowEdge: .top) {
-            PrismModelSwitcherPopover(session: session)
         }
         .onHover { hovering in
             setHover(
@@ -5728,397 +5676,446 @@ private struct PrismItemMemoryPopover: View {
     }
 }
 
-// MARK: - On-the-Fly Model, Harness & Effort Switcher Popover
+// MARK: - Model command palette (⌘M)
 
-private struct PrismModelSwitcherPopover: View {
-    @Environment(\.miniboxScale) private var metrics
-    @Bindable var session: PrismCardSession
-    private let splash = MiniBoxSplashTierState.shared
-    @Bindable private var catalog = MiniBoxModelCatalog.shared
-    @Bindable private var keyVault = MiniBoxAIKeyVault.shared
-
-    @State private var customModelDraft: String = ""
-    @State private var customEndpointDraft: String = ""
-    @State private var customCommandDraft: String = ""
-
-    private var activeProfile: PrismProfile {
-        session.effectiveProfile
+enum PrismModelSwitcherSearch {
+    enum Category: String, CaseIterable {
+        case all = "Todos", local = "Local", cli = "CLI / MCP", cloud = "Cloud"
     }
 
-    private var activeBackend: MiniBoxAIBackend {
-        activeProfile.backend
-    }
+    struct Row: Identifiable {
+        let backend: MiniBoxAIBackend
+        let model: MiniBoxModelOption
+        var tier: MiniBoxSplashTier?
+        var missingKey = false
 
-    private var catalogState: MiniBoxProviderModelsState {
-        catalog.state(
-            for: activeBackend,
-            endpointURL: activeProfile.endpointURL,
-            apiKey: activeProfile.apiKey,
-            apiKeyEnvVar: activeProfile.apiKeyEnvVar
-        )
-    }
+        var id: String { "\(backend.rawValue):\(model.id)" }
+        var category: Category { backend.isLocal ? .local : backend.usesHTTP ? .cloud : .cli }
 
-    private var modelOptions: [MiniBoxModelOption] {
-        var list = catalogState.models
-        let id = modelPickerBinding.wrappedValue
-        if !list.contains(where: { $0.id == id }) {
-            let tier = MiniBoxSplashTier.from(profile: activeProfile)
-            list.insert(MiniBoxModelOption(id: id, displayName: tier?.displayName,
-                                           badge: tier == nil ? "Custom" : "Local"), at: 0)
+        init(backend: MiniBoxAIBackend, model: MiniBoxModelOption, missingKey: Bool = false) {
+            self.backend = backend
+            self.model = model
+            self.missingKey = missingKey
         }
-        return list
+
+        init(tier: MiniBoxSplashTier) {
+            self.init(backend: .splashLocal, model: .init(id: tier.defaultModelID, displayName: tier.displayName))
+            self.tier = tier
+        }
     }
 
-    private var refreshTaskIdentity: String {
-        let hasKey = activeBackend.vaultProvider.map { keyVault.keySource(for: $0).isConfigured } ?? false
-        return "\(activeBackend.rawValue)|\(activeProfile.endpointURL)|\(hasKey ? "k1" : "k0")"
+    // Keep provider and catalog order within each rank, including an unfiltered search.
+    static func filter(_ rows: [Row], query: String, category: Category = .all) -> [Row] {
+        let candidates = rows.filter { category == .all || $0.category == category }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !term.isEmpty else { return candidates }
+        return candidates.compactMap { row -> (Int, Row)? in
+            let names = [row.tier?.rawValue ?? "", row.backend.shortName.lowercased(),
+                         row.model.displayName.lowercased(), row.model.id.lowercased()]
+            if names.contains(term) { return (0, row) }
+            if names.contains(where: { $0.hasPrefix(term) }) { return (1, row) }
+            // Prefix-only provider matches keep "pi" distinct from "API" and "Anthropic".
+            let provider = row.backend.displayName.lowercased().split { !$0.isLetter && !$0.isNumber }
+            if (term.count >= 3 && names.suffix(2).contains(where: { $0.contains(term) }))
+                || provider.contains(where: { $0.hasPrefix(term) })
+                || row.category.rawValue.lowercased().contains(term) { return (2, row) }
+            return nil
+        }.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+}
+
+private struct PrismModelCommandOverlay: View {
+    private typealias Search = PrismModelSwitcherSearch
+    private enum Field { case search, model, endpoint, command }
+
+    @Environment(\.miniboxScale) private var metrics
+    let hostState: PrismCardHostState
+    private var session: PrismCardSession { hostState.activeSession }
+    private func dismiss() { hostState.showModelSwitcherPopover = false }
+    private let splash = MiniBoxSplashTierState.shared
+    private let catalog = MiniBoxModelCatalog.shared
+
+    @State private var query = ""
+    @State private var category = Search.Category.all
+    @State private var selection: String?
+    @State private var custom: PrismProfile?
+    @FocusState private var focus: Field?
+
+    private var active: PrismProfile { session.effectiveProfile }
+
+    private func profile(for backend: MiniBoxAIBackend) -> PrismProfile {
+        if backend == active.backend {
+            return session.resolvedExecutionProfile(for: session.chatMode.routingTier)
+        }
+        return PrismProfile(backend: backend, effort: active.effort)
     }
 
-    private enum Category: String, CaseIterable {
-        case local = "Local", cli = "CLI / MCP", cloud = "Cloud"
+    private func state(for profile: PrismProfile) -> MiniBoxProviderModelsState {
+        catalog.state(for: profile.backend, endpointURL: profile.endpointURL,
+                      apiKey: profile.apiKey, apiKeyEnvVar: profile.apiKeyEnvVar)
+    }
 
-        var providers: [MiniBoxAIBackend] {
-            switch self {
-            case .local: [.splashLocal, .ollama, .lmStudio]
-            case .cli: [.codexCLI, .claudeCLI, .piCLI, .customCLI]
-            case .cloud: [.openAI, .anthropic, .gemini, .openRouter, .openAICompatible]
+    private func refresh(_ backend: MiniBoxAIBackend, force: Bool) async {
+        guard backend.usesHTTP else { return }
+        let profile = profile(for: backend)
+        await catalog.refreshModels(for: backend, endpointURL: profile.endpointURL,
+                                    apiKey: profile.apiKey, apiKeyEnvVar: profile.apiKeyEnvVar, force: force)
+    }
+
+    private var results: [Search.Row] {
+        let providers: [MiniBoxAIBackend] = [
+            .splashLocal, .ollama, .lmStudio, .codexCLI, .claudeCLI, .piCLI, .customCLI,
+            .openAI, .anthropic, .gemini, .openRouter, .openAICompatible
+        ]
+        var rows = MiniBoxSplashTier.allCases.filter { splash.installedTiers.contains($0) }.map(Search.Row.init(tier:))
+        for backend in providers {
+            let profile = profile(for: backend)
+            let missing = backend.requiresAPIKey && profile.resolvedAPIKey() == nil
+            var options = state(for: profile).models
+            if backend == active.backend, !profile.model.isEmpty, !options.contains(where: { $0.id == profile.model }) {
+                options.insert(MiniBoxModelOption(id: profile.model), at: 0)
+            }
+            for model in options {
+                if backend == .splashLocal, !splash.installedTiers.isEmpty {
+                    var candidate = profile
+                    candidate.model = model.id
+                    if MiniBoxSplashTier.from(profile: candidate) != nil { continue }
+                }
+                rows.append(Search.Row(backend: backend, model: model, missingKey: missing))
             }
         }
-    }
-
-    @State private var browsing: Category?
-    @State private var showCustomID: Bool?
-    @FocusState private var editingID: Bool
-
-    private var category: Category {
-        browsing ?? (activeBackend.isLocal ? .local : activeBackend.usesHTTP ? .cloud : .cli)
-    }
-
-    private var customIDExpanded: Bool {
-        showCustomID ?? (!activeProfile.model.isEmpty && MiniBoxSplashTier.from(profile: activeProfile) == nil
-            && !catalogState.models.contains { $0.id == activeProfile.model })
+        return Search.filter(rows, query: query, category: category)
     }
 
     var body: some View {
-        MiniBoxPopoverShell(size: .studio) {
-            MiniBoxPopoverHeader(icon: "cpu", accent: prismAccent, title: "Modelo, Harness & Effort",
-                                 subtitle: "O histórico e a memória do chat são mantidos.",
-                                 badge: session.profileOverride == nil ? "Auto · \(session.chatMode.routingTier.shortLabel)" : "Manual")
-            providers
-            if activeBackend == .splashLocal && !splash.installedTiers.isEmpty {
-                splashSwitcher
-            } else if activeBackend == .openAICompatible {
-                MiniBoxPopoverSection(title: "Endpoint URL") {
-                    field(activeBackend.defaultEndpointURL, text: $customEndpointDraft)
-                        .onChange(of: customEndpointDraft) { applyEndpointDraft() }
-                }
-            } else if activeBackend == .customCLI {
-                MiniBoxPopoverSection(title: "Comando CLI personalizado") {
-                    field("Comando que lê stdin", text: $customCommandDraft)
-                        .onChange(of: customCommandDraft) { applyCustomCommandDraft() }
-                }
+        let rows = results
+        let choices = rows.filter(canSelect)
+        let selected = choices.first { $0.id == selection } ?? choices.first
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(18), style: .continuous)
+        VStack(spacing: 0) {
+            searchHeader
+            Divider()
+            filters
+            if let draft = Binding($custom) {
+                customEditor(draft)
+            } else {
+                modelList(rows, selected: selected?.id)
             }
-            modelSelector
-            MiniBoxPopoverSection(title: "Effort / Thinking") {
-                HStack(spacing: metrics.space(6)) {
-                    ForEach(PrismEffort.allCases) { effort in
-                        MiniBoxPopoverSegment(effort.label, selected: activeProfile.effort == effort, accent: prismAccent) {
-                            var updated = activeProfile
-                            updated.effort = effort
-                            session.setProfileOverride(updated)
-                        }
-                    }
-                }
-            }
+            Divider()
+            effortStrip
             footer
         }
-        .onAppear { syncDraftsFromSession() }
-        .onChange(of: session.profileOverride) { syncDraftsFromSession() }
-        .onChange(of: activeBackend) {
-            browsing = nil
-            showCustomID = nil
-            syncDraftsFromSession()
+        .buttonStyle(.plain)
+        .font(metrics.font(.callout))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .background(Color(red: 0.065, green: 0.072, blue: 0.105).opacity(0.88))
+        .background(.ultraThinMaterial)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.white.opacity(0.17)))
+        .shadow(color: .black.opacity(0.42), radius: 22, y: 10)
+        .onAppear {
+            focus = .search
+            hostState.handleModelKey = handleKey
         }
-        .task(id: activeBackend) {
-            if activeBackend == .splashLocal { await splash.refresh() }
-        }
-        .task(id: refreshTaskIdentity) { await refreshModels(force: false) }
+        .onDisappear { hostState.handleModelKey = nil }
+        .task { await splash.refresh() }
+        .task(id: active.backend) { await refresh(active.backend, force: false) }
+        .onChange(of: query) { selection = nil; custom = nil }
+        .onExitCommand(perform: dismiss)
     }
 
-    private var providers: some View {
-        MiniBoxPopoverSection(title: "Provedor") {
-            HStack(spacing: metrics.space(6)) {
-                ForEach(Category.allCases, id: \.self) { group in
-                    MiniBoxPopoverSegment(group.rawValue, selected: category == group, accent: prismAccent) {
-                        withAnimation(.easeInOut(duration: 0.16)) { browsing = group }
+    private func canSelect(_ row: Search.Row) -> Bool {
+        row.tier == nil || splash.switchingTo == nil
+    }
+
+    private func handleKey(_ code: UInt16) -> Bool {
+        // Return, keypad Enter, Down and Up. Read the live selection even during a catalog refresh.
+        guard custom == nil, [36, 76, 125, 126].contains(code) else { return false }
+        let choices = results.filter(canSelect)
+        guard !choices.isEmpty else { return true }
+        let index = choices.firstIndex { $0.id == selection } ?? 0
+        if code == 36 || code == 76 {
+            apply(choices[index])
+        } else {
+            let step = code == 125 ? 1 : -1
+            selection = choices[(index + step + choices.count) % choices.count].id
+        }
+        return true
+    }
+
+    private var searchHeader: some View {
+        HStack(spacing: metrics.space(9)) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Buscar modelo, provedor ou CLI", text: $query, prompt: Text(""))
+                .textFieldStyle(.plain)
+                .font(metrics.font(13, weight: .medium))
+                .focused($focus, equals: .search)
+                .overlay(alignment: .leading) {
+                    if query.isEmpty {
+                        Text("Buscar modelo, provedor ou CLI… (qwen, deep, codex, opus, pi)")
+                            .font(metrics.font(13, weight: .medium))
+                            .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.35)
+                            .allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
-            }
-            ViewThatFits(in: .horizontal) {
-                providerRow
-                ScrollView(.horizontal) { providerRow }.fixedSize(horizontal: false, vertical: true)
-            }
+            KeycapPill("Esc", compact: true)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").frame(width: 24, height: 24)
+                    .background(.white.opacity(0.08), in: Circle())
+            }.accessibilityLabel("Fechar")
         }
+        .padding(.horizontal, metrics.space(15)).padding(.vertical, metrics.space(12))
     }
 
-    private var providerRow: some View {
-        HStack(spacing: metrics.space(7)) {
-            ForEach(category.providers) { backend in
-                Button { selectBackend(backend) } label: {
-                    MiniBoxPopoverCard(isSelected: activeBackend == backend, accent: prismAccent) {
-                        VStack(spacing: metrics.space(4)) {
-                            Text(backend == .customCLI ? "Custom" : backend.shortName)
-                                .font(metrics.font(12, weight: .semibold))
-                            HStack(spacing: metrics.space(5)) {
-                                Circle().fill(backendStatusColor(backend)).frame(width: 6, height: 6)
-                                Text(backend.isLocal ? "Local" : backend.usesHTTP ? "API" :
-                                        backend == .codexCLI || backend == .claudeCLI ? "MCP" : "CLI")
-                                    .font(metrics.font(.caption)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .fixedSize()
-                        .padding(.horizontal, metrics.space(6)).padding(.vertical, metrics.space(9))
-                        .frame(maxWidth: .infinity)
+    private var filters: some View {
+        HStack(spacing: metrics.space(6)) {
+            ForEach(Search.Category.allCases, id: \.self) { group in
+                MiniBoxPopoverSegment(group.rawValue, selected: category == group, accent: prismAccent) {
+                    category = group
+                    selection = nil
+                    custom = nil
+                    focus = .search
+                }
+            }
+        }
+        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(9))
+    }
+
+    private func modelList(_ rows: [Search.Row], selected: String?) -> some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: metrics.space(3)) {
+                    let term = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if (category == .all || category == .local), !splash.installedTiers.isEmpty,
+                       rows.contains(where: { $0.tier != nil }) || term == "fast" || term == "deep" {
+                        splashStrip(selected: selected).id("splash-tiers")
+                    }
+                    ForEach(rows.filter { $0.tier == nil }) { row in
+                        modelRow(row, selected: row.id == selected)
+                    }
+                    if rows.isEmpty {
+                        Text("Nenhum modelo encontrado").foregroundStyle(.secondary).padding()
                     }
                 }
-                .buttonStyle(.plain)
-                .help(backendTooltip(backend))
+                .padding(.horizontal, metrics.space(10)).padding(.bottom, metrics.space(8))
+            }
+            .onChange(of: selected) { _, id in
+                if let id {
+                    let tier = rows.contains { $0.id == id && $0.tier != nil }
+                    scroll.scrollTo(tier ? "splash-tiers" : id, anchor: tier ? .top : nil)
+                }
             }
         }
     }
 
-    private var splashSwitcher: some View {
-        MiniBoxPopoverSection(title: "Splash local") {
-            HStack(spacing: metrics.space(10)) {
+    private func splashStrip(selected: String?) -> some View {
+        VStack(spacing: metrics.space(6)) {
+            HStack(spacing: metrics.space(8)) {
                 ForEach(MiniBoxSplashTier.allCases) { tier in
-                    let active = splash.activeTier == tier && splash.switchingTo == nil
+                    let row = Search.Row(tier: tier)
                     let installed = splash.installedTiers.contains(tier)
-                    Button { session.switchSplash(to: tier) } label: {
-                        MiniBoxPopoverCard(isSelected: active, accent: MiniBoxTheme.signalGreen) {
+                    let resident = splash.activeTier == tier && splash.switchingTo == nil
+                    Button { apply(row) } label: {
+                        MiniBoxPopoverCard(isSelected: selected == row.id, accent: prismAccent) {
                             VStack(alignment: .leading, spacing: metrics.space(5)) {
-                                HStack(spacing: metrics.space(6)) {
+                                HStack(spacing: metrics.space(5)) {
                                     Image(systemName: tier == .fast ? "bolt.fill" : "brain")
                                         .foregroundStyle(tier == .fast ? MiniBoxTheme.signalAmber : Color.purple)
-                                    Text(tier == .fast ? "Fast" : "Deep").font(metrics.font(.headline)).foregroundStyle(.primary)
+                                    Text("\(tier == .fast ? "Fast" : "Deep") · \(tier.displayName)")
+                                        .font(metrics.font(13, weight: .semibold))
                                     Spacer(minLength: 0)
-                                    if splash.switchingTo == tier {
-                                        ProgressView().controlSize(.small)
-                                    } else if active {
-                                        Text("Ativo").font(metrics.font(11, weight: .bold))
-                                            .foregroundStyle(.mint)
-                                            .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(2))
-                                            .background(.mint.opacity(0.14), in: Capsule())
+                                    if resident {
+                                        Circle().fill(MiniBoxTheme.signalGreen).frame(width: 7, height: 7)
+                                            .accessibilityLabel("Residente")
                                     }
                                 }
-                                .frame(minHeight: metrics.controlHeight(19))
-                                Text(tier.displayName).font(metrics.font(13, weight: .semibold)).foregroundStyle(.primary)
-                                Text(":\(String(tier.port)) · \(tier == .fast ? "MoE · 1M ctx" : "Denso · 256K ctx")")
-                                    .foregroundStyle(.secondary)
-                                Text(tier == .fast ? "~80 tok/s" : "Raciocínio").foregroundStyle(.secondary)
+                                Text(tier == .fast ? ":8000 · ~65–100 t/s · 1M ctx" : ":8001 · ~14–18 t/s · 256K ctx")
+                                    .font(metrics.font(.caption)).foregroundStyle(.secondary)
                             }
-                            .font(metrics.font(.callout))
-                            .padding(metrics.space(12))
-                            .frame(maxHeight: .infinity, alignment: .topLeading)
+                            .lineLimit(1).minimumScaleFactor(0.5)
+                            .padding(metrics.space(10))
                         }
                     }
-                    .buttonStyle(.plain)
+                    .id(row.id)
                     .disabled(!installed || splash.switchingTo != nil)
                     .help(installed ? tier.summary : "Não instalado")
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            Text(splash.statusMessage ?? "48 GB RAM · troca exclusiva automática")
+            Text(splash.switchingTo != nil ? "Trocando… · 48 GB · um modelo por vez" :
+                 splash.statusMessage ?? "Splash · 48 GB · um modelo por vez")
                 .font(metrics.font(.caption)).foregroundStyle(.secondary)
         }
+        .padding(.bottom, metrics.space(5))
     }
 
-    private func field(_ placeholder: String, text: Binding<String>) -> some View {
-        MiniBoxPopoverCard {
-            TextField(placeholder, text: text).textFieldStyle(.plain)
-                .font(metrics.font(.mono)).padding(metrics.space(10))
+    private func modelRow(_ row: Search.Row, selected: Bool) -> some View {
+        let backend = row.backend
+        let current = backend == active.backend && row.model.id == active.model
+        let symbol = backend.isLocal ? "cpu" : backend.usesHTTP ? "cloud" : "terminal"
+        let badge = row.missingKey ? "Sem chave" : current ? "Ativo" : row.category == .cli ? "CLI" : row.category.rawValue
+        return HStack(spacing: metrics.space(6)) {
+            Button { apply(row) } label: {
+                HStack(spacing: metrics.space(8)) {
+                    Image(systemName: symbol).frame(width: metrics.icon(18)).foregroundStyle(.secondary)
+                    Text(backend.shortName).foregroundStyle(.secondary)
+                    Text(row.model.displayName).font(metrics.font(13, weight: .medium))
+                        .truncationMode(.middle).layoutPriority(1)
+                    Spacer(minLength: 0)
+                    if current { Image(systemName: "checkmark").foregroundStyle(.mint) }
+                    Text(badge)
+                        .font(metrics.font(10, weight: .semibold))
+                        .foregroundStyle(row.missingKey ? MiniBoxTheme.signalAmber : .white)
+                        .padding(.horizontal, metrics.space(7)).padding(.vertical, metrics.space(3))
+                        .background(.white.opacity(0.09), in: Capsule())
+                        .fixedSize()
+                    if selected { Image(systemName: "return").foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(35))
+                .contentShape(Rectangle())
+            }
+            .help(row.missingKey ? "Configure a chave de \(backend.shortName) em Ajustes" : row.model.id)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            if backend.usesHTTP {
+                let loading = state(for: profile(for: backend)).isLoading
+                Button { Task { await refresh(backend, force: true) } } label: {
+                    if loading {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
+                .disabled(loading)
+                .help("Atualizar modelos de \(backend.shortName)")
+            }
+        }
+        .padding(.horizontal, metrics.space(9))
+        .background(selected ? prismAccent.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
+    }
+
+    private func apply(_ row: Search.Row) {
+        if let tier = row.tier {
+            session.switchSplash(to: tier)
+        } else {
+            var next = profile(for: row.backend)
+            next.model = row.model.id
+            if (row.backend == .customCLI && next.customCommand.isEmpty)
+                || (row.backend == .openAICompatible && active.backend != .openAICompatible) {
+                edit(next)
+                return
+            }
+            applyProfile(next)
+        }
+        dismiss()
+    }
+
+    private func applyProfile(_ profile: PrismProfile) {
+        var next = profile
+        if let tier = MiniBoxSplashTier.from(profile: next) {
+            next.endpointURL = tier.endpointURL
+        } else if next.backend == .splashLocal, next.model == "auto", MiniBoxSplashTier.from(profile: active) != nil {
+            next.endpointURL = next.backend.defaultEndpointURL
+        }
+        session.setProfileOverride(next)
+    }
+
+    private func edit(_ profile: PrismProfile) {
+        custom = profile.sanitizedForSessionStorage()
+        focus = profile.backend == .customCLI ? .command : profile.backend == .openAICompatible ? .endpoint : .model
+    }
+
+    private func customEditor(_ draft: Binding<PrismProfile>) -> some View {
+        let backend = draft.wrappedValue.backend
+        return ScrollView {
+            VStack(alignment: .leading, spacing: metrics.space(8)) {
+                Text(backend.displayName).font(metrics.font(.headline))
+                if backend == .openAICompatible {
+                    field("Endpoint URL", text: draft.endpointURL, target: .endpoint)
+                } else if backend == .customCLI {
+                    field("Comando CLI que lê stdin", text: draft.customCommand, target: .command)
+                }
+                field("ID do modelo", text: draft.model, target: .model)
+            }
+            .padding(.horizontal, metrics.space(14))
+        }
+        .onSubmit { finish() }
+    }
+
+    private func field(_ label: String, text: Binding<String>, target: Field) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(3)) {
+            Text(label).font(metrics.font(.caption)).foregroundStyle(.secondary)
+            MiniBoxPopoverCard {
+                TextField(label, text: text).textFieldStyle(.plain)
+                    .font(metrics.font(.mono)).padding(metrics.space(8))
+                    .focused($focus, equals: target)
+            }
         }
     }
 
-    private func refreshModels(force: Bool) async {
-        guard activeBackend.usesHTTP else { return }
-        await catalog.refreshModels(for: activeBackend, endpointURL: activeProfile.endpointURL,
-                                    apiKey: activeProfile.apiKey, apiKeyEnvVar: activeProfile.apiKeyEnvVar,
-                                    force: force)
+    private func finish() {
+        if var custom {
+            custom.model = custom.model.trimmingCharacters(in: .whitespacesAndNewlines)
+            custom.endpointURL = custom.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            custom.customCommand = custom.customCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !custom.model.isEmpty else { focus = .model; return }
+            guard custom.backend != .customCLI || !custom.customCommand.isEmpty else { focus = .command; return }
+            custom.effort = active.effort
+            applyProfile(custom)
+        }
+        dismiss()
     }
 
-    private var modelSelector: some View {
-        let state = catalogState
-        let selection = modelPickerBinding.wrappedValue
-        let label = MiniBoxSplashTier.from(profile: activeProfile)?.displayName ??
-            (selection == "auto" ? "Automático" : state.models.first { $0.id == selection }?.displayName ?? selection)
-        return MiniBoxPopoverSection(title: "Modelo · \(activeBackend.shortName)", trailing: {
-            if state.isLoading {
-                ProgressView().controlSize(.small)
-            } else {
-                Text("\(state.source == .live ? "Live · " : "")\(state.models.count)")
-                    .font(metrics.font(11, weight: .semibold)).monospacedDigit()
-                    .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(2))
-                    .background(MiniBoxTheme.subtleHover, in: Capsule())
-            }
-            if activeBackend.usesHTTP {
-                Button { Task { await refreshModels(force: true) } } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 22, height: 22)
+    private var effortStrip: some View {
+        let levels: [(PrismEffort, String)] = [(.low, "Baixo"), (.medium, "Médio"), (.high, "Alto"), (.xhigh, "Máx")]
+        return HStack(spacing: metrics.space(6)) {
+            Image(systemName: "brain").foregroundStyle(.secondary).help("Effort / Thinking")
+            ForEach(levels, id: \.0) { effort, label in
+                MiniBoxPopoverSegment(label, selected: active.effort == effort, accent: prismAccent) {
+                    var profile = active
+                    profile.effort = effort
+                    session.setProfileOverride(profile)
                 }
-                .buttonStyle(.plain).disabled(state.isLoading)
-                .help("Atualizar modelos de \(activeBackend.shortName)")
-            }
-        }) {
-            Menu {
-                Picker("Modelo", selection: modelPickerBinding) {
-                    ForEach(modelOptions) { option in Text(option.menuTitle).tag(option.id) }
-                }.pickerStyle(.inline)
-            } label: {
-                MiniBoxPopoverCard {
-                    HStack {
-                        Text(label).font(metrics.font(13, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Image(systemName: "chevron.up.chevron.down").font(metrics.font(.caption)).foregroundStyle(.secondary)
-                    }.padding(metrics.space(10))
-                }
-            }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .help(selection)
-            Button {
-                let expand = !customIDExpanded
-                showCustomID = expand
-                editingID = expand
-            } label: {
-                Label("ID customizado", systemImage: customIDExpanded ? "minus" : "plus")
-                    .font(metrics.font(.callout)).foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            if customIDExpanded {
-                field("ID do modelo, ex. \(activeBackend.defaultModel)", text: $customModelDraft)
-                    .focused($editingID)
-                    .onChange(of: customModelDraft) { applyCustomModelDraft() }
             }
         }
+        .padding(.horizontal, metrics.space(13)).padding(.vertical, metrics.space(9))
     }
 
     private var footer: some View {
-        let tier = session.chatMode.routingTier
-        return MiniBoxPopoverFooter {
+        HStack(spacing: metrics.space(9)) {
             Button {
+                if custom == nil { edit(active) } else { custom = nil; focus = .search }
+            } label: {
+                Label(metrics.text > 1.35 ? "ID / URL" : "ID / Endpoint customizado",
+                      systemImage: custom == nil ? "plus" : "minus")
+            }
+            Spacer(minLength: 0)
+            if session.profileOverride != nil {
+                Button(metrics.text > 1.35 ? "Auto" : "Voltar para Auto") {
+                    session.setProfileOverride(nil)
+                    custom = nil
+                    focus = .search
+                }
+            }
+            Button {
+                let tier = session.chatMode.routingTier
                 let current = session.resolvedExecutionProfile(for: tier)
                 PrismConfigStore.shared.routing[tier] = current
                 ToastHUD.shared.show(title: "Padrão \(tier.shortLabel) atualizado", subtitle: current.badgeLabel,
                                      symbolName: "checkmark.circle.fill", accent: prismAccent)
-            } label: {
-                Label("Salvar como padrão (\(tier.shortLabel))", systemImage: "star.fill")
-                    .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
-                    .background(prismAccent.opacity(0.28), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            Spacer(minLength: 0)
-            Button {
-                session.setProfileOverride(nil)
-                browsing = nil
-                showCustomID = nil
-                syncDraftsFromSession()
-            } label: {
-                Label("Automático", systemImage: "arrow.counterclockwise")
-                    .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
-                    .background(MiniBoxTheme.subtleHover, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(session.profileOverride == nil)
-            .help("Voltar ao roteamento automático global por modo")
+            } label: { Image(systemName: "star") }
+            .disabled(custom != nil)
+            .help("Salvar como padrão para \(session.chatMode.routingTier.shortLabel)")
+            Button(action: finish) {
+                Text("Concluído").fontWeight(.semibold)
+                    .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(7))
+                    .background(prismAccent.opacity(0.8), in: Capsule())
+            }.help("Concluído (⌘M / Esc)")
         }
-    }
-
-    private var modelPickerBinding: Binding<String> {
-        Binding(
-            get: {
-                let trimmed = activeProfile.model.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? activeBackend.defaultModel : trimmed
-            },
-            set: { newModel in
-                var updated = activeProfile
-                updated.model = newModel
-                if let tier = MiniBoxSplashTier.from(profile: updated) {
-                    updated.endpointURL = tier.endpointURL
-                } else if newModel == "auto", MiniBoxSplashTier.from(profile: activeProfile) != nil {
-                    updated.endpointURL = activeBackend.defaultEndpointURL
-                }
-                showCustomID = nil
-                customModelDraft = newModel
-                session.setProfileOverride(updated)
-            }
-        )
-    }
-
-    private func selectBackend(_ backend: MiniBoxAIBackend) {
-        guard backend != activeBackend else { return }
-        let updated = PrismProfile(
-            backend: backend,
-            model: backend == .splashLocal ? "auto" : catalog.preferredDefaultModel(for: backend),
-            effort: activeProfile.effort
-        )
-        session.setProfileOverride(updated)
-    }
-
-    private func applyCustomModelDraft() {
-        let trimmed = customModelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != activeProfile.model else { return }
-        var updated = activeProfile
-        updated.model = trimmed
-        session.setProfileOverride(updated)
-    }
-
-    private func applyEndpointDraft() {
-        let trimmed = customEndpointDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != activeProfile.endpointURL else { return }
-        var updated = activeProfile
-        updated.endpointURL = trimmed
-        session.setProfileOverride(updated)
-    }
-
-    private func applyCustomCommandDraft() {
-        let trimmed = customCommandDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != activeProfile.customCommand else { return }
-        var updated = activeProfile
-        updated.customCommand = trimmed
-        session.setProfileOverride(updated)
-    }
-
-    private func syncDraftsFromSession() {
-        let profile = session.effectiveProfile
-        if customModelDraft.trimmingCharacters(in: .whitespacesAndNewlines) != profile.model {
-            customModelDraft = profile.model
-        }
-        if customEndpointDraft != profile.endpointURL {
-            customEndpointDraft = profile.endpointURL
-        }
-        if customCommandDraft != profile.customCommand {
-            customCommandDraft = profile.customCommand
-        }
-    }
-
-    private func backendStatusColor(_ backend: MiniBoxAIBackend) -> Color {
-        if backend.isLocal {
-            return MiniBoxTheme.signalGreen
-        }
-        if let vault = backend.vaultProvider {
-            let configured = keyVault.keySource(for: vault).isConfigured
-            return configured ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber.opacity(0.65)
-        }
-        if !backend.usesHTTP {
-            return MiniBoxTheme.vermilion
-        }
-        return prismAccent
-    }
-
-    private func backendTooltip(_ backend: MiniBoxAIBackend) -> String {
-        if let vault = backend.vaultProvider {
-            let status = keyVault.keySource(for: vault)
-            return "\(backend.displayName) — \(status.isConfigured ? status.badgeText : "API key necessária em Settings")"
-        }
-        return backend.displayName
+        .font(metrics.font(12, weight: .medium))
+        .lineLimit(1).minimumScaleFactor(0.5)
+        .padding(.horizontal, metrics.space(14)).padding(.bottom, metrics.space(12))
     }
 }
 
@@ -6755,20 +6752,199 @@ private struct PrismVoiceWaveform: View {
     }
 }
 
-// MARK: - Native Draggable Titlebar Surface
+// MARK: - Shared conversation scrolling
 
-private struct WindowDragHandleView: NSViewRepresentable {
-    func makeNSView(context: Context) -> DragRegionNSView { DragRegionNSView() }
-    func updateNSView(_ nsView: DragRegionNSView, context: Context) {}
+/// Layout can add hundreds of points below the viewport in one pass. Only a reader's
+/// movement away from the end should pause following, even inside the 48pt return zone.
+struct PrismScrollFollow {
+    private(set) var userScrolledUp = false
+    private(set) var isNearBottom = true
 
-    final class DragRegionNSView: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
-        override func mouseDown(with event: NSEvent) {
-            if event.clickCount == 2 {
-                window?.zoom(nil)
-            } else {
-                window?.performDrag(with: event)
+    mutating func observe(distance: CGFloat, movementTowardEnd: CGFloat = 0) {
+        isNearBottom = distance <= 48
+        if movementTowardEnd < 0 && distance > 0 {
+            userScrolledUp = true
+        } else if distance <= 0 || (movementTowardEnd > 0 && isNearBottom) {
+            userScrolledUp = false
+        }
+    }
+
+    mutating func resume() { userScrolledUp = false }
+    func shouldFollow(enabled: Bool) -> Bool { enabled && !userScrolledUp }
+}
+
+struct PrismStickyScroll<Content: View>: View {
+    let anchor: String
+    let turn: PrismConversationTurn?
+    var count = 1
+    @ViewBuilder let content: Content
+    @Environment(\.miniboxScale) private var metrics
+    @AppStorage(PrismCardSession.autoScrollDefaultsKey) private var autoScrollOnFinish = true
+    @State private var away = false
+    @State private var jump = 0
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    content
+                    Color.clear.frame(height: 1).id(anchor)
+                }
+                .background {
+                    PrismScrollBottomTracker(turn: turn, count: count, enabled: autoScrollOnFinish, jump: jump,
+                                             away: $away) { proxy.scrollTo(anchor, anchor: .bottom) }
+                }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if away || !autoScrollOnFinish {
+                    HStack(spacing: metrics.space(6)) {
+                        if away {
+                            Button { jump += 1 } label: {
+                                HStack(spacing: metrics.space(5)) {
+                                    Image(systemName: "arrow.down")
+                                    if turn?.isRunning == true {
+                                        Text("Nova resposta")
+                                        Image(systemName: "circle.fill")
+                                            .font(.system(size: metrics.icon(6)))
+                                            .foregroundStyle(prismAccent)
+                                            .symbolEffect(.pulse, options: .repeating)
+                                    } else {
+                                        Text("Ir para o final")
+                                    }
+                                }
+                            }
+                            Divider().frame(height: metrics.space(12))
+                        }
+                        Button {
+                            autoScrollOnFinish.toggle()
+                        } label: {
+                            Image(systemName: autoScrollOnFinish ? "lock.fill" : "lock.open")
+                                .foregroundStyle(.white.opacity(0.72))
+                                .frame(width: metrics.controlHeight(20), height: metrics.controlHeight(22))
+                        }
+                        .help(autoScrollOnFinish ? "Pausar rolagem automática" : "Seguir novas respostas")
+                    }
+                    .buttonStyle(.plain)
+                    .font(metrics.font(11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.leading, metrics.space(away ? 12 : 6))
+                    .padding(.trailing, metrics.space(6))
+                    .padding(.vertical, metrics.space(3))
+                    .background(Capsule().fill(Color(white: 0.105)))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
+                    .padding(metrics.space(12))
+                }
+            }
+        }
+    }
+}
+
+private struct PrismScrollBottomTracker: NSViewRepresentable {
+    let turn: PrismConversationTurn?
+    let count: Int
+    let enabled: Bool
+    let jump: Int
+    @Binding var away: Bool
+    let fallback: () -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        let old = probe.settings
+        probe.settings = self
+        let submitted = old?.turn?.id != turn?.id && (turn?.isRunning == true || count > (old?.count ?? count))
+        if submitted || (old != nil && (old?.jump != jump || (enabled && old?.enabled == false))) {
+            probe.resume()
+        } else if old?.turn != turn || old?.count != count || old?.enabled != enabled {
+            probe.schedule()
+        }
+    }
+
+    final class Probe: NSView {
+        var settings: PrismScrollBottomTracker?
+        private var follow = PrismScrollFollow()
+        private var pending = false
+        private var force = false
+        private var previousVisible = CGRect.null
+        private var previousHeight: CGFloat = 0
+        private weak var scroll: NSScrollView?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            scroll = nil
+            guard window != nil else { return }
+            if let host = enclosingScrollView, let document = host.documentView {
+                scroll = host
+                host.contentView.postsBoundsChangedNotifications = true
+                document.postsFrameChangedNotifications = true
+                center.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: host.contentView)
+                center.addObserver(self, selector: #selector(boundsChanged), name: NSScrollView.didLiveScrollNotification, object: host)
+                center.addObserver(self, selector: #selector(schedule), name: NSView.frameDidChangeNotification, object: document)
+            }
+            schedule()
+        }
+
+        private func measure(readerMovement: Bool) {
+            guard let scroll, let document = scroll.documentView else { return }
+            let visible = scroll.documentVisibleRect
+            let height = document.bounds.height
+            let flipped = document.isFlipped
+            let distance = flipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
+            let stable = previousVisible.size == visible.size && previousHeight == height
+            let delta = (visible.minY - previousVisible.minY) * (flipped ? 1 : -1)
+            follow.observe(distance: distance, movementTowardEnd: readerMovement && stable ? delta : 0)
+            previousVisible = visible
+            previousHeight = height
+        }
+
+        @objc private func boundsChanged() {
+            // Wheel, trackpad, keyboard and scrollbar changes all move the clip view.
+            measure(readerMovement: true)
+            if follow.userScrolledUp { force = false }
+            schedule()
+        }
+
+        func resume() {
+            follow.resume()
+            force = true
+            schedule()
+        }
+
+        @objc func schedule() {
+            guard !pending else { return }
+            pending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+                guard let self else { return }
+                pending = false
+                guard window != nil, let settings else { return }
+                measure(readerMovement: false)
+                if force || follow.shouldFollow(enabled: settings.enabled) {
+                    force = false
+                    scrollEnclosingScrollViewToBottom()
+                    measure(readerMovement: false)
+                }
+                let away = follow.userScrolledUp || !follow.isNearBottom
+                if settings.away != away { settings.away = away }
+            }
+        }
+
+        private func scrollEnclosingScrollViewToBottom() {
+            guard let scroll, let document = scroll.documentView else {
+                settings?.fallback()
+                return
+            }
+            let clip = scroll.contentView
+            var target = clip.bounds
+            target.origin.y = document.isFlipped ? max(0, document.frame.maxY - target.height) : document.frame.minY
+            target = clip.constrainBoundsRect(target)
+            guard abs(target.minY - clip.bounds.minY) > 0.5 else { return }
+            clip.scroll(to: target.origin)
+            scroll.reflectScrolledClipView(clip)
         }
     }
 }

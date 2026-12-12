@@ -12,23 +12,37 @@
 
 ---
 
-## 4.0.0 · Local release candidate
+## Release ledger · 2026-12-11
+
+### `v4.1.0` — Implementation complete
+- [x] Universal window dragging with MiniBoxWindowDragKit and automated Rule R11 (`APPKIT-004`).
+- [x] Confirmed atomic Codex and Cursor registration, Claude Code command and Tailscale pairing.
+- [x] Live authenticated handshake, inbox and listener diagnostics, five-layer Studio packs and copyable saved replies.
+- [x] Terminal CLI for health, verification, updates, questions and inbox retrieval.
+- Signing, installation and publication remain with the release coordinator.
+
+### `v4.0.2` — Shipped · `e62d1ba`
+- [x] Scale-aware popovers, model selection across local and cloud providers, and Splash tier comparison.
+
+### `v4.0.1` — Shipped · `e900132`
+- [x] Native Prism, Juntos and Ticker layouts, pane visibility shortcuts and preserved drafts.
+
+### `v4.0.0` — Shipped · `6ae8398`
 
 [Unified surface specification](specs/V4_0_UNIFIED_MINIBOX_SURFACE.md)
 
 - [x] Share the docked and floating decision session, expose saved views and compare changed reads.
 - [x] Attach local evidence, defer decisions until an exact match and prepare dictated replies for review.
 - [x] Separate transport confirmation from owner-reported processing and outcomes.
-- [ ] Coordinator review, signed build, installation, live voice and delivery checks, screenshots and ProMotion measurements.
+- [x] Fluid sizing and typography, five-layer agent protocol, skill installer and dual-tier Splash switching.
 
-## 3.1.0 · Prior release
+### `v3.1.0` — Shipped · `d4dcb4c`
 
 [Unified Prism and Ticker specification](specs/V3_1_UNIFIED_PRISM_TICKER_OS.md)
 
 - [x] Core bridge and native Ticker rail for both Prism hosts, detachable HUD and individual detail windows.
 - [x] Local observer, microphone opt-in, staged replies and Skills & Contexto library.
 - [x] Shared Focus deck, semantic alert labels and original v3 receipt path.
-- [ ] Coordinator sign-off, installed-app screenshots, ProMotion drag/resize measurement and live two-way acceptance.
 
 ## Shipped & Verified
 

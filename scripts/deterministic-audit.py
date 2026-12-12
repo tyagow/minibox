@@ -46,6 +46,13 @@ IGNORE_RE = re.compile(r"minibox-audit:ignore\s+([A-Z0-9-]+)\s+--\s+\S+")
 # Rules & patterns
 ANCHOR_POINT_RE = re.compile(r"\.anchorPoint\s*=")
 NSPANEL_DECL_RE = re.compile(r"\bNSPanel\s*\(|:\s*NSPanel\b")
+# Match construction and subclass declarations, not borrowed parameters or weak references.
+WINDOW_DECL_RE = re.compile(
+    r"\b(?:NSWindow|NSPanel)(?:\.init)?\s*\(|\bclass\s+\w+\s*:\s*(?:NSWindow|NSPanel)\b"
+    r"|:\s*(?:NSWindow|NSPanel)\s*=\s*\.init\s*\("
+)
+WINDOW_DRAG_RE = re.compile(r"\b(?:MiniBoxWindowDragInstaller|MiniBoxWindowDragRegion|miniBoxWindowDragHandle)\b|\bperformDrag\s*\(")
+IMMOVABLE_RE = re.compile(r"\.isMovable\s*=\s*false\b")
 ORDERED_WINDOWS_RE = re.compile(r"\b(?:NSApp|NSApplication\.shared)\??\.orderedWindows\b")
 PROCESS_STDIN_RE = re.compile(r"\.standardInput\s*=")
 USERDEFAULTS_LITERAL_KEY_RE = re.compile(
@@ -219,9 +226,10 @@ def audit_swift_sources(
         has_nosigpipe = ("F_SETNOSIGPIPE" in text) or ("SO_NOSIGPIPE" in text) or ("SIGPIPE" in text)
         has_wk_nav_delegate = ("WKNavigationDelegate" in text) and ("decidePolicyFor" in text)
 
-        for idx, raw_line in enumerate(lines):
+        code_lines = [strip_swift_comment(line) for line in lines]
+        has_window_drag = any(WINDOW_DRAG_RE.search(line) for line in code_lines)
+        for idx, code in enumerate(code_lines):
             line_no = idx + 1
-            code = strip_swift_comment(raw_line)
             if not code.strip():
                 continue
 
@@ -267,6 +275,23 @@ def audit_swift_sources(
                         line=line_no,
                         message="NSApp.orderedWindows omits NSPanel windows on macOS, breaking z-order calculations.",
                         fix_hint="Use NSWindow.windowNumbers(options: []) to inspect real WindowServer z-order including NSPanels.",
+                        in_diff=is_line_in_diff(line_no),
+                    )
+                )
+
+            # APPKIT-004: SwiftUI content can consume background drags before AppKit sees them.
+            if (
+                (IMMOVABLE_RE.search(code) or (not has_window_drag and WINDOW_DECL_RE.search(code)))
+                and not line_is_ignored(lines, idx, "APPKIT-004")
+            ):
+                findings.append(
+                    Finding(
+                        rule_id="APPKIT-004",
+                        severity="error",
+                        file=rel,
+                        line=line_no,
+                        message="R11 requires every interactive window and panel to be movable across displays.",
+                        fix_hint="Install MiniBoxWindowDragInstaller and use .miniBoxWindowDragHandle() on chrome. For passive overlays document // minibox-audit:ignore APPKIT-004 -- <reason>.",
                         in_diff=is_line_in_diff(line_no),
                     )
                 )

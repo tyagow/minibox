@@ -9,208 +9,226 @@ public struct PrismVisualCanvasView: View {
     public let isHealing: Bool
     public let onMermaidError: (@MainActor (String) -> Void)?
 
+    private let isExpanded: Bool
+    private let onToggleExpand: (() -> Void)?
+    @Environment(\.miniboxScale) private var metrics
     @State private var webViewRef = WeakWebViewBox()
+    @State private var zoom = 100
 
     public init(
         artifact: PrismVisualArtifact,
         isHealing: Bool = false,
-        onMermaidError: (@MainActor (String) -> Void)? = nil
+        onMermaidError: (@MainActor (String) -> Void)? = nil,
+        isExpanded: Bool = false,
+        onToggleExpand: (() -> Void)? = nil
     ) {
         self.artifact = artifact
         self.isHealing = isHealing
         self.onMermaidError = onMermaidError
+        self.isExpanded = isExpanded
+        self.onToggleExpand = onToggleExpand
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: iconName)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.vermilion)
-                    Text(artifact.kindLabel)
-                        .font(.system(size: 11.5, weight: .semibold))
-                    if isHealing {
-                        HStack(spacing: 4) {
-                            ProgressView()
-                                .controlSize(.mini)
-                            Text("Auto-fixing syntax…")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.leading, 6)
+            HStack(spacing: metrics.space(4)) {
+                if isHealing {
+                    ProgressView().controlSize(.mini).help("Corrigindo sintaxe…")
+                }
+                Text(isHealing ? "Corrigindo…" : badge)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+                    .padding(.leading, metrics.space(4))
+                Spacer(minLength: 0)
+                if artifact.kind != .html {
+                    HStack(spacing: 0) {
+                        control("minus", "Reduzir") { adjust(0.8) }
+                        Button("\(zoom)%") { adjust(0) }
+                            .monospacedDigit()
+                            .fixedSize()
+                            .help("Restaurar zoom")
+                        control("plus", "Ampliar") { adjust(1.25) }
+                    }
+                    .background(Capsule().fill(.white.opacity(0.055)))
+                    ViewThatFits(in: .horizontal) {
+                        Button("Ajustar") { adjust(0) }
+                            .fixedSize()
+                            .padding(.horizontal, metrics.space(6))
+                        control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
                     }
                 }
-
-                Spacer()
-
-                Button {
-                    copySource()
-                } label: {
-                    Label("Copy Code", systemImage: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 11, weight: .medium))
+                control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
+                control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
+                if let onToggleExpand {
+                    control(isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                            isExpanded ? "Recolher Canvas" : "Expandir Canvas", onToggleExpand)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button {
-                    snapshotToClipboard()
-                } label: {
-                    Label("Copy Image", systemImage: "photo")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.primary.opacity(0.04))
-
-            Rectangle().fill(MiniBoxTheme.hairline).frame(height: 1)
+            .buttonStyle(.plain)
+            .font(metrics.font(11, weight: .medium))
+            .foregroundStyle(.white.opacity(0.86))
+            .padding(.horizontal, metrics.space(8))
+            .padding(.vertical, metrics.space(5))
 
             PrismWebCanvasRepresentable(
-                html: wrappedHTML,
+                html: Self.wrappedHTML(for: artifact),
                 artifact: artifact,
                 box: webViewRef,
+                zoom: $zoom,
                 onMermaidError: onMermaidError
             )
-                .frame(minHeight: 240, maxHeight: .infinity)
+            .id(artifact.kind)
+            .frame(minHeight: 0, maxHeight: .infinity)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.8)
-        )
+        .onChange(of: artifact) { zoom = 100 }
+        .background(Color(red: 11/255, green: 13/255, blue: 18/255))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.11), lineWidth: 0.75))
     }
 
-    private var iconName: String {
+    private var badge: String {
         switch artifact {
-        case .mermaid: return "point.3.connected.trianglepath.dotted"
-        case .html: return "sparkles.rectangle.stack"
-        case .svg: return "scribble.variable"
+        case .mermaid: "Mermaid"
+        case .html: "HTML"
+        case .svg: "SVG"
         }
     }
 
-    private var wrappedHTML: String {
-        switch artifact {
-        case .html(let raw):
-            if raw.localizedCaseInsensitiveContains("<html") {
-                return raw
-            }
-            return """
-            <!doctype html>
-            <html>
-            <head>
-            <meta charset="utf-8">
-            <style>
-              :root { color-scheme: dark; }
-              body {
-                margin: 0; padding: 18px;
-                background: #14161a; color: #eceef2;
-                font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-                font-size: 13px; line-height: 1.5;
-              }
-            </style>
-            </head>
-            <body>\(raw)</body>
-            </html>
-            """
+    private func control(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: metrics.icon(11), weight: .medium))
+                .frame(width: metrics.controlHeight(25), height: metrics.controlHeight(24))
+                .contentShape(Rectangle())
+        }
+        .help(title)
+        .accessibilityLabel(title)
+    }
 
-        case .svg(let svg):
-            return """
-            <!doctype html>
-            <html>
-            <head>
-            <meta charset="utf-8">
-            <style>
-              body {
-                margin: 0; padding: 18px; min-height: 100vh; box-sizing: border-box;
-                display: flex; align-items: center; justify-content: center;
-                background: #14161a;
-              }
-              svg { max-width: 100%; height: auto; }
-            </style>
-            </head>
-            <body>\(svg)</body>
-            </html>
-            """
+    private func adjust(_ factor: Double) {
+        webViewRef.webView?.evaluateJavaScript("window.prismZoom(\(factor))", in: nil, in: .defaultClient, completionHandler: nil)
+    }
 
-        case .mermaid(let code):
-            let escaped = code
-                .replacingOccurrences(of: "&", with: "&amp;")
+    // Only our isolated WebKit client can run the viewport controls. Generated SVG and
+    // HTML keep content scripts disabled. SVG fitting also works before Mermaid loads.
+    static let zoomScript = """
+    (() => {
+      const surface = document.getElementById('surface');
+      const scene = document.getElementById('scene');
+      const svg = scene.querySelector('svg');
+      if (svg && !svg.hasAttribute('viewBox')) {
+        const w = parseFloat(svg.getAttribute('width')), h = parseFloat(svg.getAttribute('height'));
+        if (w && h) svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+      }
+      let scale = 1, x = 0, y = 0, pinch = 1, drag, frame;
+      function draw() {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const limit = (offset, size) => {
+            const edge = size * Math.max(0, scale - 1) / 2;
+            return Math.min(edge, Math.max(-edge, offset));
+          };
+          x = limit(x, scene.clientWidth);
+          y = limit(y, scene.clientHeight);
+          scene.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+        });
+      }
+      window.prismZoom = (factor, cx = 0, cy = 0) => {
+        const next = factor ? Math.min(8, Math.max(.25, scale * factor)) : 1;
+        x = factor ? cx + (x - cx) * next / scale : 0;
+        y = factor ? cy + (y - cy) * next / scale : 0;
+        scale = next;
+        draw();
+        window.webkit.messageHandlers.prismScale.postMessage(Math.round(scale * 100));
+        return scale;
+      };
+      function zoomAt(e, factor) {
+        e.preventDefault();
+        window.prismZoom(factor, e.clientX - innerWidth / 2, e.clientY - innerHeight / 2);
+      }
+      surface.addEventListener('wheel', e => {
+        if (!scene.querySelector('pre')) zoomAt(e, Math.exp(-e.deltaY * .005));
+      }, {passive:false});
+      surface.addEventListener('gesturestart', e => { e.preventDefault(); pinch = 1; });
+      surface.addEventListener('gesturechange', e => { zoomAt(e, e.scale / pinch); pinch = e.scale; });
+      surface.onpointerdown = e => {
+        surface.setPointerCapture(e.pointerId);
+        drag = [e.clientX - x, e.clientY - y];
+      };
+      surface.onpointermove = e => {
+        if (!drag) return;
+        x = e.clientX - drag[0]; y = e.clientY - drag[1]; draw();
+      };
+      surface.onlostpointercapture = () => { drag = null; };
+      surface.ondblclick = () => window.prismZoom(0);
+    })();
+    """
+
+    static func wrappedHTML(for artifact: PrismVisualArtifact) -> String {
+        let base = """
+        <!doctype html><html><head><meta charset="utf-8">
+        <style>
+          :root { color-scheme: dark; }
+          body { margin:0; background:#0b0d12; color:#e8ecf4; font:13px/1.5 -apple-system,sans-serif; }
+        </style>
+        """
+        if case .html(let raw) = artifact {
+            if raw.localizedCaseInsensitiveContains("<html") { return raw }
+            return base + "</head><body style='padding:16px'>\(raw)</body></html>"
+        }
+        let diagram: String
+        if case .mermaid(let code) = artifact {
+            let escaped = code.replacingOccurrences(of: "&", with: "&amp;")
                 .replacingOccurrences(of: "<", with: "&lt;")
                 .replacingOccurrences(of: ">", with: "&gt;")
-            return """
-            <!doctype html>
-            <html>
-            <head>
-            <meta charset="utf-8">
-            <style>
-              :root { color-scheme: dark; }
-              body {
-                margin: 0; padding: 18px; min-height: 100vh; box-sizing: border-box;
-                display: flex; flex-direction: column; align-items: center; justify-content: center;
-                background: #14161a; color: #e8eaef;
-                font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-              }
-              .mermaid { width: 100%; display: flex; justify-content: center; }
-              .mermaid svg { max-width: 100%; height: auto; }
-              pre.fallback {
-                display: none; width: 100%; box-sizing: border-box;
-                padding: 14px; border-radius: 8px;
-                background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
-                font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
-                white-space: pre-wrap; color: #d6dae3;
-              }
-            </style>
+            diagram = """
+            <pre id="source">\(escaped)</pre>
             <script type="module">
+              const scene = document.getElementById('scene');
+              const source = document.getElementById('source').textContent;
               let mermaid;
               try {
                 mermaid = (await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs')).default;
-              } catch (_) {
-                // Offline / CDN load failure: show clean source fallback without triggering AI syntax repair.
-                document.querySelector('.mermaid').style.display = 'none';
-                document.querySelector('pre.fallback').style.display = 'block';
-                mermaid = null;
-              }
+              } catch (_) { /* Keep readable source offline, without triggering a repair. */ }
               if (mermaid) {
                 try {
                   mermaid.initialize({
-                    startOnLoad: false,
-                    theme: 'dark',
-                    themeVariables: {
-                      primaryColor: '#252933',
-                      primaryTextColor: '#f3f4f6',
-                      primaryBorderColor: '#e8452c',
-                      lineColor: '#8d96a8',
-                      secondaryColor: '#1b1f27',
-                      tertiaryColor: '#14161a',
-                      fontFamily: '-apple-system, BlinkMacSystemFont, SF Pro Text, sans-serif'
-                    }
+                    startOnLoad:false, securityLevel:'strict', theme:'base', suppressErrorRendering:true,
+                    flowchart:{padding:18, nodeSpacing:40, rankSpacing:52, curve:'basis'},
+                    themeVariables:{
+                      darkMode:true, background:'#0b0d12', primaryColor:'#161a24',
+                      primaryTextColor:'#e8ecf4', primaryBorderColor:'#2d3548',
+                      secondaryColor:'#20283a', secondaryTextColor:'#e8ecf4', secondaryBorderColor:'#495778',
+                      tertiaryColor:'#11151e', tertiaryTextColor:'#e8ecf4', tertiaryBorderColor:'#2d3548',
+                      lineColor:'#7c8cff', edgeLabelBackground:'#0b0d12', textColor:'#e8ecf4',
+                      fontFamily:'-apple-system, BlinkMacSystemFont, sans-serif', fontSize:'14px'
+                    },
+                    themeCSS:'.node rect {rx:8px; ry:8px} .flowchart-link {stroke-width:1.5px} .marker {fill:#7c8cff; stroke:#7c8cff}'
                   });
-                  await mermaid.run({ querySelector: '.mermaid' });
+                  const rendered = await mermaid.render('prismDiagram', source);
+                  scene.innerHTML = rendered.svg;
                 } catch (err) {
-                  document.querySelector('.mermaid').style.display = 'none';
-                  const fb = document.querySelector('pre.fallback');
-                  fb.style.display = 'block';
-                  try {
-                    const source = fb.textContent || '';
-                    window.webkit?.messageHandlers?.miniboxMermaidError?.postMessage({
-                      source,
-                      message: String((err && err.message) ? err.message : err)
-                    });
-                  } catch (_) {}
+                  window.webkit.messageHandlers.miniboxMermaidError.postMessage({source, message:String(err.message || err)});
                 }
               }
             </script>
-            </head>
-            <body>
-              <div class="mermaid">\(escaped)</div>
-              <pre class="fallback">\(escaped)</pre>
-            </body>
-            </html>
             """
+        } else {
+            diagram = artifact.rawSource
         }
+        return base + """
+        <style>
+          #surface { position:fixed; inset:0; overflow:hidden; cursor:grab;
+            background:radial-gradient(#ffffff10 .75px, transparent 1px) center/16px 16px; }
+          #surface:active { cursor:grabbing; }
+          #scene { position:absolute; inset:12px; transform-origin:center; }
+          #scene > svg { width:100% !important; height:100% !important; max-width:none !important;
+            display:block; user-select:none; }
+          #source { margin:0; height:100%; overflow:auto; white-space:pre-wrap; font:12px/1.5 ui-monospace; }
+        </style></head>
+        <body><div id="surface"><div id="scene">\(diagram)</div></div></body></html>
+        """
     }
 
     private func copySource() {
@@ -258,6 +276,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     let html: String
     let artifact: PrismVisualArtifact
     let box: WeakWebViewBox
+    @Binding var zoom: Int
     let onMermaidError: (@MainActor (String) -> Void)?
 
     private var isMermaid: Bool {
@@ -272,12 +291,18 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = isMermaid
         let bridge = MermaidErrorBridge(coordinator: context.coordinator)
         config.userContentController.add(bridge, name: "miniboxMermaidError")
+        if artifact.kind != .html {
+            let controller = config.userContentController
+            controller.addUserScript(WKUserScript(source: PrismVisualCanvasView.zoomScript,
+                injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+            controller.add(context.coordinator, contentWorld: .defaultClient, name: "prismScale")
+            context.coordinator.zoom = $zoom
+        }
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         box.webView = webView
         context.coordinator.onMermaidError = onMermaidError
-        context.coordinator.allowsJS = isMermaid
         context.coordinator.expectedMermaidSource = mermaidSource(for: artifact)
         context.coordinator.lastHTML = html
         webView.loadHTMLString(html, baseURL: nil)
@@ -287,8 +312,6 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     func updateNSView(_ nsView: WKWebView, context: Context) {
         box.webView = nsView
         context.coordinator.onMermaidError = onMermaidError
-        context.coordinator.allowsJS = isMermaid
-        nsView.configuration.defaultWebpagePreferences.allowsContentJavaScript = isMermaid
         if context.coordinator.lastHTML != html {
             context.coordinator.expectedMermaidSource = mermaidSource(for: artifact)
             context.coordinator.lastHTML = html
@@ -298,6 +321,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
         nsView.navigationDelegate = nil
+        nsView.configuration.userContentController.removeScriptMessageHandler(forName: "prismScale", contentWorld: .defaultClient)
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "miniboxMermaidError")
     }
 
@@ -311,9 +335,14 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var lastHTML: String = ""
-        var allowsJS: Bool = false
+        var zoom: Binding<Int>?
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let percent = message.body as? Int { zoom?.wrappedValue = percent }
+        }
+
         var expectedMermaidSource: String?
         var onMermaidError: (@MainActor (String) -> Void)?
 

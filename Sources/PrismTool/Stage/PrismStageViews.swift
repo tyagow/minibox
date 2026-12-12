@@ -62,6 +62,10 @@ final class PrismStageModel {
     enum AssistantView: Equatable {
         case answer
         case visual
+
+        static func preferred(for turn: PrismConversationTurn) -> Self {
+            turn.tier == .visualCanvas || turn.visualArtifact != nil ? .visual : .answer
+        }
     }
 
     let session: PrismCardSession
@@ -89,6 +93,7 @@ final class PrismStageModel {
     var assistantTurnIDs: [UUID] = []
     var assistantCursor: Int = -1
     var assistantView: AssistantView = .answer
+    var theaterCanvas = false
     var inputText: String = ""
     var inputTier: PrismTier = .quickSummary
     var inputFocusRequest: Int = 0
@@ -320,9 +325,8 @@ struct PrismStageGlassCard<Content: View>: View {
                     PrismStageStyle.obsidian.opacity(0.78)
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(0.08),
-                            Color.white.opacity(0.01),
-                            PrismStageStyle.accent.opacity(0.07)
+                            Color.white.opacity(0.045),
+                            Color.clear
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -333,7 +337,7 @@ struct PrismStageGlassCard<Content: View>: View {
             .clipShape(shape)
             .overlay(
                 shape
-                    .strokeBorder(borderGradient, lineWidth: isFocused ? 1.15 : 0.8)
+                    .strokeBorder(Color.white.opacity(isFocused ? 0.21 : 0.11), lineWidth: 0.75)
                     .allowsHitTesting(false)
             )
             .overlay(alignment: .top) {
@@ -363,21 +367,6 @@ struct PrismStageGlassCard<Content: View>: View {
             .shadow(color: .black.opacity(0.48), radius: 20, x: 0, y: 12)
             .shadow(color: .black.opacity(0.24), radius: 4, x: 0, y: 2)
             .animation(.easeOut(duration: 0.18), value: isFocused)
-    }
-
-    private var borderGradient: LinearGradient {
-        if isFocused {
-            return LinearGradient(
-                colors: [PrismStageStyle.accent.opacity(0.9), Color.white.opacity(0.38), PrismStageStyle.violet.opacity(0.55)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-        return LinearGradient(
-            colors: [Color.white.opacity(0.40), Color.white.opacity(0.10), Color.white.opacity(0.05), PrismStageStyle.accent.opacity(0.24)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
     }
 }
 
@@ -1413,13 +1402,20 @@ struct PrismStageDockView: View {
     private var quickOptionsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                if let plan = model.plan {
-                    ForEach(plan.quickOptions) { option in
-                        PrismStageQuickPill(option: option) {
-                            model.actions?.ask(prompt: option.prompt, displayPrompt: option.label, tier: option.tier, origin: .dock)
-                        }
+                let options = model.plan?.quickOptions ?? []
+                let diagram = options.first { $0.tier == .visualCanvas }
+                    ?? PrismStageParser.defaultQuickOptions(isPortuguese: model.isPortuguese).first { $0.tier == .visualCanvas }
+                if let diagram {
+                    PrismStageQuickPill(option: diagram) {
+                        model.actions?.ask(prompt: diagram.prompt, displayPrompt: diagram.label, tier: .visualCanvas, origin: .dock)
                     }
-                } else {
+                }
+                ForEach(options.filter { $0 != diagram }) { option in
+                    PrismStageQuickPill(option: option) {
+                        model.actions?.ask(prompt: option.prompt, displayPrompt: option.label, tier: option.tier, origin: .dock)
+                    }
+                }
+                if model.plan == nil {
                     ForEach(0..<4, id: \.self) { index in
                         Capsule()
                             .fill(Color.white.opacity(0.06))
@@ -1572,33 +1568,26 @@ struct PrismStageQuickPill: View {
     @State private var hovering = false
 
     var body: some View {
-        let tint = PrismStageStyle.color(for: option.tier)
+        let visual = option.tier == .visualCanvas
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: option.symbolName)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(tint)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(visual ? Color(red: 0.64, green: 0.69, blue: 1) : .white.opacity(0.6))
                 Text(option.label)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .font(.system(size: 11.5, weight: visual ? .semibold : .medium))
+                    .foregroundStyle(.white.opacity(visual || hovering ? 0.96 : 0.78))
                     .lineLimit(1)
-                if option.tier != .quickSummary {
-                    Text(option.tier == .visualCanvas ? "L2" : "L3")
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 4)
-                        .frame(height: 14)
-                        .background(Capsule().fill(tint.opacity(0.16)))
-                }
             }
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(Capsule().fill(Color.white.opacity(hovering ? 0.12 : 0.065)))
-            .overlay(Capsule().strokeBorder(tint.opacity(hovering ? 0.55 : 0.22), lineWidth: 0.75))
-            .contentShape(Capsule())
+            .background(shape.fill(Color.white.opacity(hovering ? 0.105 : 0.045)))
+            .overlay(shape.strokeBorder(Color.white.opacity(hovering ? 0.19 : 0.11), lineWidth: 0.75))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .help(option.prompt)
+        .help("\(option.tier.shortLabel) · \(option.prompt)")
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
@@ -1740,7 +1729,7 @@ struct PrismStageAssistantDrawer: View {
             if let turn = model.activeAssistantTurn {
                 header(turn)
                 content(turn)
-                if let metrics = turn.metrics, !turn.isRunning {
+                if let metrics = turn.metrics, !turn.isRunning, model.assistantView == .answer || turn.visualArtifact == nil {
                     Text(metrics)
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.36))
@@ -1768,9 +1757,6 @@ struct PrismStageAssistantDrawer: View {
 
     private func header(_ turn: PrismConversationTurn) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(PrismStageStyle.accent)
             Text(turn.displayPrompt ?? turn.prompt ?? "Assistant")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.9))
@@ -1778,11 +1764,8 @@ struct PrismStageAssistantDrawer: View {
                 .truncationMode(.tail)
                 .help(turn.prompt ?? turn.displayPrompt ?? "")
             Text(turn.tier.shortLabel)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundStyle(PrismStageStyle.color(for: turn.tier))
-                .padding(.horizontal, 5)
-                .frame(height: 16)
-                .background(Capsule().fill(PrismStageStyle.color(for: turn.tier).opacity(0.15)))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.48))
             if turn.isRunning {
                 ProgressView()
                     .controlSize(.mini)
@@ -1803,12 +1786,12 @@ struct PrismStageAssistantDrawer: View {
 
             if turn.visualArtifact != nil {
                 HStack(spacing: 2) {
-                    viewTab("Answer", active: model.assistantView == .answer) { model.assistantView = .answer }
-                    viewTab("Visual", active: model.assistantView == .visual) { model.assistantView = .visual }
+                    viewTab(model.isPortuguese ? "Resposta" : "Answer", active: model.assistantView == .answer) { model.actions?.selectAssistantView(.answer) }
+                    viewTab("Visual", active: model.assistantView == .visual) { model.actions?.selectAssistantView(.visual) }
                 }
                 .padding(2)
                 .background(Capsule().fill(Color.white.opacity(0.07)))
-                PrismStageIconButton(symbol: "arrow.up.forward.square", size: 22, help: "Open this visual in Full Prism Card") {
+                PrismStageIconButton(symbol: "arrow.up.forward.square", size: 22, help: model.isPortuguese ? "Abrir no Prism" : "Open in Prism") {
                     model.actions?.expandToFullCard(showVisual: true, turnID: turn.id)
                 }
             }
@@ -1862,69 +1845,22 @@ struct PrismStageAssistantDrawer: View {
                 Spacer(minLength: 0)
             }
         } else if model.assistantView == .visual, let artifact = turn.visualArtifact {
-            GeometryReader { visualGeo in
-                if visualGeo.size.height < 280 {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 7) {
-                            Image(systemName: "wand.and.stars")
-                                .foregroundStyle(PrismStageStyle.accent)
-                            Text("Visual artifact ready")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                            Spacer()
-                            Button {
-                                model.actions?.expandToFullCard(showVisual: true, turnID: turn.id)
-                            } label: {
-                                Label("Open Visual in Full Card", systemImage: "arrow.up.forward.square")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(PrismStageStyle.accent)
-                            .controlSize(.small)
-                        }
-                        Text("This compact Dock height is too tight for an interactive canvas — open it in Full Prism Card for full zoom and export.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.62))
+            PrismVisualCanvasView(
+                artifact: artifact,
+                isHealing: model.session.isHealingMermaid,
+                onMermaidError: { error in
+                    if case .mermaid(let source) = artifact {
+                        model.actions?.healMermaid(turnID: turn.id, brokenSource: source, errorMessage: error)
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
-                } else {
-                    let session = model.session
-                    let selectedTurnID = turn.id
-                    PrismVisualCanvasView(
-                        artifact: artifact,
-                        isHealing: session.isHealingMermaid,
-                        onMermaidError: { errorMessage in
-                            if case .mermaid(let broken) = artifact {
-                                model.actions?.healMermaid(
-                                    turnID: selectedTurnID,
-                                    brokenSource: broken,
-                                    errorMessage: errorMessage
-                                )
-                            }
-                        }
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-            }
+                },
+                isExpanded: model.theaterCanvas,
+                onToggleExpand: { model.actions?.toggleCanvas() }
+            )
         } else {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        SelectableMarkdownView(markdown: turn.deSlopReport?.formattedMarkdown ?? turn.markdown, accent: PrismStageStyle.accentNS)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Color.clear
-                            .frame(height: 1)
-                            .id("stage.drawer.bottom")
-                    }
+            PrismStickyScroll(anchor: "stage.drawer.bottom", turn: turn) {
+                SelectableMarkdownView(markdown: turn.deSlopReport?.formattedMarkdown ?? turn.markdown, accent: PrismStageStyle.accentNS)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 6)
-                }
-                .onChange(of: turn.markdown.count) {
-                    if turn.isRunning {
-                        proxy.scrollTo("stage.drawer.bottom", anchor: .bottom)
-                    }
-                }
             }
         }
     }
@@ -1936,7 +1872,7 @@ struct PrismStageAssistantDrawer: View {
                 .foregroundStyle(active ? .white : .white.opacity(0.6))
                 .padding(.horizontal, 8)
                 .frame(height: 18)
-                .background(Capsule().fill(active ? PrismStageStyle.accent : Color.clear))
+                .background(Capsule().fill(active ? Color.white.opacity(0.12) : Color.clear))
         }
         .buttonStyle(.plain)
     }

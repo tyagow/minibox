@@ -187,8 +187,23 @@ struct AudioBriefTests {
             languageCode: "pt-BR",
             languageMode: .portugueseBR
         )
-        #expect(ptPrompt.contains("Brazilian Portuguese (PT-BR)"))
-        #expect(ptPrompt.contains("even if the source text is in English"))
+        #expect(ptPrompt.contains("português do Brasil (PT-BR)"))
+        #expect(ptPrompt.contains("mesmo que o texto original esteja em inglês"))
+        #expect(!ptPrompt.contains("You are AudioBrief"))
+
+        let ptUser = AudioBriefPromptBuilder.userPrompt(
+            for: englishText,
+            languageCode: "pt-BR",
+            languageMode: .portugueseBR
+        )
+        #expect(ptUser.contains("100% em português do Brasil (PT-BR)"))
+
+        #expect(AudioBriefPromptBuilder.hasEnglishDrift(
+            in: "A versão quatro ponto um finally lets the agent finish conversations properly. It adds a numbered inbox to prevent lost replies."
+        ))
+        #expect(!AudioBriefPromptBuilder.hasEnglishDrift(
+            in: "A versão quatro ponto um finalmente permite que o agente conclua conversas de forma confiável com caixa de respostas numerada."
+        ))
 
         let enPrompt = AudioBriefPromptBuilder.systemPrompt(
             targetSeconds: 30,

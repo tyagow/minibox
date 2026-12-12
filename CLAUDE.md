@@ -90,7 +90,7 @@ Every PR is checked by `./scripts/validate-structure.sh`, `MiniAppContractTests`
 - **R08 — Swift 6 Strict Concurrency:** Code MUST compile with zero errors under `swiftLanguageModes: [.v6]`. Mark UI classes `@MainActor` and pure data models `Sendable`.
 - **R09 — Clean Privacy & Permissions:** Never add telemetry, analytics, hidden network calls, or silent permission prompts. If a macOS TCC permission is required, check preflight first and guide the user cleanly.
 - **R10 — Mandatory Tests:** Every new mini-app or bug fix MUST include deterministic unit tests in `Tests/MiniBoxTests/<Name>Tests.swift` covering core logic AND `MiniAppContractValidator.validate([app])`.
-- **R11 — Protected Files:** A mini-app PR MUST NOT weaken or modify `.github/workflows/*`, `scripts/validate-structure.sh`, `scripts/ai-verify.sh`, or `Sources/MiniBoxCore/MiniAppContractValidator.swift`.
+- **R11 — Universal Window Dragability (`APPKIT-004`)** Every interactive `NSWindow` and `NSPanel` must move freely across monitors. Use `MiniBoxWindowDragKit` by calling `MiniBoxWindowDragInstaller.install(on:)` after assigning the content view and applying `.miniBoxWindowDragHandle()` to custom headers and chrome. Never set `isMovable = false` or rely solely on `isMovableByWindowBackground = true` under `NSHostingView`. Preserve controls, selection, resize edges and user positions across refreshes. Only reset placement on explicit layout changes or to recover an inaccessible window. Passive click-through and capture overlays must document `// minibox-audit:ignore APPKIT-004 -- <reason>` on the declaration or preceding line.
 - **R12 — No Tracked Build/Local Artifacts:** Never commit `.build/`, `dist/`, `.DS_Store`, `.env`, or `project.yaml`.
 - **R13 — Mandatory Local Verification Gate:** Before opening or updating a PR (or pushing to `main`), the agent MUST run `./scripts/ai-verify.sh` and confirm `AI_VERIFY=PASS`.
 - **R14 — Mandatory Visual Proof on PR:** Any PR adding a mini-app or changing UI MUST include at least one **screenshot, GIF, or screen recording** in the PR description (enforced by CI).
@@ -99,6 +99,7 @@ Every PR is checked by `./scripts/validate-structure.sh`, `MiniAppContractTests`
   - Never break `CFBundleIdentifier` (`com.tiago.minibox`), `CFBundleShortVersionString` (read from `VERSION`), or `Sources/MiniBoxCore/MiniBoxUpdater.swift`.
   - Every push/merge to `main` touching app code (`Sources/`, `Package.swift`, `VERSION`, `scripts/build-app.sh`) **automatically builds and publishes a new GitHub Release** (`v<major>.<minor>.<next-patch>`) via `.github/workflows/release.yml`, which users receive automatically in MiniBox's Auto-Updater.
   - For intentional minor/major bumps (e.g. `2.2.0`), update `VERSION` or run `./scripts/release.sh <version> --push`. To skip a binary release on a non-shippable commit, include `[skip release]` in the commit message.
+- **R17 — Protected Files:** A mini-app PR MUST NOT weaken or modify `.github/workflows/*`, `scripts/validate-structure.sh`, `scripts/ai-verify.sh`, or `Sources/MiniBoxCore/MiniAppContractValidator.swift`.
 
 ---
 

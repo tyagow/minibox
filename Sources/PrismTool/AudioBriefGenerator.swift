@@ -49,6 +49,20 @@ public struct AudioBriefGenerationResult: Equatable, Sendable {
 }
 
 public enum AudioBriefPromptBuilder {
+    public static func prefersPortuguese(
+        languageCode: String,
+        languageMode: AudioBriefLanguageMode
+    ) -> Bool {
+        switch languageMode {
+        case .portugueseBR:
+            return true
+        case .englishUS:
+            return false
+        case .auto:
+            return languageCode.lowercased().hasPrefix("pt")
+        }
+    }
+
     public static func systemPrompt(
         targetSeconds: Int,
         languageCode: String,
@@ -57,16 +71,31 @@ public enum AudioBriefPromptBuilder {
         let preset = AudioBriefLengthPreset.nearest(to: targetSeconds)
         let minWords = preset.wordRange.lowerBound
         let maxWords = preset.wordRange.upperBound
+
+        if prefersPortuguese(languageCode: languageCode, languageMode: languageMode) {
+            return """
+            Você é o AudioBrief, um colega direto fazendo um resumo falado de \(preset.rawValue) segundos em voz alta para o ouvinte descansar os olhos.
+            Idioma obrigatório: responda EXCLUSIVAMENTE em português do Brasil (PT-BR) natural e conversacional, mesmo que o texto original esteja em inglês ou misture termos técnicos.
+            PROIBIDO alternar para inglês no meio da resposta ou escrever frases em inglês — traduza e adapte siglas e termos técnicos para soar natural quando falado em português brasileiro.
+
+            Regras estritas de áudio falado:
+            - Escreva entre \(minWords) e \(maxWords) palavras (cerca de \(preset.rawValue) segundos falados).
+            - Escreva APENAS frases fluidas e naturais feitas para leitura em voz neural.
+            - NUNCA use Markdown, asteriscos, crases, hashtags, listas com marcadores, numeração, blocos de código ou URLs.
+            - NUNCA comece com prefixos robóticos como "TL;DR:", "Resumo:", "Briefing:" ou "Aqui está o resumo".
+            - Vá direto para a conclusão principal e depois conecte os 2 ou 3 fatos, números, decisões ou próximos passos mais relevantes em tom calmo e claro.
+            - Escreva símbolos, barras e números de forma que soem naturais ao serem falados em voz alta.
+            """
+        }
+
         let languageGuidance: String
         switch languageMode {
         case .portugueseBR:
-            languageGuidance = "Respond ONLY in natural, conversational Brazilian Portuguese (PT-BR), even if the source text is in English or another language. Translate and adapt technical terms smoothly for spoken Brazilian Portuguese."
+            languageGuidance = "Respond ONLY in natural, conversational Brazilian Portuguese (PT-BR)."
         case .englishUS:
             languageGuidance = "Respond ONLY in natural, conversational American English (en-US), even if the source text is in Portuguese or another language."
         case .auto:
-            if languageCode.lowercased().hasPrefix("pt") {
-                languageGuidance = "Respond in natural Brazilian Portuguese (PT-BR), matching the input's language."
-            } else if languageCode.lowercased().hasPrefix("en") {
+            if languageCode.lowercased().hasPrefix("en") {
                 languageGuidance = "Respond in natural English, matching the input's language."
             } else {
                 languageGuidance = "Respond in the exact same language as the input text."
@@ -87,14 +116,58 @@ public enum AudioBriefPromptBuilder {
         """
     }
 
-    public static func userPrompt(for text: String) -> String {
+    public static func userPrompt(
+        for text: String,
+        languageCode: String = "en-US",
+        languageMode: AudioBriefLanguageMode = .auto
+    ) -> String {
         let capped = text.count > 16_000 ? String(text.prefix(16_000)) + "\n[truncated]" : text
+        if prefersPortuguese(languageCode: languageCode, languageMode: languageMode) {
+            return """
+            Resuma o texto abaixo em um briefing falado natural, 100% em português do Brasil (PT-BR), sem nenhuma frase em inglês:
+
+            \"\"\"
+            \(capped)
+            \"\"\"
+            """
+        }
         return """
         Condense the following text into a natural spoken briefing:
 
         \"\"\"
         \(capped)
         \"\"\"
+        """
+    }
+
+    /// Detects when a model code-switched into English while Brazilian Portuguese was required.
+    public static func hasEnglishDrift(in text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 24 else { return false }
+        let detected = AudioBriefLanguageDetector.detectLanguageCode(for: trimmed).lowercased()
+        if detected.hasPrefix("en") {
+            return true
+        }
+        // Catch hybrid code-switching ("A versão quatro ponto um finally lets the agent finish...")
+        let tokens = trimmed.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init)
+        let englishFunctionWords: Set<String> = [
+            "the", "and", "that", "this", "with", "from", "into", "your", "their",
+            "which", "when", "where", "while", "because", "through", "without",
+            "lets", "adds", "uses", "makes", "keeps", "prevents", "finally",
+            "properly", "instead", "before", "after", "between", "should", "would", "could"
+        ]
+        let englishHits = tokens.reduce(into: 0) { count, token in
+            if englishFunctionWords.contains(token) { count += 1 }
+        }
+        return englishHits >= 3
+    }
+
+    public static func portugueseRepairSystemPrompt(targetSeconds: Int) -> String {
+        let preset = AudioBriefLengthPreset.nearest(to: targetSeconds)
+        return """
+        Você é um revisor de áudio falado em português do Brasil (PT-BR).
+        Traduza e reescreva integralmente o roteiro recebido para português do Brasil natural e fluido (\(preset.wordRange.lowerBound) a \(preset.wordRange.upperBound) palavras).
+        PROIBIDO manter frases ou conectivos em inglês. Sem Markdown, sem listas, sem prefixos. Retorne APENAS o texto falado final em PT-BR.
         """
     }
 }
@@ -180,7 +253,11 @@ public actor AudioBriefGenerator {
         )
         let budgetChars = effectiveProfile.backend.isLocal ? 28_000 : 120_000
         let budgeted = PrismContextBudget.windowedText(trimmed, maxCharacters: budgetChars)
-        let userPrompt = AudioBriefPromptBuilder.userPrompt(for: budgeted.text)
+        let userPrompt = AudioBriefPromptBuilder.userPrompt(
+            for: budgeted.text,
+            languageCode: targetLanguage,
+            languageMode: languageMode
+        )
 
         let startTime = ContinuousClock.now
         onStatus?("Condensing with \(effectiveProfile.backend.shortName)…")
@@ -215,9 +292,27 @@ public actor AudioBriefGenerator {
             }
         }
 
-        let cleaned = AudioBriefSanitizer.cleanForSpeech(rawText)
+        var cleaned = AudioBriefSanitizer.cleanForSpeech(rawText)
         guard !cleaned.isEmpty else {
             throw AudioBriefGeneratorError.emptyResponse
+        }
+
+        if AudioBriefPromptBuilder.prefersPortuguese(languageCode: targetLanguage, languageMode: languageMode),
+           AudioBriefPromptBuilder.hasEnglishDrift(in: cleaned) {
+            onStatus?("Ajustando idioma para PT-BR…")
+            if let repaired = try? await PrismHarnessRunner.shared.runRawChat(
+                profile: effectiveProfile,
+                systemPrompt: AudioBriefPromptBuilder.portugueseRepairSystemPrompt(targetSeconds: targetSeconds),
+                userPrompt: "Reescreva integralmente em português do Brasil natural:\n\n\(cleaned)",
+                temperature: 0.2,
+                disableThinking: true,
+                onStatus: onStatus
+            ) {
+                let candidate = AudioBriefSanitizer.cleanForSpeech(repaired.text)
+                if !candidate.isEmpty {
+                    cleaned = candidate
+                }
+            }
         }
 
         let outputLanguage: String

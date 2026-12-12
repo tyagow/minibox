@@ -10,10 +10,19 @@ public enum MiniBoxPopoverSize: CGFloat, Sendable {
     }
 }
 
+private struct MiniBoxPopoverHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
 public struct MiniBoxPopoverShell<Content: View>: View {
     @Environment(\.miniboxScale) private var metrics
     private let size: MiniBoxPopoverSize
     private let content: Content
+    @State private var measuredHeight: CGFloat = 0
 
     public init(size: MiniBoxPopoverSize, @ViewBuilder content: () -> Content) {
         self.size = size
@@ -21,15 +30,33 @@ public struct MiniBoxPopoverShell<Content: View>: View {
     }
 
     public var body: some View {
-        let limit = (NSScreen.main?.visibleFrame.height ?? 900) - 100
-        let stack = VStack(alignment: .leading, spacing: metrics.space(14)) { content }
+        let width = size.width(for: metrics)
+        let screenHeight = NSScreen.main?.visibleFrame.height ?? 900
+        let limit = min(640, max(360, screenHeight - 160))
+        let fittedHeight = measuredHeight > 0 ? min(measuredHeight, limit) : nil
+
+        ScrollView(.vertical, showsIndicators: measuredHeight > limit + 1) {
+            VStack(alignment: .leading, spacing: metrics.space(14)) {
+                content
+            }
             .padding(metrics.space(18))
-            .frame(width: size.width(for: metrics), alignment: .leading)
-        ViewThatFits(in: .vertical) {
-            stack
-            ScrollView { stack }.frame(height: limit)
+            .frame(width: width, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: MiniBoxPopoverHeightKey.self, value: ceil(geo.size.height))
+                }
+            )
         }
-        .frame(width: size.width(for: metrics)).frame(maxHeight: limit)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width)
+        .frame(height: fittedHeight)
+        .frame(maxHeight: limit)
+        .onPreferenceChange(MiniBoxPopoverHeightKey.self) { height in
+            if abs(height - measuredHeight) > 1 {
+                measuredHeight = height
+            }
+        }
         .font(metrics.font(.body))
         .foregroundStyle(.primary)
         .buttonStyle(.automatic)

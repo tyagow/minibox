@@ -158,7 +158,7 @@ public struct TickerMainView: View {
 
     private var allHubTools: [TickerMCPToolSummary] {
         let extra = MiniBoxMCPRegistry.shared.tools.map(TickerMCPToolSummary.init(from:))
-        return TickerInstructionPackBuilder.allToolSummaries(extraTools: extra)
+        return TickerInstructionPackBuilder.allInteractiveToolSummaries(extraTools: extra)
     }
 
     private var currentPackSnapshot: TickerInstructionPackSnapshot {
@@ -1655,6 +1655,7 @@ public struct TickerMainView: View {
 
     @ViewBuilder
     private var agentsTabContent: some View {
+        TickerProtocolHealthStrip(board: store, principals: principalStore.principals)
         TickerAgentSkillCard(port: config.mcpPort)
         agentPresetsSection
         agentStandingInstructionsSection
@@ -2131,7 +2132,8 @@ public struct TickerMainView: View {
                         )
                         store.post(
                             text: "Aprovação: liberar Deploy Production v2.14.0?",
-                            details: "Clique para aprovar, segurar ou rejeitar diretamente pelo Ticker HUD ou Mission Control.",
+                            details: "Simulação local. Nenhuma ação será executada.",
+                            fullContent: "Simulação · liberar v2.14.0 para todo o tráfego. Canary sem erros 5xx, p99 de 42 ms. Se a latência subir, reverter para a versão anterior.",
                             source: "Deploy Agent",
                             channel: "deploys",
                             messageType: "approval",
@@ -2157,8 +2159,8 @@ public struct TickerMainView: View {
                         accent: TickerTheme.breaking
                     ) {
                         postTestHeadline(
-                            text: "Action needed: production deploy approval waiting",
-                            details: "Canary #412 passed all smoke tests and is blocked waiting for your confirmation to roll out to 100%.",
+                            text: "Staging build blocked",
+                            details: "Build 412 stopped before deployment. Production is unchanged.",
                             source: "Deploy Agent",
                             channel: "alerts",
                             priority: .breaking,
@@ -2542,32 +2544,17 @@ public struct TickerMainView: View {
     // MARK: - Tailscale & Outro Laptop (T3 Code) Setup Card
 
     private var tailscaleServeCommand: String {
-        "tailscale serve --bg https / http://127.0.0.1:\(config.mcpPort)"
+        "tailscale serve --bg http://127.0.0.1:\(config.mcpPort)"
     }
 
     private var tailscaleRemoteMCPJSON: String {
-        let cleanedHost = tailscaleHostDraft
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "https://", with: "")
-            .replacingOccurrences(of: "http://", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let host = cleanedHost.isEmpty ? "meu-mac.tailnet.ts.net" : cleanedHost
-        // Never embed the legacy full-suite authToken in remote laptop configs;
-        // use only a newly minted scoped principal token or an explicit placeholder.
-        let token = newlyCreatedPrincipalToken?.rawToken ?? "<COLE_SEU_SCOPED_TOKEN_AQUI>"
-        return """
-        {
-          "mcpServers": {
-            "minibox-ticker-remote": {
-              "type": "http",
-              "url": "https://\(host)/mcp",
-              "headers": {
-                "Authorization": "Bearer \(token)"
-              }
-            }
-          }
+        let host = tailscaleHostDraft.isEmpty ? "meu-mac.tailnet.ts.net" : tailscaleHostDraft
+        guard let valid = MiniBoxAgentSkillInstaller.tailscaleHostname(host),
+              let json = MiniBoxAgentSkillInstaller(serverPort: config.mcpPort)
+                .registration(for: .cursor, requiresToken: true) else {
+            return "Informe o hostname completo do Mac em .ts.net."
         }
-        """
+        return json.replacingOccurrences(of: "http://127.0.0.1:\(config.mcpPort)", with: "https://\(valid)")
     }
 
     private var mcpTailscaleSetupSection: some View {
@@ -2591,12 +2578,13 @@ public struct TickerMainView: View {
                     ) {
                         copyText(tailscaleRemoteMCPJSON, toastTitle: "MCP Remoto JSON Copiado")
                     }
+                    .disabled(MiniBoxAgentSkillInstaller.tailscaleHostname(tailscaleHostDraft) == nil)
                 }
             }
 
             MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
                 VStack(alignment: .leading, spacing: 11) {
-                    Text("Exponha o MiniBox MCP Hub com HTTPS automático via Tailscale Serve para que agentes rodando em outro laptop (T3 Code, Claude Code, Codex) enviem cards interativos direto para este Mac.")
+                    Text("Use o Tailscale Serve neste Mac. No outro computador, defina MINIBOX_TOKEN com um token exclusivo do agente.")
                         .font(MiniBoxTheme.fontRowSubtitle)
                         .foregroundStyle(.secondary)
 
@@ -2846,7 +2834,7 @@ public struct TickerMainView: View {
                         .padding(10)
                         .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM).fill(MiniBoxTheme.subtleFill))
 
-                    Text("Webhook / curl test (supports details, channel & dedupe_key):")
+                    Text("REST · Handshake, inbox e alerta com evidência")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
 
@@ -3209,5 +3197,65 @@ private final class TickerWindowTrackingNSView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         box?.window = window
+    }
+}
+
+@MainActor
+private struct TickerProtocolHealthStrip: View {
+    let board: TickerStore
+    let principals: [TickerPrincipalRecord]
+    @State private var counts: (total: Int, waiting: Int, confirmed: Int)?
+
+    var body: some View {
+        MiniAppSurface(padding: 14, elevated: true) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("2-Way ao vivo · agentes locais e tokens ativos", systemImage: "waveform.path.ecg")
+                    .font(MiniBoxTheme.fontRowTitle)
+                if let counts {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), alignment: .leading)], alignment: .leading) {
+                        metric("Salvas", counts.total)
+                        metric("Sem retirada", counts.waiting, highlight: counts.waiting > 0)
+                        metric("Confirmadas", counts.confirmed)
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let broker = TickerResponseBroker.shared
+                            metric("SSE / long-poll", broker.sseSubscriberCount, second: broker.activeWaiterCount)
+                        }
+                    }
+                    if counts.total > counts.waiting + counts.confirmed {
+                        Text("Entregues sem confirmação do agente · \(counts.total - counts.waiting - counts.confirmed)")
+                            .font(MiniBoxTheme.fontRowSubtitle).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Caixa de respostas indisponível").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .task(id: principals.map(\.id)) {
+            let inbox = TickerResponseInboxStore(board: board)
+            let ids = ["local", "legacy"] + principals.map(\.id)
+            while !Task.isCancelled {
+                do {
+                    var total = 0, waiting = 0, confirmed = 0
+                    for id in ids {
+                        let entries = try inbox.entries(for: .init(id: id, displayName: "", scope: .tickerOnly,
+                                                                    isLegacyToken: id == "legacy"))
+                        total += entries.count
+                        waiting += entries.filter { $0.deliveredAt == nil && $0.acknowledgedAt == nil }.count
+                        confirmed += entries.filter { $0.acknowledgedAt != nil }.count
+                    }
+                    counts = (total, waiting, confirmed)
+                } catch { counts = nil }
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
+    }
+
+    private func metric(_ label: String, _ value: Int, second: Int? = nil, highlight: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(String(value) + (second.map { " / \($0)" } ?? ""))
+                .font(.title3.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(highlight ? MiniBoxTheme.signalAmber : Color.primary)
+            Text(label).font(MiniBoxTheme.fontRowSubtitle).foregroundStyle(.secondary)
+        }
     }
 }

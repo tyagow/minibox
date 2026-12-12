@@ -67,6 +67,7 @@ public final class ToastHUD {
             y: visibleFrame.minY + 64
         )
 
+        // minibox-audit:ignore APPKIT-004 -- Transient toast passes clicks through except for its optional action
         let hudPanel = NSPanel(
             contentRect: NSRect(origin: origin, size: size),
             styleMask: [.borderless, .nonactivatingPanel],

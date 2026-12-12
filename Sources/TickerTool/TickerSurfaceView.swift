@@ -136,7 +136,7 @@ private struct TickerSurfaceContent: View {
         let listening = (decisionVoice ?? controller.voice).state.isListening
         return HStack(spacing: metrics.space(7)) {
             if floating {
-                DragGripDots(color: .secondary).frame(width: 15, height: 30).overlay(TickerHeaderDragArea())
+                MiniBoxWindowDragGrip()
             }
             if floating || state.paneMode == .split {
                 MiniBoxScaleButton(.ticker, store: controller.config.displayScale)
@@ -145,8 +145,9 @@ private struct TickerSurfaceContent: View {
                           decision: decisionVoice != nil, narrow: narrow)
         }
         .padding(.horizontal, metrics.space(12))
+        .frame(maxWidth: .infinity)
         .frame(height: metrics.controlHeight(42))
-        .contentShape(Rectangle())
+        .miniBoxWindowDragHandle()
     }
 
     private func headerActions(compact: Bool, hidden: Int, pending: Int, listening: Bool, decision: Bool, narrow: Bool) -> some View {

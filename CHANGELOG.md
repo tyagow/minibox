@@ -3,6 +3,16 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.1.0] - 2026-12-11
+
+- **Prism model palette** opens inside the card with ⌘M. Search local models, CLIs and cloud providers, switch Splash tiers, or adjust thinking effort without losing chat history. Use ↑ / ↓ and Return to choose, or Esc to close the palette.
+- **Prism sticky auto-scroll** follows streaming replies until you scroll up. Orbit’s live visual canvas opens diagrams inline with zoom, pan, fit, theater expansion and PNG copy.
+- **Universal window dragging** with `MiniBoxWindowDragKit` across Prism Orbit, Stage and Card, Ticker HUD and Quick Post, AudioBrief, Command Palette, Pinned Image, Hub, Settings and mini-apps. Rule R11 (`APPKIT-004`) checks window dragging in the automated audit.
+- **Connect agents** in one click after confirming the file. MiniBox updates Codex TOML and Cursor JSON atomically, refuses symlinks and keeps other servers intact. Copy the Claude Code CLI command or a Tailscale pairing guide for another Mac or VPS. Credentials stay in the client environment.
+- **Test 2-Way live** with a nonce handshake at `/api/v1/verify-2way`, inbox counts from `/api/v1/protocol-health` and an installed-skill checklist. AI Agents Studio shows saved, uncollected and acknowledged replies alongside SSE and long-poll listeners.
+- **Follow the same five-layer protocol** from the skill and Studio examples. Approval requests include `full_content` evidence. Saved replies show who still needs to pick them up, with one-click copy including the interaction and response IDs.
+- **Terminal access** with `scripts/minibox-cli.sh` for `health`, `verify`, `post`, `ask` and `inbox`.
+
 ## [4.0.2] — 2026-12-11
 
 - Browse local, CLI / MCP and cloud providers in ⌘M, compare Splash tiers and reveal custom model IDs on demand. Model, appearance, workspace, shortcut, context and Ticker popovers now share a layout that adapts to text size.

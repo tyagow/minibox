@@ -18,7 +18,21 @@ struct MiniBoxAgentConnectView: View {
     @State private var copied = false
     @State private var feedback: String?
     @State private var checking = false
-    @State private var health: String?
+    @State private var health = Health()
+    @State private var registrations: [Target: Installer.MCPRegistrationStatus] = [:]
+    @State private var configureTarget: Target?
+    @State private var tailscaleHost = ""
+
+    private struct Health {
+        var version: String?
+        var serverError: String?
+        var handshake: Bool?
+        var handshakeError: String?
+        var pending: Int?
+        var confirmed: Int?
+        var inboxError: String?
+    }
+
     @State private var workspace: Target?
 
     private var installer: Installer { Installer(serverPort: config.mcpPort) }
@@ -32,6 +46,8 @@ struct MiniBoxAgentConnectView: View {
             VStack(alignment: .leading, spacing: MiniBoxTheme.spaceMD) {
                 Text("Conectar Agentes & Skills").font(MiniBoxTheme.fontStageTitle)
                 hero
+                checklist
+                remoteSetup
                 MiniAppSectionHeader("Agentes neste Mac") {
                     Button("Reverificar", systemImage: "arrow.clockwise", action: refresh)
                         .controlSize(.small)
@@ -52,7 +68,24 @@ struct MiniBoxAgentConnectView: View {
             .padding(20)
         }
         .onAppear(perform: refresh)
-        .onChange(of: config.mcpPort) { health = nil; refresh() }
+        .onChange(of: config.mcpPort) { health = Health(); refresh() }
+        .onChange(of: requiresToken) { health = Health() }
+        .onChange(of: config.authToken) { health = Health() }
+        .alert("Configurar MCP", isPresented: Binding(
+            get: { configureTarget != nil },
+            set: { if !$0 { configureTarget = nil } }
+        ), presenting: configureTarget) { target in
+            Button("Cancelar", role: .cancel) {}
+            Button("Configurar MCP") {
+                do {
+                    let url = try installer.configureMCPClient(for: target, requiresToken: requiresToken)
+                    feedback = "MCP configurado em \(url.path). Reinicie \(target.name)."
+                } catch { feedback = error.localizedDescription }
+                refresh()
+            }
+        } message: { target in
+            Text("Atualizar a entrada minibox em ~/\(target.mcpConfigPath ?? "") para http://127.0.0.1:\(config.mcpPort)/mcp? Os outros servidores serão preservados.\(requiresToken ? " O cliente precisa de MINIBOX_TOKEN no ambiente." : "")")
+        }
         .onChange(of: prompt) { copied = false }
         .task(id: copied) {
             guard copied else { return }
@@ -70,12 +103,9 @@ struct MiniBoxAgentConnectView: View {
                     }
                     .buttonStyle(.borderedProminent).disabled(pending.isEmpty)
                     Spacer()
-                    Button(checking ? "Verificando…" : "Verificar conexão local") {
-                        Task { await checkHealth() }
-                    }.disabled(checking)
+                    Text("Porta \(config.mcpPort)").font(MiniBoxTheme.fontMonoCaption)
                 }
-                if let health { Text(health).font(MiniBoxTheme.fontRowTitle) }
-                Text("A skill orienta o agente. Configure o MCP no cliente para receber as mensagens. Atualizar substitui o SKILL.md local.")
+                Text("A skill orienta o agente. O MCP conecta o cliente. Atualizar a skill substitui o SKILL.md local.")
                     .foregroundStyle(.secondary)
                 if requiresToken {
                     Text("Defina MINIBOX_TOKEN no ambiente do cliente com o token Bearer do Ticker. As configurações copiadas usam essa variável.")
@@ -103,6 +133,56 @@ struct MiniBoxAgentConnectView: View {
         }
     }
 
+    private var checklist: some View {
+        let count = Target.agents.filter { statuses[$0] == .installedCurrent || statuses[$0] == .needsUpdate }.count
+        return MiniAppSurface(padding: 16, elevated: true) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Conexão local").font(MiniBoxTheme.fontRowTitle)
+                    Spacer()
+                    Button(checking ? "Verificando…" : "Testar 2-Way ao Vivo", systemImage: "waveform.path.ecg") {
+                        Task { await checkHealth() }
+                    }.disabled(checking)
+                }
+                check(health.version != nil ? true : health.serverError.map { _ in false },
+                      health.serverError ?? "Servidor MCP \(health.version.map { "v\($0) " } ?? "")na porta \(config.mcpPort)")
+                check(health.handshake, health.handshakeError ?? (health.handshake == true
+                      ? "Handshake 2-Way autenticado (nonce verificado)" : "Handshake 2-Way autenticado"))
+                if let pending = health.pending, let confirmed = health.confirmed {
+                    check(true, "Caixa de respostas persistente pronta · \(pending) pendentes · \(confirmed) confirmadas")
+                } else {
+                    check(health.inboxError.map { _ in false }, health.inboxError ?? "Caixa de respostas persistente")
+                }
+                check(count > 0, "Skill minibox-2way instalada em \(count) \(count == 1 ? "agente" : "agentes")")
+            }
+        }
+    }
+
+    private func check(_ result: Bool?, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: result == true ? "checkmark.circle.fill" : result == false ? "exclamationmark.circle" : "circle")
+                .foregroundStyle(result == true ? MiniBoxTheme.signalGreen : result == false ? MiniBoxTheme.signalAmber : Color.secondary)
+                .accessibilityLabel(result == true ? "Confirmado" : result == false ? "Verificar" : "Pendente")
+            Text(text).font(MiniBoxTheme.fontStageSubtitle).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var remoteSetup: some View {
+        DisclosureGroup("Parear outro Mac ou VPS via Tailscale") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Informe o endereço completo deste Mac. O guia inclui o Tailscale Serve, o MCP e a skill. Crie um token exclusivo e defina MINIBOX_TOKEN no outro computador.")
+                    .font(MiniBoxTheme.fontRowSubtitle).foregroundStyle(.secondary)
+                TextField("meu-mac.tailnet.ts.net", text: $tailscaleHost)
+                    .textFieldStyle(.roundedBorder)
+                Button("Copiar guia de pareamento", systemImage: "doc.on.doc") {
+                    if copy(Installer.remoteTailscalePairingGuide(tailscaleHost: tailscaleHost, serverPort: config.mcpPort)) {
+                        feedback = "Guia copiado sem credenciais."
+                    }
+                }.disabled(Installer.tailscaleHostname(tailscaleHost) == nil)
+            }.padding(.vertical, 10)
+        }
+    }
+
     private var allCurrent: Bool {
         !detected.isEmpty && detected.allSatisfy { statuses[$0] == .installedCurrent }
     }
@@ -116,49 +196,83 @@ struct MiniBoxAgentConnectView: View {
 
     private func row(_ target: Target) -> some View {
         let status = statuses[target] ?? .notInstalled
-        let (label, color) = badge(status, detected: detected.contains(target) || target == workspace)
+        let (label, color) = badge(status)
         return MiniAppSurface(padding: 12, elevated: true) {
-            HStack(spacing: 10) {
-                Image(systemName: icon(target)).foregroundStyle(.secondary).frame(width: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(target.name).font(MiniBoxTheme.fontRowTitle)
-                    Text((target == workspace ? "./" : "~/") + target.relativeDirectory)
-                        .font(MiniBoxTheme.fontMonoCaption).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 4)
-                Text(label).font(.caption.weight(.medium)).foregroundStyle(color)
-                    .padding(.horizontal, 8).padding(.vertical, 4).background(color.opacity(0.11), in: Capsule())
-                if status == .notInstalled || status == .needsUpdate {
-                    Button(status == .needsUpdate ? "Atualizar" : "Instalar") { install(target) }
-                } else if status == .installedCurrent {
-                    Button("Remover", role: .destructive) { remove(target) }
-                }
-                Menu {
-                    if let snippet = installer.registration(for: target, requiresToken: requiresToken) {
-                        Button("Copiar config MCP") {
-                            if copy(snippet) {
-                                let location = target == .claude ? "Terminal" : target == .codex ? "~/.codex/config.toml" : "~/.cursor/mcp.json"
-                                feedback = "Configuração copiada para usar em \(location)."
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: icon(target)).foregroundStyle(.secondary).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(target.name).font(MiniBoxTheme.fontRowTitle)
+                        Text((target == workspace ? "./" : "~/") + target.relativeDirectory)
+                            .font(MiniBoxTheme.fontMonoCaption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 4)
+                    Menu {
+                        if let snippet = installer.registration(for: target, requiresToken: requiresToken) {
+                            Button("Copiar config MCP") {
+                                if copy(snippet) {
+                                    let location = target == .claude ? "Terminal" : "~/" + (target.mcpConfigPath ?? "")
+                                    feedback = "Configuração copiada para usar em \(location)."
+                                }
                             }
                         }
-                    }
-                    if status == .installedCurrent || status == .needsUpdate || status == .unmanagedConflict {
-                        Button("Abrir pasta") {
-                            let root: URL
-                            if case .workspace(let url) = target { root = url }
-                            else { root = installer.homeDirectory }
-                            NSWorkspace.shared.open(root.appendingPathComponent(target.relativeDirectory))
+                        if status == .installedCurrent || status == .needsUpdate || status == .unmanagedConflict {
+                            Button("Abrir pasta") {
+                                let root: URL
+                                if case .workspace(let url) = target { root = url }
+                                else { root = installer.homeDirectory }
+                                NSWorkspace.shared.open(root.appendingPathComponent(target.relativeDirectory))
+                            }
                         }
-                    }
-                    if status == .needsUpdate {
+                        if status == .needsUpdate {
+                            Button("Remover", role: .destructive) { remove(target) }
+                        }
+                        Button("Reverificar", action: refresh)
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Opções de \(target.name)")
+                }
+                HStack(spacing: 8) {
+                    Text(label).font(.caption.weight(.medium)).foregroundStyle(color)
+                        .padding(.horizontal, 8).padding(.vertical, 4).background(color.opacity(0.11), in: Capsule())
+                    if status == .notInstalled || status == .needsUpdate {
+                        Button(status == .needsUpdate ? "Atualizar" : "Instalar") { install(target) }
+                    } else if status == .installedCurrent {
                         Button("Remover", role: .destructive) { remove(target) }
                     }
-                    Button("Reverificar", action: refresh)
-                } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("Opções de \(target.name)")
+                    Spacer(minLength: 0)
+                    mcpControls(target)
+                }
             }.controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private func mcpControls(_ target: Target) -> some View {
+        let state = registrations[target] ?? .unsupported
+        if state != .unsupported {
+            if state == .symlinkRefused {
+                Text("MCP · link recusado").foregroundStyle(.red)
+            } else {
+                if state == .configured {
+                    Text("MCP ✓").foregroundStyle(MiniBoxTheme.signalGreen)
+                } else if case .needsPortUpdate = state {
+                    Text("Porta antiga").foregroundStyle(MiniBoxTheme.signalAmber)
+                }
+                if target == .claude {
+                    if state == .notConfigured { Text("Configurar MCP").foregroundStyle(.secondary) }
+                    Button("Copiar claude mcp add") {
+                        if let command = installer.registration(for: target, requiresToken: requiresToken), copy(command) {
+                            feedback = "Comando copiado. Execute no Terminal e reverifique a conexão."
+                        }
+                    }
+                } else {
+                    Button("Configurar MCP") { configureTarget = target }
+                }
+            }
+        } else {
+            Text("Skill / CLI").foregroundStyle(.secondary)
         }
     }
 
@@ -173,12 +287,12 @@ struct MiniBoxAgentConnectView: View {
         }
     }
 
-    private func badge(_ status: Installer.Status, detected: Bool) -> (String, Color) {
+    private func badge(_ status: Installer.Status) -> (String, Color) {
         switch status {
-        case .installedCurrent: ("Instalado ✓", MiniBoxTheme.signalGreen)
+        case .installedCurrent: ("Skill ✓", MiniBoxTheme.signalGreen)
         case .needsUpdate: ("Atualizar ↻", MiniBoxTheme.signalAmber)
         case .unmanagedConflict: ("Arquivo externo", MiniBoxTheme.signalAmber)
-        case .notInstalled: detected ? ("Não instalado", .secondary) : ("Não detectado", .secondary.opacity(0.75))
+        case .notInstalled: ("Não instalada", .secondary)
         case .symlinkRefused: ("Link recusado", .red)
         case .inaccessible: ("Sem acesso", .red)
         }
@@ -187,6 +301,7 @@ struct MiniBoxAgentConnectView: View {
     private func refresh() {
         detected = Set(installer.detectedTargets())
         let targets = Target.agents + (workspace.map { [$0] } ?? [])
+        registrations = Dictionary(uniqueKeysWithValues: targets.map { ($0, installer.inspectMCPRegistration(for: $0)) })
         statuses = Dictionary(uniqueKeysWithValues: targets.map { ($0, installer.inspectStatus(for: $0)) })
     }
 
@@ -235,26 +350,67 @@ struct MiniBoxAgentConnectView: View {
     }
 
     private func checkHealth() async {
-        let port = config.mcpPort
-        guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return }
+        guard !checking else { return }
         checking = true
-        health = nil
         defer { checking = false }
-        do {
-            let (data, response) = try await MiniBoxAIRunner.localNoRedirectSession.data(
-                for: URLRequest(url: url, timeoutInterval: 3)
-            )
-            guard port == config.mcpPort else { return }
+        refresh()
+        health = Health()
+        let port = config.mcpPort
+        let token = requiresToken ? config.authToken : ""
+        let nonce = UUID().uuidString
+        var result = Health()
+
+        func request(_ path: String, nonce: String? = nil) async throws -> [String: Any] {
+            guard let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { throw URLError(.badURL) }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+            if path != "/health", !token.isEmpty {
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
+            if let nonce {
+                request.httpMethod = "POST"
+                request.httpBody = try JSONEncoder().encode(["nonce": nonce])
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, response) = try await MiniBoxAIRunner.localNoRedirectSession.data(for: request)
+            if (response as? HTTPURLResponse)?.statusCode == 401 { throw URLError(.userAuthenticationRequired) }
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  json["ok"] as? Bool == true, json["service"] as? String == TickerMCPHandler.serverName,
-                  json["mcp_endpoint"] as? String == "/mcp", let version = json["version"] as? String else {
-                health = "O serviço na porta \(port) não confirmou o MiniBox MCP."
-                return
-            }
-            health = "MiniBox MCP ativo na porta \(port) · v\(version)"
-        } catch {
-            if port == config.mcpPort { health = "MiniBox MCP indisponível na porta \(port). \(error.localizedDescription)" }
+                  json["ok"] as? Bool == true else { throw URLError(.badServerResponse) }
+            return json
         }
+
+        do {
+            let server = try await request("/health")
+            guard server["service"] as? String == TickerMCPHandler.serverName,
+                  server["mcp_endpoint"] as? String == "/mcp",
+                  let version = server["version"] as? String else { throw URLError(.badServerResponse) }
+            result.version = version
+        } catch {
+            if port == config.mcpPort { health.serverError = "MiniBox MCP indisponível na porta \(port). Confira o servidor no Ticker." }
+            return
+        }
+
+        do {
+            let reply = try await request("/api/v1/verify-2way", nonce: nonce)
+            guard reply["nonce"] as? String == nonce, reply["authenticated"] as? Bool == true,
+                  reply["inbox_ready"] as? Bool == true else { throw URLError(.badServerResponse) }
+            result.handshake = true
+        } catch {
+            result.handshake = false
+            result.handshakeError = (error as? URLError)?.code == .userAuthenticationRequired
+                ? "O handshake exige um token Bearer válido. Ative a autenticação em Ticker → MCP."
+                : "Handshake não confirmado. Confira o nonce e a caixa de respostas."
+        }
+        do {
+            let info = try await request("/api/v1/protocol-health")
+            guard info["inbox_ready"] as? Bool == true,
+                  let pending = info["pending_unacknowledged"] as? Int,
+                  let confirmed = info["confirmed_receipts"] as? Int else { throw URLError(.badServerResponse) }
+            result.pending = pending
+            result.confirmed = confirmed
+        } catch {
+            result.inboxError = "Não foi possível confirmar a caixa de respostas persistente."
+        }
+        if port == config.mcpPort && token == (requiresToken ? config.authToken : "") { health = result }
     }
 }

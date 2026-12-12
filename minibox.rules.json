@@ -43,6 +43,7 @@
     "max_tagline_length": 160,
     "preferences_key_prefix": "minibox.<miniapp-id>.*",
     "default_hotkey_policy": "Must be nil for new community mini-apps unless explicitly requested; must never collide with existing mini-apps; must include at least one modifier.",
+    "R11": "Universal Window Dragability (APPKIT-004). Every interactive NSWindow and NSPanel must move freely across monitors. Use MiniBoxWindowDragKit by calling MiniBoxWindowDragInstaller.install(on:) after assigning the content view and applying .miniBoxWindowDragHandle() to custom headers and chrome. Never set isMovable = false or rely solely on isMovableByWindowBackground = true under NSHostingView. Preserve controls, selection, resize edges and user positions across refreshes. Only reset placement on explicit layout changes or to recover an inaccessible window. Passive click-through and capture overlays must document // minibox-audit:ignore APPKIT-004 -- <reason> on the declaration or preceding line.",
     "zero_third_party_dependencies_by_default": true,
     "dependency_direction": {
       "MiniBoxCore": [],

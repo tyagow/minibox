@@ -29,6 +29,15 @@ public enum MiniBoxAgentTarget: Hashable, Sendable {
         }
     }
 
+    public var mcpConfigPath: String? {
+        switch self {
+        case .codex: ".codex/config.toml"
+        case .cursor: ".cursor/mcp.json"
+        case .claude: ".claude.json"
+        default: nil
+        }
+    }
+
     public var relativeDirectory: String {
         agentDirectory + (self == .pi ? "/agent" : "") + "/skills/minibox-2way"
     }
@@ -44,8 +53,8 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .symlinkRefused: "Link simbólico recusado no caminho da skill."
-            case .invalidFile: "O destino SKILL.md não é um arquivo comum."
+            case .symlinkRefused: "Link simbólico recusado no caminho de instalação."
+            case .invalidFile: "O destino não é um arquivo comum."
             case .unmanagedFile: "Existe uma SKILL.md externa neste caminho; o MiniBox não altera nem remove arquivos que não criou."
             case .failures(let message): message
             }
@@ -69,7 +78,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
 
         # Talk to Tiago through MiniBox
 
-        Use the minibox-ticker MCP at http://127.0.0.1:\(serverPort)/mcp on Tiago's Mac.
+        Use the minibox MCP at http://127.0.0.1:\(serverPort)/mcp on Tiago's Mac.
         Read `minibox_agent_instructions` for local rules. Use the same configured identity throughout. Keep secrets out of messages, evidence and files.
 
         1. Use `ticker_post` for short updates and the final outcome. For decisions use `ticker_ask` to post and wait, or `ticker_post_interactive` to continue independent work while waiting.
@@ -99,26 +108,208 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
     public static func quickTalkToMePrompt(serverPort: Int = 4789, english: Bool = false) -> String {
         let endpoint = "http://127.0.0.1:\(serverPort)/mcp"
         if english {
-            return "Use the minibox-2way skill (or minibox-ticker MCP at \(endpoint)) to talk to me through MiniBox. Send short updates with ticker_post, ask for decisions with ticker_ask (complete evidence in full_content and multi_turn:true), acknowledge the exact response_id and report the final result."
+            return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Send short updates with ticker_post, ask for decisions with ticker_ask (complete evidence in full_content and multi_turn:true), acknowledge the exact response_id and report the final result."
         }
-        return "Use a skill minibox-2way (ou o MCP minibox-ticker em \(endpoint)) para falar comigo pelo MiniBox: mande atualizações curtas com ticker_post, peça decisões com ticker_ask (com evidência completa em full_content e multi_turn:true), confirme o response_id recebido e reporte o resultado final."
+        return "Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox: mande atualizações curtas com ticker_post, peça decisões com ticker_ask (com evidência completa em full_content e multi_turn:true), confirme o response_id recebido e reporte o resultado final."
     }
 
+    public enum MCPRegistrationStatus: Equatable, Sendable {
+        case configured, needsPortUpdate(currentURL: String), notConfigured, symlinkRefused, unsupported
+    }
+
+    private var endpoint: String { "http://127.0.0.1:\(serverPort)/mcp" }
+
     public func registration(for target: MiniBoxAgentTarget, requiresToken: Bool) -> String? {
-        let url = "http://127.0.0.1:\(serverPort)/mcp"
         switch target {
         case .claude:
-            let header = requiresToken ? " --header \"Authorization: Bearer ${MINIBOX_TOKEN:?}\"" : ""
-            return "claude mcp add --transport http --scope user minibox-ticker \(url)\(header)"
+            // Let Claude expand the variable at runtime, never the shell at registration.
+            let header = requiresToken ? " --header 'Authorization: Bearer ${MINIBOX_TOKEN}'" : ""
+            return "claude mcp add --transport http minibox \(endpoint) --scope user\(header)"
         case .codex:
             let token = requiresToken ? "\nbearer_token_env_var = \"MINIBOX_TOKEN\"" : ""
-            return "[mcp_servers.minibox-ticker]\nurl = \"\(url)\"\(token)"
+            return "[mcp_servers.minibox]\nurl = \"\(endpoint)\"\(token)"
         case .cursor:
             let headers = requiresToken ? #", "headers": {"Authorization": "Bearer ${env:MINIBOX_TOKEN}"}"# : ""
             return """
-            {"mcpServers": {"minibox-ticker": {"url": "\(url)"\(headers)}}}
+            {"mcpServers": {"minibox": {"url": "\(endpoint)"\(headers)}}}
             """
         default: return nil
+        }
+    }
+
+    public static func tailscaleHostname(_ input: String) -> String? {
+        var host = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("https://") { host.removeFirst(8) }
+        if host.hasSuffix("/") { host.removeLast() }
+        guard host.count <= 253, host.range(of: #"^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$"#,
+                                           options: .regularExpression) != nil else { return nil }
+        return host
+    }
+
+    public static func remoteTailscalePairingGuide(tailscaleHost: String, serverPort: Int) -> String {
+        guard let host = tailscaleHostname(tailscaleHost) else { return "Informe o hostname completo do Mac em .ts.net." }
+        let base = "https://\(host)"
+        let remote = Self(serverPort: serverPort)
+        let local = "http://127.0.0.1:\(serverPort)"
+        return """
+        No Mac com MiniBox, use Tailscale Serve na rede privada:
+        tailscale serve --bg \(local)
+
+        No outro Mac ou VPS, defina MINIBOX_TOKEN no ambiente do cliente com um token exclusivo do agente, criado em Ticker → MCP. Escolha uma configuração:
+
+        Codex (~/.codex/config.toml)
+        \(remote.registration(for: .codex, requiresToken: true)?.replacingOccurrences(of: local, with: base) ?? "")
+
+        Cursor (~/.cursor/mcp.json)
+        \(remote.registration(for: .cursor, requiresToken: true)?.replacingOccurrences(of: local, with: base) ?? "")
+
+        Claude Code
+        \(remote.registration(for: .claude, requiresToken: true)?.replacingOccurrences(of: local, with: base) ?? "")
+
+        Salve o conteúdo abaixo em skills/minibox-2way/SKILL.md na pasta do cliente escolhido e reinicie o cliente.
+
+        \(canonicalSkillMarkdown(serverPort: serverPort).replacingOccurrences(of: local, with: base))
+        """
+    }
+
+    public func inspectMCPRegistration(for target: MiniBoxAgentTarget) -> MCPRegistrationStatus {
+        guard let path = target.mcpConfigPath else { return .unsupported }
+        do {
+            let current: String? = try withDirectory(target, relativePath: (path as NSString).deletingLastPathComponent,
+                                                    create: false) { _, directory in
+                guard let data = try readFile(directory, name: (path as NSString).lastPathComponent) else { return nil }
+                if target == .codex { return try CodexConfig(data).url }
+                let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let servers = root?["mcpServers"] as? [String: Any]
+                return (servers?["minibox"] as? [String: Any])?["url"] as? String
+            }
+            guard let current else { return .notConfigured }
+            return current == endpoint ? .configured : .needsPortUpdate(currentURL: current)
+        } catch InstallationError.symlinkRefused { return .symlinkRefused }
+        catch { return .notConfigured }
+    }
+
+    @discardableResult
+    public func configureMCPClient(for target: MiniBoxAgentTarget, requiresToken: Bool) throws -> URL {
+        guard let path = target.mcpConfigPath, target == .codex || target == .cursor,
+              let snippet = registration(for: target, requiresToken: requiresToken) else {
+            throw InstallationError.failures("Use o comando do cliente para configurar o MCP.")
+        }
+        let name = (path as NSString).lastPathComponent
+        try withDirectory(target, relativePath: (path as NSString).deletingLastPathComponent,
+                          create: true) { _, directory in
+            let existing = try readFile(directory, name: name)
+            let updated: Data
+            if target == .codex {
+                updated = try CodexConfig(existing ?? Data()).merging(snippet)
+            } else {
+                guard var root = try JSONSerialization.jsonObject(with: existing ?? Data("{}".utf8)) as? [String: Any],
+                      var servers = (root["mcpServers"] ?? [:]) as? [String: Any],
+                      let addition = try JSONSerialization.jsonObject(with: Data(snippet.utf8)) as? [String: [String: Any]],
+                      let server = addition["mcpServers"]?["minibox"] else {
+                    throw InstallationError.failures("Formato de mcp.json inválido. Arquivo preservado.")
+                }
+                servers["minibox"] = server
+                root["mcpServers"] = servers
+                updated = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            }
+            guard updated != existing else { return }
+            guard try readFile(directory, name: name) == existing else {
+                throw InstallationError.failures("Arquivo alterado durante a configuração. Tente novamente.")
+            }
+            try replaceFile(directory, name: name, data: updated)
+        }
+        return homeDirectory.appendingPathComponent(path)
+    }
+
+    /// Own only the two keys in the explicit server table. Leave comments, arrays
+    /// and other tables byte-for-byte intact, and refuse ambiguous input.
+    private struct CodexConfig {
+        var lines: [String] = []
+        var header: Int?
+        var keys: [String: (index: Int, comment: String)] = [:]
+        var url: String?
+        let newline: String
+
+        init(_ data: Data) throws {
+            let invalid = InstallationError.failures("Não foi possível editar config.toml com segurança. Arquivo preservado.")
+            guard let text = String(data: data, encoding: .utf8) else { throw invalid }
+            newline = text.contains("\r\n") ? "\r\n" : "\n"
+            var inside = false
+            var serversTable = false
+            var inRootTable = true
+            var multiline: String?
+            var remaining = text[...]
+            while !remaining.isEmpty {
+                let end = remaining.firstIndex(where: \.isNewline).map { remaining.index(after: $0) } ?? remaining.endIndex
+                let raw = remaining[..<end]
+                remaining = remaining[end...]
+                let index = lines.count
+                lines.append(String(raw))
+                let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let delimiter = multiline {
+                    if line.contains(delimiter) { multiline = nil }
+                    continue
+                }
+                guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+                if line.hasPrefix("[") && line.contains("]") {
+                    inRootTable = false
+                    inside = line.wholeMatch(of: /^\[\s*["']?mcp_servers["']?\s*\.\s*["']?minibox["']?\s*\]\s*(?:#.*)?$/) != nil
+                    serversTable = line.wholeMatch(of: /^\[\s*["']?mcp_servers["']?\s*\]\s*(?:#.*)?$/) != nil
+                    if line.hasPrefix("[[mcp_servers.minibox]]") { throw invalid }
+                    if inside {
+                        guard header == nil else { throw invalid }
+                        header = index
+                    }
+                    continue
+                }
+                guard let equals = line.firstIndex(of: "=") else { continue }
+                let key = line[..<equals].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+                if (inRootTable && key == "mcp_servers")
+                    || (serversTable && key == "minibox")
+                    || key.hasPrefix("mcp_servers.minibox.")
+                    || key == "mcp_servers.minibox"
+                {
+                    throw invalid // An inline or dotted mcp_servers definition cannot safely be extended with [mcp_servers.minibox].
+                }
+                for delimiter in ["\"\"\"", "'''"] where value.hasPrefix(delimiter) {
+                    if !value.dropFirst(3).contains(delimiter) { multiline = delimiter }
+                }
+                guard inside else { continue }
+                if key == "url" || key == "bearer_token_env_var" {
+                    guard keys[key] == nil,
+                          let match = value.wholeMatch(of: /^["']([^"']*)["'](\s*(?:#.*)?)$/) else { throw invalid }
+                    if key == "url" { url = String(match.1) }
+                    keys[key] = (index, String(match.2))
+                } else if key == "command" || key == "args" {
+                    throw invalid
+                }
+            }
+            guard multiline == nil else { throw invalid }
+        }
+
+        func merging(_ table: String) -> Data {
+            var output = lines
+            let block = table.components(separatedBy: "\n").map { $0 + newline }
+            if let header {
+                var additions = [String]()
+                for (offset, key) in ["url", "bearer_token_env_var"].enumerated() {
+                    let replacement = block.indices.contains(offset + 1) ? block[offset + 1] : ""
+                    if let (index, comment) = keys[key] {
+                        let line = replacement.trimmingCharacters(in: .newlines) + comment
+                        output[index] = line.isEmpty ? "" : line + newline
+                    } else if !replacement.isEmpty {
+                        additions.append(replacement)
+                    }
+                }
+                if output[header].last?.isNewline != true { output[header] += newline }
+                output.insert(contentsOf: additions, at: header + 1)
+            } else {
+                if let last = output.last { output.append(last.last?.isNewline == true ? newline : newline + newline) }
+                output += block
+            }
+            return Data(output.joined().utf8)
         }
     }
 
@@ -154,13 +345,18 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
     }
 
     private func readExistingSkill(_ directory: Int32) throws -> Data? {
-        guard try hasSkill(directory) else { return nil }
-        let fd = openat(directory, "SKILL.md", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        let maxBytes = max(65_536, Self.canonicalSkillMarkdown(serverPort: serverPort).utf8.count + 1024)
+        return try readFile(directory, name: "SKILL.md", limit: maxBytes)
+    }
+
+    private func readFile(_ directory: Int32, name: String, limit: Int? = nil) throws -> Data? {
+        guard try hasFile(directory, name: name) else { return nil }
+        let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw fileError() }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
-        let maxBytes = max(65_536, Self.canonicalSkillMarkdown(serverPort: serverPort).utf8.count + 1024)
-        return try file.read(upToCount: maxBytes) ?? Data()
+        if let limit { return try file.read(upToCount: limit) ?? Data() }
+        return try file.readToEnd() ?? Data()
     }
 
     public func inspectStatus(for target: MiniBoxAgentTarget, baseHome: URL? = nil) -> Status {
@@ -198,16 +394,20 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
             if let existing = try readExistingSkill(directory), !Self.isMiniBoxManagedSkill(existing) {
                 throw InstallationError.unmanagedFile
             }
-            // Atomic replacement relative to the pinned directory, even if an ancestor is renamed.
-            let temporary = ".\(UUID().uuidString).tmp"
-            let fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            guard fd >= 0 else { throw fileError() }
-            defer { unlinkat(directory, temporary, 0) }
-            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            try file.write(contentsOf: Data(Self.canonicalSkillMarkdown(serverPort: serverPort).utf8))
-            try file.close()
-            guard renameat(directory, temporary, directory, "SKILL.md") == 0 else { throw fileError() }
+            try replaceFile(directory, name: "SKILL.md", data: Data(Self.canonicalSkillMarkdown(serverPort: serverPort).utf8))
         }
+    }
+
+    private func replaceFile(_ directory: Int32, name: String, data: Data) throws {
+        // Atomic replacement relative to the pinned directory, even if an ancestor is renamed.
+        let temporary = ".\(UUID().uuidString).tmp"
+        let fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw fileError() }
+        defer { unlinkat(directory, temporary, 0) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try file.write(contentsOf: data)
+        try file.close()
+        guard renameat(directory, temporary, directory, name) == 0 else { throw fileError() }
     }
 
     public func uninstall(target: MiniBoxAgentTarget) throws {
@@ -223,9 +423,9 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         } catch POSIXError.ENOENT { return }
     }
 
-    private func hasSkill(_ directory: Int32) throws -> Bool {
+    private func hasFile(_ directory: Int32, name: String) throws -> Bool {
         var info = stat()
-        guard fstatat(directory, "SKILL.md", &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
             if errno == ENOENT { return false }
             throw fileError()
         }
@@ -236,7 +436,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
 
     // Hold the parent and leaf descriptors for reads, replacements and non-recursive cleanup.
     private func withDirectory<T>(
-        _ target: MiniBoxAgentTarget, baseHome: URL? = nil, create: Bool,
+        _ target: MiniBoxAgentTarget, baseHome: URL? = nil, relativePath: String? = nil, create: Bool,
         body: (Int32, Int32) throws -> T
     ) throws -> T {
         let root: URL
@@ -247,7 +447,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         guard current >= 0 else { throw fileError() }
         var parent: Int32 = -1
         defer { close(current); if parent >= 0 { close(parent) } }
-        for part in target.relativeDirectory.split(separator: "/") {
+        for part in (relativePath ?? target.relativeDirectory).split(separator: "/") {
             let name = String(part)
             if create && mkdirat(current, name, 0o700) != 0 && errno != EEXIST { throw fileError() }
             let child = openat(current, name, flags)

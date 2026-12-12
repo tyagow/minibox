@@ -280,13 +280,29 @@ public enum PrismStageMetrics {
         case .signal: return CGSize(width: 820, height: 860)
         case .insights: return CGSize(width: 780, height: 960)
         case .context: return CGSize(width: 720, height: 820)
-        case .dock: return CGSize(width: 1020, height: 680)
+        case .dock: return CGSize(width: 1020, height: 820)
         }
     }
 
     /// Preferred dock height when the Live Assistant Drawer is expanded.
     public static func dockExpandedHeight(stageHeight: CGFloat) -> CGFloat {
         min(max(stageHeight * 0.48, 340), 520)
+    }
+
+    /// Reserve room for the input and drawer header outside the canvas. Keep a dragged
+    /// dock anchored to its own display and never shrink a larger user-selected frame.
+    static func visualDockFrame(_ base: CGRect, in bounds: CGRect, theater: Bool,
+                                manualSize: CGSize?, moved: Bool) -> CGRect {
+        let width = min(bounds.width, max(base.width, theater ? 708 : 0))
+        let chrome = dockCollapsedHeight(forWidth: width) + 52
+        // A saved collapsed dock only describes the controls, not the user's canvas size.
+        let manualHeight = manualSize?.height ?? 0
+        let inline = manualHeight >= chrome + 180 ? manualHeight : chrome + 420
+        let height = min(bounds.height, theater ? max(chrome + 520, inline) : inline)
+        let x = moved ? base.minX : base.midX - width / 2
+        return CGRect(x: min(max(bounds.minX, x), bounds.maxX - width),
+                      y: min(max(bounds.minY, base.minY), bounds.maxY - height),
+                      width: width, height: height)
     }
 
     /// Window frame for a card frame (card + transparent bleed on every side).
