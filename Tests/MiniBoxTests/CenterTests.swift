@@ -41,10 +41,10 @@ struct CenterTests {
 
     private static let screen = CGRect(x: 100, y: 50, width: 1600, height: 1000)
 
-    private static func layout(_ x: CGFloat, _ y: CGFloat, count: Int = 7) -> MiniBoxCenterLayout {
+    private static func layout(_ x: CGFloat, _ y: CGFloat, count: Int = 7, lead: Int = 1) -> MiniBoxCenterLayout {
         let room = screen.insetBy(dx: MiniBoxCenterLayout.inset(1.25), dy: MiniBoxCenterLayout.inset(1.25))
         let dot = CGPoint(x: room.minX + room.width * x, y: room.minY + room.height * y)
-        return MiniBoxCenterLayout(count: count, dot: dot, area: screen, scale: 1.25)
+        return MiniBoxCenterLayout(count: count, lead: lead, dot: dot, area: screen, scale: 1.25)
     }
 
     @Test("The place of the dot decides the form")
@@ -59,10 +59,10 @@ struct CenterTests {
     }
 
     @Test("Every icon stays on the screen, apart from the others and easy to point at, wherever the dot is",
-          arguments: [3, 7], [0, 0.1, 0.22, 0.5, 0.8, 1] as [CGFloat])
+          arguments: [3, 7, 10], [0, 0.1, 0.22, 0.5, 0.8, 1] as [CGFloat])
     func staysOnScreen(count: Int, x: CGFloat) {
         for y in stride(from: CGFloat(0), through: 1, by: 0.05) {
-            let layout = Self.layout(x, y, count: count)
+            let layout = Self.layout(x, y, count: count, lead: count == 10 ? 3 : 1)
             for index in 0..<count {
                 let point = layout.slots[index].point
                 let circle = CGRect(x: point.x - layout.radius, y: point.y - layout.radius, width: layout.radius * 2, height: layout.radius * 2)
@@ -140,6 +140,63 @@ struct CenterTests {
         #expect(make().shownActions.contains { $0.id == "snapshot" })
     }
 
+    @Test("The kept places stand together at the top of the ring")
+    func leadIsOnTop() {
+        let layout = Self.layout(0.5, 0.5, count: 10, lead: 3)
+        #expect(layout.form == .ring)
+        let heights = layout.slots.map(\.point.y)
+        #expect(Set(heights.indices.sorted { heights[$0] > heights[$1] }.prefix(3)) == [0, 1, 2])
+        #expect(abs(layout.slots[1].point.x - layout.dot.x) < 0.01)
+    }
+
+    @Test("Only finished lines become ideas, and never more than three")
+    func ideasFromLines() {
+        let half = "TEXTO Resumir o erro\nDIAGRAMA: Mostrar o fluxo\nRESPOSTA Responder a"
+        #expect(CenterGlance.ideas(half, isComplete: false) == [.init(title: "Resumir o erro", draws: false), .init(title: "Mostrar o fluxo", draws: true)])
+        #expect(CenterGlance.ideas(half, isComplete: true).count == 3)
+        #expect(CenterGlance.ideas("1. TEXTO - Criar lista\nAqui estão as ações\n\n- resposta **Pedir prazo**", isComplete: true).map(\.title) == ["Criar lista", "Pedir prazo"])
+        #expect(CenterGlance.ideas(String(repeating: "TEXTO Fazer isto\n", count: 6), isComplete: true).count == 3)
+        #expect(CenterGlance.ideas("", isComplete: false).isEmpty)
+    }
+
+    @Test("What the center read leaves without keys in it")
+    func evidenceHidesSecrets() {
+        let glance = CenterGlance(app: "Terminal", window: "deploy", selection: "", screen: "token=sk-abcdefghijklmnopqrstuvwxyz0123456789 deploy falhou")
+        #expect(glance.isUseful)
+        #expect(!glance.evidence.contains("sk-abcdefghijklmnopqrstuvwxyz0123456789"))
+        #expect(glance.evidence.contains("deploy falhou"))
+        #expect(!CenterGlance(app: "Finder").isUseful)
+    }
+
+    @Test("At the pointer the fixed actions are there at once and the ideas fill the kept places")
+    func ideasArrive() async throws {
+        let defaults = Self.defaults()
+        let registry = Self.registry(defaults)
+        let center = MiniBoxCenterController(defaults: defaults) { MiniBoxCatalog.centerActions(in: registry) }
+        let (ideas, idea) = AsyncStream<MiniBoxCenterAction>.makeStream()
+        center.open(atPointer: "Editor", ideas: ideas)
+        defer { center.close() }
+        let model = center.model
+        #expect(model.actions.count == 10)
+        #expect(model.waiting == [0, 1, 2])
+        #expect(model.canPick(0) == nil)
+        #expect(model.canPick(3) == 3)
+        let places = model.layout
+        var picked = false
+        idea.yield(MiniBoxCenterAction(id: "idea.1", title: "Resumir o erro", detail: "", key: "1", symbol: "sparkles", color: .mint) { picked = true })
+        idea.finish()
+        for _ in 0..<200 where model.gone.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.gone == [1, 2])
+        #expect(model.waiting.isEmpty)
+        #expect(model.layout?.slots.map(\.point) == places?.slots.map(\.point))
+        center.pick(1)
+        #expect(model.isOpen)
+        center.pick(0)
+        #expect(!model.isOpen)
+        for _ in 0..<200 where !picked { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(picked)
+    }
+
     @Test("Center pictures", .enabled(if: ProcessInfo.processInfo.environment["MINIBOX_PREVIEW_DIR"] != nil))
     func pictures() async throws {
         let registry = Self.registry(Self.defaults())
@@ -174,6 +231,30 @@ struct CenterTests {
             model.drops = motion.drops
             try await save(place, name + "-sobre")
         }
+        // At the pointer: first the kept places, then two ideas.
+        let fixed = model.actions
+        func idea(_ index: Int, _ title: String, _ symbol: String) -> MiniBoxCenterAction {
+            MiniBoxCenterAction(id: "idea.\(index)", title: title, detail: "Com o que está em Xcode", key: Character("\(index)"), symbol: symbol, color: .mint, shortcut: "\(index)") {}
+        }
+        model.subject = "Xcode"
+        model.hot = nil
+        for (name, spot) in [("cursor", CGPoint(x: 500, y: 310)), ("cursor-canto", CGPoint(x: 930, y: 60)), ("cursor-lado", CGPoint(x: 40, y: 330))] {
+            let place = MiniBoxCenterLayout(count: 10, lead: 3, dot: spot, area: area, scale: 1.25)
+            model.actions = (0..<3).map(MiniBoxCenterAction.waiting) + fixed
+            var motion = MiniBoxCenterMotion()
+            motion.start(10, at: spot)
+            for _ in 0..<240 { _ = motion.step(1.0 / 120, place, hot: nil, pointer: nil, isOpen: true, showsNames: true, waiting: model.waiting) }
+            model.drops = motion.drops
+            model.layout = place
+            let view = ZStack { wall; MiniBoxCenterBloom(model: model) }
+            try await SurfacePreviewTests.write(view, NSSize(width: 1000, height: 620), "center-\(name)-lendo")
+            model.actions = [idea(1, "Explicar o erro de build", "sparkles"), idea(2, "Desenhar o fluxo do login", "point.3.connected.trianglepath.dotted"), idea(3, "Escrever o teste que falta", "sparkles")] + fixed
+            for _ in 0..<240 { _ = motion.step(1.0 / 120, place, hot: nil, pointer: nil, isOpen: true, showsNames: true) }
+            model.drops = motion.drops
+            try await SurfacePreviewTests.write(view, NSSize(width: 1000, height: 620), "center-\(name)-ideias")
+        }
+        model.subject = nil
+        model.actions = fixed
         // From the side to the corner.
         var motion = MiniBoxCenterMotion()
         model.hot = nil

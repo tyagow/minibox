@@ -599,6 +599,13 @@ public final class PrismMiniApp: MiniApp {
         withTranscript(clip) { [weak self] in self?.cardController.present(ingested: $0, command: .diagrama) }
     }
 
+    /// Does one thing with a text the center read from the screen. It stays on the model that read it, never another one.
+    public func act(on text: String, from app: String, request: String, draws: Bool, with profile: PrismProfile) {
+        launchToken &+= 1
+        let source = IngestedText(text: text, sourceAppName: app, method: "Tela")
+        cardController.present(ingested: source, request: request, draws: draws, profile: profile)
+    }
+
     /// Opens the chat already listening, with the copied text as the subject. A second press sends what was said.
     public func talkAboutClipboard() {
         if cardController.sendDictation() { return }

@@ -97,7 +97,7 @@ private func redactSensitiveJSONContainers(_ value: String) -> String {
     return current
 }
 
-func redactLikelySecrets(_ value: String) -> String {
+public func redactLikelySecrets(_ value: String) -> String {
     guard let credentialPattern else { return "[REDACTED]" }
     let containerRedacted = redactSensitiveJSONContainers(value)
     return credentialPattern.stringByReplacingMatches(in: containerRedacted, range: NSRange(containerRedacted.startIndex..., in: containerRedacted),

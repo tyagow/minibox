@@ -12,7 +12,15 @@ public struct MiniBoxCenterAction: Identifiable {
     let color: Color
     let shortcut: String
     let badge: Int
+    /// A place that is kept for an idea the private AI still writes.
+    var isWaiting = false
     let perform: @MainActor () -> Void
+
+    static func waiting(_ index: Int) -> Self {
+        var place = Self(id: "idea.\(index + 1)", title: "", detail: "", key: "\0", symbol: "sparkle", color: .mint) {}
+        place.isWaiting = true
+        return place
+    }
 
     public init(id: String, title: String, detail: String, key: Character, symbol: String, color: Color,
                 shortcut: String = "", badge: Int = 0, perform: @escaping @MainActor () -> Void) {
@@ -47,10 +55,12 @@ struct MiniBoxCenterLayout: Equatable {
     static func dotSide(_ scale: CGFloat) -> CGFloat { 52 * scale }
     static func inset(_ scale: CGFloat) -> CGFloat { 21 * scale }
     static let nameLength: CGFloat = 240
+    private static let restingName: CGFloat = 190
 
     var radius: CGFloat { 20 * scale }
 
-    init(count: Int, dot: CGPoint, area: CGRect, scale: CGFloat) {
+    /// `lead` actions come first. A ring keeps them together at its top.
+    init(count: Int, lead: Int = 1, dot: CGPoint, area: CGRect, scale: CGFloat) {
         self.dot = dot
         self.area = area
         self.scale = scale
@@ -59,7 +69,7 @@ struct MiniBoxCenterLayout: Equatable {
         let inX: CGFloat = dot.x < area.midX ? 1 : -1, inY: CGFloat = dot.y < area.midY ? 1 : -1
         let ring = max(82, CGFloat(count) * 10.5) * scale
         let roomX = min(dot.x - area.minX, area.maxX - dot.x), roomY = min(dot.y - area.minY, area.maxY - dot.y)
-        let isOpenX = roomX >= ring + (20 + Self.nameLength) * scale, isOpenY = roomY >= ring + 74 * scale
+        let isOpenX = roomX >= ring + (28 + Self.restingName) * scale, isOpenY = roomY >= ring + 74 * scale
         let halfColumn = middle * pitch + edge
         /// Moves a line of actions back inside the screen.
         func shift(_ from: CGFloat, _ to: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
@@ -70,7 +80,7 @@ struct MiniBoxCenterLayout: Equatable {
         if isOpenX, isOpenY {
             form = .ring
             slots = (0..<count).map { index in
-                let angle = CGFloat.pi / 2 - CGFloat(index) / CGFloat(count) * 2 * .pi
+                let angle = CGFloat.pi / 2 - (CGFloat(index) - CGFloat(max(1, lead) - 1) / 2) / CGFloat(count) * 2 * .pi
                 let x = cos(angle), y = sin(angle)
                 let name: NameSide = abs(x) < 0.3 ? (y > 0 ? .above : .below) : x > 0 ? .right : .left
                 return Slot(point: CGPoint(x: dot.x + x * ring, y: dot.y + y * ring), name: name)
@@ -155,16 +165,16 @@ struct MiniBoxCenterMotion {
     }
 
     /// Moves everything by `time`. Returns false when all is at rest.
-    mutating func step(_ time: Double, _ layout: MiniBoxCenterLayout, hot: Int?, pointer: CGPoint?,
-                       isOpen: Bool, showsNames: Bool, isCalm: Bool = false) -> Bool {
+    mutating func step(_ time: Double, _ layout: MiniBoxCenterLayout, hot: Int?, pointer: CGPoint?, isOpen: Bool, showsNames: Bool,
+                       gone: Set<Int> = [], waiting: Set<Int> = [], isCalm: Bool = false) -> Bool {
         let time = min(time, 1.0 / 20), parts = 4
         age += time
         var moves = false
         for index in drops.indices where layout.slots.indices.contains(index) {
             let waits = isOpen && age < Double(index) * 0.018
-            let lives = isOpen && !waits
+            let lives = isOpen && !waits && !gone.contains(index)
             let goal = lives ? rest(index, layout, hot: isCalm ? nil : hot, pointer: pointer) : layout.dot
-            let size = lives ? 1 + (isCalm ? 0 : lift(index, layout, hot: hot, pointer: pointer)) : 0
+            let size = !lives ? 0 : waiting.contains(index) ? 0.55 : 1 + (isCalm ? 0 : lift(index, layout, hot: hot, pointer: pointer))
             var drop = drops[index]
             if isCalm {
                 drop = Drop(point: goal, size: size, name: drop.name)
@@ -180,7 +190,7 @@ struct MiniBoxCenterMotion {
                     drop.size += drop.sizeVelocity * dt
                 }
             }
-            let named = lives && showsNames && drop.size > 0.7
+            let named = lives && showsNames && !waiting.contains(index) && drop.size > 0.7
             drop.name = min(1, max(0, drop.name + CGFloat(time / (named ? 0.2 : -0.1))))
             let isAtRest = hypot(goal.x - drop.point.x, goal.y - drop.point.y) < 0.08 && hypot(drop.velocity.dx, drop.velocity.dy) < 1
                 && abs(size - drop.size) < 0.002 && drop.name == (named ? 1 : 0)
@@ -223,6 +233,12 @@ final class MiniBoxCenterModel {
     var isOpen = false
     var hot: Int?
     var badge = 0
+    /// The name of the app the center reads, when it opened at the pointer and not at the dot.
+    var subject: String?
+    /// Kept places that stayed empty.
+    var gone: Set<Int> = []
+    var waiting: Set<Int> { Set(actions.indices.filter { actions[$0].isWaiting }).subtracting(gone) }
+    func canPick(_ index: Int?) -> Int? { index.flatMap { actions.indices.contains($0) && !actions[$0].isWaiting ? $0 : nil } }
     @ObservationIgnored var onPress: () -> Void = {}
     @ObservationIgnored var onPick: (Int) -> Void = { _ in }
 }
@@ -259,21 +275,23 @@ struct MiniBoxCenterDot: View {
                 }
             }
             .frame(width: side, height: side)
-            .scaleEffect(model.isOpen ? 1.22 : 1)
+            .scaleEffect(isActive ? 1.22 : 1)
             .shadow(color: .black.opacity(0.45), radius: 5 * scale, y: 2 * scale)
-            .opacity(model.isOpen || waiting ? 1 : 0.72)
+            .opacity(isActive || waiting ? 1 : 0.72)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: model.isOpen)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: isActive)
         .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.7), value: model.badge)
         .accessibilityLabel("Central do MiniBox")
         .accessibilityValue(waiting ? "\(model.badge) esperando você" : "")
     }
 
+    private var isActive: Bool { model.isOpen && model.subject == nil }
+
     private func ring(_ waiting: Bool) -> AnyShapeStyle {
-        waiting ? AnyShapeStyle(Ink.radar.opacity(0.8)) : AnyShapeStyle(.white.opacity(model.isOpen ? 0.5 : 0.24))
+        waiting ? AnyShapeStyle(Ink.radar.opacity(0.8)) : AnyShapeStyle(.white.opacity(isActive ? 0.5 : 0.24))
     }
 }
 
@@ -289,10 +307,11 @@ struct MiniBoxCenterBloom: View {
             let points = model.drops.map { local($0.point, layout) }
             ZStack(alignment: .topLeading) {
                 liquid(layout, points)
+                if let subject = model.subject { hub(subject, layout) }
                 if let hot = model.hot, points.indices.contains(hot), model.isOpen {
                     thread(layout, to: points[hot], color: model.actions[hot].color)
                 }
-                ForEach(Array(model.actions.enumerated()), id: \.element.id) { index, action in
+                ForEach(Array(model.actions.enumerated()), id: \.offset) { index, action in
                     row(action, index, layout, at: points[index])
                 }
             }
@@ -302,6 +321,27 @@ struct MiniBoxCenterBloom: View {
 
     private func local(_ point: CGPoint, _ layout: MiniBoxCenterLayout) -> CGPoint {
         CGPoint(x: point.x - layout.area.minX, y: layout.area.maxY - point.y)
+    }
+
+    /// The middle of a center that opened at the pointer: what it reads, and that it still thinks.
+    private func hub(_ subject: String, _ layout: MiniBoxCenterLayout) -> some View {
+        let size = model.drops.first?.size ?? 0, center = local(layout.dot, layout)
+        return ZStack {
+            Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 8 * layout.scale, height: 8 * layout.scale)
+            if !model.waiting.isEmpty, !reduceMotion {
+                Image(systemName: "circle.dotted").font(.system(size: 22 * layout.scale, weight: .medium)).foregroundStyle(.mint)
+                    .symbolEffect(.variableColor.iterative.reversing)
+            }
+            if layout.form == .ring, !subject.isEmpty {
+                Text(subject).font(.system(size: 10.5 * layout.scale, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(.white).padding(.horizontal, 7 * layout.scale).padding(.vertical, 2.5 * layout.scale)
+                    .background(Ink.body.opacity(0.94), in: Capsule())
+                    .frame(maxWidth: 104 * layout.scale).offset(y: 30 * layout.scale)
+            }
+        }
+        .opacity(min(1, max(0, size * 1.8))).position(center)
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func liquid(_ layout: MiniBoxCenterLayout, _ points: [CGPoint]) -> some View {
@@ -358,7 +398,8 @@ struct MiniBoxCenterBloom: View {
         .buttonStyle(.plain)
         .position(point)
         .zIndex(isHot ? 2 : 0)
-        .accessibilityLabel(action.title).accessibilityHint(action.detail)
+        .accessibilityLabel(action.isWaiting ? "Pensando" : action.title).accessibilityHint(action.detail)
+        .accessibilityHidden(model.gone.contains(index))
         Color.clear.frame(width: 0, height: 0)
             .overlay(alignment: side.alignment) {
                 label(action, isHot, layout, isStacked: layout.form == .row)
@@ -378,7 +419,9 @@ struct MiniBoxCenterBloom: View {
             Circle().strokeBorder(action.color.opacity(isHot ? 1 : 0.42), lineWidth: 1.1 * layout.scale)
             Image(systemName: action.symbol).font(.system(size: 15 * layout.scale, weight: .semibold))
                 .foregroundStyle(isHot ? Ink.body : action.color)
+                .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: isHot)
+                .symbolEffect(.pulse, isActive: action.isWaiting && !reduceMotion)
         }
         .shadow(color: isHot ? action.color.opacity(0.55) : .clear, radius: 12 * layout.scale)
         .overlay(alignment: .topTrailing) {

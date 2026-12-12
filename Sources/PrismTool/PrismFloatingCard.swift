@@ -1372,6 +1372,18 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         session.transform(command, text: "Use o texto fornecido.")
     }
 
+    func present(ingested: IngestedText, request: String, draws: Bool, profile: PrismProfile) {
+        let session = PrismCardSession(ingested: ingested)
+        session.setProfileOverride(profile)
+        if draws {
+            session.setChatMode(.visual)
+            presentSession(session, autoRunInstruction: nil, shouldAutoRun: false)
+            session.transform(.diagrama, text: "\(request). Use o texto fornecido.")
+        } else {
+            presentSession(session, autoRunInstruction: "\(request). Use o texto fornecido, que veio da minha tela.", shouldAutoRun: true)
+        }
+    }
+
     /// Opens the text as the subject and starts to listen.
     func presentVoice(about ingested: IngestedText) {
         let session = PrismCardSession(ingested: ingested)

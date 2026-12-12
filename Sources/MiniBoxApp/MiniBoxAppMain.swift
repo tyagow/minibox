@@ -205,7 +205,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                 symbolName: "circle.hexagongrid.fill",
                 defaultHotkey: MiniBoxCenterController.defaultHotkey
             ) { [weak self] in
-                self?.center.toggleWithKeyboard()
+                self?.center.toggleAtPointer()
             }
         )
         AppRegistration.registerAll(into: registry)
@@ -227,6 +227,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             self?.refreshStatusItemAppearance()
         }
         MiniBoxUpdater.shared.startBackgroundChecks()
+        center.ideas = { [registry] in MiniBoxCatalog.screenIdeas(in: registry) }
         center.start()
 
         if UserDefaults.standard.bool(forKey: AppPreferences.openHubOnLaunchKey) {
@@ -446,7 +447,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         let centerShortcut = registry.hotkey(forActionID: MiniBoxCenterController.openActionID,
                                              defaultHotkey: MiniBoxCenterController.defaultHotkey)
         addAction("Central: todas as ações", "circle.hexagongrid.fill", shortcut: centerShortcut, to: menu) { [weak self] in
-            self?.center.toggleWithKeyboard()
+            self?.center.toggleAtPointer()
         }
         let dot = addAction("Ponto na borda da tela", "smallcircle.filled.circle", to: menu) { [weak self] in
             self?.center.isDotVisible.toggle()

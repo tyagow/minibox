@@ -17,6 +17,10 @@ public final class MiniBoxCenterController: NSObject {
     }
 
     let model = MiniBoxCenterModel()
+    /// Reads the screen and proposes actions. Nil when nothing private can read it.
+    public var ideas: (() -> AsyncStream<MiniBoxCenterAction>?)?
+    private static let ideaCount = 3
+    private var thinking: Task<Void, Never>?
     private let defaults: UserDefaults
     private let actions: () -> [MiniBoxCenterAction]
     private var dotPanel: NSPanel?
@@ -126,31 +130,39 @@ public final class MiniBoxCenterController: NSObject {
     private func pressed() {
         guard model.isOpen else { return open() }
         // The pointer opened it already. A click on the dot itself takes the first need: an empty chat.
-        if let index = model.hot ?? model.actions.firstIndex(where: { $0.id == "prism" }) { pick(index) } else { close() }
+        if let index = model.canPick(model.hot) ?? model.actions.firstIndex(where: { $0.id == "prism" }) { pick(index) } else { close() }
     }
 
-    /// Opened by a shortcut, the center takes the keyboard: one letter starts an action.
-    public func toggleWithKeyboard() {
+    /// Opened by a shortcut, the actions appear around the pointer and take the keyboard: one letter starts an action.
+    /// The fixed actions are there at once. The private AI fills the kept places when it has read the screen.
+    public func toggleAtPointer() {
         if model.isOpen { return close() }
-        if isDotVisible { placeDot() }
-        open(keyboard: true)
+        // Ask first: the app in front still owns the keyboard and its selection.
+        let subject = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        open(atPointer: subject, ideas: ideas?())
     }
 
-    func open(keyboard: Bool = false) {
-        let list = shownActions
-        guard !list.isEmpty else { return }
+    func open(atPointer subject: String? = nil, ideas: AsyncStream<MiniBoxCenterAction>? = nil) {
+        let keyboard = subject != nil
+        let lead = ideas == nil ? 0 : Self.ideaCount
+        let list = (0..<lead).map(MiniBoxCenterAction.waiting) + shownActions
+        guard list.count > lead else { return }
         intent?.cancel()
         stop()
 
-        let area = dotPanel.flatMap { $0.isVisible ? $0.screen?.visibleFrame : nil } ?? visible
-        let dot = isDragging ? dotPanel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? dotCenter(in: area) : dotCenter(in: area)
-        model.hot = keyboard ? list.firstIndex { $0.id == "prism" } ?? 0 : nil
+        let area = keyboard ? visible : dotPanel.flatMap { $0.isVisible ? $0.screen?.visibleFrame : nil } ?? visible
+        let mouse = NSEvent.mouseLocation
+        let room = area.insetBy(dx: MiniBoxCenterLayout.inset(scale), dy: MiniBoxCenterLayout.inset(scale))
+        let dot = keyboard ? CGPoint(x: min(room.maxX, max(room.minX, mouse.x)), y: min(room.maxY, max(room.minY, mouse.y))) : isDragging ? dotPanel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? dotCenter(in: area) : dotCenter(in: area)
+        model.hot = nil
+        model.subject = subject
+        model.gone = []
         model.actions = list
-        model.layout = MiniBoxCenterLayout(count: list.count, dot: dot, area: area, scale: scale)
+        model.layout = MiniBoxCenterLayout(count: list.count, lead: lead, dot: dot, area: area, scale: scale)
         motion.start(list.count, at: dot)
         model.drops = motion.drops
         model.isOpen = true
-        origin = NSEvent.mouseLocation
+        origin = mouse
         pointerCounts = !keyboard
         outside = 0
 
@@ -162,7 +174,7 @@ public final class MiniBoxCenterController: NSObject {
         panel.ignoresMouseEvents = true
         let host = CenterBloomHost(rootView: MiniBoxCenterBloom(model: model))
         host.onClick = { [weak self] in
-            guard let self, let hot = model.hot else { return }
+            guard let self, let hot = model.canPick(model.hot) else { return }
             pick(hot)
         }
         host.sizingOptions = []
@@ -176,6 +188,17 @@ public final class MiniBoxCenterController: NSObject {
         lastFrame = 0
         link = host.displayLink(target: self, selector: #selector(frame))
         link?.add(to: .main, forMode: .common)
+        guard let ideas else { return }
+        thinking = Task { [weak self] in
+            var next = 0
+            for await idea in ideas {
+                guard let self, model.isOpen, next < Self.ideaCount else { return }
+                model.actions[next] = idea
+                next += 1
+            }
+            guard let self, !Task.isCancelled, next < Self.ideaCount else { return }
+            model.gone = Set(next..<Self.ideaCount)
+        }
     }
 
     /// One picture of the screen: read the pointer, then move every icon a little.
@@ -187,20 +210,21 @@ public final class MiniBoxCenterController: NSObject {
         if hypot(mouse.x - origin.x, mouse.y - origin.y) > 4 { pointerCounts = true }
         let reads = model.isOpen && pointerCounts && !isDragging
         if reads {
-            let hot = layout.action(at: mouse, now: model.hot)
+            let hot = layout.action(at: mouse, now: model.hot).flatMap { model.gone.contains($0) ? nil : $0 }
             if hot != model.hot { model.hot = hot }
             outside = layout.isNear(mouse) ? 0 : outside + time
             if outside > 0.3 { close() }
         }
-        let ignores = !(reads && model.hot != nil && model.isOpen)
+        let ignores = !(reads && model.canPick(model.hot) != nil && model.isOpen)
         if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
         let isMoving = motion.step(time, layout, hot: model.hot, pointer: reads ? mouse : nil, isOpen: model.isOpen,
-                                   showsNames: !isDragging, isCalm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                                   showsNames: !isDragging, gone: model.gone, waiting: model.waiting, isCalm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if motion.drops != model.drops { model.drops = motion.drops }
         if !isMoving, !model.isOpen { stop() }
     }
 
     private func stop() {
+        thinking?.cancel()
         link?.invalidate()
         link = nil
         bloomPanel?.onResign = nil
@@ -210,14 +234,15 @@ public final class MiniBoxCenterController: NSObject {
 
     func close() {
         guard model.isOpen else { return }
+        thinking?.cancel()
         model.isOpen = false
         model.hot = nil
         bloomPanel?.onResign = nil
         bloomPanel?.ignoresMouseEvents = true
     }
 
-    private func pick(_ index: Int) {
-        guard model.isOpen, model.actions.indices.contains(index) else { return }
+    func pick(_ index: Int) {
+        guard model.isOpen, model.canPick(index) != nil else { return }
         let action = model.actions[index]
         close()
         // The app in front must own the keyboard again before an action reads its selection.
@@ -232,7 +257,7 @@ public final class MiniBoxCenterController: NSObject {
         let count = model.actions.count
         switch event.keyCode {
         case 53: close()
-        case 36, 49, 76: pick(model.hot ?? 0)
+        case 36, 49, 76: pick(model.canPick(model.hot) ?? model.actions.firstIndex { $0.id == "prism" } ?? count - 1)
         case 125, 124, 48: model.hot = ((model.hot ?? -1) + 1) % count
         case 126, 123: model.hot = ((model.hot ?? 0) + count - 1) % count
         default:
