@@ -111,7 +111,9 @@ final class TickerReader {
     private var saved = Saved()
     private(set) var pending: Set<String> = []
     private(set) var failed: Set<String> = []
-    @ObservationIgnored private var queue: [(key: String, prompt: String, isPartial: Bool)] = []
+    private typealias Job = (key: String, prompt: String, isPartial: Bool, isRetry: Bool)
+    @ObservationIgnored private var queue: [Job] = []
+    @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private(set) var worker: Task<Void, Never>?
     @ObservationIgnored private let infer: Inference
     @ObservationIgnored private let cacheURL: URL?
@@ -126,7 +128,8 @@ final class TickerReader {
     }
 
     /// Tests pass their own `infer`. Without it, a test run never reaches a model.
-    init(cacheURL: URL? = nil, infer: Inference? = nil) {
+    init(cacheURL: URL? = nil, retryDelay: Duration = .seconds(20), infer: Inference? = nil) {
+        self.retryDelay = retryDelay
         self.cacheURL = cacheURL
         self.infer = infer ?? TickerReader.localAnswer
         isLive = infer != nil || !TickerInteractionRuntime.isRunningTests
@@ -173,14 +176,18 @@ final class TickerReader {
         let key = Self.key(item)
         guard isLive, saved.readings[key] == nil, pending.insert(key).inserted else { return }
         failed.remove(key)
+        let evidence = Self.evidence(item)
+        enqueue((key, "MENSAGEM:\n" + evidence.text, evidence.isPartial, false))
+    }
+
+    private func enqueue(_ job: Job) {
         // A burst must not grow without limit. A dropped item stays visible with its original text.
         if queue.count == 64 {
             let dropped = queue.removeFirst().key
             pending.remove(dropped)
             failed.insert(dropped)
         }
-        let evidence = Self.evidence(item)
-        queue.append((key, "MENSAGEM:\n" + evidence.text, evidence.isPartial))
+        queue.append(job)
         guard worker == nil else { return }
         worker = Task {
             while !queue.isEmpty {
@@ -189,9 +196,22 @@ final class TickerReader {
                 pending.remove(job.key)
                 if let answer, let reading = MiniBoxReading.parse(answer, source: job.prompt, isPartial: job.isPartial) {
                     store(reading, for: job.key)
-                } else { failed.insert(job.key) }
+                } else {
+                    failed.insert(job.key)
+                    if !job.isRetry { retry(job) }
+                }
             }
             worker = nil
+        }
+    }
+
+    /// One quiet second attempt. The original message stays on screen in the meantime.
+    private func retry(_ job: Job) {
+        Task { [weak self, retryDelay] in
+            try? await Task.sleep(for: retryDelay)
+            guard let self, saved.readings[job.key] == nil, pending.insert(job.key).inserted else { return }
+            failed.remove(job.key)
+            enqueue((job.key, job.prompt, job.isPartial, true))
         }
     }
 

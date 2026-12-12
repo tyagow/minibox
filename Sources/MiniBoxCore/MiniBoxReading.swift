@@ -59,34 +59,33 @@ public struct MiniBoxReading: Codable, Equatable, Sendable {
 
     /// Returns nil for anything that is not a complete, usable answer. The caller then shows the original.
     public static func parse(_ raw: String, source: String, isPartial: Bool = false) -> MiniBoxReading? {
-        struct Answer: Decodable {
-            struct Item: Decodable { let nome: String; let valor: String }
-            let veredito: String
-            let frase: String
-            let motivo: String?
-            let falta: [String]?
-            let fatos: [Item]?
-            let trecho: String?
-        }
+        // Only the verdict and the sentence are required. A small model sometimes writes "value" for "valor" or a
+        // number for a text, and one malformed detail must not cost the whole reading.
         guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}"), start < end,
-              let answer = try? JSONDecoder().decode(Answer.self, from: Data(raw[start...end].utf8)),
-              let verdict = Verdict(rawValue: answer.veredito.lowercased().replacingOccurrences(of: "í", with: "i"))
+              let answer = try? JSONSerialization.jsonObject(with: Data(raw[start...end].utf8)) as? [String: Any],
+              let verdict = Verdict(rawValue: text(answer["veredito"]).lowercased().replacingOccurrences(of: "í", with: "i"))
         else { return nil }
-        let sentence = clean(answer.frase, limit: 180)
+        let sentence = clean(text(answer["frase"]), limit: 180)
         guard !sentence.isEmpty else { return nil }
         let original = fold(source)
         func exists(_ text: String) -> Bool {
             let needle = fold(text)
             return !needle.isEmpty && original.contains(needle)
         }
-        let facts = (answer.fatos ?? []).prefix(4).compactMap { item -> Fact? in
-            let name = clean(item.nome, limit: 32), value = clean(item.valor, limit: 80)
+        let facts = (answer["fatos"] as? [[String: Any]] ?? []).prefix(4).compactMap { item -> Fact? in
+            let name = clean(text(item["nome"] ?? item["name"]), limit: 32)
+            let value = clean(text(item["valor"] ?? item["value"]), limit: 80)
             return !name.isEmpty && exists(value) ? Fact(name: name, value: value) : nil
         }
-        let quote = answer.trecho.map { clean($0, limit: 400) }.flatMap { exists($0) ? $0 : nil }
-        return .init(verdict: verdict, sentence: sentence, reason: clean(answer.motivo ?? "", limit: 80),
-                     missing: (answer.falta ?? []).prefix(3).map { clean($0, limit: 60) }.filter { !$0.isEmpty },
+        let excerpt = clean(text(answer["trecho"]), limit: 400)
+        let quote = exists(excerpt) ? excerpt : nil
+        return .init(verdict: verdict, sentence: sentence, reason: clean(text(answer["motivo"]), limit: 80),
+                     missing: (answer["falta"] as? [Any] ?? []).prefix(3).map { clean(text($0), limit: 60) }.filter { !$0.isEmpty },
                      facts: facts, quote: quote, isPartial: isPartial)
+    }
+
+    private static func text(_ value: Any?) -> String {
+        value as? String ?? (value as? NSNumber)?.stringValue ?? ""
     }
 
     private static func clean(_ text: String, limit: Int) -> String {

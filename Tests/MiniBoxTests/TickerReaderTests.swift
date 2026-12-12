@@ -43,6 +43,34 @@ struct TickerReaderTests {
         }
     }
 
+    @Test("A malformed detail never costs the whole reading")
+    func tolerantParse() throws {
+        let raw = #"{"veredito":"precisa","frase":"Erro 500","motivo":null,"falta":"nada","trecho":7,"fatos":[{"nome":"erro","value":500},{"nome":"sem valor"}]}"#
+        let reading = try #require(MiniBoxReading.parse(raw, source: "erro 500 no servidor"))
+        #expect(reading.verdict == .needsYou && reading.facts == [.init(name: "erro", value: "500")])
+        #expect(reading.missing.isEmpty && reading.reason.isEmpty)
+    }
+
+    @Test("A failed reading gets one quiet second attempt, and only one")
+    func retry() async throws {
+        let calls = Counter()
+        let reader = TickerReader(retryDelay: .milliseconds(20)) { _, prompt in
+            await calls.add()
+            return prompt.contains("NUNCA") ? nil : await calls.value == 1 ? nil : Self.answer("saber", "Agora sim")
+        }
+        let item = TickerItem(text: "Backup feito")
+        #expect(await reader.waitForReading(item, seconds: 5) == nil)
+        for _ in 0..<250 where reader.reading(for: item) == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(reader.reading(for: item)?.sentence == "Agora sim" && !reader.hasFailed(item))
+
+        let lost = TickerItem(text: "NUNCA responde")
+        reader.read(lost)
+        for _ in 0..<250 where await calls.value < 4 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(200))
+        let total = await calls.value
+        #expect(total == 4 && reader.hasFailed(lost))
+    }
+
     @Test("A long message keeps its last lines, and a partial reading never hides it")
     func partial() {
         let item = TickerItem(text: "Log", fullContent: String(repeating: "linha sem novidade\n", count: 2_000) + "PRAZO: amanhã às 9h")
