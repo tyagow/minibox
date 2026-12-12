@@ -251,3 +251,79 @@ struct ReleaseNotes: View {
         }.prefix(6).map { $0 }
     }
 }
+
+struct FilterRulesEditor: View {
+    let context: SettingsContext
+    @Environment(\.miniboxScale) private var scale
+    @State private var draft = ""
+
+    var body: some View {
+        let rules = context.reader.rules
+        VStack(alignment: .leading, spacing: scale.space(12)) {
+            addBar
+            if rules.isEmpty {
+                StateLine(state: .off("Você também pode dizer no Radar: “filtrar resumos de rotina” ou “sempre mostrar avisos de publicação”."))
+            } else {
+                VStack(alignment: .leading, spacing: scale.space(8)) {
+                    ForEach(rules) { rule in ruleRow(rule) }
+                }
+            }
+        }
+    }
+
+    private var addBar: some View {
+        HStack(spacing: scale.space(8)) {
+            TextField("", text: $draft, prompt: Text("Ex.: resumos de rotina sem mudança").foregroundStyle(SettingsLook.muted))
+                .textFieldStyle(.plain)
+                .font(scale.font(.body))
+                .padding(.horizontal, 10)
+                .frame(minHeight: max(28, 28 * scale.text))
+                .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(SettingsLook.edge))
+                .accessibilityLabel("Nova regra do filtro")
+            Button("Filtrar") { add(.hide) }
+                .buttonStyle(SettingsButtonStyle(kind: .normal))
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Sempre mostrar") { add(.show) }
+                .buttonStyle(SettingsButtonStyle(kind: .quiet))
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func ruleRow(_ rule: MiniBoxFilterRule) -> some View {
+        HStack(alignment: .center, spacing: scale.space(10)) {
+            Image(systemName: rule.kind == .show ? "eye.fill" : "line.3.horizontal.decrease")
+                .font(scale.font(12, weight: .semibold))
+                .foregroundStyle(rule.kind == .show ? SettingsLook.good : SettingsLook.warning)
+                .frame(width: 18 * scale.text)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rule.text).font(scale.font(13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                let origin = rule.origin == .learned ? " · aprendida com o uso" : ""
+                Text(rule.kindLabel + origin).font(scale.font(11.5)).foregroundStyle(SettingsLook.muted)
+            }
+            Spacer(minLength: 0)
+            Button("Remover") { remove(rule) }
+                .buttonStyle(SettingsButtonStyle(kind: .quiet))
+        }
+        .padding(.vertical, scale.space(4))
+    }
+
+    private func add(_ kind: MiniBoxFilterRule.Kind) {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let added = context.reader.addRule(kind: kind, text: text) else { return }
+        draft = ""
+        context.undo.register("Regra do filtro") {
+            context.reader.restoreRule(added)
+        } revert: {
+            _ = context.reader.removeRule(id: added.id)
+        }
+    }
+
+    private func remove(_ rule: MiniBoxFilterRule) {
+        context.undo.perform("Remover regra do filtro") {
+            _ = context.reader.removeRule(id: rule.id)
+        } revert: {
+            context.reader.restoreRule(rule)
+        }
+    }
+}

@@ -58,6 +58,19 @@ public struct MiniBoxReading: Codable, Equatable, Sendable {
     Responda só com JSON: {"veredito":"","frase":"","motivo":"","falta":[],"fatos":[],"trecho":""}
     """
 
+    /// Builds the private-filter system prompt including any active user or learned filter rules.
+    /// Open decisions waiting for the user are never hidden by any rule.
+    public static func instructions(with rules: [MiniBoxFilterRule]) -> String {
+        guard !rules.isEmpty else { return instructions }
+        let lines = rules.prefix(20).map { rule -> String in
+            let prefix = rule.kind == .show
+                ? "SEMPRE MOSTRAR (veredito \"saber\" ou \"precisa\")"
+                : "FILTRAR COMO RUÍDO (veredito \"ruido\", salvo se houver pergunta aberta ou falha grave)"
+            return "- \(prefix): \(rule.text)"
+        }.joined(separator: "\n")
+        return instructions + "\n\nREGRAS PESSOAIS DO USUÁRIO (respeite sempre; nunca esconda uma pergunta aberta esperando resposta dele):\n" + lines
+    }
+
     /// Returns nil for anything that is not a complete, usable answer. The caller then shows the original.
     public static func parse(_ raw: String, source: String, isPartial: Bool = false) -> MiniBoxReading? {
         // Only the verdict and the sentence are required. A small model sometimes writes "value" for "valor" or a
@@ -104,5 +117,87 @@ public struct MiniBoxReading: Codable, Equatable, Sendable {
     private static func fold(_ text: String) -> String {
         text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " .…\"“”"))
+    }
+}
+
+/// One personal filter rule for the Radar, either written/spoken by the user or learned from use.
+public struct MiniBoxFilterRule: Identifiable, Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case show
+        case hide
+    }
+
+    public enum Origin: String, Codable, Sendable {
+        case manual
+        case learned
+    }
+
+    public let id: UUID
+    public let kind: Kind
+    public let text: String
+    public let source: String?
+    public let channel: String?
+    public let origin: Origin
+    public let createdAt: Date
+
+    public init(id: UUID = UUID(), kind: Kind, text: String, source: String? = nil,
+                channel: String? = nil, origin: Origin = .manual, createdAt: Date = Date()) {
+        self.id = id
+        self.kind = kind
+        self.text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        self.source = source
+        self.channel = channel
+        self.origin = origin
+        self.createdAt = createdAt
+    }
+
+    public var kindLabel: String { kind == .show ? "Sempre mostrar" : "Filtrar" }
+}
+
+/// Measures the north-star quality metric locally: how many of every 10 shown items were actually used.
+public struct MiniBoxFilterStats: Codable, Equatable, Sendable {
+    public var shownIDs: [UUID]
+    public var usedIDs: [UUID]
+    public var filteredCount: Int
+    public var rescuedCount: Int
+
+    public init(shownIDs: [UUID] = [], usedIDs: [UUID] = [], filteredCount: Int = 0, rescuedCount: Int = 0) {
+        self.shownIDs = shownIDs
+        self.usedIDs = usedIDs
+        self.filteredCount = filteredCount
+        self.rescuedCount = rescuedCount
+    }
+
+    public mutating func recordShown(_ id: UUID) {
+        guard !shownIDs.contains(id) else { return }
+        shownIDs.append(id)
+        if shownIDs.count > 100 { shownIDs.removeFirst(shownIDs.count - 100) }
+    }
+
+    public mutating func recordUsed(_ id: UUID) {
+        recordShown(id)
+        guard !usedIDs.contains(id) else { return }
+        usedIDs.append(id)
+        if usedIDs.count > 100 { usedIDs.removeFirst(usedIDs.count - 100) }
+    }
+
+    /// Out of every 10 recently shown items, how many were opened, answered, pinned or rescued.
+    public var usedOutOfTen: Double? {
+        guard shownIDs.count >= 5 else { return nil }
+        let shown = Set(shownIDs)
+        let used = usedIDs.filter { shown.contains($0) }.count
+        return (Double(used) / Double(shown.count)) * 10.0
+    }
+
+    public var summarySentence: String {
+        if let score = usedOutOfTen {
+            let formatted = String(format: "%.1f", score).replacingOccurrences(of: ".", with: ",")
+            let filtered = filteredCount == 1 ? "1 ruído cortado" : "\(filteredCount) ruídos cortados"
+            return "\(formatted) de cada 10 mostrados foram usados · \(filtered) · meta 7/10"
+        }
+        let evaluated = shownIDs.count + filteredCount
+        if evaluated == 0 { return "Ainda medindo com o uso. Meta: 7 de cada 10 mostrados usados." }
+        let countLabel = evaluated == 1 ? "1 mensagem avaliada" : "\(evaluated) mensagens avaliadas"
+        return "Medindo (\(countLabel) até agora). Meta: 7 de cada 10."
     }
 }

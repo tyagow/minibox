@@ -21,6 +21,7 @@ final class SettingsContext {
     let computers: TickerPrincipalStore
     let teamServers: TickerRemoteStreamManager
     let urgency: TickerUrgencyStore
+    let reader: TickerReader
     let captures: SnapShotStorage
     let scale: MiniBoxDisplayScale
     let updater: MiniBoxUpdater
@@ -43,7 +44,7 @@ final class SettingsContext {
     init(registry: MiniAppRegistry, center: MiniBoxCenterController, defaults: UserDefaults = .standard,
          jobs: AIJobs? = nil, agents: AgentConnections? = nil, permissions: SystemPermissions? = nil,
          computers: TickerPrincipalStore? = nil, teamServers: TickerRemoteStreamManager? = nil,
-         urgency: TickerUrgencyStore? = nil, captures: SnapShotStorage? = nil,
+         urgency: TickerUrgencyStore? = nil, reader: TickerReader? = nil, captures: SnapShotStorage? = nil,
          scale: MiniBoxDisplayScale? = nil, updater: MiniBoxUpdater? = nil,
          loginItem: LoginItem = .system, shortcutWorks: (@MainActor (String) -> Bool)? = nil) {
         self.registry = registry
@@ -57,6 +58,7 @@ final class SettingsContext {
         self.computers = computers ?? .shared
         self.teamServers = teamServers ?? .shared
         self.urgency = urgency ?? .shared
+        self.reader = reader ?? radar?.hudController.reader ?? .shared
         self.captures = captures ?? .shared
         self.scale = scale ?? .shared
         self.updater = updater ?? .shared

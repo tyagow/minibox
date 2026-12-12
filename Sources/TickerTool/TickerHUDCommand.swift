@@ -12,6 +12,8 @@ public struct TickerHUDCommand: Equatable, Sendable {
     public var autoPromote: Bool?
     public var readingScale: Double?
     public var density: MiniBoxVisualDensity?
+    public var filterRuleKind: MiniBoxFilterRule.Kind?
+    public var filterRuleText: String?
 
     public init() {}
 
@@ -28,6 +30,9 @@ public struct TickerHUDCommand: Equatable, Sendable {
         if let autoPromote { parts.append(autoPromote ? "Abrir decisões: ativo" : "Abrir decisões: desativado") }
         if let readingScale { parts.append("Texto: \(Int((readingScale * 100).rounded()))%") }
         if let density { parts.append("Espaçamento: \(density.label)") }
+        if let kind = filterRuleKind, let text = filterRuleText {
+            parts.append("\(kind == .show ? "Sempre mostrar" : "Filtrar"): \(text)")
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -71,12 +76,38 @@ public struct TickerHUDCommand: Equatable, Sendable {
             command.focusFilter = .all
         default:
             let mute = /(silencia|silenciar|muta|mutar|mute|reativa|reativar|desmuta|desmutar|unmute)\s+(?:o\s+)?(?:(?:canal|channel)\s+#?|#)([\p{L}\p{N}_-]+)/
-            guard let match = folded.wholeMatch(of: mute) else { return nil }
-            let channel = TickerItem.normalizeChannel(String(match.2))
-            if ["silencia", "silenciar", "muta", "mutar", "mute"].contains(match.1) { command.muteChannels = [channel] }
-            else { command.unmuteChannels = [channel] }
+            if let match = folded.wholeMatch(of: mute) {
+                let channel = TickerItem.normalizeChannel(String(match.2))
+                if ["silencia", "silenciar", "muta", "mutar", "mute"].contains(match.1) { command.muteChannels = [channel] }
+                else { command.unmuteChannels = [channel] }
+                return command
+            }
+            if let rule = parseFilterRule(raw: text, folded: folded) {
+                command.filterRuleKind = rule.kind
+                command.filterRuleText = rule.text
+                return command
+            }
+            return nil
         }
         return command
+    }
+
+    private static func parseFilterRule(raw: String, folded: String) -> (kind: MiniBoxFilterRule.Kind, text: String)? {
+        let prefixes: [(String, MiniBoxFilterRule.Kind)] = [
+            ("sempre mostrar ", .show), ("nunca esconder ", .show), ("nunca filtrar ", .show),
+            ("always show ", .show), ("never hide ", .show),
+            ("sempre filtrar ", .hide), ("nunca mostrar ", .hide),
+            ("filtrar ", .hide), ("esconder ", .hide), ("ignorar ", .hide),
+            ("always hide ", .hide), ("always filter ", .hide)
+        ]
+        for (prefix, kind) in prefixes where folded.hasPrefix(prefix) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!")))
+            let dropCount = min(trimmed.count, prefix.count)
+            let subject = String(trimmed.dropFirst(dropCount)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard subject.count >= 4 else { return nil }
+            return (kind, subject)
+        }
+        return nil
     }
 
     /// Text size commands alone. These are safe while a reply draft is open.
@@ -181,15 +212,17 @@ struct TickerHUDUndo {
     let autoPromote: Bool
     let scale: MiniBoxDisplayScale.Preference
     let presentation: TickerHUDPresentation?
+    let addedRuleID: UUID?
 
     /// `presentation` is set only when the command changes the window state.
-    @MainActor init(config: TickerConfigStore, urgency: TickerUrgencyStore, presentation: TickerHUDPresentation?) {
+    @MainActor init(config: TickerConfigStore, urgency: TickerUrgencyStore, presentation: TickerHUDPresentation?, addedRuleID: UUID? = nil) {
         focusFilter = config.focusFilter
         dndEnabled = urgency.dndEnabled
         mutedChannels = config.mutedChannels
         autoPromote = config.autoPromoteInteractiveToInbox
         scale = config.displayScale.preference
         self.presentation = presentation
+        self.addedRuleID = addedRuleID
     }
 
     @MainActor func restore(config: TickerConfigStore, urgency: TickerUrgencyStore) {

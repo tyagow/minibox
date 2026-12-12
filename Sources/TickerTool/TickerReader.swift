@@ -77,14 +77,29 @@ enum TickerPlacement: Int, Sendable { case needsYou, goodToKnow, filtered }
 
 /// Reads every incoming item on a private server before the user does. One reading per content, saved on disk.
 @MainActor @Observable
-final class TickerReader {
-    static let shared = TickerReader(cacheURL: TickerInteractionRuntime.isRunningTests ? nil : defaultCacheURL)
+public final class TickerReader {
+    public static let shared = TickerReader(cacheURL: TickerInteractionRuntime.isRunningTests ? nil : defaultCacheURL)
     typealias Inference = @Sendable (String, String) async -> String?
 
     private struct Saved: Codable {
         var readings: [String: MiniBoxReading] = [:]
         var order: [String] = []
         var rescued: Set<String> = []
+        var rules: [MiniBoxFilterRule] = []
+        var stats: MiniBoxFilterStats = .init()
+        var unreadArchiveCounts: [String: Int] = [:]
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            readings = try c.decodeIfPresent([String: MiniBoxReading].self, forKey: .readings) ?? [:]
+            order = try c.decodeIfPresent([String].self, forKey: .order) ?? []
+            rescued = try c.decodeIfPresent(Set<String>.self, forKey: .rescued) ?? []
+            rules = try c.decodeIfPresent([MiniBoxFilterRule].self, forKey: .rules) ?? []
+            stats = try c.decodeIfPresent(MiniBoxFilterStats.self, forKey: .stats) ?? .init()
+            unreadArchiveCounts = try c.decodeIfPresent([String: Int].self, forKey: .unreadArchiveCounts) ?? [:]
+        }
     }
 
     private var saved = Saved()
@@ -153,9 +168,119 @@ final class TickerReader {
         }
     }
 
+    public var rules: [MiniBoxFilterRule] { saved.rules }
+    public var filterStats: MiniBoxFilterStats { saved.stats }
+
     func setRescued(_ value: Bool, _ item: TickerItem) {
-        if value { saved.rescued.insert(Self.key(item)) } else { saved.rescued.remove(Self.key(item)) }
+        if value {
+            let inserted = saved.rescued.insert(Self.key(item)).inserted
+            if inserted {
+                saved.stats.rescuedCount += 1
+                saved.stats.recordUsed(item.id)
+                let habitKey = Self.habitKey(source: item.source, channel: item.channel)
+                saved.unreadArchiveCounts[habitKey] = 0
+                learnRuleIfNeeded(kind: .show, source: item.source, channel: item.channel,
+                                  text: "Mostrar avisos de \(item.source) em #\(item.channel)")
+            }
+        } else {
+            saved.rescued.remove(Self.key(item))
+        }
         save()
+    }
+
+    /// Adds a visible rule to filter messages similar to `item` and moves `item` to Filtered immediately.
+    @discardableResult
+    func filterSimilar(to item: TickerItem) -> MiniBoxFilterRule {
+        let key = Self.key(item)
+        saved.rescued.remove(key)
+        let topic = Self.shortTopic(item.text)
+        let text = topic.isEmpty
+            ? "Filtrar avisos de \(item.source) em #\(item.channel)"
+            : "Filtrar avisos de \(item.source) em #\(item.channel) parecidos com “\(topic)”"
+        let rule = MiniBoxFilterRule(kind: .hide, text: text, source: item.source, channel: item.channel, origin: .manual)
+        saved.rules.insert(rule, at: 0)
+        if saved.rules.count > 40 { saved.rules = Array(saved.rules.prefix(40)) }
+        let existing = saved.readings[key]
+        let sentence = existing?.sentence ?? (topic.isEmpty ? item.text : topic)
+        saved.readings[key] = MiniBoxReading(verdict: .noise, sentence: sentence, reason: "regra sua",
+                                             facts: existing?.facts ?? [], quote: existing?.quote, isPartial: false)
+        if !saved.order.contains(key) { saved.order.append(key) }
+        saved.stats.filteredCount += 1
+        save()
+        return rule
+    }
+
+    @discardableResult
+    public func addRule(kind: MiniBoxFilterRule.Kind, text: String, origin: MiniBoxFilterRule.Origin = .manual) -> MiniBoxFilterRule? {
+        let clean = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !clean.isEmpty else { return nil }
+        let rule = MiniBoxFilterRule(kind: kind, text: clean, origin: origin)
+        saved.rules.insert(rule, at: 0)
+        if saved.rules.count > 40 { saved.rules = Array(saved.rules.prefix(40)) }
+        save()
+        return rule
+    }
+
+    @discardableResult
+    public func removeRule(id: UUID) -> MiniBoxFilterRule? {
+        guard let index = saved.rules.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = saved.rules.remove(at: index)
+        save()
+        return removed
+    }
+
+    public func restoreRule(_ rule: MiniBoxFilterRule) {
+        guard !saved.rules.contains(where: { $0.id == rule.id }) else { return }
+        saved.rules.insert(rule, at: 0)
+        save()
+    }
+
+    func recordShown(_ item: TickerItem) {
+        guard placement(item) != .filtered else { return }
+        let before = saved.stats.shownIDs.count
+        saved.stats.recordShown(item.id)
+        if saved.stats.shownIDs.count != before { save() }
+    }
+
+    func recordUsed(_ item: TickerItem) {
+        let before = saved.stats.usedIDs.count
+        saved.stats.recordUsed(item.id)
+        if saved.stats.usedIDs.count != before { save() }
+    }
+
+    /// Learns a visible, removable hide rule when the user quickly archives 3 unread routine updates from the same source & channel.
+    func recordArchived(_ item: TickerItem, wasRead: Bool) {
+        guard !wasRead, !item.hasPendingInteraction, !item.isPinned, !isRescued(item) else { return }
+        let key = Self.habitKey(source: item.source, channel: item.channel)
+        let count = (saved.unreadArchiveCounts[key] ?? 0) + 1
+        saved.unreadArchiveCounts[key] = count
+        if count >= 3 {
+            saved.unreadArchiveCounts[key] = 0
+            learnRuleIfNeeded(kind: .hide, source: item.source, channel: item.channel,
+                              text: "Filtrar atualizações rotineiras de \(item.source) em #\(item.channel)")
+        }
+        save()
+    }
+
+    private func learnRuleIfNeeded(kind: MiniBoxFilterRule.Kind, source: String, channel: String, text: String) {
+        let normalizedSource = source.lowercased()
+        let normalizedChannel = channel.lowercased()
+        let exists = saved.rules.contains {
+            $0.kind == kind && $0.source?.lowercased() == normalizedSource && $0.channel?.lowercased() == normalizedChannel
+        }
+        guard !exists else { return }
+        let rule = MiniBoxFilterRule(kind: kind, text: text, source: source, channel: channel, origin: .learned)
+        saved.rules.insert(rule, at: 0)
+        if saved.rules.count > 40 { saved.rules = Array(saved.rules.prefix(40)) }
+    }
+
+    private static func habitKey(source: String, channel: String) -> String {
+        "\(source.lowercased())|\(channel.lowercased())"
+    }
+
+    private static func shortTopic(_ text: String) -> String {
+        let clean = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return clean.count > 48 ? String(clean.prefix(47)) + "…" : clean
     }
 
     func read(_ item: TickerItem) {
@@ -178,7 +303,8 @@ final class TickerReader {
         worker = Task {
             while !queue.isEmpty {
                 let job = queue.removeLast()
-                let answer = await TickerLocalInferenceGate.shared.withPermit { await self.infer(MiniBoxReading.instructions, job.prompt) }
+                let systemPrompt = MiniBoxReading.instructions(with: self.saved.rules)
+                let answer = await TickerLocalInferenceGate.shared.withPermit { await self.infer(systemPrompt, job.prompt) }
                 pending.remove(job.key)
                 if let answer, let reading = MiniBoxReading.parse(answer, source: job.prompt, isPartial: job.isPartial) {
                     store(reading, for: job.key)
@@ -210,8 +336,12 @@ final class TickerReader {
     }
 
     private func store(_ reading: MiniBoxReading, for key: String) {
+        let wasKnown = saved.readings[key] != nil
         saved.readings[key] = reading
-        saved.order.append(key)
+        if !wasKnown {
+            saved.order.append(key)
+            if reading.verdict == .noise { saved.stats.filteredCount += 1 }
+        }
         while saved.order.count > Self.maxReadings {
             let old = saved.order.removeFirst()
             saved.readings[old] = nil

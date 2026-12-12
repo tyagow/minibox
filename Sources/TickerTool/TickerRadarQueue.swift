@@ -91,10 +91,14 @@ extension TickerHUDController {
         state.select(current.id, userInitiated: true)
         // A card that opened by itself protects nothing yet.
         state.isUserEditing = byUser || state.isUserEditing
-        if byUser, !current.isRead { store.markRead(id: current.id) }
+        if byUser {
+            reader.recordUsed(current)
+            if !current.isRead { store.markRead(id: current.id) }
+        }
     }
 
     func didRespond(to id: UUID) {
+        if let item = store.items.first(where: { $0.id == id }) { reader.recordUsed(item) }
         refreshAnswer(id)
         leaveAfterSending(id)
     }
@@ -209,9 +213,22 @@ extension TickerHUDController {
 
     /// Applies one command and keeps the previous values for "Desfazer comando".
     public func applyCommand(_ command: TickerHUDCommand, userInitiated: Bool = true) {
+        var addedRule: MiniBoxFilterRule?
+        if let kind = command.filterRuleKind, let text = command.filterRuleText {
+            addedRule = reader.addRule(kind: kind, text: text)
+        }
         commandUndo = .init(config: config, urgency: urgency,
-                            presentation: command.presentation == nil ? nil : presentation)
+                            presentation: command.presentation == nil ? nil : presentation,
+                            addedRuleID: addedRule?.id)
         command.applyPreferences(config: config, urgency: urgency)
+        if let addedRule {
+            ToastHUD.shared.show(
+                title: "Regra salva no filtro",
+                subtitle: "\(addedRule.kindLabel): \(addedRule.text)",
+                symbolName: "line.3.horizontal.decrease.circle.fill",
+                accent: MiniBoxTheme.signalGreen
+            )
+        }
         if let target = command.presentation {
             if userInitiated { closeDetail() }
             present(target, userInitiated: userInitiated)
@@ -236,6 +253,7 @@ extension TickerHUDController {
         guard let undo = commandUndo else { return }
         commandUndo = nil
         undo.restore(config: config, urgency: urgency)
+        if let addedRuleID = undo.addedRuleID { _ = reader.removeRule(id: addedRuleID) }
         if let previous = undo.presentation {
             closeDetail()
             present(previous)
