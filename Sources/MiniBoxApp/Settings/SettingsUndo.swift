@@ -25,6 +25,8 @@ final class SettingsUndo {
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored var onChange: @MainActor () -> Void = {}
 
+    func waitForOfferExpiry() async { await expiry?.value }
+
     init(offerTime: Duration = .seconds(5)) { self.offerTime = offerTime }
 
     func perform(_ title: String, apply: @escaping @MainActor () -> Void, revert: @escaping @MainActor () -> Void) {
