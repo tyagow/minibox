@@ -22,6 +22,8 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
     public var webSources: [PrismWebSource]
     // Transient provider output. Never put reasoning in history, context or handoffs.
     var thinkingText = ""
+    /// What Prism did for the model in this run: searches and pages. Shown live.
+    var steps: [String] = []
     var thinkingStarted: ContinuousClock.Instant?
     var thinkingDurationMs: Int?
     var tokensPerSecond: Double?
@@ -81,6 +83,16 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.tier = tier
     }
 
+    /// The model stopped to use a tool. Its next thoughts replace the old ones.
+    mutating func beginStep(_ step: String) {
+        steps.append(step)
+        status = step + "…"
+        markdown = ""
+        thinkingText = ""
+        thinkingStarted = nil
+        thinkingDurationMs = nil
+    }
+
     static let interruptedLabel = "Interrompido"
 
     /// True when the request stopped before its answer finished. The question and any partial answer stay.
@@ -110,6 +122,12 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         self.status = ""
         self.metrics = stored.metrics
         self.error = stored.error
+        // Before v5.1.1 an unanswered tool request was saved as the answer.
+        if !PrismToolText.requests(in: stored.markdown).isEmpty, PrismToolText.visible(stored.markdown).isEmpty {
+            self.markdown = ""
+            self.segments = []
+            self.error = "O modelo pediu uma busca na web e parou. Agora o Prism faz a busca."
+        }
         self.isRunning = false
         self.tier = stored.tier
     }
@@ -641,10 +659,17 @@ public final class PrismCardSession {
             && priorContext.isEmpty
             && PrismReadingMode.current().usesCalmStructuredPrompt
 
+        // A search sends words to the web. Private evidence stays here unless the user chose the web mode.
+        let canUseTools = normalizedPrompt != nil && !isTickerDraft && (useWebSearch || injection?.text.isEmpty ?? true)
+        let knownPages = turns.flatMap { $0.webSources.map(\.url) + PrismToolLoop.addresses(in: $0.prompt ?? "") }
+            + PrismToolLoop.addresses(in: String(sourceText.prefix(20_000)))
+        if canUseTools, profile.backend.usesHTTP {
+            loadedSystemInstructions = [loadedSystemInstructions, PrismToolLoop.note()].compactMap { $0 }.joined(separator: "\n\n")
+        }
+
         activeTask = Task { @MainActor [weak self] in
             guard let strongSelf = self else { return }
             do {
-                var webBundle: PrismWebSearchBundle?
                 var webContextBlock: String?
 
                 if let webQuery = resolvedWebQuery, !webQuery.isEmpty {
@@ -659,7 +684,6 @@ public final class PrismCardSession {
                         }
                     )
                     guard !Task.isCancelled else { return }
-                    webBundle = bundle
                     if !bundle.sources.isEmpty {
                         webContextBlock = bundle.formattedPromptBlock()
                         strongSelf.updateTurn(id: turnID) { turn in
@@ -679,9 +703,10 @@ public final class PrismCardSession {
                     for await text in partials {
                         guard !Task.isCancelled, strongSelf.turns.last?.id == turnID,
                               strongSelf.turns.last?.isRunning == true else { break }
+                        let shown = PrismToolText.visible(text)
                         strongSelf.updateTurn(id: turnID) {
                             if !text.isEmpty { $0.finishThinking() }
-                            $0.markdown = text
+                            $0.markdown = shown
                         }
                         try? await Task.sleep(for: .milliseconds(50))
                     }
@@ -690,7 +715,20 @@ public final class PrismCardSession {
                     continuation.finish()
                     presentation.cancel()
                 }
-                let result = try await PrismHarnessRunner.shared.run(
+                let loop = PrismToolLoop(
+                    isAllowed: canUseTools,
+                    knownPages: Set(knownPages),
+                    search: { await PrismWebSearchService.shared.search(query: $0) },
+                    open: { await PrismWebSearchService.shared.page($0) },
+                    onStep: { step in strongSelf.updateTurn(id: turnID) { $0.beginStep(step) } },
+                    onSources: { found in
+                        strongSelf.updateTurn(id: turnID) { turn in
+                            let known = Set(turn.webSources.map(\.url))
+                            turn.webSources += found.filter { !known.contains($0.url) }
+                        }
+                    }
+                )
+                let (result, answer) = try await loop.run(context: webContextBlock) { context in try await PrismHarnessRunner.shared.run(
                     tier: effectiveTier,
                     profile: profile,
                     selectedText: sourceText,
@@ -698,7 +736,7 @@ public final class PrismCardSession {
                     priorTurns: priorContext,
                     imagePNGData: imagePNGData,
                     itemMemoryBlock: memoryBlock,
-                    webSearchContext: webContextBlock,
+                    webSearchContext: context,
                     customSystemContext: loadedSystemInstructions,
                     workspacePath: activeWorkspacePath,
                     calmMode: shouldUseCalmMode,
@@ -723,11 +761,11 @@ public final class PrismCardSession {
                         strongSelf?.updateTurn(id: turnID) { $0.tokensPerSecond = speed }
                     },
                     onPartial: { partial in continuation.yield(partial) }
-                )
+                ) }
                 guard !Task.isCancelled else { return }
                 strongSelf.updateTurn(id: turnID) { turn in
                     turn.finishThinking()
-                    turn.markdown = result.cleanedMarkdown
+                    turn.markdown = answer
                     turn.visualArtifact = result.visualArtifact
                     turn.deSlopReport = result.deSlopReport
                     turn.calmBrief = result.calmBrief
@@ -2935,15 +2973,19 @@ struct PrismFloatingCardView: View {
                 retryButton("Tentar de novo", turn)
             } else {
                 if !turn.webSources.isEmpty { sources(turn.webSources) }
+                if turn.isRunning, !turn.steps.isEmpty { steps(turn) }
                 // A finished summary stands alone. The reasoning is there to follow along, or in the full text.
                 if !turn.thinkingText.isEmpty, turn.isRunning || readingMode == .classic || turn.calmBrief == nil {
                     PrismThinkingDrawer(turn: turn)
                 }
                 if turn.isRunning && ((turn.markdown.isEmpty && turn.thinkingText.isEmpty) || isStreamingJSON(turn)) {
-                    HStack(spacing: metrics.space(9)) {
-                        ProgressView().controlSize(.small)
-                        Text(isStreamingJSON(turn) ? "Separando o que importa…" : turn.status.isEmpty ? "Pensando…" : turn.status)
-                            .font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.65))
+                    // The live step already says what happens, so the status shows only when it adds something.
+                    if isStreamingJSON(turn) || turn.steps.last.map({ $0 + "…" }) != turn.status {
+                        HStack(spacing: metrics.space(9)) {
+                            ProgressView().controlSize(.small)
+                            Text(isStreamingJSON(turn) ? "Separando o que importa…" : turn.status.isEmpty ? "Pensando…" : turn.status)
+                                .font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.65))
+                        }
                     }
                 } else if !turn.isRunning, plain, let report = turn.deSlopReport {
                     PrismDeSlopView(report: report)
@@ -2980,10 +3022,27 @@ struct PrismFloatingCardView: View {
             .disabled(session.isRunning)
     }
 
+    /// The user sees each search and each page while it happens.
+    private func steps(_ turn: PrismConversationTurn) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
+            ForEach(Array(turn.steps.enumerated()), id: \.offset) { index, step in
+                let isLive = index == turn.steps.count - 1 && turn.markdown.isEmpty && turn.thinkingText.isEmpty
+                Label(step, systemImage: step.hasPrefix("Lendo") ? "doc.text.magnifyingglass" : "globe.americas.fill")
+                    .symbolEffect(.pulse, isActive: isLive && !reduceMotion)
+                    .foregroundStyle(isLive ? PrismChatMode.web.color : .white.opacity(0.55))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .font(metrics.font(.callout)).lineLimit(1)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: turn.steps.count)
+    }
+
     private func sources(_ sources: [PrismWebSource]) -> some View {
-        FlowWrapRow(spacing: metrics.space(10)) {
+        var seen = Set<String>()
+        let sites = sources.filter { seen.insert($0.domain).inserted }
+        return FlowWrapRow(spacing: metrics.space(10)) {
             Text("Fontes").foregroundStyle(.white.opacity(0.55))
-            ForEach(sources) { source in
+            ForEach(sites) { source in
                 Button(source.domain) { if let url = URL(string: source.url) { NSWorkspace.shared.open(url) } }
                     .buttonStyle(.plain).underline().foregroundStyle(.white.opacity(0.8)).help(source.title + "\n" + source.url)
             }

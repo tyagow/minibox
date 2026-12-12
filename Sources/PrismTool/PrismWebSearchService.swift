@@ -365,10 +365,16 @@ public actor PrismWebSearchService {
         }
     }
 
+    /// The readable text of one page, for a model that asks to read more than the search excerpt.
+    func page(_ address: String) async -> String? {
+        await Self.fetchPageExcerpt(urlString: address, session: session, maxCharacters: 8_000, timeout: 6)
+    }
+
     private nonisolated static func fetchPageExcerpt(
         urlString: String,
         session: URLSession,
-        maxCharacters: Int
+        maxCharacters: Int,
+        timeout: TimeInterval = 2.6
     ) async -> String? {
         guard let url = URL(string: urlString),
               let scheme = url.scheme?.lowercased(),
@@ -383,13 +389,15 @@ public actor PrismWebSearchService {
         }
 
         var req = URLRequest(url: url)
-        req.timeoutInterval = 2.6
+        req.timeoutInterval = timeout
         req.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("text/html,application/xhtml+xml,text/plain;q=0.9", forHTTPHeaderField: "Accept")
 
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
+              // A public page can redirect to a private address. That content never reaches the model.
+              let final = http.url?.absoluteString, PrismToolLoop.isPublic(final),
               !data.isEmpty else {
             return nil
         }

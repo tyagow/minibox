@@ -366,7 +366,10 @@ struct CalmRadarAndUndoTests {
             hasSourceText: false
         )
         #expect(researchSystem.contains("Prism Research"))
-        #expect(researchSystem.contains("web search"))
+        // Only a command-line agent has its own tools. A plain model must not hear that it has them.
+        #expect(!researchSystem.contains("web search"))
+        let agentSystem = PrismPromptBuilder.systemPrompt(for: .agentAction, hasSourceText: false, hasNativeTools: true)
+        #expect(agentSystem.contains("web search"))
 
         let turn0 = PrismPromptBuilder.initialSourceUserTurn(
             selectedText: "",
