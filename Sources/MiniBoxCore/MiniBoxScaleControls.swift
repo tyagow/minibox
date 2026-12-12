@@ -198,7 +198,7 @@ public struct MiniBoxScaleButton: View {
                 }
                 HStack {
                     Button("−") { setText(value.text - 0.05) }
-                    Slider(value: Binding(get: { store.metrics.text }, set: setText),
+                    Slider(value: Binding(get: { store.metrics.text }, set: { setText($0) }),
                            in: MiniBoxDisplayScale.range).accessibilityLabel("Tamanho do texto")
                     Button("+") { setText(value.text + 0.05) }
                 }
