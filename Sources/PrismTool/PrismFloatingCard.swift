@@ -2876,7 +2876,10 @@ struct PrismFloatingCardView: View {
                 retryButton("Tentar de novo", turn)
             } else {
                 if !turn.webSources.isEmpty { sources(turn.webSources) }
-                if !turn.thinkingText.isEmpty { PrismThinkingDrawer(turn: turn) }
+                // A finished summary stands alone. The reasoning is there to follow along, or in the full text.
+                if !turn.thinkingText.isEmpty, turn.isRunning || readingMode == .classic || turn.calmBrief == nil {
+                    PrismThinkingDrawer(turn: turn)
+                }
                 if turn.isRunning && ((turn.markdown.isEmpty && turn.thinkingText.isEmpty) || isStreamingJSON(turn)) {
                     HStack(spacing: metrics.space(9)) {
                         ProgressView().controlSize(.small)

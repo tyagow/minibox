@@ -17,6 +17,7 @@ MiniBox now reads what your AIs write and shows you only what matters.
 - **Safer decisions** — Clearing, expiring and replacing items no longer drops an open decision or an answer that the agent has not collected.
 - **Ticker with two states** — One window: **Barra** (compact) or **Inbox** (queue and detail). The window height selects the state. Removed floating widgets, the layout assistant, Pulso IA, “Aguardar…”, the five themes and the opacity slider.
 - **Clean Prism** — At most six controls on screen. Modes, folder, skills, memory, instructions and shortcuts are in the `…` menu. Copiar, Ouvir and Diagrama stay on the last answer. If your model does not answer, Prism says so. Removed starter cards, the scratch composer, the visual tab and back/forward.
+- **Ticker comes back after an update** — Quitting or updating MiniBox no longer leaves the Ticker window hidden. Prism opens at once, also when the screen is locked.
 - **Three mini-apps** — MiniBox is now SnapShot, Prism and Ticker. Removed the 3D/Orbit Stage, Digest, Prumo, per-app profiles and the War Room tab. Files of the removed apps stay in `~/Library/Application Support/MiniBox/`.
 - **One text size** — Text size and spacing are the same in the Hub, Prism and Ticker. Your current size is kept.
 - **Private streams** — Connect and manage private servers in Ticker → Feeds & Streams. Invite links open there.
