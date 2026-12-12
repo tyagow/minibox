@@ -11,8 +11,8 @@ public final class MiniBoxCenterController: NSObject {
 
     private enum Key {
         static let hidden = "minibox.center.hidden"
-        static let onLeft = "minibox.center.onLeft"
-        static let height = "minibox.center.height"
+        static let x = "minibox.center.x"
+        static let y = "minibox.center.y"
         static let removed = "minibox.center.removedActions"
     }
 
@@ -22,9 +22,14 @@ public final class MiniBoxCenterController: NSObject {
     private var dotPanel: NSPanel?
     private var dotScale: CGFloat = 0
     private var bloomPanel: CenterPanel?
-    private var watch: Task<Void, Never>?
     private var intent: Task<Void, Never>?
     private var isDragging = false
+    private var motion = MiniBoxCenterMotion()
+    private var link: CADisplayLink?
+    private var lastFrame = 0.0
+    private var origin = CGPoint.zero
+    private var pointerCounts = false
+    private var outside = 0.0
 
     public init(defaults: UserDefaults = .standard, actions: @escaping () -> [MiniBoxCenterAction]) {
         self.defaults = defaults
@@ -48,8 +53,6 @@ public final class MiniBoxCenterController: NSObject {
         }
     }
 
-    private var onLeft: Bool { defaults.bool(forKey: Key.onLeft) }
-    private var height: CGFloat { min(0.97, max(0.03, defaults.object(forKey: Key.height) as? Double ?? 0.6)) }
     private var scale: CGFloat { MiniBoxDisplayScale.shared.metrics.text }
     private var removed: Set<String> { Set(defaults.stringArray(forKey: Key.removed) ?? []) }
     var shownActions: [MiniBoxCenterAction] { actions().filter { !removed.contains($0.id) } }
@@ -63,7 +66,7 @@ public final class MiniBoxCenterController: NSObject {
         follow()
     }
 
-    /// The dot goes to the screen where the pointer is, at the same edge and height.
+    /// The dot goes to the screen where the pointer is, at the same place of it.
     @objc private func follow() {
         guard isDotVisible, !isDragging, bloomPanel == nil else { return }
         placeDot()
@@ -75,10 +78,11 @@ public final class MiniBoxCenterController: NSObject {
             ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
+    /// The place is kept as a share of the free area, so it means the same on every screen. The first one is the right side.
     private func dotCenter(in visible: CGRect) -> CGPoint {
-        let inset = MiniBoxCenterLayout.inset(scale)
-        return CGPoint(x: onLeft ? visible.minX + inset : visible.maxX - inset,
-                       y: min(visible.maxY - inset, max(visible.minY + inset, visible.minY + visible.height * height)))
+        let room = visible.insetBy(dx: MiniBoxCenterLayout.inset(scale), dy: MiniBoxCenterLayout.inset(scale))
+        func share(_ key: String, _ usual: Double) -> CGFloat { min(1, max(0, defaults.object(forKey: key) as? Double ?? usual)) }
+        return CGPoint(x: room.minX + room.width * share(Key.x, 1), y: room.minY + room.height * share(Key.y, 0.6))
     }
 
     private func placeDot() {
@@ -136,77 +140,80 @@ public final class MiniBoxCenterController: NSObject {
         let list = shownActions
         guard !list.isEmpty else { return }
         intent?.cancel()
-        watch?.cancel()
-        bloomPanel?.orderOut(nil)
+        stop()
 
         let area = dotPanel.flatMap { $0.isVisible ? $0.screen?.visibleFrame : nil } ?? visible
-        let layout = MiniBoxCenterLayout(count: list.count, dot: dotCenter(in: area), visible: area, onLeft: onLeft, scale: scale)
-        model.actions = list
-        model.layout = layout
+        let dot = isDragging ? dotPanel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? dotCenter(in: area) : dotCenter(in: area)
         model.hot = keyboard ? list.firstIndex { $0.id == "prism" } ?? 0 : nil
-        model.startedAt = Date()
-        model.isMoving = true
+        model.actions = list
+        model.layout = MiniBoxCenterLayout(count: list.count, dot: dot, area: area, scale: scale)
+        motion.start(list.count, at: dot)
+        model.drops = motion.drops
         model.isOpen = true
+        origin = NSEvent.mouseLocation
+        pointerCounts = !keyboard
+        outside = 0
 
         let panel = CenterPanel()
         panel.takesKeys = keyboard
         panel.onKey = { [weak self] in self?.handle($0) ?? false }
         panel.onResign = { [weak self] in self?.close() }
-        let host = NSHostingView(rootView: MiniBoxCenterBloom(model: model))
+        // It covers the screen, and only an action under the pointer receives a click. All other clicks go to the app behind.
+        panel.ignoresMouseEvents = true
+        let host = CenterBloomHost(rootView: MiniBoxCenterBloom(model: model))
+        host.onClick = { [weak self] in
+            guard let self, let hot = model.hot else { return }
+            pick(hot)
+        }
         host.sizingOptions = []
         panel.contentView = host
         panel.title = "Ações do MiniBox"
-        panel.setFrame(layout.frame, display: true)
+        panel.setFrame(area, display: true)
         bloomPanel = panel
         panel.orderFrontRegardless()
         if keyboard { panel.makeKey() }
         dotPanel?.orderFrontRegardless()
-        watchPointer(over: layout, keyboard: keyboard)
+        lastFrame = 0
+        link = host.displayLink(target: self, selector: #selector(frame))
+        link?.add(to: .main, forMode: .common)
     }
 
-    /// Reads the pointer while the center is open. Each action answers on its whole band, so a small move is enough.
-    private func watchPointer(over layout: MiniBoxCenterLayout, keyboard: Bool) {
-        let origin = NSEvent.mouseLocation
-        watch = Task { [weak self] in
-            var outside = 0.0
-            var pointerCounts = !keyboard
-            let step = 1.0 / 60
-            while !Task.isCancelled {
-                guard let self, self.model.isOpen else { return }
-                let mouse = NSEvent.mouseLocation
-                if hypot(mouse.x - origin.x, mouse.y - origin.y) > 4, layout.frame.contains(mouse) { pointerCounts = true }
-                if pointerCounts {
-                    let point = CGPoint(x: mouse.x - layout.frame.minX, y: layout.frame.maxY - mouse.y)
-                    let hot = layout.action(at: point)
-                    if hot != self.model.hot { self.model.hot = hot }
-                    outside = layout.frame.insetBy(dx: -18, dy: -18).contains(mouse) ? 0 : outside + step
-                    if outside > 0.25 { return self.close() }
-                }
-                if self.model.isMoving, Date().timeIntervalSince(self.model.startedAt) > MiniBoxCenterMotion.settle {
-                    self.model.isMoving = false
-                }
-                try? await Task.sleep(for: .seconds(step))
-            }
+    /// One picture of the screen: read the pointer, then move every icon a little.
+    @objc private func frame(_ link: CADisplayLink) {
+        guard let layout = model.layout, let panel = bloomPanel else { return stop() }
+        let time = lastFrame == 0 ? 1.0 / 60 : link.timestamp - lastFrame
+        lastFrame = link.timestamp
+        let mouse = NSEvent.mouseLocation
+        if hypot(mouse.x - origin.x, mouse.y - origin.y) > 4 { pointerCounts = true }
+        let reads = model.isOpen && pointerCounts && !isDragging
+        if reads {
+            let hot = layout.action(at: mouse, now: model.hot)
+            if hot != model.hot { model.hot = hot }
+            outside = layout.isNear(mouse) ? 0 : outside + time
+            if outside > 0.3 { close() }
         }
+        let ignores = !(reads && model.hot != nil && model.isOpen)
+        if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
+        let isMoving = motion.step(time, layout, hot: model.hot, pointer: reads ? mouse : nil, isOpen: model.isOpen,
+                                   showsNames: !isDragging, isCalm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        if motion.drops != model.drops { model.drops = motion.drops }
+        if !isMoving, !model.isOpen { stop() }
+    }
+
+    private func stop() {
+        link?.invalidate()
+        link = nil
+        bloomPanel?.onResign = nil
+        bloomPanel?.orderOut(nil)
+        bloomPanel = nil
     }
 
     func close() {
         guard model.isOpen else { return }
-        watch?.cancel()
-        model.startedAt = Date()
-        model.isMoving = true
         model.isOpen = false
         model.hot = nil
-        let closing = bloomPanel
-        closing?.onResign = nil
-        closing?.ignoresMouseEvents = true
-        watch = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(230))
-            closing?.orderOut(nil)
-            guard let self, self.bloomPanel === closing else { return }
-            self.bloomPanel = nil
-            self.model.isMoving = false
-        }
+        bloomPanel?.onResign = nil
+        bloomPanel?.ignoresMouseEvents = true
     }
 
     private func pick(_ index: Int) {
@@ -214,7 +221,7 @@ public final class MiniBoxCenterController: NSObject {
         let action = model.actions[index]
         close()
         // The app in front must own the keyboard again before an action reads its selection.
-        if bloomPanel?.takesKeys == true { bloomPanel?.orderOut(nil) }
+        if bloomPanel?.takesKeys == true { stop() }
         Task {
             try? await Task.sleep(for: .milliseconds(60))
             action.perform()
@@ -226,8 +233,8 @@ public final class MiniBoxCenterController: NSObject {
         switch event.keyCode {
         case 53: close()
         case 36, 49, 76: pick(model.hot ?? 0)
-        case 125, 48: model.hot = ((model.hot ?? -1) + 1) % count
-        case 126: model.hot = ((model.hot ?? 0) + count - 1) % count
+        case 125, 124, 48: model.hot = ((model.hot ?? -1) + 1) % count
+        case 126, 123: model.hot = ((model.hot ?? 0) + count - 1) % count
         default:
             guard let letter = event.charactersIgnoringModifiers?.lowercased().first,
                   let index = model.actions.firstIndex(where: { $0.key == letter }) else { return false }
@@ -238,23 +245,34 @@ public final class MiniBoxCenterController: NSObject {
 
     // MARK: Place and choices
 
+    /// While the dot moves, the icons follow it and change form with the place. A drop near an edge sticks to it.
     private func drag(to point: CGPoint, ended: Bool) {
         guard let panel = dotPanel else { return }
         isDragging = !ended
         intent?.cancel()
-        if model.isOpen { close() }
-        guard ended else {
-            return panel.setFrameOrigin(CGPoint(x: point.x - panel.frame.width / 2, y: point.y - panel.frame.height / 2))
-        }
+        if !model.isOpen, !ended { open() }
+        model.hot = nil
+        outside = 0
         let area = visible
-        defaults.set(point.x < area.midX, forKey: Key.onLeft)
-        defaults.set(Double((point.y - area.minY) / area.height), forKey: Key.height)
-        let center = dotCenter(in: area)
-        let origin = CGPoint(x: center.x - panel.frame.width / 2, y: center.y - panel.frame.height / 2)
+        let room = area.insetBy(dx: MiniBoxCenterLayout.inset(scale), dy: MiniBoxCenterLayout.inset(scale))
+        var center = CGPoint(x: min(room.maxX, max(room.minX, point.x)), y: min(room.maxY, max(room.minY, point.y)))
+        if ended {
+            let pull = 44 * scale
+            if center.x - room.minX < pull { center.x = room.minX } else if room.maxX - center.x < pull { center.x = room.maxX }
+            if center.y - room.minY < pull { center.y = room.minY } else if room.maxY - center.y < pull { center.y = room.maxY }
+            defaults.set(Double((center.x - room.minX) / room.width), forKey: Key.x)
+            defaults.set(Double((center.y - room.minY) / room.height), forKey: Key.y)
+        }
+        if model.isOpen {
+            model.layout = MiniBoxCenterLayout(count: model.actions.count, dot: center, area: area, scale: scale)
+            if let bloomPanel, bloomPanel.frame != area { bloomPanel.setFrame(area, display: true) }
+        }
+        let place = CGPoint(x: center.x - panel.frame.width / 2, y: center.y - panel.frame.height / 2)
+        guard ended else { return panel.setFrameOrigin(place) }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.32
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.4, 0.4, 1)
-            panel.animator().setFrameOrigin(origin)
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrameOrigin(place)
         }
     }
 
@@ -325,6 +343,14 @@ private final class CenterPanel: NSPanel {
         super.resignKey()
         onResign?()
     }
+}
+
+/// A click anywhere on an action, its name or the way to it starts it. `Button` stays for VoiceOver.
+private final class CenterBloomHost: NSHostingView<MiniBoxCenterBloom> {
+    var onClick: () -> Void = {}
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { self }
+    override func mouseDown(with event: NSEvent) { onClick() }
 }
 
 /// Tells a click from a drag, and sees the pointer while another app is in front.

@@ -39,34 +39,94 @@ struct CenterTests {
         #expect(MiniBoxCatalog.centerActions(in: registry).map(\.id) == ["ticker", "snapshot"])
     }
 
-    @Test("Every action stays on the screen, wherever the dot is", arguments: [0.03, 0.5, 0.97], [true, false])
-    func staysOnScreen(height: Double, onLeft: Bool) {
-        let screen = CGRect(x: 100, y: 50, width: 1200, height: 800)
-        let inset = MiniBoxCenterLayout.inset(1.25)
-        let x = onLeft ? screen.minX + inset : screen.maxX - inset
-        let dot = CGPoint(x: x, y: screen.minY + screen.height * height)
-        let layout = MiniBoxCenterLayout(count: 7, dot: dot, visible: screen, onLeft: onLeft, scale: 1.25)
-        #expect(screen.contains(layout.frame))
-        #expect(abs(layout.frame.maxY - layout.dot.y - dot.y) < 0.01)
-        #expect(abs(layout.frame.minX + layout.dot.x - dot.x) < 0.01)
-        for index in 0..<7 {
-            let bubble = layout.bubble(index)
-            #expect(bubble.y - layout.radius >= 0 && bubble.y + layout.radius <= layout.frame.height)
-            #expect(layout.action(at: bubble) == index)
-        }
-        #expect(layout.action(at: layout.dot) == nil)
+    private static let screen = CGRect(x: 100, y: 50, width: 1600, height: 1000)
+
+    private static func layout(_ x: CGFloat, _ y: CGFloat, count: Int = 7) -> MiniBoxCenterLayout {
+        let room = screen.insetBy(dx: MiniBoxCenterLayout.inset(1.25), dy: MiniBoxCenterLayout.inset(1.25))
+        let dot = CGPoint(x: room.minX + room.width * x, y: room.minY + room.height * y)
+        return MiniBoxCenterLayout(count: count, dot: dot, area: screen, scale: 1.25)
     }
 
-    @Test("The drops start in the dot and come to rest in their place")
-    func motionEnds() {
-        for index in 0..<7 {
-            let start = MiniBoxCenterMotion.progress(index, at: 0, opening: true, nearest: 3)
-            let end = MiniBoxCenterMotion.progress(index, at: MiniBoxCenterMotion.settle, opening: true, nearest: 3)
-            let closed = MiniBoxCenterMotion.progress(index, at: 0.23, opening: false, nearest: 3)
-            #expect(start == 0)
-            #expect(abs(end - 1) < 0.01)
-            #expect(closed == 0)
+    @Test("The place of the dot decides the form")
+    func formFollowsPlace() {
+        #expect(Self.layout(0.5, 0.5).form == .ring)
+        #expect(Self.layout(0.5, 0).form == .row)
+        #expect(Self.layout(0.5, 1).form == .row)
+        #expect(Self.layout(0, 0.5).form == .column)
+        #expect(Self.layout(1, 0.5).form == .column)
+        #expect(Self.layout(0, 0).form == .fan)
+        #expect(Self.layout(1, 1).form == .fan)
+    }
+
+    @Test("Every icon stays on the screen, apart from the others and easy to point at, wherever the dot is",
+          arguments: [3, 7], [0, 0.1, 0.22, 0.5, 0.8, 1] as [CGFloat])
+    func staysOnScreen(count: Int, x: CGFloat) {
+        for y in stride(from: CGFloat(0), through: 1, by: 0.05) {
+            let layout = Self.layout(x, y, count: count)
+            for index in 0..<count {
+                let point = layout.slots[index].point
+                let circle = CGRect(x: point.x - layout.radius, y: point.y - layout.radius, width: layout.radius * 2, height: layout.radius * 2)
+                #expect(Self.screen.contains(circle), "\(layout.form) \(x) \(y) \(index)")
+                #expect(layout.action(at: point) == index)
+                for other in 0..<index {
+                    let next = layout.slots[other].point
+                    let gap = hypot(next.x - point.x, next.y - point.y)
+                    #expect(gap >= layout.radius * 2.2, "\(layout.form) \(x) \(y) \(index) \(other)")
+                }
+            }
+            #expect(layout.action(at: layout.dot) == nil)
         }
+    }
+
+    private static func run(_ motion: inout MiniBoxCenterMotion, _ seconds: Double, _ layout: MiniBoxCenterLayout, hot: Int? = nil,
+                            pointer: CGPoint? = nil, isOpen: Bool = true, showsNames: Bool = true) -> (largest: CGFloat, isMoving: Bool) {
+        var largest: CGFloat = 0, isMoving = true
+        for _ in 0..<Int(seconds * 120) {
+            let before = motion.drops
+            isMoving = motion.step(1.0 / 120, layout, hot: hot, pointer: pointer, isOpen: isOpen, showsNames: showsNames)
+            for (old, new) in zip(before, motion.drops) {
+                largest = max(largest, hypot(new.point.x - old.point.x, new.point.y - old.point.y))
+            }
+        }
+        return (largest, isMoving)
+    }
+
+    @Test("A new place changes the form without a jump")
+    func formChangesSmoothly() {
+        let side = Self.layout(1, 0.5), corner = Self.layout(1, 0)
+        var motion = MiniBoxCenterMotion()
+        motion.start(7, at: side.dot)
+        let opened = Self.run(&motion, 1.6, side)
+        #expect(!opened.isMoving)
+        #expect(zip(motion.drops, side.slots).allSatisfy { $0.point == $1.point && $0.size == 1 && $0.name == 1 })
+        let before = motion.drops
+        let first = Self.run(&motion, 1.0 / 60, corner)
+        let distance = hypot(corner.slots[0].point.x - before[0].point.x, corner.slots[0].point.y - before[0].point.y)
+        #expect(first.largest < distance * 0.1)
+        _ = Self.run(&motion, 1.6, corner)
+        #expect(zip(motion.drops, corner.slots).allSatisfy { $0.point == $1.point })
+        let closed = Self.run(&motion, 1, corner, isOpen: false)
+        #expect(!closed.isMoving)
+        #expect(motion.drops.allSatisfy { $0.point == corner.dot && $0.size == 0 && $0.name == 0 })
+    }
+
+    @Test("The icons answer to where the pointer is, not only to which one it is on")
+    func pointerIsRelative() {
+        let layout = Self.layout(1, 0.5)
+        let home = layout.slots[3].point
+        var near = MiniBoxCenterMotion(), off = MiniBoxCenterMotion()
+        near.start(7, at: layout.dot)
+        off.start(7, at: layout.dot)
+        _ = Self.run(&near, 2, layout, hot: 3, pointer: home)
+        _ = Self.run(&off, 2, layout, hot: 3, pointer: CGPoint(x: home.x, y: home.y + 20))
+        #expect(near.drops[3].point == home)
+        #expect(off.drops[3].point.y > home.y)
+        #expect(off.drops[2].size > near.drops[2].size)
+        #expect(near.drops[2].point.y > layout.slots[2].point.y)
+        #expect(near.drops[4].point.y < layout.slots[4].point.y)
+        // A trembling hand between two icons keeps the first one.
+        let between = CGPoint(x: home.x, y: (home.y + layout.slots[2].point.y) / 2 + 1)
+        #expect(layout.action(at: between, now: 3) == 3)
     }
 
     @Test("A hidden action leaves the center and the choice is kept")
@@ -86,19 +146,47 @@ struct CenterTests {
         let model = MiniBoxCenterModel()
         model.actions = MiniBoxCatalog.centerActions(in: registry)
         model.badge = 3
-        let screen = CGRect(x: 0, y: 0, width: 520, height: 520)
-        let layout = MiniBoxCenterLayout(count: model.actions.count, dot: CGPoint(x: 520 - 26, y: 260), visible: screen, onLeft: false, scale: 1.25)
-        model.layout = layout
         model.isOpen = true
         let wall = LinearGradient(colors: [Color(white: 0.93), Color(red: 0.55, green: 0.66, blue: 0.8)], startPoint: .top, endPoint: .bottom)
-        for (name, moment, hot) in [("a", 0.06, nil), ("b", 0.12, nil), ("c", 0.18, nil), ("d", 0.26, nil), ("e", 3, nil), ("f", 3, 3)] as [(String, Double, Int?)] {
-            model.hot = hot
+        let area = CGRect(x: 0, y: 0, width: 1000, height: 620)
+        func layout(_ x: CGFloat, _ y: CGFloat) -> MiniBoxCenterLayout {
+            MiniBoxCenterLayout(count: model.actions.count, dot: CGPoint(x: x, y: y), area: area, scale: 1.25)
+        }
+        func save(_ layout: MiniBoxCenterLayout, _ name: String) async throws {
+            model.layout = layout
             let view = ZStack {
                 wall
-                MiniBoxCenterBloom(model: model, moment: moment).position(x: layout.frame.midX, y: 520 - layout.frame.midY)
-                MiniBoxCenterDot(model: model, scale: 1.25).frame(width: 65, height: 65).position(x: 520 - 26, y: 260)
+                MiniBoxCenterBloom(model: model)
+                MiniBoxCenterDot(model: model, scale: 1.25).frame(width: 65, height: 65).position(x: layout.dot.x, y: 620 - layout.dot.y)
             }
-            try await SurfacePreviewTests.write(view, NSSize(width: 520, height: 520), "center-" + name)
+            try await SurfacePreviewTests.write(view, NSSize(width: 1000, height: 620), "center-" + name)
+        }
+        let places = [("anel", layout(500, 310)), ("linha", layout(500, 26)), ("coluna", layout(974, 330)), ("leque", layout(974, 26)), ("leque-topo", layout(26, 594))]
+        for (name, place) in places {
+            var motion = MiniBoxCenterMotion()
+            motion.start(model.actions.count, at: place.dot)
+            model.hot = nil
+            _ = Self.run(&motion, 2, place)
+            model.drops = motion.drops
+            try await save(place, name)
+            model.hot = 3
+            _ = Self.run(&motion, 2, place, hot: 3, pointer: place.slots[3].point)
+            model.drops = motion.drops
+            try await save(place, name + "-sobre")
+        }
+        // From the side to the corner.
+        var motion = MiniBoxCenterMotion()
+        model.hot = nil
+        motion.start(model.actions.count, at: places[2].1.dot)
+        for (index, time) in [0.05, 0.05, 0.08, 1.5].enumerated() {
+            _ = Self.run(&motion, time, places[2].1)
+            model.drops = motion.drops
+            if index < 3 { try await save(places[2].1, "abre-\(index)") }
+        }
+        for (index, time) in [0.05, 0.06, 0.1].enumerated() {
+            _ = Self.run(&motion, time, places[3].1, showsNames: false)
+            model.drops = motion.drops
+            try await save(places[3].1, "muda-\(index)")
         }
     }
 }
