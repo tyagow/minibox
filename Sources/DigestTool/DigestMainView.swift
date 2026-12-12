@@ -26,7 +26,9 @@ public struct DigestMainView: View {
     @State private var quickDropSource = "Manual Drop"
     @State private var keyMonitor: Any?
     @State private var windowBox = DigestWeakWindowBox()
-    @FocusState private var isSearchFocused: Bool
+    private enum Input { case search, text, source }
+    @FocusState private var focusedInput: Input?
+    @State private var revealedSourceID: UUID?
 
     public init(
         store: DigestStore = .shared,
@@ -185,7 +187,10 @@ public struct DigestMainView: View {
     }
 
     private var visibleQueueItems: [DigestItem] {
-        store.filteredItems(
+        if let revealedSourceID, let item = store.item(withID: revealedSourceID) {
+            return [item]
+        }
+        return store.filteredItems(
             filter: selectedFilter,
             query: searchQuery,
             sortOrder: config.sortOrder
@@ -198,7 +203,7 @@ public struct DigestMainView: View {
 
             Button("") {
                 store.activeTab = .queue
-                isSearchFocused = true
+                focusedInput = .search
             }
             .keyboardShortcut("f", modifiers: .command)
             .opacity(0)
@@ -225,6 +230,18 @@ public struct DigestMainView: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
 
+            if revealedSourceID != nil {
+                HStack {
+                    Text("Fonte do briefing fora dos filtros atuais")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Voltar aos resultados") { revealedSourceID = nil }
+                }
+                .font(.caption)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
+            }
+
             if showQuickDropBox, onDropText != nil {
                 quickDropComposer
                     .padding(.horizontal, 24)
@@ -247,10 +264,11 @@ public struct DigestMainView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
-                            if selectedFilter == .all && trimmedQuery.isEmpty && config.sortOrder == .priority {
+                            if revealedSourceID == nil && selectedFilter == .all && trimmedQuery.isEmpty && config.sortOrder == .priority {
                                 groupedQueueSections(for: visibleItems)
                             } else {
                                 let sectionTitle: String = {
+                                    if revealedSourceID != nil { return "Fonte do briefing" }
                                     if !trimmedQuery.isEmpty {
                                         return "Search · \(trimmedQuery)"
                                     }
@@ -264,7 +282,7 @@ public struct DigestMainView: View {
                                         sectionTitle,
                                         count: visibleItems.count
                                     ) {
-                                        if selectedFilter == .archived && trimmedQuery.isEmpty {
+                                        if revealedSourceID == nil && selectedFilter == .archived && trimmedQuery.isEmpty {
                                             MiniAppActionButton(
                                                 "Clear Archived",
                                                 symbolName: "trash",
@@ -286,7 +304,7 @@ public struct DigestMainView: View {
                         .padding(.horizontal, 24)
                         .padding(.vertical, 18)
                     }
-                    .onChange(of: selectedItemID) { _, newID in
+                    .onChange(of: selectedItemID, initial: true) { _, newID in
                         guard let newID else { return }
                         withAnimation(.easeOut(duration: 0.14)) {
                             proxy.scrollTo(newID, anchor: .center)
@@ -295,6 +313,8 @@ public struct DigestMainView: View {
                 }
             }
         }
+        .onChange(of: searchQuery) { revealedSourceID = nil }
+        .onChange(of: selectedFilter) { revealedSourceID = nil }
     }
 
     private var queueToolbar: some View {
@@ -353,6 +373,7 @@ public struct DigestMainView: View {
         MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 12, elevated: true) {
             VStack(alignment: .leading, spacing: 8) {
                 TextEditor(text: $quickDropText)
+                    .focused($focusedInput, equals: .text)
                     .font(.system(size: 12))
                     .scrollContentBackground(.hidden)
                     .padding(8)
@@ -368,6 +389,7 @@ public struct DigestMainView: View {
 
                 HStack(spacing: 8) {
                     TextField("Source (e.g. Slack, PR, Email)", text: $quickDropSource)
+                        .focused($focusedInput, equals: .source)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5))
                         .frame(width: 190)
@@ -402,14 +424,15 @@ public struct DigestMainView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
                 .frame(width: 130)
-                .focused($isSearchFocused)
+                .focused($focusedInput, equals: .search)
+                .onSubmit { focusedInput = nil }
                 .onExitCommand {
                     if !searchQuery.isEmpty {
                         withAnimation(MiniBoxTheme.hoverAnimation) {
                             searchQuery = ""
                         }
                     } else {
-                        isSearchFocused = false
+                        focusedInput = nil
                     }
                 }
 
@@ -616,11 +639,7 @@ public struct DigestMainView: View {
                                 size: 26,
                                 tint: DigestAccent.prismIndigo
                             ) {
-                                if let onOpenInPrism {
-                                    onOpenInPrism(item)
-                                } else {
-                                    _ = MiniBoxHandoff.shared.sendTextForPrism(makeEntity(for: item))
-                                }
+                                openInPrism(item)
                             }
                         }
 
@@ -631,11 +650,7 @@ public struct DigestMainView: View {
                                 size: 26,
                                 tint: DigestAccent.audioAmber
                             ) {
-                                if let onListenText {
-                                    onListenText(item.formattedMarkdown, "Digest · \(item.sourceName)")
-                                } else {
-                                    _ = MiniBoxHandoff.shared.sendTextForAudioBrief(makeEntity(for: item))
-                                }
+                                listen(item)
                             }
                         }
 
@@ -777,13 +792,7 @@ public struct DigestMainView: View {
                 // Collapsible original wall of text
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
-                        withAnimation(MiniBoxTheme.hoverAnimation) {
-                            if isExpanded {
-                                expandedRawItemIDs.remove(item.id)
-                            } else {
-                                expandedRawItemIDs.insert(item.id)
-                            }
-                        }
+                        toggleOriginal(item)
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -823,6 +832,7 @@ public struct DigestMainView: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous))
         .onTapGesture {
+            focusedInput = nil
             selectedItemID = item.id
         }
     }
@@ -955,6 +965,17 @@ public struct DigestMainView: View {
 
     // MARK: - Executive Briefing Tab
 
+    private func revealSource(_ id: UUID) {
+        guard store.item(withID: id) != nil else { return }
+        focusedInput = nil
+        revealedSourceID = nil
+        if !visibleQueueItems.contains(where: { $0.id == id }) {
+            revealedSourceID = id
+        }
+        selectedItemID = id
+        store.activeTab = .queue
+    }
+
     private var briefingTab: some View {
         let canListen = onListenText != nil || MiniBoxHandoff.shared.canListenAudioBrief
 
@@ -1070,8 +1091,15 @@ public struct DigestMainView: View {
                         }
                         .font(MiniBoxTheme.fontMonoCaption)
 
+                        if briefing.queueChanged(activeItems: store.activeItems) {
+                            Button("Fila mudou desde este briefing · Atualizar", action: onGenerateBriefing)
+                                .buttonStyle(.link)
+                                .font(.caption)
+                                .disabled(store.activeItems.isEmpty)
+                        }
+
                         MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 20, elevated: true) {
-                            BriefingMarkdownView(markdown: briefing.markdown)
+                            BriefingMarkdownView(briefing: briefing, store: store, reveal: revealSource)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     } else {
@@ -1142,10 +1170,17 @@ public struct DigestMainView: View {
             Spacer()
 
             HStack(spacing: 5) {
-                Text("Drop anywhere")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                KeycapPill("⌘⇧D", compact: true, accent: DigestAccent.emeraldTeal)
+                if store.activeTab == .queue {
+                    Text("J/K Navigate · E Archive · ↵ Expand · P Prism · L Listen")
+                        .lineLimit(1)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Drop anywhere")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                    KeycapPill("⌘⇧D", compact: true, accent: DigestAccent.emeraldTeal)
+                }
             }
         }
     }
@@ -1224,11 +1259,40 @@ public struct DigestMainView: View {
 
     // MARK: - Undo Actions & Keyboard Ergonomics
 
+    private func openInPrism(_ item: DigestItem) {
+        if let onOpenInPrism {
+            onOpenInPrism(item)
+        } else {
+            _ = MiniBoxHandoff.shared.sendTextForPrism(makeEntity(for: item))
+        }
+    }
+
+    private func listen(_ item: DigestItem) {
+        if let onListenText {
+            onListenText(item.formattedMarkdown, "Digest · \(item.sourceName)")
+        } else {
+            _ = MiniBoxHandoff.shared.sendTextForAudioBrief(makeEntity(for: item))
+        }
+    }
+
+    private func toggleOriginal(_ item: DigestItem) {
+        withAnimation(MiniBoxTheme.hoverAnimation) {
+            expandedRawItemIDs.formSymmetricDifference([item.id])
+        }
+    }
+
+    static func selectionAfterArchiving(_ id: UUID, in items: [DigestItem]) -> UUID? {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+        if index + 1 < items.count { return items[index + 1].id }
+        return index > 0 ? items[index - 1].id : nil
+    }
+
     private func archiveItemWithUndo(_ item: DigestItem) {
         let snapshot = item
         if selectedItemID == item.id {
-            selectedItemID = nil
+            selectedItemID = Self.selectionAfterArchiving(item.id, in: visibleQueueItems)
         }
+        if revealedSourceID == item.id { revealedSourceID = nil }
         store.archive(id: item.id)
         ToastHUD.shared.show(
             title: "Arquivado · Digest",
@@ -1246,6 +1310,7 @@ public struct DigestMainView: View {
         if selectedItemID == item.id {
             selectedItemID = nil
         }
+        if revealedSourceID == item.id { revealedSourceID = nil }
         store.delete(id: item.id)
         ToastHUD.shared.show(
             title: "Removido · Digest",
@@ -1301,39 +1366,43 @@ public struct DigestMainView: View {
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let keyCode = Int(event.keyCode)
 
-        // Esc clears search query when non-empty
-        if keyCode == kVK_Escape, mods.isEmpty, !searchQuery.isEmpty {
-            withAnimation(MiniBoxTheme.hoverAnimation) {
-                searchQuery = ""
-            }
+        // SwiftUI focus covers the three Digest inputs. AppKit also owns field editors
+        // outside Digest when the queue is embedded in another window.
+        guard focusedInput == nil, !(hostWindow.firstResponder is NSText),
+              !(hostWindow.firstResponder is NSTextField) else { return event }
+        guard mods.isEmpty || (mods == .command && keyCode == kVK_ANSI_C) else { return event }
+
+        if keyCode == kVK_Escape, !searchQuery.isEmpty {
+            withAnimation(MiniBoxTheme.hoverAnimation) { searchQuery = "" }
             return nil
         }
 
-        // ↑ / ↓ steps through visible queue items (skipped while typing in Quick Drop)
-        if (keyCode == kVK_DownArrow || keyCode == kVK_UpArrow), mods.isEmpty {
-            let isEditingOtherText = !isSearchFocused && (hostWindow.firstResponder is NSTextView)
-            guard !showQuickDropBox, !isEditingOtherText else { return event }
-            let items = visibleQueueItems
-            guard !items.isEmpty else { return event }
-            stepSelection(in: items, delta: keyCode == kVK_DownArrow ? 1 : -1)
-            return nil
-        }
-
-        // ⌘C copies selected item's action/TL;DR when no inline text selection is active
-        if keyCode == kVK_ANSI_C, mods == .command {
-            if let textView = hostWindow.firstResponder as? NSTextView,
-               textView.selectedRange().length > 0 {
+        let items = visibleQueueItems
+        guard !items.isEmpty else { return event }
+        switch keyCode {
+        case kVK_DownArrow, kVK_ANSI_J:
+            stepSelection(in: items, delta: 1)
+        case kVK_UpArrow, kVK_ANSI_K:
+            stepSelection(in: items, delta: -1)
+        default:
+            guard let item = items.first(where: { $0.id == selectedItemID }) else { return event }
+            switch keyCode {
+            case kVK_ANSI_C where mods == .command:
+                copyQuickAction(for: item)
+            case kVK_ANSI_E where !item.isArchived:
+                guard !event.isARepeat else { return nil }
+                archiveItemWithUndo(item)
+            case kVK_Return, kVK_ANSI_KeypadEnter:
+                if !event.isARepeat { toggleOriginal(item) }
+            case kVK_ANSI_P:
+                if !event.isARepeat { openInPrism(item) }
+            case kVK_ANSI_L:
+                if !event.isARepeat { listen(item) }
+            default:
                 return event
             }
-            let items = visibleQueueItems
-            if let selectedID = selectedItemID,
-               let selected = items.first(where: { $0.id == selectedID }) {
-                copyQuickAction(for: selected)
-                return nil
-            }
         }
-
-        return event
+        return nil
     }
 
     private func stepSelection(in items: [DigestItem], delta: Int) {
@@ -1382,22 +1451,35 @@ private final class DigestWindowTrackingNSView: NSView {
 // MARK: - Clean Selectable Markdown Renderer for Executive Briefing
 
 private struct BriefingMarkdownView: View {
-    let markdown: String
+    let briefing: ExecutiveBriefing
+    let store: DigestStore
+    let reveal: (UUID) -> Void
 
     var body: some View {
+        let lines = briefing.markdown.components(separatedBy: .newlines)
         VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                renderLine(line)
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, raw in
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                if !line.isEmpty {
+                    renderLine(line).textSelection(.enabled)
+                    ForEach(briefing.sourceIDsByLine?[index] ?? [], id: \.self) { id in
+                        if let item = store.item(withID: id) {
+                            Button { reveal(id) } label: {
+                                Label(item.displayTitle, systemImage: item.isArchived ? "archivebox" : "link")
+                                    .lineLimit(1)
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(DigestAccent.emeraldTeal.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.leading, 18)
+                            .help("Ver na fila · \(item.sourceName)")
+                        }
+                    }
+                }
             }
         }
-        .textSelection(.enabled)
-    }
-
-    private var lines: [String] {
-        markdown
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
     }
 
     @ViewBuilder

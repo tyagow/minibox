@@ -7,10 +7,15 @@ import SwiftUI
 /// right-click context menu, hanging-indent lists, headings, TL;DR callouts, and code blocks.
 @MainActor
 public enum PrismAttributedMarkdownBuilder {
-    public static func build(from markdown: String, accent: NSColor = NSColor(srgbRed: 0.36, green: 0.44, blue: 0.96, alpha: 1), fontScale: CGFloat = 1) -> NSAttributedString {
+    public static func build(
+        from markdown: String,
+        accent: NSColor = NSColor(srgbRed: 0.36, green: 0.44, blue: 0.96, alpha: 1),
+        fontScale: CGFloat = 1,
+        onCodeBlock: ((_ headerOffset: Int, _ language: String, _ code: String) -> Void)? = nil
+    ) -> NSAttributedString {
         let scale = MiniBoxDisplayScale.clamp(fontScale)
         let output = NSMutableAttributedString()
-        let lines = markdown.components(separatedBy: .newlines)
+        let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var idx = 0
 
         let bodyFont = NSFont.systemFont(ofSize: 13.5 * scale, weight: .regular)
@@ -37,18 +42,24 @@ public enum PrismAttributedMarkdownBuilder {
                 continue
             }
 
-            // 1. Fenced code block ```lang ... ```
-            if trimmed.hasPrefix("```") {
-                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            // Use the same fence boundaries for display and copy, even while an answer streams.
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                let fence = trimmed.prefix { $0 == trimmed.first }
+                let language = trimmed.dropFirst(fence.count).split(whereSeparator: \.isWhitespace).first
+                let lang = language.map(String.init) ?? "Código"
                 idx += 1
-                var codeLines: [String] = []
-                while idx < lines.count && !lines[idx].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                    codeLines.append(lines[idx])
+                let start = idx
+                while idx < lines.count {
+                    let line = lines[idx].trimmingCharacters(in: .whitespaces)
+                    if line.hasPrefix(fence), line.dropFirst(fence.count).allSatisfy({ $0 == fence.first }) { break }
                     idx += 1
                 }
-                if idx < lines.count { idx += 1 }
-
+                let codeStr = lines[start..<idx].joined(separator: "\n")
                 appendNewlineIfNeeded()
+                if idx < lines.count {
+                    if !codeStr.isEmpty { onCodeBlock?(output.length, lang, codeStr) }
+                    idx += 1
+                }
                 let codePara = NSMutableParagraphStyle()
                 codePara.lineSpacing = 3
                 codePara.paragraphSpacingBefore = 6
@@ -57,22 +68,19 @@ public enum PrismAttributedMarkdownBuilder {
                 codePara.headIndent = 10 * scale
                 codePara.tailIndent = -10
 
-                let headerLabel = lang.isEmpty ? "" : "\(lang)\n"
-                if !headerLabel.isEmpty {
-                    let hPara = NSMutableParagraphStyle()
-                    hPara.paragraphSpacingBefore = 8
-                    hPara.paragraphSpacing = 2
-                    hPara.firstLineHeadIndent = 10
-                    hPara.headIndent = 10 * scale
-                    output.append(NSAttributedString(string: headerLabel, attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: 10.5 * scale, weight: .semibold),
-                        .foregroundColor: accent.withAlphaComponent(0.9),
-                        .backgroundColor: codeBlockBg,
-                        .paragraphStyle: hPara
-                    ]))
-                }
+                let hPara = NSMutableParagraphStyle()
+                hPara.paragraphSpacingBefore = 8
+                hPara.minimumLineHeight = 22 * scale
+                hPara.paragraphSpacing = 2
+                hPara.firstLineHeadIndent = 10
+                hPara.headIndent = 10 * scale
+                output.append(NSAttributedString(string: "\(lang)\n", attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 10.5 * scale, weight: .semibold),
+                    .foregroundColor: accent.withAlphaComponent(0.9),
+                    .backgroundColor: codeBlockBg,
+                    .paragraphStyle: hPara
+                ]))
 
-                let codeStr = codeLines.joined(separator: "\n")
                 output.append(NSAttributedString(string: codeStr, attributes: [
                     .font: monoFont,
                     .foregroundColor: NSColor.white.withAlphaComponent(0.90),
@@ -208,7 +216,7 @@ public enum PrismAttributedMarkdownBuilder {
             while idx < lines.count {
                 let next = lines[idx].trimmingCharacters(in: .whitespaces)
                 if next.isEmpty || next.hasPrefix("#") || next.hasPrefix("- ") || next.hasPrefix("* ")
-                    || next.hasPrefix("• ") || next.hasPrefix("```") || next.hasPrefix("> ")
+                    || next.hasPrefix("• ") || next.hasPrefix("```") || next.hasPrefix("~~~") || next.hasPrefix("> ")
                     || next == "---" || next == "***" {
                     break
                 }
@@ -333,8 +341,12 @@ struct SelectableMarkdownView: NSViewRepresentable {
 
         // Preserve any active selection if user is highlighting while streaming finishes
         let savedRanges = tv.selectedRanges
-        let attributed = PrismAttributedMarkdownBuilder.build(from: markdown, accent: accent, fontScale: metrics.text)
+        var blocks: [AutoSizingTextView.CodeBlock] = []
+        let attributed = PrismAttributedMarkdownBuilder.build(from: markdown, accent: accent, fontScale: metrics.text) {
+            blocks.append(.init(offset: $0, language: $1, code: $2))
+        }
         tv.textStorage?.setAttributedString(attributed)
+        tv.setCodeBlocks(blocks)
 
         let maxLen = attributed.length
         let validRanges = savedRanges.compactMap { val -> NSValue? in
@@ -361,9 +373,52 @@ struct SelectableMarkdownView: NSViewRepresentable {
 final class AutoSizingTextView: NSTextView {
     override var mouseDownCanMoveWindow: Bool { false }
 
+    struct CodeBlock: Equatable {
+        let offset: Int
+        let language: String
+        let code: String
+    }
+
+    private(set) var blocks: [CodeBlock] = []
+    private var buttons: [NSButton] = []
+
+    func setCodeBlocks(_ newBlocks: [CodeBlock]) {
+        guard newBlocks != blocks else { return }
+        blocks = newBlocks
+        while buttons.count > blocks.count { buttons.removeLast().removeFromSuperview() }
+        for (index, block) in blocks.enumerated() {
+            if index == buttons.count {
+                let button = NSButton(title: "", target: self, action: #selector(copyCode(_:)))
+                button.controlSize = .small
+                button.bezelStyle = .accessoryBarAction
+                button.tag = index
+                addSubview(button)
+                buttons.append(button)
+            }
+            buttons[index].title = "Copiar \(block.language)"
+            buttons[index].sizeToFit()
+        }
+        needsLayout = true
+    }
+
+    @objc private func copyCode(_ sender: NSButton) {
+        guard blocks.indices.contains(sender.tag) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(blocks[sender.tag].code, forType: .string)
+        ToastHUD.shared.show(title: "Código copiado", symbolName: "doc.on.clipboard.fill", accent: MiniBoxTheme.signalGreen)
+    }
+
     override func layout() {
         super.layout()
         invalidateIntrinsicContentSize()
+        guard !buttons.isEmpty, let layoutManager, let textContainer else { return }
+        layoutManager.ensureLayout(for: textContainer)
+        for (block, button) in zip(blocks, buttons) where block.offset < (textStorage?.length ?? 0) {
+            let glyph = layoutManager.glyphIndexForCharacter(at: block.offset)
+            let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            button.setFrameOrigin(NSPoint(x: max(0, bounds.width - button.frame.width - 8),
+                                          y: textContainerOrigin.y + line.midY - button.frame.height / 2))
+        }
     }
 
     override var intrinsicContentSize: NSSize {

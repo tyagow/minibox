@@ -34,8 +34,10 @@ struct LauncherHubView: View {
     @State private var isHoveringVersionPill = false
 
     var body: some View {
+        let signals = MiniBoxCalmRadar.shared.collectSignals(allowedAppIDs: Set(registry.enabledApps.map(\.id)))
+        let attention = signals.filter { $0.urgency >= .attention }
         HStack(spacing: 0) {
-            sidebar
+            sidebar(attention: attention)
                 .frame(width: min(360, max(202, metrics.space(224) + (metrics.text - 1) * 96)))
 
             Rectangle()
@@ -51,7 +53,7 @@ struct LauncherHubView: View {
                 }
 
                 HStack {
-                    CalmRadarStrip(registry: registry)
+                    CalmRadarStrip(signals: signals)
                     MiniBoxScaleButton(.hub).padding(.trailing, metrics.space(14))
                 }
 
@@ -96,7 +98,7 @@ struct LauncherHubView: View {
 
     // MARK: - Translucent Native Sidebar
 
-    private var sidebar: some View {
+    private func sidebar(attention: [MiniBoxRadarSignal]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             // Brand header (clears native macOS traffic lights cleanly)
             HStack(spacing: metrics.space(10)) {
@@ -174,7 +176,7 @@ struct LauncherHubView: View {
                     VStack(alignment: .leading, spacing: metrics.space(3)) {
                         sidebarSectionHeader("Tools")
                         ForEach(registry.apps, id: \.id) { app in
-                            sidebarToolRow(app)
+                            sidebarToolRow(app, signal: attention.first { $0.appID == app.id })
                         }
                     }
 
@@ -395,7 +397,7 @@ struct LauncherHubView: View {
             .padding(.bottom, metrics.space(3))
     }
 
-    private func sidebarToolRow(_ app: any MiniApp) -> some View {
+    private func sidebarToolRow(_ app: any MiniApp, signal: MiniBoxRadarSignal?) -> some View {
         let isSelected = selection == .tool(app.id)
         let isEnabled = registry.isEnabled(app.id)
         let hotkey = isEnabled ? registry.hotkey(for: app)?.displayString : nil
@@ -406,7 +408,8 @@ struct LauncherHubView: View {
             badge: isEnabled ? nil : "Off",
             keycap: hotkey,
             isSelected: isSelected,
-            isDimmed: !isEnabled
+            isDimmed: !isEnabled,
+            attention: isEnabled ? signal : nil
         ) {
             selection = .tool(app.id)
         }
@@ -1066,6 +1069,7 @@ private struct SidebarRowButton: View {
     let keycap: String?
     let isSelected: Bool
     let isDimmed: Bool
+    var attention: MiniBoxRadarSignal? = nil
     let action: () -> Void
 
     @State private var isHovering = false
@@ -1081,6 +1085,16 @@ private struct SidebarRowButton: View {
                             : (isHovering ? accentTint.opacity(0.85) : Color.secondary)
                     )
                     .frame(width: metrics.icon(18))
+                    .overlay(alignment: .topTrailing) {
+                        if let attention {
+                            Circle()
+                                .fill(attention.accent)
+                                .frame(width: metrics.icon(6), height: metrics.icon(6))
+                                .offset(x: 3, y: -2)
+                                .help(attention.label)
+                                .accessibilityLabel(attention.label)
+                        }
+                    }
 
                 Text(title)
                     .font(metrics.font(13, weight: isSelected ? .semibold : .regular))
@@ -1185,41 +1199,41 @@ private struct FilmstripOverlayButton: View {
 
 private struct CalmRadarStrip: View {
     @Environment(\.miniboxScale) private var metrics
-    let registry: MiniAppRegistry
-    @Bindable private var radar = MiniBoxCalmRadar.shared
+    let signals: [MiniBoxRadarSignal]
 
     var body: some View {
-        let _ = radar.revision
-        let enabledIDs = Set(registry.enabledApps.map(\.id))
-        let signals = radar.collectSignals(allowedAppIDs: enabledIDs)
-        let attentionSignals = signals.filter { $0.urgency >= .attention }
-        let calmSignals = signals.filter { $0.urgency == .calm }
-
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: metrics.space(8)) {
-                if attentionSignals.isEmpty {
-                    allClearPill
-                } else {
-                    ForEach(attentionSignals) { signal in
-                        CalmRadarPill(signal: signal)
-                    }
-                }
-
-                if !calmSignals.isEmpty {
-                    if !attentionSignals.isEmpty {
-                        Rectangle()
-                            .fill(MiniBoxTheme.hairline)
-                            .frame(width: 1, height: 14)
-                            .padding(.horizontal, metrics.space(2))
-                    }
-                    ForEach(calmSignals) { signal in
-                        CalmRadarPill(signal: signal)
-                    }
-                }
+        // The registry orders by urgency. Keep a live decision ahead of alerts in the same tier.
+        let primary = signals.first { $0.id == "ticker.pending-actions" && $0.urgency == .urgent }
+            ?? signals.first { $0.urgency >= .attention }
+        let overflow = signals.filter { $0.id != primary?.id }
+        HStack(spacing: metrics.space(8)) {
+            if let primary {
+                CalmRadarPill(signal: primary)
+            } else {
+                allClearPill
             }
-            .padding(.horizontal, metrics.space(18))
-            .padding(.vertical, metrics.space(8))
+            if !overflow.isEmpty {
+                Menu {
+                    ForEach(overflow) { signal in
+                        Button {
+                            signal.onTap()
+                        } label: {
+                            Label(signal.detail.map { "\(signal.label) · \($0)" } ?? signal.label,
+                                  systemImage: signal.symbolName)
+                        }
+                    }
+                } label: {
+                    Text("+\(overflow.count)")
+                        .font(metrics.font(11.5, weight: .semibold)).monospacedDigit()
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(MiniBoxTheme.subtleFill, in: Capsule())
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Mais \(overflow.count) sinais")
+            }
         }
+        .padding(.horizontal, metrics.space(14))
+        .padding(.vertical, metrics.space(8))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(MiniBoxTheme.subtleFill.opacity(0.45))
     }
@@ -1234,7 +1248,7 @@ private struct CalmRadarStrip: View {
                 .font(.system(size: metrics.icon(11), weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.signalGreen)
 
-            Text("Tudo tranquilo — nada precisa de você agora")
+            Text("Tudo tranquilo")
                 .font(metrics.font(11.5, weight: .medium))
                 .foregroundStyle(Color.primary.opacity(0.86))
                 .lineLimit(1)
@@ -1279,6 +1293,7 @@ private struct CalmRadarPill: View {
                     .font(metrics.font(11.5, weight: isElevated ? .semibold : .medium))
                     .foregroundStyle(Color.primary.opacity(isHovering ? 0.98 : 0.88))
                     .lineLimit(1)
+                    .layoutPriority(1)
 
                 if let detail = signal.detail, !detail.isEmpty {
                     Text(detail)

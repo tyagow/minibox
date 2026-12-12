@@ -5,6 +5,26 @@ import Testing
 @Suite("MiniBox — Dynamic 2-Way Decision UI & Adaptive Layer-2 Quality")
 struct TickerDynamic2WayUIQualityTests {
 
+    @Test @MainActor func pendingProjectsStayDistinctAndEveryItemAppearsOnce() {
+        let decision = TickerInteractionState(actions: [.init(id: "ok", label: "OK")])
+        let first = TickerItem(text: "acme/api#17", source: "CI", channel: "release", interaction: decision)
+        let second = TickerItem(text: "https://github.com/acme/api/pull/17", source: "QA", channel: "checks",
+                                priority: .breaking, interaction: decision)
+        let unrelated = TickerItem(text: "acme/web#17", source: "CI", channel: "release", interaction: decision)
+        let notice = TickerItem(text: "acme/api#17", source: "CI", channel: "release")
+        let groups = TickerAILayerEngine(cacheURL: nil).buildSemanticClusters(for: [notice, first, unrelated, second, first])
+        #expect(groups.map(\.itemIDs) == [[first.id, second.id], [unrelated.id], [notice.id]])
+        #expect(groups.first?.hasCriticalAlert == true)
+        #expect(groups.last?.hasPendingAction == false)
+    }
+
+    @Test func nativeDiagramResolvesLabelsAndRejectsPartialGraphs() {
+        let flow = TickerFlowGraph("flowchart LR\nA[Teste] --> B{Revisão} --> C\nB --> D[Pausa]")
+        #expect(flow?.paths == [["Teste", "Revisão", "C"], ["Revisão", "Pausa"]])
+        #expect(TickerFlowGraph("graph TD; A --> B; click B callback") == nil)
+        #expect(TickerFlowGraph("graph LR; " + String(repeating: "A --> ", count: 33) + "B") == nil)
+    }
+
     @Test("TickerDecisionArchetype classifies deploy, security/WAF, code diff, choice/plan, quick question, and status cards deterministically")
     func archetypeClassificationAcrossContexts() {
         let deployCard = TickerItem(

@@ -1,10 +1,10 @@
 import CoreGraphics
 import Foundation
 import MiniBoxCore
-import SnapShotTool
+@testable import SnapShotTool
 import Testing
 
-@Suite("SnapShot → Prism Handoff Tests", .serialized)
+@Suite("SnapShot Handoff Tests", .serialized)
 struct SnapShotHandoffTests {
 
     @Test("MiniBoxHandoff.sendImageForAnalysis receives valid PNG bytes and dimensions from AnnotationRenderer.pngData")
@@ -38,15 +38,7 @@ struct SnapShotHandoffTests {
             received = payload
         }
 
-        let payload = ImageHandoffPayload(
-            pngData: pngData,
-            pixelWidth: image.width,
-            pixelHeight: image.height,
-            sourceName: "SnapShot"
-        )
-        let handled = MiniBoxHandoff.shared.sendImageForAnalysis(payload)
-
-        #expect(handled)
+        SnapShotHandoff.askPrism(image)
         let delivered = try #require(received)
         #expect(delivered.pixelWidth == width)
         #expect(delivered.pixelHeight == height)
@@ -73,6 +65,24 @@ struct SnapShotHandoffTests {
             sourceName: "SnapShot"
         )
         #expect(!MiniBoxHandoff.shared.sendImageForAnalysis(payload))
+    }
+
+    @Test("Ticker receives only confirmed, edited text and never the capture")
+    @MainActor
+    func tickerConfirmation() throws {
+        let previous = MiniBoxHandoff.shared.onBroadcastToTicker
+        defer { MiniBoxHandoff.shared.onBroadcastToTicker = previous }
+        var received: [MiniBoxEntity] = []
+        MiniBoxHandoff.shared.onBroadcastToTicker = { received.append($0) }
+
+        #expect(!SnapShotHandoff.sendToTicker(confirmedText: nil))
+        #expect(!SnapShotHandoff.sendToTicker(confirmedText: " \n "))
+        #expect(received.isEmpty)
+        #expect(SnapShotHandoff.sendToTicker(confirmedText: " Revisado\nà mão "))
+        #expect(received.count == 1)
+        let entity = try #require(received.first)
+        #expect(entity.kind == .text && entity.sourceAppID == "snapshot")
+        #expect(entity.text == "Revisado\nà mão" && entity.pngData == nil)
     }
 
     @Test("CaptureToolbarState exposes onAskPrism callback")

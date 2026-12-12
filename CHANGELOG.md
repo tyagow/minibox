@@ -3,6 +3,13 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.2.0] - 2026-12-11
+
+- **Spacious Ticker HUD & Maximize (`⤢`)** — Collapsed the floating HUD header to a single 42pt bar (+102pt more vertical space for content at 1.44× / XL), added 1-click Maximize/Restore (`⤢`), scale-aware comfortable Inbox/Split opening sizes, intelligent agent/channel/entity clustering, interactive charts, copyable tables, local Mermaid flowcharts inside 2-Way cards, fixed `Enxuto → Bruto` and MCP server activation, and realistic Inbox/Split Design Studio preview.
+- **Hub, Command Palette 2.0 & Hover OS** — Removed the 16-result Command Palette cap, preserved selection by stable ID with contextual footer & result count, upgraded Calm Radar with priority decision + `+N` overflow + sidebar badges, added a live Hover OS simulator & profile search, separated Agent Connect diagnostics with recovery actions, and made Settings adaptive at 1.44× / XL.
+- **Prism, Orbit Multi-Card Reasoning & AudioBrief HUD** — Select multiple Orbit insight cards to Compare / Find Relationships / Visualize Together, pin a second visual canvas side-by-side with independent zoom & turn-bound Mermaid repair, copy any individual fenced code block with language labels in Prism, and switch AudioBrief provider/voice/speed live inside the Player HUD without re-summarizing.
+- **SnapShot OCR→Ticker & Keyboard-First Digest** — Added **Send to Ticker** via on-device Apple Vision OCR with editable preview, added Ask Prism / Send to Ticker actions and full-resolution export on Pinned Image HUDs, linked Digest executive briefing bullets to source items with stale-queue indicators, and added Vim/Linear keyboard triage (`J`/`K`/`E`/`Return`/`P`/`L`).
+
 ## [4.1.1] - 2026-12-11
 
 - **Ticker HUD** wakes for incoming decisions and urgent alerts when the Ticker pane is out of sight. Visible Prism queues stay docked. Use ⌥⇧⌘T to bring the floating Inbox back.

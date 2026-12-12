@@ -1,6 +1,7 @@
 import AppKit
 import MiniBoxCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 public final class PinnedImageManager {
@@ -35,15 +36,21 @@ public final class PinnedImageManager {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.minSize = NSSize(width: 80, height: 60)
 
-        let nsImage = NSImage(cgImage: image, size: NSSize(width: rect.width, height: rect.height))
         let view = PinnedImageView(
-            nsImage: nsImage,
-            onCopy: {
-                ScreenCaptureService.copyToClipboard(image)
-                ToastHUD.shared.show(
-                    title: "Copied Pinned Capture",
-                    subtitle: "\(image.width) × \(image.height) px"
-                )
+            image: image,
+            onSave: { [weak panel] in
+                guard let panel else { return }
+                let save = NSSavePanel()
+                save.allowedContentTypes = [.png]
+                save.nameFieldStringValue = ScreenCaptureService.defaultFilename()
+                save.beginSheetModal(for: panel) { response in
+                    guard response == .OK, let url = save.url else { return }
+                    do {
+                        try ScreenCaptureService.savePNG(image, to: url)
+                    } catch {
+                        ToastHUD.shared.show(title: "Save Failed", subtitle: error.localizedDescription)
+                    }
+                }
             },
             onClose: { [weak self] in
                 self?.close(id: id)
@@ -74,15 +81,17 @@ private final class PinnedPanel: NSPanel {
 }
 
 private struct PinnedImageView: View {
-    let nsImage: NSImage
-    let onCopy: () -> Void
+    // Only the displayed image scales. All actions consume the original pixels.
+    let image: CGImage
+    let onSave: () -> Void
     let onClose: () -> Void
 
     @State private var hovering = false
+    @State private var draft: SnapShotTickerDraft?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Image(nsImage: nsImage)
+            Image(decorative: image, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -92,26 +101,23 @@ private struct PinnedImageView: View {
                 )
 
             if hovering {
-                HStack(spacing: 6) {
-                    Button(action: onCopy) {
-                        Image(systemName: "doc.on.doc.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.black.opacity(0.75)))
+                HStack(spacing: 5) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 5) {
+                            action("sparkles", "Ask Prism") { SnapShotHandoff.askPrism(image) }
+                            action("dot.radiowaves.left.and.right", "Enviar pro Ticker", sendToTicker)
+                            action("doc.on.doc.fill", "Copy to Clipboard", copy)
+                            action("square.and.arrow.down", "Save PNG", onSave)
+                        }
+                        .fixedSize()
+                        Menu { actions } label: {
+                            icon("ellipsis")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .frame(width: 24)
                     }
-                    .buttonStyle(.plain)
-                    .help("Copy to Clipboard")
-
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.red.opacity(0.85)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close Pin")
+                    action("xmark", "Close Pin", onClose)
                 }
                 .padding(8)
                 .transition(.opacity)
@@ -124,9 +130,44 @@ private struct PinnedImageView: View {
             }
         }
         .contextMenu {
-            Button("Copy to Clipboard", action: onCopy)
+            actions
             Divider()
             Button("Close", action: onClose)
         }
+        .sheet(item: $draft) { SnapShotTickerPreview(draft: $0) }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Ask Prism") { SnapShotHandoff.askPrism(image) }
+        Button("Enviar pro Ticker", action: sendToTicker)
+        Button("Copy to Clipboard", action: copy)
+        Button("Save PNG…", action: onSave)
+    }
+
+    private func sendToTicker() {
+        draft = SnapShotTickerDraft(image: image) {}
+    }
+
+    private func copy() {
+        let copied = ScreenCaptureService.copyToClipboard(image)
+        ToastHUD.shared.show(
+            title: copied ? "Copied Pinned Capture" : "Clipboard Copy Failed",
+            subtitle: "\(image.width) × \(image.height) px"
+        )
+    }
+
+    private func action(_ symbol: String, _ title: String, _ perform: @escaping () -> Void) -> some View {
+        Button(action: perform) { icon(symbol) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .help(title)
+    }
+
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 24)
+            .background(Circle().fill(symbol == "xmark" ? Color.red.opacity(0.85) : Color.black.opacity(0.75)))
     }
 }

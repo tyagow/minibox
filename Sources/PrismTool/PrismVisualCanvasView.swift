@@ -40,22 +40,20 @@ public struct PrismVisualCanvasView: View {
                     .lineLimit(1)
                     .padding(.leading, metrics.space(4))
                 Spacer(minLength: 0)
-                if artifact.kind != .html {
-                    HStack(spacing: 0) {
-                        control("minus", "Reduzir") { adjust(0.8) }
-                        Button("\(zoom)%") { adjust(0) }
-                            .monospacedDigit()
-                            .fixedSize()
-                            .help("Restaurar zoom")
-                        control("plus", "Ampliar") { adjust(1.25) }
-                    }
-                    .background(Capsule().fill(.white.opacity(0.055)))
-                    ViewThatFits(in: .horizontal) {
-                        Button("Ajustar") { adjust(0) }
-                            .fixedSize()
-                            .padding(.horizontal, metrics.space(6))
-                        control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
-                    }
+                HStack(spacing: 0) {
+                    control("minus", "Reduzir") { adjust(0.8) }
+                    Button("\(zoom)%") { adjust(0) }
+                        .monospacedDigit()
+                        .fixedSize()
+                        .help("Restaurar zoom")
+                    control("plus", "Ampliar") { adjust(1.25) }
+                }
+                .background(Capsule().fill(.white.opacity(0.055)))
+                ViewThatFits(in: .horizontal) {
+                    Button("Ajustar") { adjust(0) }
+                        .fixedSize()
+                        .padding(.horizontal, metrics.space(6))
+                    control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
                 }
                 control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
                 control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
@@ -80,7 +78,10 @@ public struct PrismVisualCanvasView: View {
             .id(artifact.kind)
             .frame(minHeight: 0, maxHeight: .infinity)
         }
-        .onChange(of: artifact) { zoom = 100 }
+        .onChange(of: artifact) {
+            zoom = 100
+            if artifact.kind == .html { webViewRef.webView?.pageZoom = 1 }
+        }
         .background(Color(red: 11/255, green: 13/255, blue: 18/255))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.11), lineWidth: 0.75))
@@ -106,7 +107,13 @@ public struct PrismVisualCanvasView: View {
     }
 
     private func adjust(_ factor: Double) {
-        webViewRef.webView?.evaluateJavaScript("window.prismZoom(\(factor))", in: nil, in: .defaultClient, completionHandler: nil)
+        guard let webView = webViewRef.webView else { return }
+        if artifact.kind == .html {
+            webView.pageZoom = factor == 0 ? 1 : min(4, max(0.5, webView.pageZoom * factor))
+            zoom = Int((webView.pageZoom * 100).rounded())
+            return
+        }
+        webView.evaluateJavaScript("window.prismZoom(\(factor))", in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     // Only our isolated WebKit client can run the viewport controls. Generated SVG and
@@ -320,6 +327,7 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        coordinator.onMermaidError = nil
         nsView.navigationDelegate = nil
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "prismScale", contentWorld: .defaultClient)
         nsView.configuration.userContentController.removeScriptMessageHandler(forName: "miniboxMermaidError")

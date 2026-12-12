@@ -129,6 +129,7 @@ private struct TickerFlowLayout: Layout {
 // MARK: - Native SwiftUI Safe Visual Chart (Zero WebView / Zero Remote JS)
 
 public struct TickerVisualChartView: View {
+    @State private var inspection: Int?
     public let series: TickerChartSeries
     public var accent: Color
     public var height: CGFloat
@@ -179,7 +180,14 @@ public struct TickerVisualChartView: View {
                 VStack(spacing: 6) {
                     plotArea
                         .frame(height: height)
-                    axisRow
+                    if let inspection, series.points.indices.contains(inspection) {
+                        let point = series.points[inspection]
+                        Text("\(point.label)  ·  \(tickerFormatNumber(point.value)) \(series.unit ?? "")")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(style.primaryText).lineLimit(1)
+                    } else {
+                        axisRow.frame(minHeight: 14)
+                    }
                 }
             } else {
                 HStack(spacing: 6) {
@@ -315,6 +323,23 @@ public struct TickerVisualChartView: View {
                 } else {
                     sparklineChart(width: w, height: h, maxVal: maxVal)
                 }
+
+                if let inspection, series.points.indices.contains(inspection) {
+                    let bars = series.chartType == .bars
+                    let step = (w + (bars ? barSpacing(w) : 0)) / CGFloat(series.points.count - (bars ? 0 : 1))
+                    let x = CGFloat(inspection) * step + (bars ? (step - barSpacing(w)) / 2 : 0)
+                    Rectangle().fill(style.primaryText.opacity(0.6))
+                        .frame(width: 1, height: h).position(x: x, y: h / 2)
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                guard case let .active(point) = phase else { inspection = nil; return }
+                let count = CGFloat(series.points.count)
+                let index = series.chartType == .bars
+                    ? floor((point.x + barSpacing(w) / 2) * count / (w + barSpacing(w)))
+                    : (point.x * (count - 1) / w).rounded()
+                inspection = min(series.points.count - 1, max(0, Int(index)))
             }
         }
     }
@@ -380,10 +405,15 @@ public struct TickerVisualChartView: View {
         }
     }
 
+    private func barSpacing(_ width: CGFloat) -> CGFloat {
+        let count = max(series.points.count, 1)
+        return min(width / CGFloat(count) * 0.3, count > 30 ? 2 : (count > 14 ? 3 : 5))
+    }
+
     private func barChart(width w: CGFloat, height h: CGFloat, maxVal: Double) -> some View {
         let count = max(series.points.count, 1)
-        let spacing: CGFloat = count > 30 ? 2 : (count > 14 ? 3 : 5)
-        let barW = max(2, (w - spacing * CGFloat(count - 1)) / CGFloat(count))
+        let spacing = barSpacing(w)
+        let barW = (w - spacing * CGFloat(count - 1)) / CGFloat(count)
         let radius = min(3, barW / 2)
 
         return HStack(alignment: .bottom, spacing: spacing) {
@@ -441,6 +471,149 @@ public struct TickerVisualChartView: View {
     private func isAboveThreshold(_ value: Double) -> Bool {
         guard let threshold = series.threshold else { return false }
         return value >= threshold
+    }
+}
+
+struct TickerVisualEvidence: View {
+    let visual: TickerVisualPayload
+    let style: TickerVisualStyle
+    let accent: Color
+
+    var body: some View {
+        if !visual.metrics.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)], spacing: 8) {
+                ForEach(Array(visual.metrics.enumerated()), id: \.offset) { _, metric in
+                    detailMetricTile(metric)
+                }
+            }
+            .textSelection(.enabled)
+        }
+        if let series = visual.series, !series.points.isEmpty {
+            TickerVisualChartView(series: series, accent: accent, height: 112, style: style)
+        }
+        if let diagram = visual.diagramMermaid, !diagram.isEmpty {
+            TickerFlowDiagram(source: diagram, accent: accent)
+        }
+    }
+
+    private func detailMetricTile(_ metric: TickerMetricCard) -> some View {
+        let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(metric.label.uppercased())
+                .font(.system(size: 9.5, weight: .semibold))
+                .tracking(0.55)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(metric.value)
+                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(metric.tone.color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if let delta = metric.delta, !delta.isEmpty {
+                Text(delta)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(shape.fill(MiniBoxTheme.subtleFill))
+        .overlay(shape.strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.75))
+    }
+
+}
+
+/// Strictly local Mermaid subset. Reject the whole diagram if any statement cannot be drawn.
+struct TickerFlowGraph {
+    let direction: String
+    let paths: [[String]]
+
+    init?(_ source: String) {
+        guard source.utf8.count <= 4096 else { return nil }
+        let lines = source.split { $0 == ";" || $0.isNewline }
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let header = lines.first?.wholeMatch(of: /(?:graph|flowchart)\s+(LR|RL|TD|TB|BT)/),
+              (2...17).contains(lines.count) else { return nil }
+        direction = String(header.1)
+        var labels = [String: String]()
+        var chains = [[String]]()
+        var total = 0
+        for line in lines.dropFirst() {
+            let nodes = line.components(separatedBy: "-->")
+            total += nodes.count
+            guard nodes.count >= 2, total <= 32 else { return nil }
+            var chain = [String]()
+            for node in nodes {
+                guard let match = node.trimmingCharacters(in: .whitespaces)
+                    .wholeMatch(of: /([A-Za-z0-9_][A-Za-z0-9_-]{0,39})(?:\[([^\[\]]{1,80})\]|\(([^()]{1,80})\)|\{([^{}]{1,80})\})?/)
+                else { return nil }
+                let id = String(match.1)
+                if let value = match.2 ?? match.3 ?? match.4 {
+                    let label = String(value).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+                    guard !label.isEmpty, labels[id] == nil || labels[id] == label else { return nil }
+                    labels[id] = label
+                }
+                chain.append(id)
+            }
+            chains.append(chain)
+        }
+        paths = chains.map { $0.map { labels[$0] ?? $0 } }
+    }
+}
+
+private struct TickerFlowDiagram: View {
+    let source: String
+    let accent: Color
+    @State private var showSource = false
+    @Environment(\.miniboxScale) private var metrics
+
+    var body: some View {
+        let graph = TickerFlowGraph(source)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Fluxo", systemImage: "point.3.connected.trianglepath.dotted")
+                Spacer()
+                if graph != nil {
+                    Button(showSource ? "Ver fluxo" : "Ver fonte") { showSource.toggle() }
+                }
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(source, forType: .string)
+                } label: { Image(systemName: "doc.on.doc") }.help("Copiar Mermaid")
+            }
+            .font(metrics.font(.caption).weight(.semibold))
+            if let graph, !showSource {
+                let horizontal = ["LR", "RL"].contains(graph.direction)
+                let reverse = ["RL", "BT"].contains(graph.direction)
+                let layout = horizontal ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 5))
+                ScrollView(.horizontal) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(graph.paths.indices, id: \.self) { index in
+                            let nodes = graph.paths[index]
+                            layout {
+                                ForEach(nodes.indices, id: \.self) { i in
+                                    if i > 0 {
+                                        Image(systemName: horizontal ? (reverse ? "arrow.left" : "arrow.right")
+                                              : (reverse ? "arrow.up" : "arrow.down")).foregroundStyle(accent)
+                                    }
+                                    Text(nodes[reverse ? nodes.count - 1 - i : i])
+                                        .font(metrics.font(.caption).weight(.medium))
+                                        .fixedSize()
+                                        .padding(8).background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(source).font(metrics.font(.mono)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(10).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -1667,21 +1840,8 @@ public struct TickerWarRoomView: View {
                     // Inline Quick Prism AI Assistant (uses MiniBoxCore's shared runner — zero PrismTool import)
                     TickerInlinePrismPanel(item: item, style: .system)
 
-                    // KPI Metric Cards
-                    if let metrics = item.visual?.metrics, !metrics.isEmpty {
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 132), spacing: 10)],
-                            spacing: 10
-                        ) {
-                            ForEach(Array(metrics.enumerated()), id: \.offset) { _, metric in
-                                detailMetricTile(metric)
-                            }
-                        }
-                    }
-
-                    // Native Live Chart
-                    if let series = item.visual?.series, !series.points.isEmpty {
-                        TickerVisualChartView(series: series, accent: TickerTheme.accent, height: 140)
+                    if item.interaction == nil, let visual = item.visual {
+                        TickerVisualEvidence(visual: visual, style: .system, accent: TickerTheme.accent)
                     }
 
                     // Copyable IOC / Rule / Endpoint Tags
@@ -1717,27 +1877,6 @@ public struct TickerWarRoomView: View {
                         }
                     }
 
-                    // Optional Mermaid Attack Flow (Send to Prism to render visually)
-                    if let mermaid = item.visual?.diagramMermaid, !mermaid.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            sectionLabel("Attack / Defense Flow", trailing: "mermaid")
-                            Text(mermaid)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.primary.opacity(0.85))
-                                .lineSpacing(2)
-                                .textSelection(.enabled)
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
-                                        .fill(MiniBoxTheme.subtleFill)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
-                                        .strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.75)
-                                )
-                        }
-                    }
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1818,35 +1957,6 @@ public struct TickerWarRoomView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func detailMetricTile(_ metric: TickerMetricCard) -> some View {
-        let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(metric.label.uppercased())
-                .font(.system(size: 9.5, weight: .semibold))
-                .tracking(0.55)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Text(metric.value)
-                .font(.system(size: 19, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(metric.tone.color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            if let delta = metric.delta, !delta.isEmpty {
-                Text(delta)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
-        .background(shape.fill(MiniBoxTheme.subtleFill))
-        .overlay(shape.strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.75))
     }
 
     private func timelineView(_ timeline: [TickerTimelineEntry]) -> some View {

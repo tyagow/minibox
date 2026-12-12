@@ -14,7 +14,16 @@
 
 ## Release ledger · 2026-12-11
 
-### `v4.1.0` — Implementation complete
+### `v4.2.0` — Flagship Four-Track Polish & AI-Native Workflows
+- [x] **Track A (Hub & Navigation):** Command Palette 2.0 (uncapped results, stable ID selection, contextual preview), actionable Calm Radar + sidebar attention badges, Hover OS live simulator, separated Agent Connect diagnostics, adaptive Settings at 1.44× / XL.
+- [x] **Track B (Ticker 2-Way OS):** 42pt slim header (+102pt vertical space), 1-click Maximize (`⤢`), scale-aware Inbox/Split sizes, intelligent dump clustering, interactive charts / copyable tables / local Mermaid flowcharts inside 2-Way cards, realistic Design Studio preview.
+- [x] **Track C (Prism, Orbit & AudioBrief):** Orbit multi-card reasoning (Compare / Find Relationships / Visualize Together), dual side-by-side visual canvases, per-block code copy & coalesced streaming, live AudioBrief HUD voice/speed switching.
+- [x] **Track D (SnapShot & Digest):** Local Vision OCR → Ticker editable handoff, Pinned Image Prism/Ticker actions & full-resolution export, source-linked Digest executive briefings, keyboard-first triage (`J/K/E/Return/P/L`).
+
+### `v4.1.1` — Shipped · `ed10d51`
+- [x] Floating Ticker HUD presets (`Pílula · Barra · Inbox · Split`), direct auto-wake on incoming 2-Way decisions, compact-frame & Prism-dock restoration, adaptive Layer-2 Decision Studio UI, and all 6 Opus 5.5 UX disconnection fixes.
+
+### `v4.1.0` — Shipped · `cc5e0c9`
 - [x] Universal window dragging with MiniBoxWindowDragKit and automated Rule R11 (`APPKIT-004`).
 - [x] Confirmed atomic Codex and Cursor registration, Claude Code command and Tailscale pairing.
 - [x] Live authenticated handshake, inbox and listener diagnostics, five-layer Studio packs and copyable saved replies.

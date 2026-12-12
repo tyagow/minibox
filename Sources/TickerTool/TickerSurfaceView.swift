@@ -16,6 +16,7 @@ struct TickerSurfaceView: View {
 struct TickerPresetBar: View {
     let controller: TickerHUDController
     var inHub = false
+    var iconsOnly = false
 
     private var active: TickerSurfacePreset? {
         guard !inHub || controller.isVisible else { return nil }
@@ -35,12 +36,14 @@ struct TickerPresetBar: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: preset.symbol)
-                        Text(inHub && preset == .split ? "Split 2-Way" : preset.title)
+                        if !iconsOnly { Text(inHub && preset == .split ? "Split 2-Way" : preset.title) }
                     }
-                    .padding(.horizontal, inHub ? 10 : 7).frame(height: 24)
+                    .padding(.horizontal, inHub ? 10 : (iconsOnly ? 5 : 7)).frame(height: 24)
                     .background(.primary.opacity(selected ? 0.16 : 0), in: Capsule())
                     .contentShape(Capsule())
                 }
+                .help(preset.title)
+                .accessibilityLabel(preset.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -72,6 +75,8 @@ private struct TickerSurfaceContent: View {
     @State private var preview = false
     @State private var hovering = false
     @State private var showApp = false
+    @State private var showFilters: Bool?
+    @State private var collapsedGroups: Set<String> = []
     @State private var showViews = false
     @State private var showWaiting = false
     @State private var dropTarget = false
@@ -91,21 +96,6 @@ private struct TickerSurfaceContent: View {
                         if floating && compact { controller.fitWhisper(value) }
                     }
                 if !compact {
-                    if floating {
-                        HStack(spacing: 8) {
-                            TickerPresetBar(controller: controller)
-                            if bus.isPrismAvailable && bus.bridge != nil {
-                                Button { bus.dock() } label: {
-                                    ViewThatFits {
-                                        Label("Acoplar no Prism", systemImage: "sidebar.right").fixedSize()
-                                        Image(systemName: "sidebar.right").frame(width: 24, height: 24)
-                                    }
-                                }
-                                .font(.system(size: 11, weight: .medium))
-                                .help("Acoplar no Prism")
-                            }
-                        }.padding(.horizontal, 10).padding(.bottom, 6)
-                    }
                     if let item = controller.incomingDecision {
                         Button("Nova decisão · Abrir") {
                             if controller.commandOpen { controller.closeCommand() }
@@ -119,7 +109,7 @@ private struct TickerSurfaceContent: View {
                     if let offer = context.suggestion, proxy.size.height >= 155 {
                         suggestion(offer).padding(.bottom, metrics.space(5))
                     }
-                    if floating || narrow, proxy.size.height >= metrics.controlHeight(42) + metrics.controlHeight(28) + 60 {
+                    if filtersVisible, proxy.size.height >= 160 {
                         filterStrip.padding(.bottom, metrics.space(6))
                     }
                     Divider()
@@ -142,6 +132,8 @@ private struct TickerSurfaceContent: View {
                 state.width = size.width
                 state.height = size.height
             }
+            .onChange(of: state.pinnedFilters) { showFilters = nil }
+            .onChange(of: store.waitingItems.count) { showFilters = nil }
             .onHover { hovering = $0 }
             .task(id: hovering && compact) {
                 endPreview()
@@ -192,29 +184,45 @@ private struct TickerSurfaceContent: View {
         }
     }
 
+    private var filtersVisible: Bool {
+        showFilters ?? (!state.pinnedFilters.isEmpty || !store.waitingItems.isEmpty)
+    }
+
     private func header(compact: Bool, narrow: Bool) -> some View {
         let hidden = controller.outside.count
         let pending = store.foregroundDecisions.count
         let decisionVoice = controller.focusedDecision.map { _ in controller.decisionVoice }
         let listening = (decisionVoice ?? controller.voice).state.isListening
-        return HStack(spacing: metrics.space(7)) {
+        return HStack(spacing: compact ? metrics.space(7) : 7) {
             if floating {
                 MiniBoxWindowDragGrip()
             }
             if floating || state.paneMode == .split {
                 MiniBoxScaleButton(.ticker, store: controller.config.displayScale)
             }
+            if floating && !compact {
+                ViewThatFits(in: .horizontal) {
+                    if !narrow { TickerPresetBar(controller: controller) }
+                    TickerPresetBar(controller: controller, iconsOnly: true)
+                    Menu {
+                        ForEach(TickerSurfacePreset.allCases) { preset in
+                            Button(preset.title, systemImage: preset.symbol) { controller.applySurfacePreset(preset) }
+                        }
+                    } label: { Image(systemName: "rectangle.stack") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                }
+            }
             headerActions(compact: compact, hidden: hidden, pending: pending, listening: listening,
                           decision: decisionVoice != nil, narrow: narrow)
         }
-        .padding(.horizontal, metrics.space(12))
+        .padding(.horizontal, compact ? metrics.space(12) : 10)
         .frame(maxWidth: .infinity)
-        .frame(height: metrics.controlHeight(42))
+        .frame(height: compact ? metrics.controlHeight(42) : 42)
         .miniBoxWindowDragHandle()
     }
 
     private func headerActions(compact: Bool, hidden: Int, pending: Int, listening: Bool, decision: Bool, narrow: Bool) -> some View {
-        HStack(spacing: metrics.space(narrow ? 6 : 9)) {
+        HStack(spacing: narrow ? 7 : metrics.space(9)) {
             Button { showApp.toggle() } label: {
                 HStack(spacing: metrics.space(4)) {
                     Image(systemName: context.activeProfile?.symbolName ?? "app.dashed")
@@ -251,10 +259,13 @@ private struct TickerSurfaceContent: View {
                     }
                 }
             }
-            if !floating && !narrow && !compact {
-                filterStrip
-            } else {
-                Spacer(minLength: 0)
+            Spacer(minLength: 0)
+            if !compact {
+                Button { showFilters = !filtersVisible } label: {
+                    Image(systemName: filtersVisible || state.muteInformational
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
+                .help("Filtros, silêncio e seleções salvas")
             }
             if !compact && (selected != nil || controller.showingOutside) {
                 Button(action: controller.closeDetail) { Image(systemName: "chevron.backward.circle") }.help("Voltar à fila")
@@ -276,7 +287,13 @@ private struct TickerSurfaceContent: View {
                     .foregroundStyle(listening ? Color.orange : .primary)
             }.help(!decision ? "Ditar comando" : "Preparar resposta por voz")
             if floating {
-                if compact && bus.isPrismAvailable && bus.bridge != nil {
+                Button { controller.toggleMaximize() } label: {
+                    Image(systemName: controller.isMaximized
+                          ? "arrow.down.right.and.arrow.up.left"
+                          : "arrow.up.left.and.arrow.down.right")
+                }
+                .help(controller.isMaximized ? "Restaurar tamanho anterior" : "Maximizar janela")
+                if bus.isPrismAvailable && bus.bridge != nil {
                     Button { bus.dock() } label: { Image(systemName: "sidebar.right") }.help("Acoplar no Prism")
                 }
                 Button { controller.hideHUD() } label: {
@@ -285,7 +302,7 @@ private struct TickerSurfaceContent: View {
             }
         }
         .font(.system(size: metrics.icon(13), weight: .medium))
-        .frame(minHeight: metrics.controlHeight(42))
+        .frame(minHeight: compact ? metrics.controlHeight(42) : 32)
     }
 
     @ViewBuilder private var whisper: some View {
@@ -359,7 +376,7 @@ private struct TickerSurfaceContent: View {
                         Button("Aguardando condição (\(store.waitingItems.count))") { showWaiting.toggle() }
                             .fixedSize().foregroundStyle(.secondary).popover(isPresented: $showWaiting) { waitingDrawer }
                     }
-                    if state.pinnedFilters.isEmpty {
+                    if state.pinnedFilters.isEmpty && store.waitingItems.isEmpty {
                         Label("Fixe filtros aqui", systemImage: "pin").foregroundStyle(.secondary)
                     }
                     ForEach(state.pinnedFilters, id: \.self) { filter in
@@ -484,13 +501,15 @@ private struct TickerSurfaceContent: View {
 
     @ViewBuilder private func content(split: Bool, width: CGFloat) -> some View {
         let available = max(0, width - 10)
-        let queueWidth = state.paneWidth(.queue, available: available, minimum: 230, otherMinimum: 360)
+        let queueMin = min(available * 0.34, max(metrics.space(196), 180 * metrics.text))
+        let detailMin = min(available * 0.65, max(metrics.space(344), 340 * metrics.text))
+        let queueWidth = state.paneWidth(.queue, available: available, minimum: queueMin, otherMinimum: detailMin)
         HStack(spacing: 0) {
             if split || selected == nil {
                 feed.frame(width: split ? queueWidth : nil)
             }
             if split {
-                MiniBoxSplitDivider(state: state, split: .queue, available: available, minimum: 230, otherMinimum: 360)
+                MiniBoxSplitDivider(state: state, split: .queue, available: available, minimum: queueMin, otherMinimum: detailMin)
             }
             if let item = selected {
                 let draft = store.decisions.draft(for: item)
@@ -498,7 +517,7 @@ private struct TickerSurfaceContent: View {
                     VStack {
                         Button("Card atualizado · Recarregar") { controller.open(item) }
                             .buttonStyle(.borderedProminent).padding(.top, metrics.space(10))
-                        detail(item, draft: draft, width: available - queueWidth).disabled(true)
+                        detail(item, draft: draft, width: split ? available - queueWidth : width).disabled(true)
                     }
                 } else {
                     detail(item, draft: draft, width: split ? available - queueWidth : width).id(item.id)
@@ -519,11 +538,34 @@ private struct TickerSurfaceContent: View {
             LazyVStack(alignment: .leading, spacing: metrics.space(8)) {
                 if queue.isEmpty { ContentUnavailableView("Fila em dia", systemImage: "tray") }
                 ForEach(groups) { group in
-                    Label(group.title, systemImage: group.symbolName)
-                        .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(group.hasPendingAction ? Color.orange : .secondary)
-                        .padding(.top, metrics.space(6))
-                    ForEach(group.itemIDs, id: \.self) { id in
-                        if let item = byID[id] { row(item) }
+                    let collapsed = collapsedGroups.contains(group.id)
+                    Button {
+                        if collapsed { collapsedGroups.remove(group.id) } else { collapsedGroups.insert(group.id) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                                Label(group.title, systemImage: group.symbolName).lineLimit(1)
+                                Text("\(group.itemIDs.count)").monospacedDigit()
+                                    .padding(.horizontal, 6).background(.primary.opacity(0.09), in: Capsule())
+                                if group.hasCriticalAlert {
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                                        .accessibilityLabel("Crítico")
+                                }
+                                Spacer(minLength: 0)
+                                Text(group.newestActivity, style: .relative)
+                                    .font(metrics.font(.micro)).foregroundStyle(.secondary).lineLimit(1)
+                            }.font(metrics.font(.caption).weight(.semibold))
+                                .foregroundStyle(group.hasPendingAction ? Color.orange : .primary)
+                            if collapsed || group.itemIDs.count > 1 {
+                                Text(group.subtitle).font(metrics.font(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }.contentShape(Rectangle())
+                    }.help(collapsed ? "Expandir \(group.title)" : "Recolher \(group.title)")
+                    if !collapsed {
+                        ForEach(group.itemIDs, id: \.self) { id in
+                            if let item = byID[id] { row(item) }
+                        }
                     }
                 }
             }.padding(metrics.space(12))
@@ -579,11 +621,23 @@ private struct TickerSurfaceContent: View {
     private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft, width: CGFloat) -> some View {
         let connected = TickerConnectedContext(references: draft.references, store: store)
         let decision = item.hasPendingInteraction && item.streamID == nil
-        return ScrollView {
-            VStack(alignment: .leading, spacing: metrics.space(12)) {
+        let prompt = VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(item.source + "  ·  #" + item.channel).font(metrics.font(.caption))
+                    .foregroundStyle(.secondary).lineLimit(1).help(item.source + " · #" + item.channel)
+                if decision && connected.sources.isEmpty {
+                    Spacer(minLength: 0)
+                    TickerContextPicker(item: item, store: store, draft: draft, context: connected).fixedSize()
+                }
+            }
+            Text(decision ? item.text : engine.cleanLayer1Title(for: item))
+                .font(metrics.font(controller.config.fontSize, weight: .semibold, design: controller.config.fontStyle.fontDesign))
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+        let review = ScrollView {
+            VStack(alignment: .leading, spacing: metrics.space(8)) {
                 if !controller.detailChanges.isEmpty { changes(item) }
-                Text(item.source + "  ·  #" + item.channel).foregroundStyle(.secondary)
-                Text(engine.cleanLayer1Title(for: item)).font(metrics.font(.headline)).textSelection(.enabled)
+                if !decision { prompt }
                 if decision {
                     if let condition = store.returns.condition(for: item), let source = condition.triggerSource {
                         VStack(alignment: .leading, spacing: metrics.space(5)) {
@@ -596,7 +650,9 @@ private struct TickerSurfaceContent: View {
                         }.padding(metrics.space(10)).frame(maxWidth: .infinity, alignment: .leading)
                             .background(.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: metrics.corner(10)))
                     }
-                    TickerContextPicker(item: item, store: store, draft: draft, context: connected)
+                    if !connected.sources.isEmpty {
+                        TickerContextPicker(item: item, store: store, draft: draft, context: connected)
+                    }
                 }
                 TickerGenerativeDetailView(item: item, style: palette.visualStyle, accent: .mint,
                                            onHeightChanged: nil, store: store,
@@ -604,7 +660,22 @@ private struct TickerSurfaceContent: View {
                                            sideBySide: width >= 740 * max(1, metrics.text), draft: draft,
                                            context: decision ? connected.text : MiniBoxContextVault.shared.injection.text,
                                            onDeferred: { controller.closeCommand(); controller.closeDetail() })
-            }.padding(metrics.space(15)).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        return GeometryReader { proxy in
+            VStack(alignment: .leading, spacing: 0) {
+                if decision {
+                    TickerFittingScroll(limit: proxy.size.height * 0.22) { prompt }.padding(.vertical, 7)
+                    Divider()
+                }
+                review
+                if decision {
+                    TickerFittingScroll(limit: proxy.size.height * 0.55) {
+                        replyDock(item)
+                    }.padding(.bottom, 8)
+                }
+            }
+            .padding(.horizontal, 10)
         }
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(12)).strokeBorder(.mint.opacity(dropTarget && decision ? 0.8 : 0), lineWidth: 2).allowsHitTesting(false))
         .dropDestination(for: String.self) { values, _ in
@@ -614,6 +685,15 @@ private struct TickerSurfaceContent: View {
             draft.attach(TickerContextSource(card: card).id)
             return true
         } isTargeted: { dropTarget = $0 }
+    }
+
+    private func replyDock(_ item: TickerItem) -> some View {
+        var card = TickerDynamicCardView(item: item, style: palette.visualStyle, store: store,
+                                         onActionCommitted: { _, _ in controller.didRespond(to: item.id) })
+        card.embedded = true
+        card.section = .response
+        card.onDeferred = { controller.closeCommand(); controller.closeDetail() }
+        return card
     }
 
     private func changes(_ item: TickerItem) -> some View {

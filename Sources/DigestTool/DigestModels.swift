@@ -208,15 +208,29 @@ public struct ExecutiveBriefing: Codable, Equatable, Sendable {
     public let generatedAt: Date
     public let itemCount: Int
     public let markdown: String
+    // Both fields are absent in previously saved briefings.
+    let activeItemIDs: Set<UUID>?
+    let sourceIDsByLine: [Int: [UUID]]?
 
     public init(
         generatedAt: Date = Date(),
         itemCount: Int,
-        markdown: String
+        markdown: String,
+        activeItemIDs: Set<UUID>? = nil,
+        sourceIDsByLine: [Int: [UUID]]? = nil
     ) {
         self.generatedAt = generatedAt
         self.itemCount = itemCount
         self.markdown = markdown
+        self.activeItemIDs = activeItemIDs
+        self.sourceIDsByLine = sourceIDsByLine
+    }
+
+    func queueChanged(activeItems: [DigestItem]) -> Bool {
+        if let activeItemIDs {
+            return activeItemIDs != Set(activeItems.map(\.id))
+        }
+        return itemCount != activeItems.count || activeItems.contains { $0.createdAt > generatedAt }
     }
 }
 

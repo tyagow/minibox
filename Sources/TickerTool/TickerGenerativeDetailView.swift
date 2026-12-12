@@ -111,6 +111,7 @@ internal struct TickerGenerativeDetailView: View {
                 // Universal 1-click Enxuto ↔ Completo toggle
                 Button {
                     withAnimation(.easeOut(duration: 0.16)) {
+                        showRawDump = false
                         isCompactMode.toggle()
                         onHeightChanged?()
                     }
@@ -133,6 +134,7 @@ internal struct TickerGenerativeDetailView: View {
                 if item.hasRichFullContent || item.details != nil {
                     Button {
                         withAnimation(.easeOut(duration: 0.14)) {
+                            isCompactMode = false
                             showRawDump.toggle()
                             onHeightChanged?()
                         }
@@ -162,6 +164,8 @@ internal struct TickerGenerativeDetailView: View {
                 .buttonStyle(.plain)
                 .help("Recompilar visão dinâmica com Qwen local")
             }
+
+            if showRawDump { rawDumpView }
 
             // 2-Second Takeaway + Layer 1.5 Smart Decision Summary Strip
             VStack(alignment: .leading, spacing: metrics.space(7)) {
@@ -202,7 +206,9 @@ internal struct TickerGenerativeDetailView: View {
                 let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(12)))
                                         : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(12)))
                 layout {
-                    responseCard.frame(maxWidth: .infinity)
+                    if !item.hasPendingInteraction || item.streamID != nil || (!isCompactMode && !showRawDump) {
+                        responseCard.frame(maxWidth: .infinity)
+                    }
                     inlineCoPilotPanel(
                         suggestedQuestions: bp.suggestedQuestions,
                         isAIRefined: bp.isAIRefined,
@@ -211,27 +217,23 @@ internal struct TickerGenerativeDetailView: View {
                 }
             }
 
-            if !isCompactMode {
-                if showRawDump {
-                    rawDumpView
-                } else {
-                    // Structured Facts Grid (automatically extracted from dump/details)
-                    if !bp.keyFacts.isEmpty {
-                        keyFactsGrid(bp.keyFacts)
-                    }
+            if !isCompactMode && !showRawDump {
+                // Structured Facts Grid (automatically extracted from dump/details)
+                if !bp.keyFacts.isEmpty {
+                    keyFactsGrid(bp.keyFacts)
+                }
 
-                    // Collapsible Full Evidence Drawer (collapsed by default when clean takeaway/blocks exist)
-                    if let fullContent = item.fullContent, !fullContent.isEmpty {
-                        collapsibleEvidenceDrawer(
-                            fullContent: fullContent,
-                            sections: bp.sections,
-                            activeAccent: activeAccent
-                        )
-                    } else if !bp.sections.isEmpty {
-                        VStack(alignment: .leading, spacing: metrics.space(7)) {
-                            ForEach(bp.sections) { section in
-                                collapsibleSectionCard(section, activeAccent: activeAccent)
-                            }
+                // Collapsible Full Evidence Drawer (collapsed by default when clean takeaway/blocks exist)
+                if let fullContent = item.fullContent, !fullContent.isEmpty {
+                    collapsibleEvidenceDrawer(
+                        fullContent: fullContent,
+                        sections: bp.sections,
+                        activeAccent: activeAccent
+                    )
+                } else if !bp.sections.isEmpty {
+                    VStack(alignment: .leading, spacing: metrics.space(7)) {
+                        ForEach(bp.sections) { section in
+                            collapsibleSectionCard(section, activeAccent: activeAccent)
                         }
                     }
                 }
@@ -544,16 +546,13 @@ internal struct TickerGenerativeDetailView: View {
                 }
                 .buttonStyle(.plain)
             }
-            ScrollView(.vertical, showsIndicators: true) {
-                Text(rawText)
-                    .font(metrics.font(11, design: .monospaced))
-                    .foregroundStyle(style.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(metrics.space(9))
-            }
-            .frame(maxHeight: 220)
-            .background(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).fill(Color.black.opacity(0.24)))
+            Text(rawText)
+                .font(metrics.font(11, design: .monospaced))
+                .foregroundStyle(style.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .padding(metrics.space(9))
+                .background(RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous).fill(Color.black.opacity(0.24)))
         }
         .padding(metrics.space(10))
         .background(RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous).fill(style.surface))
@@ -564,6 +563,7 @@ internal struct TickerGenerativeDetailView: View {
         var form = TickerDynamicCardView(item: item, style: style, store: store,
                                          onActionCommitted: onActionCommitted, onHeightChanged: onHeightChanged)
         form.embedded = true
+        if item.hasPendingInteraction && item.streamID == nil { form.section = .evidence }
         form.onDeferred = onDeferred
         return form
     }

@@ -44,6 +44,17 @@ struct PrismStageAndScrollTests {
         #expect(!follow.shouldFollow(enabled: false))
     }
 
+    @Test func nativeMarkdownHasOneAccurateCopyButtonPerFence() throws {
+        let source = "```swift\n    let x = 1  \n```\nText\n```python\n\tpass\n\n```\n```\n  a\n```"
+        let host = NSHostingView(rootView: SelectableMarkdownView(markdown: source))
+        host.frame = CGRect(x: 0, y: 0, width: 420, height: 400)
+        host.layoutSubtreeIfNeeded()
+        let text = try #require(find(AutoSizingTextView.self, in: host))
+        #expect(text.isSelectable)
+        #expect(text.subviews.compactMap { ($0 as? NSButton)?.title } == ["Copiar swift", "Copiar python", "Copiar Código"])
+        #expect(text.blocks.map(\.code) == ["    let x = 1  ", "\tpass\n", "  a"])
+    }
+
     @Test func orbitRendersVisualAtBothSizes() async throws {
         _ = NSApplication.shared
         let turn = PrismConversationTurn(stored: PrismStoredTurn(
@@ -77,13 +88,45 @@ struct PrismStageAndScrollTests {
         for _ in 0..<150 where canvas.isLoading { try await Task.sleep(for: .milliseconds(20)) }
         let zoom = try await canvas.evaluateJavaScript("[window.prismZoom(1.25), window.prismZoom(0)]", contentWorld: .defaultClient)
         #expect(zoom as? [Double] == [1.25, 1])
+
+        let previous = PrismConversationTurn(prompt: "First", markdown: turn.markdown, isRunning: false, tier: .visualCanvas)
+        session.turns.insert(previous, at: 0)
+        model.assistantTurnIDs = [previous.id, turn.id]
+        model.assistantCursor = 1
+        model.pinnedVisualID = previous.id
+        host.layoutSubtreeIfNeeded()
+        let pair = all(WKWebView.self, in: host)
+        try #require(pair.count == 2)
+        #expect(pair.allSatisfy { $0.frame.width > 280 && $0.frame.width < 350 })
+        for _ in 0..<150 where pair.contains(where: { $0.isLoading }) { try await Task.sleep(for: .milliseconds(20)) }
+        let firstZoom = try await pair[0].evaluateJavaScript("window.prismZoom(1.25)", contentWorld: .defaultClient)
+        let secondZoom = try await pair[1].evaluateJavaScript("window.prismZoom(1)", contentWorld: .defaultClient)
+        #expect(firstZoom as? Double == 1.25 && secondZoom as? Double == 1)
+        host.frame.size.width = 480
+        host.layoutSubtreeIfNeeded()
+        #expect(pair.allSatisfy { $0.frame.width > 400 })
+
+        model.phase = .ready
+        model.plan = PrismStageParser.parse(from: "Summary", fallbackSource: "Sample")
+        model.plan?.cards = [
+            .init(id: "a", kind: .fact, title: "Build", body: "Green", followUpPrompt: ""),
+            .init(id: "b", kind: .risk, title: "Release", body: "Delayed", followUpPrompt: ""),
+            .init(id: "c", kind: .fact, title: "Excluded", body: "Other", followUpPrompt: "")
+        ]
+        model.selectedCardIDs = ["b", "a"]
+        let prompt = try #require(model.selectionPrompt(for: .visualize))
+        #expect(prompt.contains("[a] fact · Build\nGreen") && prompt.contains("[b] risk · Release\nDelayed"))
+        #expect(prompt.contains("Tests · Selection") && !prompt.contains("Excluded"))
+        session.turns.append(.init(prompt: "Busy", tier: .quickSummary))
+        #expect(model.selectionPrompt(for: .compare) == nil)
+    }
+
+    private func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        if let child = view as? T { return [child] }
+        return view.subviews.flatMap { all(type, in: $0) }
     }
 
     private func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
-        if let child = view as? T { return child }
-        for subview in view.subviews {
-            if let child = find(type, in: subview) { return child }
-        }
-        return nil
+        all(type, in: view).first
     }
 }

@@ -206,6 +206,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     @ObservationIgnored var deferredProfile: (() -> Void)?
     private var frameBeforeGesture: NSRect?
     private var frameBeforeTemporaryExpand: NSRect?
+    private var frameBeforeMaximize: NSRect?
+    public var isMaximized: Bool { frameBeforeMaximize != nil }
     private var savedFrame: NSRect?
     private let defaults: UserDefaults
     private var appliedPosition: TickerPosition?
@@ -275,16 +277,42 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private func presetFrame(_ preset: TickerSurfacePreset) -> NSRect {
         let visible = visibleFrame
         let anchor = hudPanel?.frame ?? appliedRule?.frame ?? savedFrame ?? defaultFrame()
-        let size = preset.size(in: visible)
+        var size = preset.size(in: visible)
+        let textScale = max(1.0, config.displayScale.metrics(.ticker).text)
+        if textScale > 1.05 && (preset == .inbox || preset == .split) {
+            let boost = min(1.38, 1.0 + (textScale - 1.0) * 0.85)
+            let maxBounds = visible.insetBy(dx: 24, dy: 24)
+            size.width = min(maxBounds.width, (size.width * boost).rounded())
+            size.height = min(maxBounds.height, (size.height * boost).rounded())
+        }
         let target = NSRect(x: anchor.midX - size.width / 2, y: anchor.maxY - size.height,
                             width: size.width, height: size.height)
         return TickerSurfaceGeometry.clampFrame(target, spec: Self.spec, in: visible)
+    }
+
+    public func toggleMaximize() {
+        if let restored = frameBeforeMaximize {
+            frameBeforeMaximize = nil
+            let clampedFrame = clamped(restored)
+            saveFrame(clampedFrame)
+            presentFloating(clampedFrame, animate: true)
+            return
+        }
+        let current = hudPanel?.frame ?? appliedRule?.frame ?? savedFrame ?? defaultFrame()
+        frameBeforeMaximize = current
+        frameBeforeTemporaryExpand = nil
+        let target = visibleFrame.insetBy(dx: 28, dy: 28)
+        modeStore.viewMode = .focus
+        lastVisibleHUDMode = .focus
+        rememberLayout()
+        presentFloating(clamped(target), animate: true)
     }
 
     public func applySurfacePreset(_ preset: TickerSurfacePreset, userInitiated: Bool = true) {
         guard userInitiated || !bus.isPrismTickerVisible else { return }
         let frame = presetFrame(preset)
         frameBeforeTemporaryExpand = nil
+        frameBeforeMaximize = nil
         modeStore.viewMode = preset.mode
         explicitPill = preset == .pill && userInitiated
         if preset != .pill { lastVisibleHUDMode = preset.mode }
@@ -495,6 +523,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     func finishGesture(_ frame: NSRect) {
         guard let previous = frameBeforeGesture else { return }
         frameBeforeGesture = nil
+        if previous.size != frame.size { frameBeforeMaximize = nil }
         // Native moves may deliberately straddle two displays. Only constrain custom resizes.
         let final = previous.size == frame.size ? frame : clamped(frame)
         guard previous != final else { return }

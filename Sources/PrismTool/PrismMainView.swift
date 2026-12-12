@@ -32,9 +32,6 @@ public struct PrismMainView: View {
     @State private var sessionFilter: PrismSessionFilter = .all
     @State private var scratchInput: String = PrismBenchmarkCase.builtInCases[0].sampleText
     @State private var splashModelDetected: String?
-    @State private var ptMacVoices: [VoiceOption] = []
-    @State private var enMacVoices: [VoiceOption] = []
-
     // Benchmark state
     @State private var benchProfiles: [PrismProfile] = [
         PrismProfile(backend: .splashLocal, model: "auto", effort: .off),
@@ -169,8 +166,6 @@ public struct PrismMainView: View {
             }
         }
         .task {
-            ptMacVoices = SpeechEngine.availableVoices(matchingLanguagePrefix: "pt")
-            enMacVoices = SpeechEngine.availableVoices(matchingLanguagePrefix: "en")
             splashModelDetected = await PrismHarnessRunner.shared.probeSplashModel()
         }
     }
@@ -580,7 +575,7 @@ public struct PrismMainView: View {
                 }
 
                 // Live Audio Now Playing bar when speechEngine is active
-                if speechEngine.state != .idle {
+                if speechEngine.activeOwnerID == AudioBriefPlayerHUDController.playbackOwner {
                     liveAudioNowPlayingBar
                 }
 
@@ -729,9 +724,7 @@ public struct PrismMainView: View {
 
                     // Speed pill
                     Button {
-                        let next = audioConfig.speedPreset.next
-                        audioConfig.speedPreset = next
-                        speechEngine.updateRate(next.speechRate, restartIfSpeaking: true)
+                        setSpeed(audioConfig.speedPreset.next)
                     } label: {
                         Text(audioConfig.speedPreset.label)
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -819,14 +812,14 @@ public struct PrismMainView: View {
     private var voiceAndLanguageStudioCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             MiniAppSectionHeader("Voice & Language Studio") {
-                if speechEngine.state == .speaking || speechEngine.state == .synthesizing {
+                if speechEngine.activeOwnerID == "prism.voicePreview" {
                     MiniAppActionButton(
                         "Stop Preview",
                         symbolName: "stop.fill",
                         variant: .ghost,
                         size: .compact
                     ) {
-                        onStopAudioPlayback()
+                        if speechEngine.activeOwnerID == "prism.voicePreview" { speechEngine.stop() }
                     }
                 }
             }
@@ -897,8 +890,7 @@ public struct PrismMainView: View {
                                         accent: AudioBriefTheme.accent,
                                         fullWidth: true
                                     ) {
-                                        audioConfig.speedPreset = preset
-                                        speechEngine.updateRate(preset.speechRate, restartIfSpeaking: true)
+                                        setSpeed(preset)
                                     }
                                 }
                             }
@@ -919,7 +911,7 @@ public struct PrismMainView: View {
                                 languagePill("PT-BR")
                             }
                             HStack(spacing: 6) {
-                                ptBRVoicePicker
+                                AudioBriefVoicePicker(config: audioConfig, languageCode: "pt-BR")
                                 MiniAppIconButton(
                                     symbolName: "play.fill",
                                     help: "Preview PT-BR voice",
@@ -941,7 +933,7 @@ public struct PrismMainView: View {
                                 languagePill("EN")
                             }
                             HStack(spacing: 6) {
-                                enUSVoicePicker
+                                AudioBriefVoicePicker(config: audioConfig, languageCode: "en-US")
                                 MiniAppIconButton(
                                     symbolName: "play.fill",
                                     help: "Preview English voice",
@@ -956,62 +948,6 @@ public struct PrismMainView: View {
                     }
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private var ptBRVoicePicker: some View {
-        switch audioConfig.voiceProvider {
-        case .edgeNeural:
-            Picker("", selection: $audioConfig.edgeVoicePTBR) {
-                ForEach(AudioBriefVoiceCatalog.edgePTBR) { voice in
-                    Text(voice.displayLabel).tag(voice.id)
-                }
-            }
-            .labelsHidden()
-        case .openAI:
-            Picker("", selection: $audioConfig.openAIVoicePTBR) {
-                ForEach(AudioBriefVoiceCatalog.openAIVoices) { voice in
-                    Text(voice.displayLabel).tag(voice.id)
-                }
-            }
-            .labelsHidden()
-        case .macOSNative:
-            Picker("", selection: $audioConfig.macVoicePTBR) {
-                Text("Auto (Best PT-BR)").tag("")
-                ForEach(ptMacVoices) { voice in
-                    Text(voice.displayName).tag(voice.id)
-                }
-            }
-            .labelsHidden()
-        }
-    }
-
-    @ViewBuilder
-    private var enUSVoicePicker: some View {
-        switch audioConfig.voiceProvider {
-        case .edgeNeural:
-            Picker("", selection: $audioConfig.edgeVoiceENUS) {
-                ForEach(AudioBriefVoiceCatalog.edgeENUS) { voice in
-                    Text(voice.displayLabel).tag(voice.id)
-                }
-            }
-            .labelsHidden()
-        case .openAI:
-            Picker("", selection: $audioConfig.openAIVoiceENUS) {
-                ForEach(AudioBriefVoiceCatalog.openAIVoices) { voice in
-                    Text(voice.displayLabel).tag(voice.id)
-                }
-            }
-            .labelsHidden()
-        case .macOSNative:
-            Picker("", selection: $audioConfig.macVoiceENUS) {
-                Text("Auto (Best English)").tag("")
-                ForEach(enMacVoices) { voice in
-                    Text(voice.displayName).tag(voice.id)
-                }
-            }
-            .labelsHidden()
         }
     }
 
@@ -1173,11 +1109,18 @@ public struct PrismMainView: View {
             .background(Capsule().fill(AudioBriefTheme.accent.opacity(0.14)))
     }
 
+    private func setSpeed(_ preset: AudioBriefSpeedPreset) {
+        audioConfig.speedPreset = preset
+        if speechEngine.activeOwnerID == AudioBriefPlayerHUDController.playbackOwner {
+            speechEngine.updateRate(preset.speechRate, restartIfSpeaking: true)
+        }
+    }
+
     private func previewVoice(languageCode: String) {
         let sample = languageCode.lowercased().hasPrefix("pt")
             ? "Olá! Aqui é o Prism AudioBrief no MiniBox. Descanse os olhos por trinta segundos enquanto eu te passo o essencial."
             : "Hey, this is Prism AudioBrief in MiniBox. Rest your eyes for thirty seconds while I walk you through the key takeaways."
-        speechEngine.speak(text: sample, language: languageCode, config: audioConfig)
+        speechEngine.speak(text: sample, language: languageCode, config: audioConfig, ownerID: "prism.voicePreview")
     }
 
     private func tierSummaryBadge(_ tier: PrismTier, profile: PrismProfile) -> some View {
@@ -1578,6 +1521,48 @@ public struct PrismMainView: View {
                 }
             }
             isBenchmarking = false
+        }
+    }
+}
+
+/// Both surfaces edit the same provider- and language-specific preference.
+struct AudioBriefVoicePicker: View {
+    @Bindable var config: AudioBriefConfigStore
+    let languageCode: String
+    var onSelection: () -> Void = {}
+    @State private var macVoices: [VoiceOption] = []
+
+    private var portuguese: Bool { languageCode.lowercased().hasPrefix("pt") }
+
+    private var voice: Binding<String> {
+        let selection: Binding<String>
+        switch config.voiceProvider {
+        case .edgeNeural: selection = portuguese ? $config.edgeVoicePTBR : $config.edgeVoiceENUS
+        case .openAI: selection = portuguese ? $config.openAIVoicePTBR : $config.openAIVoiceENUS
+        case .macOSNative: selection = portuguese ? $config.macVoicePTBR : $config.macVoiceENUS
+        }
+        return Binding(get: { selection.wrappedValue }, set: { id in
+            guard id != selection.wrappedValue else { return }
+            selection.wrappedValue = id
+            onSelection()
+        })
+    }
+
+    var body: some View {
+        Picker(portuguese ? "Voz PT-BR" : "Voz EN-US", selection: voice) {
+            if config.voiceProvider == .macOSNative {
+                Text(portuguese ? "Auto (Best PT-BR)" : "Auto (Best English)").tag("")
+                ForEach(macVoices) { Text($0.displayName).tag($0.id) }
+            } else {
+                let edge = portuguese ? AudioBriefVoiceCatalog.edgePTBR : AudioBriefVoiceCatalog.edgeENUS
+                ForEach(config.voiceProvider == .openAI ? AudioBriefVoiceCatalog.openAIVoices : edge) {
+                    Text($0.displayLabel).tag($0.id)
+                }
+            }
+        }
+        .labelsHidden()
+        .task(id: portuguese) {
+            macVoices = SpeechEngine.availableVoices(matchingLanguagePrefix: portuguese ? "pt" : "en")
         }
     }
 }

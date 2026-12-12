@@ -86,25 +86,6 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         )
     }
 
-    public var firstCodeBlock: String? {
-        let lines = markdown.components(separatedBy: .newlines)
-        var i = 0
-        while i < lines.count {
-            if lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                i += 1
-                var code: [String] = []
-                while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                    code.append(lines[i])
-                    i += 1
-                }
-                let joined = code.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-                return joined.isEmpty ? nil : joined
-            }
-            i += 1
-        }
-        return nil
-    }
-
     /// Extracts the sharpest single-line takeaway / TL;DR from this turn for 1-click memory capture.
     public func extractMemorySnippet() -> String? {
         if let tldr = deSlopReport?.tldr.trimmingCharacters(in: .whitespacesAndNewlines), !tldr.isEmpty {
@@ -173,7 +154,8 @@ public final class PrismCardSession {
     public var systemContext: PrismSystemContext?
     public var audioFilePath: String?
     public var isDistillingMemory: Bool = false
-    public var isHealingMermaid: Bool = false
+    private(set) var healingTurnIDs: Set<UUID> = []
+    public var isHealingMermaid: Bool { !healingTurnIDs.isEmpty }
     public var loadedFromCache: Bool = false
     public var isTranslucent: Bool {
         didSet {
@@ -243,8 +225,7 @@ public final class PrismCardSession {
 
     private var activeTask: Task<Void, Never>?
     private var distillTask: Task<Void, Never>?
-    private var mermaidHealTask: Task<Void, Never>?
-    private var healedMermaidSources: Set<String> = []
+    @ObservationIgnored private var attemptedMermaidRepairs: Set<UUID> = []
     private var hasDerivedAnswerTitle: Bool = false
     private var lastAutoDistilledTurnCount: Int = 0
 
@@ -625,6 +606,20 @@ public final class PrismCardSession {
                     }
                 }
 
+                // Providers send full snapshots. Keep only the newest while the native text view lays out.
+                let (partials, continuation) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+                let presentation = Task { @MainActor in
+                    for await text in partials {
+                        guard !Task.isCancelled, strongSelf.turns.last?.id == turnID,
+                              strongSelf.turns.last?.isRunning == true else { break }
+                        strongSelf.updateTurn(id: turnID) { $0.markdown = text }
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                }
+                defer {
+                    continuation.finish()
+                    presentation.cancel()
+                }
                 let result = try await PrismHarnessRunner.shared.run(
                     tier: effectiveTier,
                     profile: profile,
@@ -643,11 +638,7 @@ public final class PrismCardSession {
                             strongSelf?.updateTurn(id: turnID) { $0.status = status }
                         }
                     },
-                    onPartial: { [weak strongSelf] partial in
-                        Task { @MainActor in
-                            strongSelf?.updateTurn(id: turnID) { $0.markdown = partial }
-                        }
-                    }
+                    onPartial: { partial in continuation.yield(partial) }
                 )
                 guard !Task.isCancelled else { return }
                 strongSelf.updateTurn(id: turnID) { turn in
@@ -695,16 +686,14 @@ public final class PrismCardSession {
     }
 
     /// Automatically repairs a broken Mermaid diagram at most once using the exact parser error from WKWebView.
-    /// When `turnID` is supplied, updates only that specific turn (and only if it still holds the broken source)
-    /// so repairing an older diagram never overwrites a newer visual on disk.
-    public func healMermaidIfNeeded(turnID: UUID? = nil, brokenSource: String, errorMessage: String) {
+    public func healMermaidIfNeeded(turnID: UUID, brokenSource: String, errorMessage: String) {
         let normalized = brokenSource.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty,
-              !isHealingMermaid,
-              !healedMermaidSources.contains(normalized) else { return }
+              case .mermaid(let original) = turns.first(where: { $0.id == turnID })?.visualArtifact,
+              original.trimmingCharacters(in: .whitespacesAndNewlines) == normalized,
+              attemptedMermaidRepairs.insert(turnID).inserted else { return }
 
-        healedMermaidSources.insert(normalized)
-        isHealingMermaid = true
+        healingTurnIDs.insert(turnID)
         let profile = resolvedExecutionProfile(for: .visualCanvas)
 
         let repairInstruction = """
@@ -719,10 +708,9 @@ public final class PrismCardSession {
         Fix ONLY the syntax error(s) (wrap labels with parentheses, colons, brackets, or punctuation in double quotes; avoid HTML tags; keep valid Mermaid v11 syntax) and return ONLY ONE fenced ```mermaid block. Zero explanation.
         """
 
-        mermaidHealTask?.cancel()
-        mermaidHealTask = Task { @MainActor [weak self] in
+        Task { @MainActor [weak self] in
             guard let strongSelf = self else { return }
-            defer { strongSelf.isHealingMermaid = false }
+            defer { strongSelf.healingTurnIDs.remove(turnID) }
             do {
                 let result = try await PrismHarnessRunner.shared.run(
                     tier: .visualCanvas,
@@ -735,29 +723,12 @@ public final class PrismCardSession {
                     customSystemContext: nil,
                     allowFallback: !strongSelf.isTickerDraft
                 )
-                guard !Task.isCancelled, let repaired = result.visualArtifact else { return }
-                strongSelf.healedMermaidSources.insert(repaired.rawSource.trimmingCharacters(in: .whitespacesAndNewlines))
-                if let turnID {
-                    guard let idx = strongSelf.turns.firstIndex(where: { $0.id == turnID }),
-                          let existing = strongSelf.turns[idx].visualArtifact,
-                          existing.rawSource.trimmingCharacters(in: .whitespacesAndNewlines) == normalized else {
-                        return
-                    }
-                    strongSelf.turns[idx].visualArtifact = repaired
-                    if strongSelf.activeVisualArtifact?.rawSource.trimmingCharacters(in: .whitespacesAndNewlines) == normalized {
-                        strongSelf.activeVisualArtifact = repaired
-                    }
-                } else {
-                    if let matchIdx = strongSelf.turns.lastIndex(where: {
-                        $0.visualArtifact?.rawSource.trimmingCharacters(in: .whitespacesAndNewlines) == normalized
-                    }) {
-                        strongSelf.turns[matchIdx].visualArtifact = repaired
-                        if strongSelf.activeVisualArtifact?.rawSource.trimmingCharacters(in: .whitespacesAndNewlines) == normalized {
-                            strongSelf.activeVisualArtifact = repaired
-                        }
-                    } else {
-                        return
-                    }
+                guard !Task.isCancelled, let repaired = result.visualArtifact,
+                      let index = strongSelf.turns.firstIndex(where: { $0.id == turnID }),
+                      strongSelf.turns[index].visualArtifact == .mermaid(original) else { return }
+                strongSelf.turns[index].visualArtifact = repaired
+                if strongSelf.activeVisualTurnID == turnID {
+                    strongSelf.activeVisualArtifact = repaired
                 }
                 strongSelf.persistToStore()
             } catch {
@@ -3639,13 +3610,14 @@ private struct PrismFloatingCardView: View {
             let ownerTurnID = session.activeVisualTurnID
             PrismVisualCanvasView(
                 artifact: artifact,
-                isHealing: session.isHealingMermaid,
+                isHealing: ownerTurnID.map { session.healingTurnIDs.contains($0) } ?? false,
                 onMermaidError: { errorMsg in
-                    if case .mermaid(let brokenCode) = artifact {
+                    if let ownerTurnID, case .mermaid(let brokenCode) = artifact {
                         session.healMermaidIfNeeded(turnID: ownerTurnID, brokenSource: brokenCode, errorMessage: errorMsg)
                     }
                 }
             )
+            .id(ownerTurnID)
             .padding(metrics.space(14))
         } else if session.turns.isEmpty && !session.isRunning {
             emptySessionArea
@@ -4116,6 +4088,7 @@ private struct PrismFloatingCardView: View {
                     } else if !turn.isRunning,
                               !isPureQuickChat,
                               readingMode != .classic,
+                              !turn.markdown.contains("```"), !turn.markdown.contains("~~~"),
                               turn.prompt == nil || turn.calmBrief != nil,
                               let brief = turn.calmBrief ?? PrismCalmBrief.fromMarkdown(turn.markdown) {
                         PrismCalmBriefView(
@@ -4150,12 +4123,6 @@ private struct PrismFloatingCardView: View {
                                         session.activeVisualArtifact = artifact
                                         session.activeVisualTurnID = turn.id
                                         session.showVisualTab = true
-                                    }
-                                }
-
-                                if turn.deSlopReport == nil, let code = turn.firstCodeBlock {
-                                    turnActionPill("Código", symbol: "chevron.left.forwardslash.chevron.right") {
-                                        copyText(code, title: "Código copiado")
                                     }
                                 }
 

@@ -166,7 +166,7 @@ final class CommandPaletteModel {
     var query: String = "" {
         didSet {
             if query != oldValue {
-                refreshResults(resetSelection: true)
+                refreshResults(resetSelection: query.isEmpty)
             }
         }
     }
@@ -181,10 +181,12 @@ final class CommandPaletteModel {
 
     private(set) var results: [MiniBoxSearchResult] = []
     private(set) var quickActionCount: Int = 0
+    private(set) var recentCount = 0
     private(set) var categoryCounts: [MiniBoxSearchCategory: Int] = [:]
     private(set) var totalCount: Int = 0
     var selectedIndex: Int = 0
     var focusTrigger: Int = 0
+    var isPresented = false
 
     var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -229,13 +231,14 @@ final class CommandPaletteModel {
     }
 
     func refreshResults(resetSelection: Bool = false) {
+        let previousID = resetSelection ? nil : selectedResult?.id
         let trimmed = trimmedQuery
         var mergedByID: [String: MiniBoxSearchResult] = [:]
 
         let directMatches = MiniBoxCommandSearch.shared.search(
             query: trimmed,
             category: nil,
-            limit: 200
+            limit: .max
         )
         for item in directMatches {
             mergedByID[item.id] = item
@@ -247,7 +250,7 @@ final class CommandPaletteModel {
                 let synonymMatches = MiniBoxCommandSearch.shared.search(
                     query: expandedQuery,
                     category: nil,
-                    limit: 60
+                    limit: .max
                 )
                 for item in synonymMatches {
                     // Never synthesize dynamic Quick Chat ask rows from expanded synonym tokens.
@@ -273,7 +276,8 @@ final class CommandPaletteModel {
 
         let allMatches = mergedByID.values.sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            let order = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+            return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
         }
 
         totalCount = allMatches.count
@@ -286,24 +290,21 @@ final class CommandPaletteModel {
 
         if trimmed.isEmpty && selectedCategory == nil {
             let curated = curateDefaultResults(from: allMatches)
-            results = curated.results
+            let featuredIDs = Set(curated.results.map(\.id))
+            results = curated.results + allMatches.filter { !featuredIDs.contains($0.id) }
             quickActionCount = curated.quickActionCount
+            recentCount = curated.results.count - quickActionCount
         } else {
             quickActionCount = 0
+            recentCount = 0
             if let selectedCategory {
-                results = Array(allMatches.filter { $0.category == selectedCategory }.prefix(16))
+                results = allMatches.filter { $0.category == selectedCategory }
             } else {
-                results = Array(allMatches.prefix(16))
+                results = allMatches
             }
         }
 
-        if resetSelection {
-            selectedIndex = 0
-        } else if results.isEmpty {
-            selectedIndex = 0
-        } else if selectedIndex >= results.count {
-            selectedIndex = results.count - 1
-        }
+        selectedIndex = previousID.flatMap { id in results.firstIndex { $0.id == id } } ?? 0
     }
 
     private func curateDefaultResults(
@@ -390,6 +391,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
 
     func show() {
         let panel = ensurePanel()
+        model.isPresented = true
         model.resetAndRefresh()
         positionPanelOnActiveScreen(panel)
         installKeyMonitor()
@@ -399,6 +401,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     }
 
     func dismiss() {
+        model.isPresented = false
         removeKeyMonitor()
         panel?.orderOut(nil)
     }
@@ -438,6 +441,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
             }
         )
         let hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = []
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         created.contentView = hostingView
@@ -458,7 +462,9 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
             return
         }
 
-        let size = Self.panelSize
+        let scale = max(1, MiniBoxDisplayScale.shared.metrics(.hub).text)
+        let size = NSSize(width: min(visible.width - 24, Self.panelSize.width * scale),
+                          height: min(visible.height - 24, Self.panelSize.height * scale))
         let x = round(visible.midX - size.width / 2)
         // Upper-middle Spotlight/Raycast vertical placement (AppKit origin is bottom-left).
         let y = round(visible.minY + (visible.height - size.height) * 0.68)
@@ -479,7 +485,8 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.handleKeyDown(event) ?? event
+            guard let self else { return event }
+            return self.handleKeyDown(event)
         }
     }
 
@@ -534,7 +541,7 @@ struct CommandPaletteView: View {
     let onDismiss: () -> Void
 
     @FocusState private var isSearchFocused: Bool
-    @State private var hoveredID: String?
+    private var metrics: MiniBoxScaleMetrics { MiniBoxDisplayScale.shared.metrics(.hub) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -560,7 +567,8 @@ struct CommandPaletteView: View {
 
             footerBar.miniBoxWindowDragHandle()
         }
-        .frame(width: 580, height: 412)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.miniboxScale, metrics)
         .background(
             ZStack {
                 VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow, state: .active)
@@ -577,6 +585,9 @@ struct CommandPaletteView: View {
         .onAppear {
             focusSearchField()
         }
+        .onChange(of: model.isPresented ? MiniBoxCalmRadar.shared.revision : nil) { old, new in
+            if old != nil, new != nil { model.refreshResults() }
+        }
         .onChange(of: model.focusTrigger) { _, _ in
             focusSearchField()
         }
@@ -587,7 +598,7 @@ struct CommandPaletteView: View {
     private var searchHeader: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .medium))
+                .font(metrics.font(15, weight: .medium))
                 .foregroundStyle(model.query.isEmpty ? Color.white.opacity(0.48) : MiniBoxTheme.vermilion)
 
             TextField(
@@ -595,7 +606,7 @@ struct CommandPaletteView: View {
                 text: $model.query
             )
             .textFieldStyle(.plain)
-            .font(.system(size: 15, weight: .regular))
+            .font(metrics.font(15, weight: .regular))
             .foregroundStyle(Color.white.opacity(0.96))
             .focused($isSearchFocused)
 
@@ -605,7 +616,7 @@ struct CommandPaletteView: View {
                     focusSearchField()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                        .font(metrics.font(13))
                         .foregroundStyle(Color.white.opacity(0.38))
                 }
                 .buttonStyle(.plain)
@@ -662,12 +673,11 @@ struct CommandPaletteView: View {
                             filteredResultsContent
                         }
                     }
-                    .onChange(of: model.selectedIndex) { _, newIndex in
-                        guard model.results.indices.contains(newIndex) else { return }
-                        let targetID = model.results[newIndex].id
-                        withAnimation(.easeOut(duration: 0.12)) {
-                            proxy.scrollTo(targetID)
-                        }
+                    .onChange(of: model.selectedIndex, initial: true) { _, _ in
+                        if let id = model.selectedResult?.id { proxy.scrollTo(id) }
+                    }
+                    .onChange(of: model.focusTrigger) { _, _ in
+                        if let id = model.selectedResult?.id { proxy.scrollTo(id, anchor: .top) }
                     }
                 }
             }
@@ -678,7 +688,8 @@ struct CommandPaletteView: View {
     private var curatedResultsContent: some View {
         let quickCount = min(model.quickActionCount, model.results.count)
         let quickItems = Array(model.results.prefix(quickCount).enumerated())
-        let recentItems = Array(model.results.dropFirst(quickCount).enumerated())
+        let recentItems = Array(model.results.dropFirst(quickCount).prefix(model.recentCount).enumerated())
+        let featuredCount = quickCount + recentItems.count
 
         return LazyVStack(alignment: .leading, spacing: 1.5) {
             if !quickItems.isEmpty {
@@ -694,6 +705,12 @@ struct CommandPaletteView: View {
 
                 ForEach(recentItems, id: \.element.id) { offset, item in
                     resultRow(item: item, index: quickCount + offset, presentation: .recentItem)
+                }
+            }
+            if featuredCount < model.results.count {
+                sectionHeader("ALL OTHER RESULTS", topPadding: 7)
+                ForEach(Array(model.results.dropFirst(featuredCount).enumerated()), id: \.element.id) { offset, item in
+                    resultRow(item: item, index: featuredCount + offset, presentation: .searchResult(showCategoryTag: true))
                 }
             }
         }
@@ -717,7 +734,7 @@ struct CommandPaletteView: View {
 
     private func sectionHeader(_ title: String, topPadding: CGFloat) -> some View {
         Text(title)
-            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
             .tracking(0.9)
             .foregroundStyle(Color.white.opacity(0.35))
             .padding(.horizontal, 9)
@@ -733,32 +750,25 @@ struct CommandPaletteView: View {
         CommandPaletteRow(
             item: item,
             isSelected: index == model.selectedIndex,
-            isHovered: hoveredID == item.id,
             presentation: presentation
         ) {
             onExecute(item)
         }
         .id(item.id)
-        .onHover { hovering in
-            hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
-            if hovering {
-                model.selectedIndex = index
-            }
-        }
     }
 
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: model.selectedCategory?.symbolName ?? "magnifyingglass")
-                .font(.system(size: 22, weight: .medium))
+                .font(metrics.font(22, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.28))
 
             Text(model.trimmedQuery.isEmpty ? "No items in this category yet" : "No matches for \"\(model.trimmedQuery)\"")
-                .font(.system(size: 13, weight: .semibold))
+                .font(metrics.font(13, weight: .semibold))
                 .foregroundStyle(Color.white.opacity(0.76))
 
             Text("Try another keyword, or switch categories with Tab.")
-                .font(.system(size: 11.5))
+                .font(metrics.font(11.5))
                 .foregroundStyle(Color.white.opacity(0.42))
 
             if model.selectedCategory != nil {
@@ -766,7 +776,7 @@ struct CommandPaletteView: View {
                     model.selectedCategory = nil
                 } label: {
                     Text("Show All Categories")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(metrics.font(11, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.92))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4.5)
@@ -785,22 +795,44 @@ struct CommandPaletteView: View {
     // MARK: - Footer Bar
 
     private var footerBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                MiniBoxLogoMark(size: 12)
-                Text("MiniBox")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.38))
+        let item = model.selectedResult
+        let escape = !model.query.isEmpty ? "Limpar" : model.selectedCategory != nil ? "Todas" : "Fechar"
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                if let item {
+                    Label(item.category.rawValue, systemImage: item.category.symbolName)
+                        .font(metrics.font(10.5, weight: .semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(item.accent.opacity(0.24), in: Capsule())
+                        .fixedSize()
+                    Text(item.title)
+                        .font(metrics.font(12, weight: .medium))
+                        .lineLimit(1)
+                        .help(item.subtitle)
+                    Spacer(minLength: 0)
+                    if let badge = item.badge, CommandPaletteModel.isShortcutBadge(badge) {
+                        Text(KeycapPill.spacedSymbols(badge)).fixedSize()
+                    }
+                } else {
+                    Text("Nenhum resultado")
+                    Spacer()
+                }
+                Text("\(item == nil ? 0 : model.selectedIndex + 1) de \(model.results.count)")
+                    .monospacedDigit().fixedSize()
             }
+            .foregroundStyle(.white.opacity(0.94))
 
-            Spacer()
-
-            Text("↑↓ Navigate · ↩ Run · Tab Filter · Esc Close")
-                .font(.system(size: 10, weight: .regular, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.38))
+            HStack(spacing: 12) {
+                if item != nil { Text("↑↓ Navegar    ↩ Executar") }
+                Text("Tab / ⇧Tab Filtrar")
+                Spacer(minLength: 0)
+                Text("Esc \(escape)")
+            }
+            .foregroundStyle(.white.opacity(0.68))
         }
+        .font(metrics.font(11, weight: .medium))
         .padding(.horizontal, 14)
-        .padding(.vertical, 6.5)
+        .padding(.vertical, 8)
         .background(Color.black.opacity(0.16))
     }
 
@@ -816,6 +848,7 @@ struct CommandPaletteView: View {
 // MARK: - Category Pill
 
 private struct CategoryFilterPill: View {
+    @Environment(\.miniboxScale) private var metrics
     let title: String
     let symbolName: String?
     let count: Int
@@ -829,17 +862,17 @@ private struct CategoryFilterPill: View {
             HStack(spacing: 4.5) {
                 if let symbolName {
                     Image(systemName: symbolName)
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(metrics.font(9.5, weight: .semibold))
                         .foregroundStyle(isSelected ? MiniBoxTheme.vermilion : Color.white.opacity(0.50))
                 }
 
                 Text(title)
-                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .font(metrics.font(11, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Color.white : Color.white.opacity(isHovered ? 0.86 : 0.64))
 
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(isSelected ? Color.white.opacity(0.84) : Color.white.opacity(0.40))
                 }
             }
@@ -874,6 +907,7 @@ private struct CategoryFilterPill: View {
 // MARK: - Result Row
 
 private struct CommandPaletteRow: View {
+    @Environment(\.miniboxScale) private var metrics
     enum Presentation {
         case quickAction
         case recentItem
@@ -882,7 +916,7 @@ private struct CommandPaletteRow: View {
 
     let item: MiniBoxSearchResult
     let isSelected: Bool
-    let isHovered: Bool
+    @State private var isHovered = false
     let presentation: Presentation
     let action: () -> Void
 
@@ -930,10 +964,11 @@ private struct CommandPaletteRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 
     private var iconBadge: some View {
-        let boxSize: CGFloat = isSingleLineCurated ? 22 : 25
+        let boxSize = metrics.icon(isSingleLineCurated ? 22 : 25)
         let cornerRadius: CGFloat = isSingleLineCurated ? 5.5 : 6.5
         let symbolSize: CGFloat = isSingleLineCurated ? 11 : 12
 
@@ -948,7 +983,7 @@ private struct CommandPaletteRow: View {
                         )
                 )
             Image(systemName: item.symbolName)
-                .font(.system(size: symbolSize, weight: .semibold))
+                .font(metrics.font(symbolSize, weight: .semibold))
                 .foregroundStyle(isSelected ? item.accent : item.accent.opacity(0.88))
         }
         .frame(width: boxSize, height: boxSize)
@@ -957,14 +992,14 @@ private struct CommandPaletteRow: View {
     private var titleStack: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(displayTitle)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(metrics.font(12.5, weight: .medium))
                 .foregroundStyle(Color.white.opacity(isSelected ? 0.98 : 0.86))
                 .lineLimit(1)
                 .truncationMode(.tail)
 
             if let subtitle = displaySubtitle {
                 Text(subtitle)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(metrics.font(11, weight: .regular))
                     .foregroundStyle(Color.white.opacity(isSelected ? 0.60 : 0.44))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -999,14 +1034,14 @@ private struct CommandPaletteRow: View {
 
         if isSelected {
             Text("↩")
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(MiniBoxTheme.vermilion)
         }
     }
 
     private func mutedAppLabel(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .regular))
+            .font(metrics.font(10.5, weight: .regular))
             .foregroundStyle(Color.white.opacity(isSelected ? 0.56 : 0.36))
             .lineLimit(1)
     }
@@ -1018,7 +1053,7 @@ private struct CommandPaletteRow: View {
         let borderOpacity = isSelected ? 0.22 : 0.11
 
         return Text(formatted)
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .font(metrics.font(10, weight: .semibold, design: .monospaced))
             .foregroundStyle(Color.white.opacity(fgOpacity))
             .padding(.horizontal, 6.5)
             .padding(.vertical, 2.5)

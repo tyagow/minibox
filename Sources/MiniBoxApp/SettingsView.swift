@@ -69,7 +69,9 @@ struct SettingsView: View {
                 case .aiProviders:
                     aiProvidersTab
                 case .agentSkills:
-                    MiniBoxAgentConnectView()
+                    MiniBoxAgentConnectView {
+                        navigation.selectedPane = .appSettings("ticker")
+                    }
                 case .general:
                     generalTab
                 case .appSettings(let id):
@@ -87,6 +89,7 @@ struct SettingsView: View {
             .background(MiniBoxTheme.canvasBackground)
         }
         .frame(minWidth: 660, minHeight: 520)
+        .environment(\.miniboxScale, MiniBoxDisplayScale.shared.metrics(.hub))
         .animation(MiniBoxTheme.stageTransitionAnimation, value: navigation.selectedPane)
         .onAppear {
             for provider in MiniBoxAIKeyProvider.allCases {
@@ -97,68 +100,46 @@ struct SettingsView: View {
 
     // MARK: - Studio Tab Strip
 
+    private struct Tab: Identifiable {
+        let id: SettingsPane
+        let title: String
+        let symbol: String
+        let accent: Color
+    }
+
     private var tabStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let tabs = [
+            Tab(id: .shortcuts, title: "Shortcuts & Apps", symbol: "command.square", accent: MiniBoxTheme.vermilion),
+            Tab(id: .aiProviders, title: "AI Providers", symbol: "key.horizontal", accent: .indigo),
+            Tab(id: .agentSkills, title: "Agentes & Skills", symbol: "bubble.left.and.bubble.right", accent: MiniBoxTheme.vermilion),
+            Tab(id: .general, title: "General", symbol: "gearshape", accent: MiniBoxTheme.vermilion)
+        ] + appsWithSettings.map {
+            Tab(id: .appSettings($0.id), title: $0.name, symbol: $0.symbolName, accent: $0.accentColor)
+        }
+
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
-                SettingsTabButton(
-                    title: "Shortcuts & Apps",
-                    symbolName: "command.square",
-                    accent: MiniBoxTheme.vermilion,
-                    isSelected: navigation.selectedPane == .shortcuts
-                ) {
-                    navigation.selectedPane = .shortcuts
-                }
-
-                SettingsTabButton(
-                    title: "AI Providers",
-                    symbolName: "key.horizontal",
-                    accent: Color(red: 0.36, green: 0.44, blue: 0.96),
-                    isSelected: navigation.selectedPane == .aiProviders
-                ) {
-                    navigation.selectedPane = .aiProviders
-                }
-
-                SettingsTabButton(
-                    title: "Agentes & Skills",
-                    symbolName: "bubble.left.and.bubble.right",
-                    accent: MiniBoxTheme.vermilion,
-                    isSelected: navigation.selectedPane == .agentSkills
-                ) {
-                    navigation.selectedPane = .agentSkills
-                }
-
-                SettingsTabButton(
-                    title: "General",
-                    symbolName: "gearshape",
-                    accent: MiniBoxTheme.vermilion,
-                    isSelected: navigation.selectedPane == .general
-                ) {
-                    navigation.selectedPane = .general
-                }
-
-                if !appsWithSettings.isEmpty {
-                    Rectangle()
-                        .fill(MiniBoxTheme.hairline)
-                        .frame(width: 1, height: 18)
-                        .padding(.horizontal, 4)
-
-                    ForEach(appsWithSettings, id: \.id) { app in
-                        SettingsTabButton(
-                            title: app.name,
-                            symbolName: app.symbolName,
-                            accent: app.accentColor,
-                            isSelected: navigation.selectedPane == .appSettings(app.id)
-                        ) {
-                            navigation.selectedPane = .appSettings(app.id)
-                        }
+                ForEach(tabs) { tab in
+                    SettingsTabButton(title: tab.title, symbolName: tab.symbol, accent: tab.accent,
+                                      isSelected: navigation.selectedPane == tab.id) {
+                        navigation.selectedPane = tab.id
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .fixedSize()
+            Picker("Painel", selection: $navigation.selectedPane) {
+                ForEach(tabs) { tab in
+                    Label(tab.title, systemImage: tab.symbol).tag(tab.id)
+                }
+            }
+            .pickerStyle(.menu)
+            .controlSize(.large)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(MiniBoxTheme.subtleFill.opacity(0.65))
+        .miniBoxWindowDragHandle()
     }
 
     // MARK: - AI Providers Key Vault Pane
@@ -1087,6 +1068,7 @@ struct SettingsView: View {
 // MARK: - Studio Settings Tab Button
 
 private struct SettingsTabButton: View {
+    @Environment(\.miniboxScale) private var metrics
     let title: String
     let symbolName: String
     let accent: Color
@@ -1099,10 +1081,10 @@ private struct SettingsTabButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .font(metrics.font(11.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? accent : (isHovering ? .primary : .secondary))
                 Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                    .font(metrics.font(12, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(isHovering ? 0.9 : 0.72))
                     .lineLimit(1)
             }

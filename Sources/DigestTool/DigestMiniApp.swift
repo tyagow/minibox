@@ -301,6 +301,7 @@ public final class DigestMiniApp: MiniApp {
     }
 
     public func generateBriefing() {
+        guard !store.isGeneratingBriefing else { return }
         let active = store.activeItems
         guard !active.isEmpty else {
             store.briefingError = DigestEngineError.noActiveItems.localizedDescription
@@ -319,12 +320,7 @@ public final class DigestMiniApp: MiniApp {
 
             do {
                 let markdown = try await engine.synthesizeBriefing(items: active, profile: profile)
-                let briefing = ExecutiveBriefing(
-                    generatedAt: Date(),
-                    itemCount: active.count,
-                    markdown: markdown
-                )
-                self.store.saveBriefing(briefing)
+                self.store.saveBriefing(DigestEngine.parseBriefing(markdown, activeItems: active))
             } catch {
                 self.store.briefingError = error.localizedDescription
             }

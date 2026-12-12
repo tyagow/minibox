@@ -1404,6 +1404,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         guard let model else { return }
         planTask?.cancel()
         model.wasLoadedFromCache = false
+        model.selectedCardIDs.removeAll()
         model.phase = .composing
         model.composeStatus = "Composing spatial brief…"
         model.composeCharacters = 0
@@ -1649,6 +1650,7 @@ extension PrismStageController: PrismStageActions {
     func selectMode(_ mode: PrismStageLayoutMode) {
         guard let model, mode != model.layoutMode else { return }
         withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+            model.selectedCardIDs.removeAll()
             model.layoutMode = mode
         }
         PrismStagePreferences.setLayoutMode(mode, defaults: defaults)
@@ -1657,14 +1659,11 @@ extension PrismStageController: PrismStageActions {
     }
 
     func ask(prompt: String, displayPrompt: String?, tier: PrismTier, origin: PrismStagePanelRole?) {
-        guard let model else { return }
+        guard let model, !model.session.isRunning else { return }
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         sound.play(.cardSelect, pan: pan(for: origin))
         let session = model.session
-        if session.isRunning {
-            session.cancel()
-        }
         session.run(tier: tier, instruction: trimmed, displayPrompt: displayPrompt)
         if let turn = session.turns.last {
             model.assistantTurnIDs.append(turn.id)
@@ -1678,7 +1677,7 @@ extension PrismStageController: PrismStageActions {
     }
 
     func submitInput() {
-        guard let model else { return }
+        guard let model, !model.session.isRunning else { return }
         let text = model.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         model.inputText = ""
@@ -1950,7 +1949,7 @@ extension PrismStageController: PrismStageActions {
     }
 
     func retryTurn(_ turn: PrismConversationTurn) {
-        guard let model else { return }
+        guard let model, !model.session.isRunning else { return }
         model.assistantTurnIDs.removeAll(where: { $0 == turn.id })
         ask(prompt: turn.prompt ?? "", displayPrompt: turn.displayPrompt, tier: turn.tier, origin: .dock)
     }

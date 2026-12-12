@@ -267,13 +267,13 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
     }
 
     public func canvas(_ canvas: CaptureCanvasView, didRequestPin image: CGImage, screenRect: NSRect) {
-        _ = SnapShotStorage.shared.autoSaveIfEnabled(image)
+        let saved = SnapShotStorage.shared.autoSaveIfEnabled(image)
         onCaptureCompleted?(image)
         dismissAll()
         PinnedImageManager.shared.pin(image: image, initialScreenRect: screenRect)
         ToastHUD.shared.show(
-            title: "Pinned & Saved",
-            subtitle: "Drag to move • Hover to copy or close",
+            title: saved == nil ? "Pinned" : "Pinned & Saved",
+            subtitle: "Drag to move • Hover for actions",
             symbolName: "pin.fill",
             accent: .orange
         )
@@ -282,10 +282,33 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
     public func canvas(_ canvas: CaptureCanvasView, didRequestAskPrism image: CGImage, pixelSize: CGSize) {
         _ = SnapShotStorage.shared.autoSaveIfEnabled(image)
         onCaptureCompleted?(image)
-        let pngData = AnnotationRenderer.pngData(from: image)
         dismissAll()
+        SnapShotHandoff.askPrism(image)
+    }
 
-        guard let pngData else {
+    public func canvas(_ canvas: CaptureCanvasView, didSendToTicker image: CGImage) {
+        _ = SnapShotStorage.shared.autoSaveIfEnabled(image)
+        onCaptureCompleted?(image)
+        dismissAll()
+    }
+
+    public func canvasDidCancel(_ canvas: CaptureCanvasView) {
+        dismissAll()
+    }
+}
+
+@MainActor
+enum SnapShotHandoff {
+    static func sendToTicker(confirmedText: String?) -> Bool {
+        guard let text = confirmedText?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return false }
+        return MiniBoxHandoff.shared.broadcastToTicker(
+            .text(text, sourceAppID: "snapshot", sourceName: "SnapShot")
+        )
+    }
+
+    static func askPrism(_ image: CGImage) {
+        guard let pngData = AnnotationRenderer.pngData(from: image) else {
             ToastHUD.shared.show(
                 title: "Unable to Encode Screenshot",
                 symbolName: "exclamationmark.triangle.fill",
@@ -311,10 +334,6 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
                 duration: 2.5
             )
         }
-    }
-
-    public func canvasDidCancel(_ canvas: CaptureCanvasView) {
-        dismissAll()
     }
 }
 

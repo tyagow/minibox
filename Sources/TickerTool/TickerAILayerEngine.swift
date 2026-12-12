@@ -208,6 +208,7 @@ public struct TickerSemanticCluster: Identifiable, Equatable, Sendable {
     public let hasPendingAction: Bool
     public let hasCriticalAlert: Bool
     public let sharedEntity: String?
+    public let newestActivity: Date
 }
 
 // MARK: - Inline Co-Pilot Turn (For 1-Way or 2-Way Items in Layer 2 Detail)
@@ -407,104 +408,53 @@ public final class TickerAILayerEngine {
     // Compare the ordered value snapshot directly. Swift arrays and strings share unchanged storage.
     @ObservationIgnored private var clusterCache: (items: [TickerItem], pending: [Bool], groups: [TickerSemanticCluster])?
 
-    /// Dynamically groups a heterogeneous AI dump into meaningful spatial islands by:
-    /// 1. Pending 2-way human decisions (always surfaced first if present)
-    /// 2. Shared high-signal entity (same attacker IP, PR number, service/entity ID across multiple alerts)
-    /// 3. Shared operational domain / channel topic (e.g. WAF & Edge, OAuth/DB Audit, Cloud Security, Ops)
-    /// Zero empty dead columns — islands adapt dynamically to whatever is actually in the dump!
+    /// Pending decisions and notices use the same grouping rules but never share a bucket.
     public func buildSemanticClusters(for items: [TickerItem]) -> [TickerSemanticCluster] {
-        guard !items.isEmpty else { return [] }
-
         let pendingFlags = items.map(\.hasPendingInteraction)
         if let cache = clusterCache, cache.items == items, cache.pending == pendingFlags { return cache.groups }
-        var remaining = items
-        var clusters: [TickerSemanticCluster] = []
 
-        // 1. Active 2-Way Decisions & Agent Conversations always get their own high-clarity cluster
-        let pending = remaining.filter(\.hasPendingInteraction)
-        if !pending.isEmpty {
-            let pendingIDs = Set(pending.map(\.id))
-            remaining.removeAll { pendingIDs.contains($0.id) }
-            clusters.append(
-                TickerSemanticCluster(
-                    id: "cluster:decisions",
-                    title: pending.count == 1 ? "Decisão aguardando você" : "\(pending.count) decisões aguardando",
-                    subtitle: pending.map(\.source).uniquedPreservingOrder().prefix(3).joined(separator: " · "),
-                    symbolName: "bolt.fill",
-                    archetype: .agentConversation,
-                    itemIDs: pending.map(\.id),
-                    hasPendingAction: true,
-                    hasCriticalAlert: pending.contains { $0.priority == .breaking },
-                    sharedEntity: nil
-                )
-            )
-        }
-
-        // 2. Shared high-signal entity clusters (IP addresses, PRs, shared entity tokens appearing in >= 2 items!)
-        var entityBuckets: [String: [TickerItem]] = [:]
-        for item in remaining {
-            for entity in Self.extractEntities(from: item) where Self.isClusterableEntity(entity) {
-                entityBuckets[entity, default: []].append(item)
-            }
-        }
-        let sharedEntities = entityBuckets
-            .filter { $0.value.count >= 2 }
-            .sorted { lhs, rhs in
-                if lhs.value.count != rhs.value.count { return lhs.value.count > rhs.value.count }
-                return lhs.key < rhs.key
+        var seen = Set<UUID>()
+        let unique = zip(items, pendingFlags).filter { seen.insert($0.0.id).inserted }
+        var clusters = [TickerSemanticCluster]()
+        for pending in [true, false] {
+            let queue = unique.filter { $0.1 == pending }.map(\.0)
+            var candidates = [UUID: [String]]()
+            var counts = [String: Int]()
+            for item in queue {
+                let entities = Self.clusterEntities(item)
+                candidates[item.id] = entities
+                for entity in entities { counts[entity, default: 0] += 1 }
             }
 
-        var claimedIDs = Set<UUID>()
-        for (entity, matched) in sharedEntities {
-            let fresh = matched.filter { !claimedIDs.contains($0.id) }
-            guard fresh.count >= 2 else { continue }
-            for item in fresh { claimedIDs.insert(item.id) }
-            let sources = fresh.map(\.source).uniquedPreservingOrder().prefix(3).joined(separator: " + ")
-            let isIP = Self.looksLikeIPv4(entity)
-            let title = isIP ? "Atividade correlata · \(entity)" : "Cluster · \(entity)"
-            clusters.append(
-                TickerSemanticCluster(
-                    id: "cluster:entity:\(entity)",
-                    title: title,
-                    subtitle: "\(fresh.count) eventos ligados · \(sources)",
-                    symbolName: isIP ? "network.badge.shield.half.filled" : "link.circle.fill",
-                    archetype: .securityIncident,
-                    itemIDs: fresh.map(\.id),
-                    hasPendingAction: fresh.contains(where: \.hasPendingInteraction),
-                    hasCriticalAlert: fresh.contains { $0.priority == .breaking || $0.priority == .urgent },
-                    sharedEntity: entity
-                )
-            )
-        }
-        remaining.removeAll { claimedIDs.contains($0.id) }
-
-        // 3. Group remaining items by semantic topic / channel with clean human labels
-        var topicOrder: [String] = []
-        var topicBuckets: [String: [TickerItem]] = [:]
-        for item in remaining {
-            let key = Self.semanticTopicKey(for: item)
-            if topicBuckets[key] == nil {
-                topicOrder.append(key)
+            var order = [String]()
+            var buckets = [String: [TickerItem]]()
+            for item in queue {
+                let entities = candidates[item.id] ?? []
+                let entity = entities.first { counts[$0, default: 0] > 1 } ?? entities.first
+                let source = item.source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let channel = TickerItem.normalizeChannel(item.channel)
+                let key = entity.map { "entity:\($0)" } ?? "source:\(item.authenticatedPrincipalID ?? ""):\(source.utf8.count):\(source):\(channel)"
+                if buckets[key] == nil { order.append(key) }
+                buckets[key, default: []].append(item)
             }
-            topicBuckets[key, default: []].append(item)
-        }
 
-        for key in topicOrder {
-            guard let group = topicBuckets[key], !group.isEmpty else { continue }
-            let meta = Self.semanticTopicMetadata(for: key, items: group)
-            clusters.append(
-                TickerSemanticCluster(
-                    id: "cluster:topic:\(key)",
-                    title: meta.title,
-                    subtitle: meta.subtitle,
-                    symbolName: meta.symbol,
-                    archetype: meta.archetype,
-                    itemIDs: group.map(\.id),
-                    hasPendingAction: group.contains(where: \.hasPendingInteraction),
+            for key in order {
+                guard let group = buckets[key], let newest = group.max(by: { $0.updatedAt < $1.updatedAt }) else { continue }
+                let entity = key.hasPrefix("entity:") ? String(key.dropFirst(7)) : nil
+                let source = newest.authenticatedSource ?? newest.source
+                let topic = newest.channel == "general" ? source : "\(source) · #\(newest.channel)"
+                let shared = group.count > 1 ? entity : nil
+                let archetype = Self.inferArchetype(for: newest)
+                clusters.append(.init(
+                    id: "cluster:\(pending):\(key)", title: shared ?? topic,
+                    subtitle: Self.humanizeHeadline(newest.text),
+                    symbolName: pending ? "bolt.fill" : (shared == nil ? archetype.symbolName : "link.circle.fill"),
+                    archetype: pending ? .agentConversation : archetype,
+                    itemIDs: group.map(\.id), hasPendingAction: pending,
                     hasCriticalAlert: group.contains { $0.priority == .breaking || $0.priority == .urgent },
-                    sharedEntity: nil
-                )
-            )
+                    sharedEntity: shared, newestActivity: newest.updatedAt
+                ))
+            }
         }
 
         clusterCache = (items, pendingFlags, clusters)
@@ -1486,48 +1436,23 @@ public final class TickerAILayerEngine {
 
     // MARK: - Helpers
 
-    private static func isClusterableEntity(_ entity: String) -> Bool {
-        looksLikeIPv4(entity) || entity.contains("#") || entity.hasPrefix("CVE-") || entity.hasPrefix("entity:")
+    private static func clusterEntities(_ item: TickerItem) -> [String] {
+        // A named repository takes precedence over common infrastructure in the same dump.
+        let text = [item.text, item.details, item.urlString, item.fullContent.map { String($0.prefix(2000)) }]
+            .compactMap { $0 }.joined(separator: " ")
+        if let match = text.firstMatch(of: /(?i)\b(?:github\.com\/|repo(?:sitory)?[ :]+)([\w-]+\/[\w.-]+)(?:(?:\/pull\/|#)(\d+))?/) {
+            return [match.1.lowercased() + (match.2.map { "#\($0)" } ?? "")]
+        }
+        let entities = extractEntities(from: item)
+        if let pr = entities.first(where: { $0.contains("#") }) { return [pr.lowercased()] }
+        let incidents = entities.filter { $0.hasPrefix("inc_") || $0.hasPrefix("case_") || $0.hasPrefix("entity:") }
+        return incidents + entities.filter { looksLikeIPv4($0) || $0.hasPrefix("CVE-") }
     }
 
     private static func looksLikeIPv4(_ token: String) -> Bool {
         let parts = token.split(separator: ".")
         guard parts.count == 4 else { return false }
         return parts.allSatisfy { Int($0).map { $0 >= 0 && $0 <= 255 } ?? false }
-    }
-
-    private static func semanticTopicKey(for item: TickerItem) -> String {
-        let ch = TickerItem.normalizeChannel(item.channel)
-        if !ch.isEmpty && ch != "general" {
-            return ch
-        }
-        let src = item.source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return src.isEmpty ? "general" : src
-    }
-
-    private static func semanticTopicMetadata(
-        for key: String,
-        items: [TickerItem]
-    ) -> (title: String, subtitle: String, symbol: String, archetype: TickerBlueprintArchetype) {
-        switch key {
-        case "waf-attacks":
-            return ("WAF & Borda", "\(items.count) \(items.count == 1 ? "evento" : "eventos") de ataque/sonda", "flame.fill", .securityIncident)
-        case "app-security":
-            return ("Segurança de App & DB", "\(items.count) \(items.count == 1 ? "alerta" : "alertas") OAuth / DB Audit", "lock.shield.fill", .securityIncident)
-        case "cloud-security":
-            return ("Cloud & Cobertura", "\(items.count) \(items.count == 1 ? "achado" : "achados") CloudTrail / WebACL", "cloud.fill", .securityIncident)
-        case "containment":
-            return ("Contenção Ativa", "\(items.count) bloqueio(s) / ações automáticas", "checkmark.shield.fill", .securityIncident)
-        case "status-digest":
-            return ("Resumo & Saúde", "\(items.count) digest(s) de postura", "waveform.path.ecg", .statusDigest)
-        default:
-            let pretty = key
-                .replacingOccurrences(of: "-", with: " ")
-                .replacingOccurrences(of: "_", with: " ")
-                .capitalized
-            let sources = items.map(\.source).uniquedPreservingOrder().prefix(2).joined(separator: " · ")
-            return (pretty, "\(items.count) \(items.count == 1 ? "item" : "itens") · \(sources)", "sparkles", inferArchetype(for: items[0]))
-        }
     }
 
     private static func translateFactLabel(_ raw: String) -> String {
@@ -1576,12 +1501,5 @@ public final class TickerAILayerEngine {
             }
         }
         return s
-    }
-}
-
-private extension Array where Element: Hashable {
-    func uniquedPreservingOrder() -> [Element] {
-        var seen = Set<Element>()
-        return filter { seen.insert($0).inserted }
     }
 }

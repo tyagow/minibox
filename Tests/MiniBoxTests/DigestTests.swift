@@ -1,4 +1,4 @@
-import DigestTool
+@testable import DigestTool
 import Foundation
 import MiniBoxCore
 import Testing
@@ -119,6 +119,25 @@ struct DigestTests {
         let afterClear = DigestStore(storageURL: storageURL)
         #expect(afterClear.items.count == 1)
         #expect(afterClear.archivedItems.isEmpty)
+    }
+
+    @Test("Briefing source IDs survive sorting and reload, invalid tags and legacy text stay inert")
+    func briefingSources() throws {
+        let a = DigestItem(rawText: "First")
+        let b = DigestItem(rawText: "Second")
+        let briefing = DigestEngine.parseBriefing(
+            "## Act Today\n- Review [S2] [S1]\n\n## Decisions Needed\n- Check [S0] [S3]\n## FYI / Skim",
+            activeItems: [a, b]
+        )
+        let loaded = try JSONDecoder().decode(ExecutiveBriefing.self, from: JSONEncoder().encode(briefing))
+        #expect(loaded.sourceIDsByLine == [1: [b.id, a.id]])
+        #expect(!loaded.markdown.contains("[S"))
+        #expect(!loaded.queueChanged(activeItems: [b, a]))
+        #expect(loaded.queueChanged(activeItems: [b]))
+        #expect(loaded.queueChanged(activeItems: [b, DigestItem(rawText: "Replacement")]))
+        let legacy = Data(#"{"generatedAt":0,"itemCount":1,"markdown":"- Unlinked [S1]"}"#.utf8)
+        let old = try JSONDecoder().decode(ExecutiveBriefing.self, from: legacy)
+        #expect(old.sourceIDsByLine == nil && old.markdown == "- Unlinked [S1]")
     }
 
     @Test("DigestEngine.parseAnalysisJSON parses clean JSON, fenced JSON, think blocks, and priority variants")
@@ -366,6 +385,10 @@ struct DigestTests {
         // .newest sorts newest-first
         let newestSorted = DigestStore.filteredItems(items: all, filter: .all, query: "", sortOrder: .newest)
         #expect(newestSorted.map(\.id) == [vector.id, decide.id, redis.id])
+
+        #expect(DigestMainView.selectionAfterArchiving(decide.id, in: newestSorted) == redis.id)
+        #expect(DigestMainView.selectionAfterArchiving(redis.id, in: newestSorted) == decide.id)
+        #expect(DigestMainView.selectionAfterArchiving(vector.id, in: keyPointMatches) == nil)
 
         // Archived filter only surfaces archived items
         let archivedOnly = DigestStore.filteredItems(items: all, filter: .archived, query: "", sortOrder: .priority)

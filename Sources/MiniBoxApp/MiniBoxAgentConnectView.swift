@@ -11,6 +11,8 @@ struct MiniBoxAgentConnectView: View {
         case short = "Ultra-curto", complete = "Completo", english = "English"
     }
 
+    let openTickerSettings: () -> Void
+    @Environment(\.miniboxScale) private var metrics
     private let config = TickerConfigStore.shared
     @State private var detected = Set<Target>()
     @State private var statuses: [Target: Installer.Status] = [:]
@@ -24,6 +26,7 @@ struct MiniBoxAgentConnectView: View {
     @State private var tailscaleHost = ""
 
     private struct Health {
+        var testedAt: Date?
         var version: String?
         var serverError: String?
         var handshake: Bool?
@@ -44,9 +47,9 @@ struct MiniBoxAgentConnectView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: MiniBoxTheme.spaceMD) {
-                Text("Conectar Agentes & Skills").font(MiniBoxTheme.fontStageTitle)
-                hero
+                Text("Conectar Agentes & Skills").font(metrics.font(.title))
                 checklist
+                hero
                 remoteSetup
                 MiniAppSectionHeader("Agentes neste Mac") {
                     Button("Reverificar", systemImage: "arrow.clockwise", action: refresh)
@@ -69,7 +72,9 @@ struct MiniBoxAgentConnectView: View {
         }
         .onAppear(perform: refresh)
         .onChange(of: config.mcpPort) { health = Health(); refresh() }
-        .onChange(of: requiresToken) { health = Health() }
+        .onChange(of: config.mcpEnabled) { health = Health() }
+        .onChange(of: config.allowExternalBind) { health = Health() }
+        .onChange(of: config.requireAuthToken) { health = Health() }
         .onChange(of: config.authToken) { health = Health() }
         .alert("Configurar MCP", isPresented: Binding(
             get: { configureTarget != nil },
@@ -112,14 +117,13 @@ struct MiniBoxAgentConnectView: View {
                         .foregroundStyle(.secondary)
                 }
                 Divider()
-                HStack {
+                VStack(alignment: .leading, spacing: 8) {
                     Button(copied ? "Copiado" : "Copiar: ‘Me responde pelo MiniBox’",
                            systemImage: copied ? "checkmark" : "doc.on.doc") {
                         let text = prompt == .short ? Installer.shortPrompt
                             : Installer.quickTalkToMePrompt(serverPort: config.mcpPort, english: prompt == .english)
                         copied = copy(text)
                     }
-                    Spacer()
                     Picker("Prompt", selection: $prompt) {
                         ForEach(Prompt.allCases, id: \.self) { Text($0.rawValue) }
                     }.labelsHidden().pickerStyle(.segmented).fixedSize()
@@ -134,27 +138,66 @@ struct MiniBoxAgentConnectView: View {
     }
 
     private var checklist: some View {
-        let count = Target.agents.filter { statuses[$0] == .installedCurrent || statuses[$0] == .needsUpdate }.count
-        return MiniAppSurface(padding: 16, elevated: true) {
-            VStack(alignment: .leading, spacing: 10) {
+        let installed = (Target.agents + (workspace.map { [$0] } ?? [])).filter {
+            statuses[$0] == .installedCurrent || statuses[$0] == .needsUpdate
+        }
+        let configured = Target.agents.filter { registrations[$0] == .configured }
+        let serverFailed = health.serverError != nil
+        return MiniAppSurface(padding: 14, elevated: true) {
+            VStack(alignment: .leading, spacing: metrics.space(9)) {
                 HStack {
-                    Text("Conexão local").font(MiniBoxTheme.fontRowTitle)
+                    Text("Conexão local").font(metrics.font(.headline))
                     Spacer()
-                    Button(checking ? "Verificando…" : "Testar 2-Way ao Vivo", systemImage: "waveform.path.ecg") {
+                    Button(checking ? "Verificando…" : "Testar 2-Way", systemImage: "waveform.path.ecg") {
                         Task { await checkHealth() }
                     }.disabled(checking)
                 }
-                check(health.version != nil ? true : health.serverError.map { _ in false },
-                      health.serverError ?? "Servidor MCP \(health.version.map { "v\($0) " } ?? "")na porta \(config.mcpPort)")
-                check(health.handshake, health.handshakeError ?? (health.handshake == true
-                      ? "Handshake 2-Way autenticado (nonce verificado)" : "Handshake 2-Way autenticado"))
-                if let pending = health.pending, let confirmed = health.confirmed {
-                    check(true, "Caixa de respostas persistente pronta · \(pending) pendentes · \(confirmed) confirmadas")
-                } else {
-                    check(health.inboxError.map { _ in false }, health.inboxError ?? "Caixa de respostas persistente")
+                Text(health.testedAt.map { "Último teste · \($0.formatted(date: .abbreviated, time: .standard))" }
+                     ?? (checking ? "Teste em andamento" : "Conexão ainda não testada"))
+                    .font(metrics.font(.caption)).foregroundStyle(.secondary)
+                Divider()
+                check(!installed.isEmpty, installed.isEmpty ? "Skill ausente" : "Skill instalada · \(installed.map(\.name).joined(separator: ", "))")
+                if installed.isEmpty {
+                    Menu("Instalar skill…") {
+                        ForEach(Target.agents, id: \.self) { target in
+                            Button(target.name) { install(target) }.disabled(statuses[target] != .notInstalled)
+                        }
+                        Button("Escolher projeto…", action: chooseWorkspace)
+                    }.fixedSize()
                 }
-                check(count > 0, "Skill minibox-2way instalada em \(count) \(count == 1 ? "agente" : "agentes")")
+                check(!configured.isEmpty, configured.isEmpty ? "MCP sem cliente configurado" : "MCP configurado · \(configured.map(\.name).joined(separator: ", "))")
+                if configured.isEmpty {
+                    Menu("Configurar MCP…") {
+                        ForEach(Target.agents.filter { $0.mcpConfigPath != nil }, id: \.self) { target in
+                            if target == .claude {
+                                Button("Claude Code · Copiar comando") { copyClaudeCommand() }
+                            } else {
+                                Button(target.name) { configureTarget = target }
+                                    .disabled(registrations[target] == .symlinkRefused)
+                            }
+                        }
+                    }.fixedSize()
+                }
+                Divider()
+                check(health.version != nil ? true : serverFailed ? false : nil,
+                      health.serverError ?? health.version.map { "Servidor alcançável · v\($0) · porta \(config.mcpPort)" }
+                      ?? "Servidor · porta \(config.mcpPort)")
+                check(health.handshake, health.handshake == true
+                      ? "Handshake 2-Way verificado · nonce autenticado"
+                      : health.handshakeError ?? "Handshake 2-Way pendente")
+                if let pending = health.pending, let confirmed = health.confirmed {
+                    check(true, "Caixa de respostas · \(pending) pendentes · \(confirmed) confirmadas")
+                } else {
+                    check(health.inboxError.map { _ in false }, health.inboxError ?? "Caixa de respostas pendente")
+                }
+                if serverFailed || health.handshake == false || health.inboxError != nil {
+                    HStack {
+                        Button("Abrir ajustes do Ticker", action: openTickerSettings)
+                        Button("Tentar novamente") { Task { await checkHealth() } }.disabled(checking)
+                    }
+                }
             }
+            .controlSize(.small)
         }
     }
 
@@ -163,7 +206,7 @@ struct MiniBoxAgentConnectView: View {
             Image(systemName: result == true ? "checkmark.circle.fill" : result == false ? "exclamationmark.circle" : "circle")
                 .foregroundStyle(result == true ? MiniBoxTheme.signalGreen : result == false ? MiniBoxTheme.signalAmber : Color.secondary)
                 .accessibilityLabel(result == true ? "Confirmado" : result == false ? "Verificar" : "Pendente")
-            Text(text).font(MiniBoxTheme.fontStageSubtitle).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(metrics.font(.callout)).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -241,9 +284,8 @@ struct MiniBoxAgentConnectView: View {
                     } else if status == .installedCurrent {
                         Button("Remover", role: .destructive) { remove(target) }
                     }
-                    Spacer(minLength: 0)
-                    mcpControls(target)
                 }
+                HStack(spacing: 8) { mcpControls(target) }
             }.controlSize(.small)
         }
     }
@@ -262,17 +304,19 @@ struct MiniBoxAgentConnectView: View {
                 }
                 if target == .claude {
                     if state == .notConfigured { Text("Configurar MCP").foregroundStyle(.secondary) }
-                    Button("Copiar claude mcp add") {
-                        if let command = installer.registration(for: target, requiresToken: requiresToken), copy(command) {
-                            feedback = "Comando copiado. Execute no Terminal e reverifique a conexão."
-                        }
-                    }
+                    Button("Copiar claude mcp add", action: copyClaudeCommand)
                 } else {
                     Button("Configurar MCP") { configureTarget = target }
                 }
             }
         } else {
             Text("Skill / CLI").foregroundStyle(.secondary)
+        }
+    }
+
+    private func copyClaudeCommand() {
+        if let command = installer.registration(for: .claude, requiresToken: requiresToken), copy(command) {
+            feedback = "Comando copiado. Execute no Terminal e reverifique a conexão."
         }
     }
 
@@ -358,7 +402,17 @@ struct MiniBoxAgentConnectView: View {
         let port = config.mcpPort
         let token = requiresToken ? config.authToken : ""
         let nonce = UUID().uuidString
+        let enabled = config.mcpEnabled
+        let external = config.allowExternalBind
+        let auth = config.requireAuthToken
         var result = Health()
+        defer {
+            if port == config.mcpPort, enabled == config.mcpEnabled, external == config.allowExternalBind,
+               auth == config.requireAuthToken, token == (requiresToken ? config.authToken : "") {
+                result.testedAt = Date()
+                health = result
+            }
+        }
 
         func request(_ path: String, nonce: String? = nil) async throws -> [String: Any] {
             guard let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { throw URLError(.badURL) }
@@ -386,13 +440,14 @@ struct MiniBoxAgentConnectView: View {
                   let version = server["version"] as? String else { throw URLError(.badServerResponse) }
             result.version = version
         } catch {
-            if port == config.mcpPort { health.serverError = "MiniBox MCP indisponível na porta \(port). Confira o servidor no Ticker." }
+            result.serverError = "Servidor MCP indisponível na porta \(port)."
             return
         }
 
         do {
             let reply = try await request("/api/v1/verify-2way", nonce: nonce)
-            guard reply["nonce"] as? String == nonce, reply["authenticated"] as? Bool == true,
+            guard reply["handshake"] as? String == "authenticated",
+                  reply["nonce"] as? String == nonce, reply["authenticated"] as? Bool == true,
                   reply["inbox_ready"] as? Bool == true else { throw URLError(.badServerResponse) }
             result.handshake = true
         } catch {
@@ -411,6 +466,5 @@ struct MiniBoxAgentConnectView: View {
         } catch {
             result.inboxError = "Não foi possível confirmar a caixa de respostas persistente."
         }
-        if port == config.mcpPort && token == (requiresToken ? config.authToken : "") { health = result }
     }
 }

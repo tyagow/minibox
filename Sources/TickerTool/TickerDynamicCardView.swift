@@ -4,6 +4,23 @@ import Foundation
 import MiniBoxCore
 import SwiftUI
 
+/// Keep the reply dock intrinsic for short forms and independently scroll longer ones.
+struct TickerFittingScroll<Content: View>: View {
+    let limit: CGFloat
+    @ViewBuilder let content: () -> Content
+    @State private var height: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8, content: content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(limit, height ?? limit))
+    }
+}
+
 // MARK: - Declarative Dynamic Widget Card View
 
 @MainActor
@@ -18,6 +35,8 @@ public struct TickerDynamicCardView: View {
     public var onActionCommitted: ((TickerCardAction, TickerUserResponse) -> Void)?
     public var onHeightChanged: (() -> Void)?
 
+    enum Section { case all, evidence, response }
+    var section: Section = .all
     var embedded = false
     @Bindable private var draft: TickerDecisionSession.Draft
     @State private var showSaveTemplatePopover = false
@@ -108,143 +127,23 @@ public struct TickerDynamicCardView: View {
     }
 
     public var body: some View {
-        if let interaction = liveItem.interaction {
+        if section == .evidence, let interaction = liveItem.interaction {
+            VStack(alignment: .leading, spacing: metrics.space(9)) {
+                evidence(interaction, status: interaction.effectiveStatus, archetype: .classify(for: liveItem))
+            }
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: true)) { livePulseOn = true }
+            }
+        } else if let interaction = liveItem.interaction {
             let status = interaction.effectiveStatus
             let archetype = TickerDecisionArchetype.classify(for: liveItem)
-            let highlights = embedded ? [] : TickerAILayerEngine.extractDecisionHighlights(for: liveItem, maxCount: 3)
             let shape = RoundedRectangle(cornerRadius: metrics.corner(compact ? 10 : 12), style: .continuous)
 
-            VStack(alignment: .leading, spacing: metrics.space(compact ? 10 : 12)) {
-                provenanceHeader(interaction: interaction, status: status, archetype: archetype)
-
-                if !embedded && !highlights.isEmpty {
-                    decisionSummaryStrip(highlights: highlights, archetype: archetype)
+            VStack(alignment: .leading, spacing: section == .response ? 8 : metrics.space(compact ? 10 : 12)) {
+                if section != .response {
+                    evidence(interaction, status: status, archetype: archetype)
                 }
-
-                if interaction.multiTurn && !interaction.threadMessages.isEmpty {
-                    threadHistoryView(messages: interaction.threadMessages, accent: archetype.accentColor)
-                }
-
-                if !embedded, let fullContent = liveItem.fullContent, !fullContent.isEmpty {
-                    inlineFullContentBanner(fullContent, accent: archetype.accentColor)
-                }
-
-                if !interaction.blocks.isEmpty {
-                    let infoBlocks = interaction.blocks.filter { !Self.isInteractiveInputBlock($0) }
-                    let formBlocks = interaction.blocks.filter { Self.isInteractiveInputBlock($0) }
-                    if isCompactBlocks && !infoBlocks.isEmpty {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                isCompactBlocks = false
-                                onHeightChanged?()
-                            }
-                        } label: {
-                            HStack(spacing: metrics.space(6)) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                                    .foregroundStyle(TickerTheme.accent)
-                                Text("Modo enxuto · \(infoBlocks.count) \(infoBlocks.count == 1 ? "bloco oculto" : "blocos ocultos")")
-                                    .font(metrics.font(11, weight: .medium))
-                                    .foregroundStyle(style.secondaryText)
-                                Spacer()
-                                Text("Ver completo ▾")
-                                    .font(metrics.font(10.5, weight: .semibold))
-                                    .foregroundStyle(TickerTheme.accent)
-                            }
-                            .padding(.horizontal, metrics.space(10))
-                            .padding(.vertical, metrics.space(6))
-                            .background(
-                                RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                                    .fill(style.surface)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                                    .strokeBorder(style.hairline, lineWidth: 0.65)
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        if !formBlocks.isEmpty {
-                            VStack(alignment: .leading, spacing: metrics.space(compact ? 8 : 10)) {
-                                ForEach(formBlocks) { block in
-                                    widgetBlockView(block, isInteractive: status.isOpen, accent: archetype.accentColor)
-                                }
-                            }
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: metrics.space(compact ? 8 : 10)) {
-                            ForEach(interaction.blocks) { block in
-                                widgetBlockView(block, isInteractive: status.isOpen, accent: archetype.accentColor)
-                            }
-                        }
-                    }
-                }
-
-                if status.isOpen, liveItem.streamID == nil {
-                    if store.returns.isWaiting(liveItem) {
-                        Button("Cancelar espera") { store.returns.cancel(item.id) }
-                    } else {
-                        if draft.preparedActionID != nil {
-                            preparedReply(interaction)
-                        } else {
-                            if let inputSpec = effectiveInputSpec(for: interaction) {
-                                quickNoteField(inputSpec, interaction: interaction)
-                            }
-                            if !interaction.actions.isEmpty {
-                                actionButtonsBar(interaction: interaction)
-                            }
-                        }
-                        if !interaction.actions.isEmpty {
-                            TickerCardActionFlowLayout(spacing: metrics.space(12), lineSpacing: metrics.space(6)) {
-                                Button { showWait.toggle() } label: {
-                                    Label("Aguardar…", systemImage: "clock")
-                                }
-                                .popover(isPresented: $showWait) {
-                                    TickerWaitEditor(store: store, item: liveItem) {
-                                        showWait = false
-                                        onDeferred?()
-                                    }
-                                }
-                                if effectiveInputSpec(for: interaction) == nil || draft.preparedActionID != nil {
-                                    Button { draft.toggleVoice(for: liveItem, using: voiceController) } label: {
-                                        Label(voiceController.state.isListening ? "Parar" : "Ditar resposta", systemImage: "mic")
-                                    }
-                                    if let error = voiceController.state.errorMessage { Text(error).foregroundStyle(.orange) }
-                                }
-                            }.font(metrics.font(.caption).weight(.semibold)).foregroundStyle(style.secondaryText)
-                        }
-                        if voiceController.state.isListening {
-                            Text(voiceController.liveTranscript).font(metrics.font(.callout)).foregroundStyle(.orange)
-                        }
-                    }
-
-                    if let feedback = draft.commitFeedback {
-                        HStack(spacing: metrics.space(6)) {
-                            Image(systemName: "pencil.and.outline")
-                                .font(.system(size: metrics.icon(11), weight: .semibold))
-                            Text(feedback)
-                                .font(metrics.font(11.5, weight: .medium))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .foregroundStyle(TickerTheme.urgent)
-                        .padding(.horizontal, metrics.space(10))
-                        .padding(.vertical, metrics.space(6.5))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                                .fill(TickerTheme.urgent.opacity(0.11))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                                .strokeBorder(TickerTheme.urgent.opacity(0.32), lineWidth: 0.75)
-                        )
-                    }
-                } else if status == .responded, let response = interaction.response {
-                    committedReceiptCard(interaction: interaction, response: response)
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                } else {
-                    closedStatusBanner(status: status)
-                }
+                response(interaction, status: status, archetype: archetype)
             }
             .disabled(draft.isSuperseded && status.isOpen)
             .onChange(of: draft.isSuperseded) { _, stale in
@@ -253,7 +152,7 @@ public struct TickerDynamicCardView: View {
                     voiceController.stopListening(commitFinal: false)
                 }
             }
-            .padding(metrics.space(compact ? 12 : 15))
+            .padding(section == .response ? 10 : metrics.space(compact ? 12 : 15))
             .background(shape.fill(style.surface))
             .background(TickerHostWindowBinder(box: windowBox))
             .overlay(shape.strokeBorder(borderColor(for: status, archetype: archetype), lineWidth: status.isOpen ? 0.95 : 0.75))
@@ -338,6 +237,148 @@ public struct TickerDynamicCardView: View {
         }
     }
 
+    @ViewBuilder private func evidence(_ interaction: TickerInteractionState, status: TickerInteractionStatus,
+                                       archetype: TickerDecisionArchetype) -> some View {
+        let highlights = embedded ? [] : TickerAILayerEngine.extractDecisionHighlights(for: liveItem, maxCount: 3)
+        provenanceHeader(interaction: interaction, status: status, archetype: archetype)
+
+        if !embedded && !highlights.isEmpty {
+            decisionSummaryStrip(highlights: highlights, archetype: archetype)
+        }
+
+        if interaction.multiTurn && !interaction.threadMessages.isEmpty {
+            threadHistoryView(messages: interaction.threadMessages, accent: archetype.accentColor)
+        }
+
+        if !embedded, let fullContent = liveItem.fullContent, !fullContent.isEmpty {
+            inlineFullContentBanner(fullContent, accent: archetype.accentColor)
+        }
+
+        if let visual = liveItem.visual {
+            TickerVisualEvidence(visual: visual, style: style, accent: archetype.accentColor)
+        }
+
+        let blocks = interaction.blocks.filter { section == .all || !Self.isInteractiveInputBlock($0) }
+        if !blocks.isEmpty {
+            let infoBlocks = blocks.filter { !Self.isInteractiveInputBlock($0) }
+            let formBlocks = blocks.filter { Self.isInteractiveInputBlock($0) }
+            if isCompactBlocks && !infoBlocks.isEmpty {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        isCompactBlocks = false
+                        onHeightChanged?()
+                    }
+                } label: {
+                    HStack(spacing: metrics.space(6)) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                            .foregroundStyle(TickerTheme.accent)
+                        Text("Modo enxuto · \(infoBlocks.count) \(infoBlocks.count == 1 ? "bloco oculto" : "blocos ocultos")")
+                            .font(metrics.font(11, weight: .medium))
+                            .foregroundStyle(style.secondaryText)
+                        Spacer()
+                        Text("Ver completo ▾")
+                            .font(metrics.font(10.5, weight: .semibold))
+                            .foregroundStyle(TickerTheme.accent)
+                    }
+                    .padding(.horizontal, metrics.space(10))
+                    .padding(.vertical, metrics.space(6))
+                    .background(
+                        RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                            .fill(style.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                            .strokeBorder(style.hairline, lineWidth: 0.65)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if !formBlocks.isEmpty {
+                    VStack(alignment: .leading, spacing: metrics.space(compact ? 8 : 10)) {
+                        ForEach(formBlocks) { block in
+                            widgetBlockView(block, isInteractive: status.isOpen, accent: archetype.accentColor)
+                        }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: metrics.space(compact ? 8 : 10)) {
+                    ForEach(blocks) { block in
+                        widgetBlockView(block, isInteractive: status.isOpen, accent: archetype.accentColor)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func response(_ interaction: TickerInteractionState, status: TickerInteractionStatus,
+                                       archetype: TickerDecisionArchetype) -> some View {
+        if status.isOpen, liveItem.streamID == nil {
+            if store.returns.isWaiting(liveItem) {
+                Button("Cancelar espera") { store.returns.cancel(item.id) }
+            } else {
+                let preparing = draft.preparedActionID != nil
+                let spec = preparing ? nil : effectiveInputSpec(for: interaction)
+                if section == .response {
+                    let fields = interaction.blocks.filter(Self.isInteractiveInputBlock)
+                    if !fields.isEmpty || spec != nil {
+                        TickerFittingScroll(limit: metrics.controlHeight(94)) {
+                            ForEach(fields) { block in
+                                widgetBlockView(block, isInteractive: true, accent: archetype.accentColor)
+                            }
+                            if let spec { quickNoteField(spec, interaction: interaction) }
+                        }
+                    }
+                } else if let spec {
+                    quickNoteField(spec, interaction: interaction)
+                }
+                if preparing {
+                    preparedReply(interaction)
+                } else if !interaction.actions.isEmpty {
+                    actionButtonsBar(interaction: interaction)
+                }
+                if !interaction.actions.isEmpty && (section != .response || preparing) {
+                    TickerCardActionFlowLayout(spacing: metrics.space(12), lineSpacing: metrics.space(6)) {
+                        secondaryActions(interaction)
+                    }.font(metrics.font(.caption).weight(.semibold)).foregroundStyle(style.secondaryText)
+                }
+                if spec == nil, let error = voiceController.state.errorMessage {
+                    Text(error).foregroundStyle(.orange)
+                }
+                if voiceController.state.isListening {
+                    Text(voiceController.liveTranscript).font(metrics.font(.callout)).foregroundStyle(.orange)
+                }
+            }
+
+            if let feedback = draft.commitFeedback {
+                HStack(spacing: metrics.space(6)) {
+                    Image(systemName: "pencil.and.outline")
+                        .font(.system(size: metrics.icon(11), weight: .semibold))
+                    Text(feedback)
+                        .font(metrics.font(11.5, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(TickerTheme.urgent)
+                .padding(.horizontal, metrics.space(10))
+                .padding(.vertical, metrics.space(6.5))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                        .fill(TickerTheme.urgent.opacity(0.11))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+                        .strokeBorder(TickerTheme.urgent.opacity(0.32), lineWidth: 0.75)
+                )
+            }
+        } else if status == .responded, let response = interaction.response {
+            committedReceiptCard(interaction: interaction, response: response)
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+        } else {
+            closedStatusBanner(status: status)
+        }
+    }
+
     // MARK: - Provenance Header
 
     private func provenanceHeader(
@@ -402,7 +443,7 @@ public struct TickerDynamicCardView: View {
                         .fixedSize()
                 }
 
-                if !interaction.blocks.isEmpty {
+                if section == .all && interaction.blocks.contains(where: { !Self.isInteractiveInputBlock($0) }) {
                     Button {
                         withAnimation(.easeOut(duration: 0.16)) {
                             isCompactBlocks.toggle()
@@ -542,7 +583,7 @@ public struct TickerDynamicCardView: View {
         return "\(mins)m"
     }
 
-    private static func isInteractiveInputBlock(_ block: TickerWidgetBlock) -> Bool {
+    private nonisolated static func isInteractiveInputBlock(_ block: TickerWidgetBlock) -> Bool {
         switch block {
         case .checklist, .choiceGroup, .textInput:
             return true
@@ -975,31 +1016,32 @@ public struct TickerDynamicCardView: View {
 
     private func keyValueBlock(title: String?, rows: [TickerKeyValueRow], accent: Color) -> some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-        let stacked = metrics.text > 1.35
         return VStack(alignment: .leading, spacing: metrics.space(7)) {
-            if let title, !title.isEmpty {
-                Text(title.uppercased())
-                    .font(metrics.font(9, weight: .bold, design: .monospaced))
-                    .tracking(0.55)
-                    .foregroundStyle(style.tertiaryText)
+            HStack {
+                Text(title ?? "Evidências")
+                    .font(metrics.font(.caption).weight(.semibold))
+                    .foregroundStyle(style.secondaryText)
+                Spacer()
+                Button {
+                    let tsv = rows.map { row in
+                        [row.label, row.value, row.badge ?? ""].map {
+                            $0.replacingOccurrences(of: #"[\t\r\n]+"#, with: " ", options: .regularExpression)
+                        }.joined(separator: "\t")
+                    }.joined(separator: "\n")
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(tsv, forType: .string)
+                } label: {
+                    Label("Copiar", systemImage: "doc.on.doc").font(metrics.font(.caption))
+                }.help("Copiar tabela para uma planilha")
             }
 
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
-                    Group {
-                        if stacked {
-                            VStack(alignment: .leading, spacing: metrics.space(3)) {
-                                keyValueLabel(row.label)
-                                keyValueValue(row, accent: accent)
-                            }
-                        } else {
-                            HStack(alignment: .firstTextBaseline, spacing: metrics.space(12)) {
-                                keyValueLabel(row.label)
-                                    .frame(minWidth: metrics.space(86), maxWidth: metrics.space(132), alignment: .leading)
-                                keyValueValue(row, accent: accent)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
+                ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
+                    HStack(alignment: .firstTextBaseline, spacing: metrics.space(8)) {
+                        keyValueLabel(row.label)
+                            .frame(width: min(125, metrics.space(92)), alignment: .leading)
+                        keyValueValue(row, accent: accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, metrics.space(5))
 
@@ -1556,7 +1598,7 @@ public struct TickerDynamicCardView: View {
                     .font(metrics.font(13))
                     .foregroundStyle(style.primaryText)
                     .focused($focused, equals: .note)
-                    .lineLimit(2...6)
+                    .lineLimit(embedded ? 1...4 : 2...6)
                 } else {
                     TextField(
                         isListening ? "Ouvindo (\(voiceController.language.shortLabel))…" : spec.placeholder,
@@ -1626,6 +1668,25 @@ public struct TickerDynamicCardView: View {
 
     // MARK: - Native Action Bar (Spacious Wrapping Layout)
 
+    @ViewBuilder private func secondaryActions(_ interaction: TickerInteractionState) -> some View {
+        Button { showWait.toggle() } label: {
+            Label("Aguardar…", systemImage: "clock")
+        }
+        .help("Aguardar uma condição")
+        .popover(isPresented: $showWait) {
+            TickerWaitEditor(store: store, item: liveItem) {
+                showWait = false
+                onDeferred?()
+            }
+        }
+        if effectiveInputSpec(for: interaction) == nil || draft.preparedActionID != nil {
+            let listening = voiceController.state.isListening
+            Button { draft.toggleVoice(for: liveItem, using: voiceController) } label: {
+                Label(listening ? "Parar" : "Ditar resposta", systemImage: listening ? "waveform" : "mic")
+            }.help(listening ? "Parar" : "Ditar resposta")
+        }
+    }
+
     private func actionButtonsBar(interaction: TickerInteractionState) -> some View {
         let primaryID = draft.pendingInputActionID
             ?? interaction.actions.first(where: { $0.style == .primary })?.id
@@ -1664,8 +1725,8 @@ public struct TickerDynamicCardView: View {
                         }
                     }
                     .foregroundStyle(actionForeground(for: action.style, disabled: false))
-                    .padding(.horizontal, metrics.space(14))
-                    .frame(minHeight: metrics.controlHeight(34))
+                    .padding(.horizontal, metrics.space(embedded ? 10 : 14))
+                    .frame(minHeight: metrics.controlHeight(embedded ? 29 : 34))
                     .background(
                         RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous)
                             .fill(actionBackground(for: action.style, disabled: needsNoteFirst))
@@ -1687,6 +1748,12 @@ public struct TickerDynamicCardView: View {
                         ? "Clique para escrever sua nota e enviar '\(action.label)' (⌘↩)"
                         : "\(action.label)\(isPrimary ? " (⌘↩)" : "")"
                 )
+            }
+            if section == .response {
+                secondaryActions(interaction)
+                    .labelStyle(.iconOnly).font(metrics.font(.body))
+                    .foregroundStyle(style.secondaryText)
+                    .frame(minWidth: 28, minHeight: metrics.controlHeight(29))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

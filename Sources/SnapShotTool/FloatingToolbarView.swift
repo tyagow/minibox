@@ -1,6 +1,7 @@
 import MiniBoxCore
 import Observation
 import SwiftUI
+import Vision
 
 @MainActor
 @Observable
@@ -25,6 +26,8 @@ public final class CaptureToolbarState {
     public var onSave: (@MainActor () -> Void)?
     public var onPin: (@MainActor () -> Void)?
     public var onAskPrism: (@MainActor () -> Void)?
+    public var onSendToTicker: (@MainActor () -> Void)?
+    var tickerDraft: SnapShotTickerDraft?
     public var onCancel: (@MainActor () -> Void)?
 
     public init() {}
@@ -32,96 +35,110 @@ public final class CaptureToolbarState {
 
 struct FloatingToolbarView: View {
     @Bindable var state: CaptureToolbarState
+    let compact: Bool
 
     private let strokePresets: [CGFloat] = [2.5, 4.0, 7.0, 11.0]
 
     var body: some View {
         VStack(spacing: MiniBoxTheme.spaceXS) {
-            // Row 1: Drawing Tools + History + Output Actions
-            HStack(spacing: MiniBoxTheme.spaceXXS) {
-                ForEach(AnnotationTool.allCases) { tool in
-                    HUDToolButton(
-                        symbol: tool.symbolName,
-                        tooltip: "\(tool.title) (\(tool.shortcutKey))",
-                        isActive: state.activeTool == tool
-                    ) {
-                        state.activeTool = tool
-                        state.onSelectTool?(tool)
+            let layout = compact
+                ? AnyLayout(VStackLayout(spacing: MiniBoxTheme.spaceXS))
+                : AnyLayout(HStackLayout(spacing: MiniBoxTheme.spaceXXS))
+            layout {
+                HStack(spacing: MiniBoxTheme.spaceXXS) {
+                    ForEach(AnnotationTool.allCases) { tool in
+                        HUDToolButton(
+                            symbol: tool.symbolName,
+                            tooltip: "\(tool.title) (\(tool.shortcutKey))",
+                            isActive: state.activeTool == tool
+                        ) {
+                            state.activeTool = tool
+                            state.onSelectTool?(tool)
+                        }
                     }
                 }
 
-                divider
+                HStack(spacing: MiniBoxTheme.spaceXXS) {
+                    if !compact { divider }
 
-                HUDActionButton(
-                    symbol: "arrow.uturn.backward",
-                    tooltip: "Undo (⌘Z)",
-                    disabled: !state.canUndo
-                ) {
-                    state.onUndo?()
-                }
+                    HUDActionButton(
+                        symbol: "arrow.uturn.backward",
+                        tooltip: "Undo (⌘Z)",
+                        disabled: !state.canUndo
+                    ) {
+                        state.onUndo?()
+                    }
 
-                HUDActionButton(
-                    symbol: "arrow.uturn.forward",
-                    tooltip: "Redo (⌘⇧Z)",
-                    disabled: !state.canRedo
-                ) {
-                    state.onRedo?()
-                }
+                    HUDActionButton(
+                        symbol: "arrow.uturn.forward",
+                        tooltip: "Redo (⌘⇧Z)",
+                        disabled: !state.canRedo
+                    ) {
+                        state.onRedo?()
+                    }
 
-                HUDActionButton(
-                    symbol: "trash",
-                    tooltip: "Clear All Annotations",
-                    disabled: state.annotationCount == 0
-                ) {
-                    state.onClear?()
-                }
+                    HUDActionButton(
+                        symbol: "trash",
+                        tooltip: "Clear All Annotations",
+                        disabled: state.annotationCount == 0
+                    ) {
+                        state.onClear?()
+                    }
 
-                divider
+                    divider
 
-                HUDActionButton(
-                    symbol: "pin.fill",
-                    tooltip: "Pin to Screen (⌘P)"
-                ) {
-                    state.onPin?()
-                }
+                    HUDActionButton(
+                        symbol: "pin.fill",
+                        tooltip: "Pin to Screen (⌘P)"
+                    ) {
+                        state.onPin?()
+                    }
 
-                HUDActionButton(
-                    symbol: "square.and.arrow.down",
-                    tooltip: "Save PNG (⌘S)"
-                ) {
-                    state.onSave?()
-                }
+                    HUDActionButton(
+                        symbol: "square.and.arrow.down",
+                        tooltip: "Save PNG (⌘S)"
+                    ) {
+                        state.onSave?()
+                    }
 
-                HUDActionButton(
-                    symbol: "sparkles",
-                    tooltip: "Ask Prism (⌘I)",
-                    tint: Color(red: 0.64, green: 0.58, blue: 1.0)
-                ) {
-                    state.onAskPrism?()
-                }
+                    HUDActionButton(
+                        symbol: "sparkles",
+                        tooltip: "Ask Prism (⌘I)",
+                        tint: Color(red: 0.64, green: 0.58, blue: 1.0)
+                    ) {
+                        state.onAskPrism?()
+                    }
 
-                MiniAppActionButton(
-                    "Copy",
-                    symbolName: "doc.on.doc.fill",
-                    variant: .primary,
-                    size: .compact,
-                    accent: MiniBoxTheme.vermilion
-                ) {
-                    state.onCopy?()
-                }
-                .help("Copy to Clipboard (⌘C or Enter)")
+                    HUDActionButton(
+                        symbol: "dot.radiowaves.left.and.right",
+                        tooltip: "Enviar pro Ticker",
+                        tint: .mint
+                    ) {
+                        state.onSendToTicker?()
+                    }
 
-                HUDActionButton(
-                    symbol: "xmark",
-                    tooltip: "Cancel (Esc)",
-                    tint: MiniBoxTheme.signalRed
-                ) {
-                    state.onCancel?()
+                    MiniAppActionButton(
+                        "Copy",
+                        symbolName: "doc.on.doc.fill",
+                        variant: .primary,
+                        size: .compact,
+                        accent: MiniBoxTheme.vermilion
+                    ) {
+                        state.onCopy?()
+                    }
+                    .help("Copy to Clipboard (⌘C or Enter)")
+
+                    HUDActionButton(
+                        symbol: "xmark",
+                        tooltip: "Cancel (Esc)",
+                        tint: MiniBoxTheme.signalRed
+                    ) {
+                        state.onCancel?()
+                    }
                 }
             }
 
-            // Row 2: Color Palette + Stroke Thickness + Fill Toggle + Shortcut Hints
-            HStack(spacing: 8) {
+            layout {
                 HStack(spacing: MiniBoxTheme.spaceXS) {
                     ForEach(AnnotationColor.palette) { swatch in
                         HUDColorSwatchButton(
@@ -134,35 +151,39 @@ struct FloatingToolbarView: View {
                     }
                 }
 
-                divider
-
-                HStack(spacing: 4) {
-                    ForEach(strokePresets, id: \.self) { width in
-                        HUDStrokePresetButton(
-                            width: width,
-                            isSelected: abs(state.strokeWidth - width) < 0.6
-                        ) {
-                            state.strokeWidth = width
-                            state.onChangeStrokeWidth?(width)
+                HStack(spacing: 8) {
+                    if !compact { divider }
+                    HStack(spacing: 4) {
+                        ForEach(strokePresets, id: \.self) { width in
+                            HUDStrokePresetButton(
+                                width: width,
+                                isSelected: state.strokeWidth == width
+                            ) {
+                                state.strokeWidth = width
+                                state.onChangeStrokeWidth?(width)
+                            }
                         }
                     }
-                }
 
-                if state.activeTool == .rectangle || state.activeTool == .ellipse {
-                    divider
-                    HUDFillToggleButton(isFilled: state.filledShapes) {
-                        state.filledShapes.toggle()
-                        state.onToggleFilled?(state.filledShapes)
+                    if state.activeTool == .rectangle || state.activeTool == .ellipse {
+                        divider
+                        HUDFillToggleButton(isFilled: state.filledShapes) {
+                            state.filledShapes.toggle()
+                            state.onToggleFilled?(state.filledShapes)
+                        }
                     }
+
+                    Text("\(state.activeTool.title) · \(state.strokeWidth.formatted()) pt")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .frame(width: 142, alignment: .trailing)
                 }
 
-                Spacer(minLength: 6)
-
-                HStack(spacing: 8) {
+                if !compact {
+                    Spacer(minLength: 6)
                     hudShortcutHint("↵", label: "Copy")
                     hudShortcutHint("⌘I", label: "Prism")
-                    hudShortcutHint("⌘S", label: "Save")
-                    hudShortcutHint("Esc", label: "Cancel")
                 }
             }
             .padding(.horizontal, 4)
@@ -174,6 +195,9 @@ struct FloatingToolbarView: View {
             padding: EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
         )
         .fixedSize()
+        .sheet(item: $state.tickerDraft) { draft in
+            SnapShotTickerPreview(draft: draft)
+        }
     }
 
     private func hudShortcutHint(_ key: String, label: String) -> some View {
@@ -242,6 +266,7 @@ private struct HUDToolButton: View {
                 isHovering = hovering
             }
         }
+        .accessibilityLabel(tooltip)
         .help(tooltip)
     }
 }
@@ -281,6 +306,7 @@ private struct HUDActionButton: View {
                 isHovering = hovering
             }
         }
+        .accessibilityLabel(tooltip)
         .help(tooltip)
     }
 }
@@ -346,7 +372,7 @@ private struct HUDStrokePresetButton: View {
                 isHovering = hovering
             }
         }
-        .help("Stroke width \(Int(width))pt ([ / ] or scroll)")
+        .help("Stroke width \(width.formatted()) pt ([ / ] or scroll)")
     }
 }
 
@@ -391,5 +417,82 @@ private struct HUDFillToggleButton: View {
             }
         }
         .help("Toggle filled shape (or hold Option)")
+    }
+}
+
+struct SnapShotTickerDraft: Identifiable {
+    let id = UUID()
+    let image: CGImage
+    let onSent: @MainActor () -> Void
+}
+
+struct SnapShotTickerPreview: View {
+    let draft: SnapShotTickerDraft
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var reading = true
+    @State private var unavailable = false
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Enviar pro Ticker", systemImage: "dot.radiowaves.left.and.right")
+                .font(.headline)
+            if reading {
+                ProgressView("Lendo no dispositivo… Você já pode digitar.").controlSize(.small)
+            } else {
+                Text(text.isEmpty ? "Digite o texto que deseja enviar." : "Revise o texto antes de enviar. A imagem fica neste Mac.")
+                    .foregroundStyle(.secondary)
+            }
+            TextEditor(text: $text)
+                .font(.body)
+                .focused($editing)
+                .onChange(of: text) { reading = false }
+                .frame(height: 160)
+                .padding(6)
+                .background(.background, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            HStack {
+                if unavailable {
+                    Text("Ative o Ticker para enviar.").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Cancelar") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Enviar") {
+                    guard SnapShotHandoff.sendToTicker(confirmedText: text) else {
+                        unavailable = true
+                        return
+                    }
+                    dismiss()
+                    draft.onSent()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .task {
+            editing = true
+            let recognized = await Self.recognize(draft.image)
+            // A slow Vision startup must never replace text entered by hand.
+            guard !Task.isCancelled, reading, text.isEmpty else { return }
+            text = recognized
+            reading = false
+        }
+    }
+
+    nonisolated private static func recognize(_ image: CGImage) async -> String {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.automaticallyDetectsLanguage = true
+        do {
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                .joined(separator: "\n")
+        } catch {
+            return ""
+        }
     }
 }

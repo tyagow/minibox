@@ -252,6 +252,30 @@ struct AudioBriefTests {
         #expect(reloaded.openAIModel == "tts-1")
     }
 
+    @Test("HUD speed replays the existing script and leaves Stage narration alone")
+    @MainActor
+    func hudReplayRespectsPlaybackOwner() throws {
+        let suite = "com.tiago.minibox.hud.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = AudioBriefConfigStore(defaults: defaults)
+        config.voiceProvider = .macOSNative
+        let engine = SpeechEngine()
+        defer { engine.stop() }
+        let controller = AudioBriefPlayerHUDController(speechEngine: engine, config: config)
+        controller.hudState.record = AudioBriefRecord(sourceAppName: "Tests", originalText: "Original",
+                                                      script: "Resumo", languageCode: "pt-BR", estimatedSeconds: 1)
+        controller.cycleSpeed()
+        #expect(engine.activeOwnerID == "audiobrief" && engine.currentText == "Resumo")
+        #expect(engine.currentLanguage == "pt-BR" && engine.rate == config.rate)
+        #expect(config.history.isEmpty)
+        engine.speak(text: "Stage", language: "en-US", config: config, ownerID: "prism.stage.test")
+        let rate = engine.rate
+        controller.cycleSpeed()
+        controller.stopPlayback()
+        #expect(engine.activeOwnerID == "prism.stage.test" && engine.currentText == "Stage" && engine.rate == rate)
+    }
+
     @Test("AudioBriefStorage saves MP3 audio data cleanly and attaches path to history record")
     @MainActor
     func audioFileStorageAndRecordAttachment() throws {

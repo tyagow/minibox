@@ -9,6 +9,7 @@ public protocol CaptureCanvasDelegate: AnyObject {
     func canvas(_ canvas: CaptureCanvasView, didRequestSave image: CGImage)
     func canvas(_ canvas: CaptureCanvasView, didRequestPin image: CGImage, screenRect: NSRect)
     func canvas(_ canvas: CaptureCanvasView, didRequestAskPrism image: CGImage, pixelSize: CGSize)
+    func canvas(_ canvas: CaptureCanvasView, didSendToTicker image: CGImage)
     func canvasDidCancel(_ canvas: CaptureCanvasView)
 }
 
@@ -36,6 +37,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private let toolbarState = CaptureToolbarState()
     private var toolbarHostView: NSHostingView<FloatingToolbarView>?
+    private var wideToolbarSize = CGSize.zero
+    private var compactToolbarSize = CGSize.zero
     private var history = AnnotationHistory()
     private var liveAnnotation: Annotation?
     private var selectedAnnotationID: UUID?
@@ -60,7 +63,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
         setupToolbar()
         if preselectFullScreen {
-            self.selectionRect = bounds
+            selectFullScreen()
         }
     }
 
@@ -136,11 +139,22 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onSave = { [weak self] in self?.triggerSave() }
         toolbarState.onPin = { [weak self] in self?.triggerPin() }
         toolbarState.onAskPrism = { [weak self] in self?.triggerAskPrism() }
+        toolbarState.onSendToTicker = { [weak self] in
+            guard let self, let (image, _) = self.exportSelectionImage() else { return }
+            self.toolbarState.tickerDraft = SnapShotTickerDraft(image: image) { [weak self] in
+                guard let self else { return }
+                self.delegate?.canvas(self, didSendToTicker: image)
+            }
+        }
         toolbarState.onCancel = { [weak self] in self?.triggerCancel() }
 
-        let host = NSHostingView(rootView: FloatingToolbarView(state: toolbarState))
-        host.isHidden = true
+        let host = NSHostingView(rootView: FloatingToolbarView(state: toolbarState, compact: true))
         addSubview(host)
+        // Measure both arrangements once, outside the mouse-drag path.
+        compactToolbarSize = host.fittingSize
+        host.rootView = FloatingToolbarView(state: toolbarState, compact: false)
+        wideToolbarSize = host.fittingSize
+        host.isHidden = true
         self.toolbarHostView = host
     }
 
@@ -164,26 +178,33 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
 
         host.isHidden = false
-        let size = host.fittingSize
-        let margin: CGFloat = 20
-        let screenPadding: CGFloat = 14
-
-        var x = sel.midX - size.width / 2
-        x = max(screenPadding, min(bounds.width - size.width - screenPadding, x))
-
-        let y: CGFloat
-        if sel.maxY + margin + size.height <= bounds.height - screenPadding {
-            // Preferred: right below selection
-            y = sel.maxY + margin
-        } else if sel.minY - margin - size.height >= screenPadding {
-            // Fallback: right above selection
-            y = sel.minY - margin - size.height
-        } else {
-            // Full-screen selection: float inside bottom edge
-            y = max(screenPadding, sel.maxY - size.height - margin)
+        let wide = Self.toolbarFrame(size: wideToolbarSize, selection: sel, bounds: bounds)
+        let compact = Self.toolbarFrame(size: compactToolbarSize, selection: sel, bounds: bounds)
+        let useCompact = !bounds.contains(wide) || (wide.intersects(sel) && !compact.intersects(sel))
+        if host.rootView.compact != useCompact {
+            host.rootView = FloatingToolbarView(state: toolbarState, compact: useCompact)
         }
+        host.frame = useCompact ? compact : wide
+    }
 
-        host.frame = NSRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+    static func toolbarFrame(size: CGSize, selection: CGRect, bounds: CGRect) -> CGRect {
+        let safe = bounds.insetBy(dx: 14, dy: 14)
+        let gap: CGFloat = 20
+        let x = max(safe.minX, min(selection.midX - size.width / 2, safe.maxX - size.width))
+        let y = max(safe.minY, min(selection.midY - size.height / 2, safe.maxY - size.height))
+        let candidates = [
+            CGPoint(x: x, y: selection.maxY + gap),
+            CGPoint(x: x, y: selection.minY - gap - size.height),
+            CGPoint(x: selection.maxX + gap, y: y),
+            CGPoint(x: selection.minX - gap - size.width, y: y)
+        ]
+        for origin in candidates {
+            let frame = CGRect(origin: origin, size: size)
+            if safe.contains(frame) { return frame }
+        }
+        // Full-screen or nearly full-screen. Leave the bottom resize handle clear.
+        let bottom = min(safe.maxY, selection.maxY - gap)
+        return CGRect(x: x, y: max(safe.minY, bottom - size.height), width: size.width, height: size.height)
     }
 
     // MARK: - Tracking Areas

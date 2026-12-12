@@ -115,6 +115,7 @@ public actor DigestEngine {
 
         Rules:
         - Keep each bullet tight, concrete, and de-duplicated across items.
+        - Use one Markdown line per bullet, starting with "- ". End each bullet with the exact source tags from its supporting items, e.g. [S1] or [S1] [S3]. Never invent a tag.
         - Highlight deadlines, owners, numbers, and clear recommended actions in bold.
         - If a section has no relevant items, write a single short line: "Nothing pending here."
         - No filler, no meta-commentary, no preamble. Calm, crisp signal only.
@@ -140,6 +141,31 @@ public actor DigestEngine {
             throw DigestEngineError.emptyResponse
         }
         return cleaned
+    }
+
+    static func parseBriefing(_ markdown: String, activeItems: [DigestItem]) -> ExecutiveBriefing {
+        var lines = markdown.components(separatedBy: .newlines)
+        var sources: [Int: [UUID]] = [:]
+        for index in lines.indices {
+            var line = lines[index].trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("- ") || line.hasPrefix("* ") else { continue }
+            var ids: [UUID] = []
+            while let tag = line.firstMatch(of: /\s*\[S([0-9]+)\]$/) {
+                if let number = Int(tag.1), number > 0, number <= activeItems.count {
+                    let id = activeItems[number - 1].id
+                    if !ids.contains(id) { ids.append(id) }
+                }
+                line.removeSubrange(tag.range)
+            }
+            lines[index] = line
+            if !ids.isEmpty { sources[index] = ids.reversed() }
+        }
+        return ExecutiveBriefing(
+            itemCount: activeItems.count,
+            markdown: lines.joined(separator: "\n"),
+            activeItemIDs: Set(activeItems.map(\.id)),
+            sourceIDsByLine: sources
+        )
     }
 
     // MARK: - Shared MiniBoxAIRunner Bridge
@@ -334,16 +360,10 @@ public actor DigestEngine {
     }
 
     private static func buildBriefingDossier(from items: [DigestItem]) -> String {
-        let ordered = items.sorted { lhs, rhs in
-            if lhs.priority.sortOrder != rhs.priority.sortOrder {
-                return lhs.priority.sortOrder < rhs.priority.sortOrder
-            }
-            return lhs.createdAt > rhs.createdAt
-        }
-
-        return ordered.enumerated().map { index, item in
+        // Preserve the input snapshot's order so each tag resolves to the same item after synthesis.
+        return items.enumerated().map { index, item in
             var section = """
-            ### Item \(index + 1): \(item.displayTitle)
+            ### [S\(index + 1)] \(item.displayTitle)
             - Source: \(item.sourceName)
             - Suggested Priority: \(item.priority.displayName)
             """

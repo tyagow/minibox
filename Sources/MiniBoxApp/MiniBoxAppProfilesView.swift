@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// Hub Studio view for configuring the MiniBox Universal Hover Widget and per-app macOS profiles.
 /// Users can pick any running app, any installed app in `/Applications`, or any `.app` bundle via Finder.
 struct MiniBoxAppProfilesView: View {
+    @Environment(\.miniboxScale) private var metrics
     let onResetWidgetPosition: () -> Void
 
     @Bindable private var contextStore = MiniBoxAppContextStore.shared
@@ -15,41 +16,39 @@ struct MiniBoxAppProfilesView: View {
     @State private var showingAddAppSheet = false
     @State private var discoveredApps: [MiniBoxInstalledApp] = []
     @State private var appPickerSearch = ""
-    @State private var channelDraft = ""
+    @State private var choosingProfile = false
 
     private var filteredProfiles: [MiniBoxAppHoverProfile] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return contextStore.profiles }
-        return contextStore.profiles.filter {
-            $0.appName.lowercased().contains(q)
-                || $0.bundleIdentifier.lowercased().contains(q)
-                || $0.ruleSummary.lowercased().contains(q)
+        return contextStore.profiles.filter { profile in
+            [profile.appName, profile.bundleIdentifier, profile.ruleSummary,
+             profile.defaultWorkspacePath ?? "", profile.quickPromptHint ?? "",
+             profile.focusChannels.map { "#\($0)" }.joined(separator: " ")]
+                .contains { $0.localizedStandardContains(q) }
         }
     }
 
-    private var selectedProfileIndex: Int? {
-        guard let id = selectedProfileID else { return nil }
-        return contextStore.profiles.firstIndex(where: { $0.id == id })
+    private var selectedProfile: MiniBoxAppHoverProfile? {
+        contextStore.profiles.first { $0.id == selectedProfileID }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-
-            Rectangle()
-                .fill(MiniBoxTheme.hairline)
-                .frame(height: 1)
-
-            HStack(spacing: 0) {
-                profileListPane
-                    .frame(width: 290)
-
-                Rectangle()
-                    .fill(MiniBoxTheme.hairline)
-                    .frame(width: 1)
-
-                profileInspectorPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        GeometryReader { geometry in
+            let listWidth = min(geometry.size.width * 0.34, metrics.space(258))
+            let compact = geometry.size.width - listWidth < max(440, 420 * metrics.text)
+            VStack(spacing: 0) {
+                headerBar(compact: compact)
+                Divider()
+                HStack(spacing: 0) {
+                    if !compact {
+                        profileListPane.frame(width: listWidth)
+                        Divider()
+                    }
+                    profileInspectorPane
+                        .id(selectedProfileID)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .background(MiniBoxTheme.canvasBackground)
@@ -66,108 +65,53 @@ struct MiniBoxAppProfilesView: View {
 
     // MARK: - Top Control Header
 
-    private var headerBar: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text("MiniBox · Perfis por app")
-                            .font(.system(size: 18, weight: .bold))
-                            .tracking(-0.3)
-
-                        Text("v2.7 OS")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(MiniBoxTheme.signalAmber)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule().fill(MiniBoxTheme.signalAmber.opacity(0.14)))
-                    }
-
-                    Text("Personalize filtros e posição direto no painel. Aqui você ajusta os atalhos, canais e projetos de cada app.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
+    private func headerBar(compact: Bool) -> some View {
+        HStack(spacing: metrics.space(10)) {
+            if compact {
                 Button {
-                    discoveredApps = MiniBoxAppContextStore.discoverInstalledApps()
-                    appPickerSearch = ""
-                    showingAddAppSheet = true
+                    choosingProfile = true
                 } label: {
-                    Label("Adicionar App", systemImage: "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(MiniBoxTheme.vermilion)
-                        )
-                        .foregroundStyle(.white)
+                    Label(selectedProfile?.appName ?? "Buscar perfil", systemImage: "magnifyingglass")
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
+                .help("Buscar e selecionar perfil")
+                .popover(isPresented: $choosingProfile, arrowEdge: .bottom) {
+                    profileListPane.frame(width: metrics.space(286), height: 390)
+                }
+            } else {
+                Text("Perfis por app").font(metrics.font(.title))
             }
-
-            HStack(spacing: 10) {
-                Toggle(isOn: $contextStore.isContextEngineEnabled) {
-                    Text("Automação por App")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-
-                Divider().frame(height: 16)
-
-                Toggle(isOn: $contextStore.autoSwitchTickerLayout) {
-                    Text("Mudar layout Ticker no ⌘Tab")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .help("Desligado por padrão para evitar layout shift no Ticker ao trocar de aplicativo")
-
-                Spacer()
-
+            Spacer(minLength: 0)
+            Menu {
+                Toggle("Automação por app", isOn: $contextStore.isContextEngineEnabled)
+                Toggle("Mudar layout do Ticker no ⌘Tab", isOn: $contextStore.autoSwitchTickerLayout)
+                Divider()
                 if !contextStore.lastExternalAppName.isEmpty {
-                    Button {
-                        if let created = contextStore.ensureProfileForCurrentApp() {
-                            selectedProfileID = created.id
-                            syncChannelDraft(for: created)
+                    Button("Editar app ativo · \(contextStore.lastExternalAppName)") {
+                        if let profile = contextStore.ensureProfileForCurrentApp() {
+                            select(profile)
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(MiniBoxTheme.signalGreen)
-                                .frame(width: 6, height: 6)
-                            Text("App ativo: \(contextStore.lastExternalAppName)")
-                                .font(.system(size: 11, weight: .semibold))
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 10))
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(MiniBoxTheme.subtleFill)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.75)
-                        )
                     }
-                    .buttonStyle(.plain)
-                    .help("Abrir ou criar perfil para o aplicativo atualmente ativo")
                 }
-
-                Button("Resetar Posição") {
-                    onResetWidgetPosition()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                Button("Redefinir posição", action: onResetWidgetPosition)
+            } label: {
+                Label(contextStore.isContextEngineEnabled ? "Automação" : "Automação pausada",
+                      systemImage: "slider.horizontal.3")
             }
+            .fixedSize()
+            Button {
+                discoveredApps = MiniBoxAppContextStore.discoverInstalledApps()
+                appPickerSearch = ""
+                showingAddAppSheet = true
+            } label: {
+                Label("Adicionar app", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .font(metrics.font(.callout))
+        .padding(.horizontal, metrics.space(14))
+        .padding(.vertical, metrics.space(10))
     }
 
     // MARK: - Left Profile List
@@ -176,11 +120,12 @@ struct MiniBoxAppProfilesView: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5))
+                    .font(metrics.font(11.5))
                     .foregroundStyle(.secondary)
-                TextField("Filtrar apps configurados…", text: $searchQuery)
+                TextField("Buscar perfil ou canal…", text: $searchQuery)
+                    .onSubmit { if let first = filteredProfiles.first { select(first) } }
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(metrics.font(12))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -192,6 +137,9 @@ struct MiniBoxAppProfilesView: View {
 
             ScrollView {
                 LazyVStack(spacing: 5) {
+                    if filteredProfiles.isEmpty {
+                        Text("Nenhum perfil encontrado").foregroundStyle(.secondary)
+                    }
                     ForEach(filteredProfiles) { profile in
                         profileListRow(profile)
                     }
@@ -205,19 +153,17 @@ struct MiniBoxAppProfilesView: View {
                 .frame(height: 1)
 
             HStack {
-                Text("\(contextStore.profiles.count) apps")
-                    .font(.system(size: 11, weight: .medium))
+                Text("\(filteredProfiles.count) apps")
+                    .font(metrics.font(11, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Restaurar presets") {
                     contextStore.resetStarterProfiles()
+                    searchQuery = ""
                     selectedProfileID = contextStore.profiles.first?.id
-                    if let first = contextStore.profiles.first {
-                        syncChannelDraft(for: first)
-                    }
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
+                .font(metrics.font(11, weight: .medium))
                 .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
@@ -230,8 +176,7 @@ struct MiniBoxAppProfilesView: View {
         let isActiveNow = contextStore.activeProfile?.id == profile.id
 
         return Button {
-            selectedProfileID = profile.id
-            syncChannelDraft(for: profile)
+            select(profile)
         } label: {
             HStack(spacing: 9) {
                 appIconView(path: profile.appPath, bundleID: profile.bundleIdentifier, symbol: profile.symbolName, size: 26)
@@ -240,7 +185,7 @@ struct MiniBoxAppProfilesView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Text(profile.appName)
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(metrics.font(12.5, weight: .semibold))
                             .foregroundStyle(profile.isEnabled ? .primary : .secondary)
                             .lineLimit(1)
 
@@ -252,7 +197,7 @@ struct MiniBoxAppProfilesView: View {
                     }
 
                     Text(profile.ruleSummary)
-                        .font(.system(size: 10.5))
+                        .font(metrics.font(10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -261,7 +206,7 @@ struct MiniBoxAppProfilesView: View {
 
                 if !profile.isEnabled {
                     Text("OFF")
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .font(metrics.font(9, weight: .bold, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -284,8 +229,7 @@ struct MiniBoxAppProfilesView: View {
 
     @ViewBuilder
     private var profileInspectorPane: some View {
-        if let idx = selectedProfileIndex, contextStore.profiles.indices.contains(idx) {
-            let profile = contextStore.profiles[idx]
+        if let profile = selectedProfile {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     // Identity card
@@ -299,9 +243,9 @@ struct MiniBoxAppProfilesView: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(profile.appName)
-                                .font(.system(size: 17, weight: .bold))
+                                .font(metrics.font(17, weight: .bold))
                             Text(profile.bundleIdentifier.isEmpty ? "Correspondência por nome do app" : profile.bundleIdentifier)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(metrics.font(11, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
 
@@ -314,7 +258,7 @@ struct MiniBoxAppProfilesView: View {
                             }
                         )) {
                             Text(profile.isEnabled ? "Ativo" : "Pausado")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(metrics.font(12, weight: .semibold))
                         }
                         .toggleStyle(.switch)
 
@@ -322,27 +266,24 @@ struct MiniBoxAppProfilesView: View {
                             let idToDelete = profile.id
                             contextStore.deleteProfile(id: idToDelete)
                             selectedProfileID = contextStore.profiles.first?.id
-                            if let next = contextStore.profiles.first {
-                                syncChannelDraft(for: next)
-                            }
                         } label: {
                             Image(systemName: "trash")
-                                .font(.system(size: 12))
+                                .font(metrics.font(12))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .help("Remover perfil deste aplicativo")
                     }
 
-                    Divider()
+                    effectivePreview(profile)
 
                     // 1. Ticker HUD Behavior
                     VStack(alignment: .leading, spacing: 8) {
                         Text("COMPORTAMENTO DO TICKER HUD AO ENTRAR NESTE APP")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .font(metrics.font(10.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
 
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 8)], spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 152 * metrics.text), spacing: 8)], spacing: 8) {
                             ForEach(MiniBoxAppTickerBehavior.allCases) { behavior in
                                 let selected = profile.tickerBehavior == behavior
                                 Button {
@@ -350,11 +291,11 @@ struct MiniBoxAppProfilesView: View {
                                 } label: {
                                     HStack(spacing: 7) {
                                         Image(systemName: behavior.symbolName)
-                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .font(metrics.font(11.5, weight: .semibold))
                                             .foregroundStyle(selected ? MiniBoxTheme.vermilion : .secondary)
                                         Text(behavior.displayName)
-                                            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                                            .lineLimit(1)
+                                            .font(metrics.font(11.5, weight: selected ? .semibold : .medium))
+                                            .fixedSize(horizontal: false, vertical: true)
                                         Spacer(minLength: 0)
                                     }
                                     .padding(.horizontal, 10)
@@ -376,7 +317,7 @@ struct MiniBoxAppProfilesView: View {
                     // 2. DND & Widget Visibility
                     VStack(alignment: .leading, spacing: 10) {
                         Text("SILÊNCIO & VISIBILIDADE")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .font(metrics.font(10.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
 
                         Toggle(isOn: Binding(
@@ -387,9 +328,9 @@ struct MiniBoxAppProfilesView: View {
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Ativar DND Automático (Não Perturbe)")
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(metrics.font(12.5, weight: .semibold))
                                 Text("Silencia sons e promoções do Ticker enquanto este app estiver em foco, restaurando ao sair.")
-                                    .font(.system(size: 11))
+                                    .font(metrics.font(11))
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -400,14 +341,14 @@ struct MiniBoxAppProfilesView: View {
                     // 3. Quick Chat Pi Workspace Binding
                     VStack(alignment: .leading, spacing: 8) {
                         Text("PASTA DO PROJETO PARA QUICK CHAT (⚡ PI FULL POWER)")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .font(metrics.font(10.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
 
                         HStack(spacing: 8) {
                             Image(systemName: "folder.fill")
                                 .foregroundStyle(MiniBoxTheme.signalAmber)
                             Text(profile.defaultWorkspacePath ?? "Nenhuma pasta vinculada (usa projeto padrão do Quick Chat)")
-                                .font(.system(size: 12, design: profile.defaultWorkspacePath != nil ? .monospaced : .default))
+                                .font(metrics.font(12, design: profile.defaultWorkspacePath != nil ? .monospaced : .default))
                                 .foregroundStyle(profile.defaultWorkspacePath != nil ? .primary : .secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -438,25 +379,16 @@ struct MiniBoxAppProfilesView: View {
                     // 4. Focus Channels & Quick Prompt Hint
                     VStack(alignment: .leading, spacing: 10) {
                         Text("CANAIS EM FOCO & AÇÃO RÁPIDA NO HOVER")
-                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .font(metrics.font(10.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Canais em destaque (separados por vírgula)")
-                                .font(.system(size: 11.5, weight: .medium))
-                            TextField("ex.: deploys, agents, ci", text: $channelDraft)
-                                .textFieldStyle(.roundedBorder)
-                                .onSubmit {
-                                    commitChannelDraft(for: profile)
-                                }
-                                .onChange(of: channelDraft) { _, _ in
-                                    commitChannelDraft(for: profile)
-                                }
+                        ProfileChannelsEditor(channels: profile.focusChannels) { channels in
+                            updateProfile(profile) { $0.focusChannels = channels }
                         }
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Prompt rápido sugerido no MiniBox (envia como rascunho seguro para o ⚡ Pi)")
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(metrics.font(11.5, weight: .medium))
                             TextField(
                                 "ex.: Revise o diff atual ou explique o erro neste repositório",
                                 text: Binding(
@@ -475,17 +407,53 @@ struct MiniBoxAppProfilesView: View {
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "app.badge.checkmark")
-                    .font(.system(size: 32))
+                    .font(metrics.font(32))
                     .foregroundStyle(.secondary)
                 Text("Selecione ou adicione um aplicativo")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(metrics.font(14, weight: .semibold))
                 Text("Configure como o painel MiniBox e o Quick Chat ⚡ Pi se comportam em cada app do seu Mac.")
-                    .font(.system(size: 12))
+                    .font(metrics.font(12))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // Read only the selected rules. Simulating activation would change the real HUD and DND.
+    private func effectivePreview(_ profile: MiniBoxAppHoverProfile) -> some View {
+        let effective = contextStore.isContextEngineEnabled && profile.isEnabled ? profile : nil
+        let layout = contextStore.autoSwitchTickerLayout ? effective?.tickerBehavior ?? .keep : .keep
+        let channels = (effective?.focusChannels ?? []).map { "#\($0)" }.joined(separator: "  ")
+        let prompt = effective?.quickPromptHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return MiniAppSurface(padding: 12, elevated: true) {
+            VStack(alignment: .leading, spacing: metrics.space(6)) {
+                Label("Prévia ao ativar \(profile.appName)", systemImage: "eye")
+                    .font(metrics.font(.headline))
+                if effective == nil {
+                    Text(profile.isEnabled ? "Automação por app desligada" : "Perfil pausado")
+                        .foregroundStyle(MiniBoxTheme.signalAmber)
+                }
+                Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: metrics.space(5)) {
+                    previewRow("Ticker", layout.displayName + (effective != nil && !contextStore.autoSwitchTickerLayout
+                        ? " · troca automática desligada" : ""))
+                    previewRow("DND", effective?.enableDND == true ? "Ativar enquanto estiver em foco" : "Usar ajuste global")
+                    previewRow("Projeto Pi", effective?.defaultWorkspacePath ?? "Padrão do Quick Chat")
+                    previewRow("Canais", channels.isEmpty ? "Sem filtro do perfil" : channels)
+                    previewRow("Quick Chat", prompt.isEmpty ? "Sem sugestão" : prompt)
+                }
+                .textSelection(.enabled)
+            }
+            .font(metrics.font(.callout))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func previewRow(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary).fixedSize()
+            Text(value).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -504,9 +472,9 @@ struct MiniBoxAppProfilesView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Adicionar Qualquer App do macOS")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(metrics.font(15, weight: .bold))
                     Text("Escolha um app em execução, instalado em /Applications ou selecione qualquer .app no Finder.")
-                        .font(.system(size: 11.5))
+                        .font(metrics.font(11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -542,8 +510,7 @@ struct MiniBoxAppProfilesView: View {
                                 appPath: app.path.isEmpty ? nil : app.path,
                                 symbolName: "app.badge.checkmark"
                             )
-                            selectedProfileID = saved.id
-                            syncChannelDraft(for: saved)
+                            select(saved)
                             showingAddAppSheet = false
                         } label: {
                             HStack(spacing: 10) {
@@ -551,10 +518,10 @@ struct MiniBoxAppProfilesView: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     HStack(spacing: 6) {
                                         Text(app.name)
-                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .font(metrics.font(12.5, weight: .semibold))
                                         if app.isRunning {
                                             Text("ABERTO")
-                                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                                .font(metrics.font(8.5, weight: .bold, design: .monospaced))
                                                 .foregroundStyle(MiniBoxTheme.signalGreen)
                                                 .padding(.horizontal, 5)
                                                 .padding(.vertical, 1.5)
@@ -562,7 +529,7 @@ struct MiniBoxAppProfilesView: View {
                                         }
                                     }
                                     Text(app.bundleIdentifier)
-                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .font(metrics.font(10.5, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -605,7 +572,7 @@ struct MiniBoxAppProfilesView: View {
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
             } else {
                 Image(systemName: symbol)
-                    .font(.system(size: size * 0.55, weight: .semibold))
+                    .font(metrics.font(size * 0.55, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: size, height: size)
                     .background(
@@ -616,38 +583,26 @@ struct MiniBoxAppProfilesView: View {
         }
     }
 
+    private func select(_ profile: MiniBoxAppHoverProfile) {
+        selectedProfileID = profile.id
+        choosingProfile = false
+        searchQuery = ""
+    }
+
     private func syncRequestedSelection() {
         if let requested = contextStore.requestedFocusProfileID,
            let match = contextStore.profiles.first(where: { $0.id == requested }) {
-            selectedProfileID = match.id
-            syncChannelDraft(for: match)
+            select(match)
             contextStore.requestedFocusProfileID = nil
-            return
+        } else if selectedProfile == nil {
+            selectedProfileID = contextStore.profiles.first?.id
         }
-        if selectedProfileID == nil, let first = contextStore.profiles.first {
-            selectedProfileID = first.id
-            syncChannelDraft(for: first)
-        } else if let currentID = selectedProfileID,
-                  let current = contextStore.profiles.first(where: { $0.id == currentID }) {
-            syncChannelDraft(for: current)
-        }
-    }
-
-    private func syncChannelDraft(for profile: MiniBoxAppHoverProfile) {
-        channelDraft = profile.focusChannels.joined(separator: ", ")
-    }
-
-    private func commitChannelDraft(for profile: MiniBoxAppHoverProfile) {
-        let parsed = channelDraft
-            .split(whereSeparator: { $0 == "," || $0 == " " || $0 == ";" })
-            .map(String.init)
-        updateProfile(profile) { $0.focusChannels = MiniBoxAppHoverProfile.normalizeChannels(parsed) }
     }
 
     private func updateProfile(_ current: MiniBoxAppHoverProfile, mutate: (inout MiniBoxAppHoverProfile) -> Void) {
-        var copy = current
+        guard var copy = selectedProfile, copy.id == current.id else { return }
         mutate(&copy)
-        _ = contextStore.upsertProfile(copy)
+        if copy != selectedProfile { contextStore.upsertProfile(copy) }
     }
 
     private func pickWorkspaceFolder(for profile: MiniBoxAppHoverProfile) {
@@ -681,9 +636,46 @@ struct MiniBoxAppProfilesView: View {
                 appPath: parsed.appPath,
                 symbolName: parsed.symbolName
             )
-            selectedProfileID = saved.id
-            syncChannelDraft(for: saved)
+            select(saved)
             showingAddAppSheet = false
         }
+    }
+}
+
+private struct ProfileChannelsEditor: View {
+    @Environment(\.miniboxScale) private var metrics
+    let channels: [String]
+    let apply: ([String]) -> Void
+    @State private var draft: String?
+
+    private var normalized: [String] {
+        guard let draft else { return channels }
+        let names = draft.split { $0.isWhitespace || $0 == "," || $0 == ";" }.map(String.init)
+        return MiniBoxAppHoverProfile.normalizeChannels(names)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Canais em foco · separe por vírgula, espaço ou ponto e vírgula")
+                .font(metrics.font(.callout))
+            HStack {
+                TextField("deploys, agents, ci", text: Binding(
+                    get: { draft ?? channels.joined(separator: ", ") },
+                    set: { draft = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(commit)
+                Button("Aplicar", action: commit).disabled(draft == nil)
+            }
+            if draft != nil {
+                Text(normalized.isEmpty ? "Remover filtro de canais" : "Salvar como #\(normalized.joined(separator: "  #"))")
+                    .font(metrics.font(.caption)).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func commit() {
+        if normalized != channels { apply(normalized) }
+        draft = nil
     }
 }

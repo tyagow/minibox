@@ -53,6 +53,8 @@ public struct TickerMainView: View {
     }
 
     // Agents tab state
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var previewSplit = false
     @State private var selectedPackKind: AgentPackKind = .claudeMD
 
     // Urgency Rules inline composer state
@@ -872,92 +874,53 @@ public struct TickerMainView: View {
     // MARK: - Tab 2: Design — Live Mini Preview
 
     private var liveMiniPreviewSection: some View {
-        let previewItem = store.activeItems.first
-        let previewHeadline = previewItem?.text ?? "MiniBox Ticker Studio — ultra-clean ambient news strip tuned to your desktop."
-        let previewSource = (previewItem?.source ?? "MINIBOX").uppercased()
-        let previewAge = previewItem?.shortAgeLabel ?? "now"
-        let accentColor = config.accentSwatch.color
-        let fgColor = config.appearanceTheme.previewForeground
-        let bgColor = config.appearanceTheme.previewBackground
-
+        let scale = config.displayScale.metrics(.ticker)
+        let palette = TickerHUDPalette(theme: config.appearanceTheme, opacity: config.opacity,
+                                       accent: config.accentSwatch.color, colorScheme: colorScheme)
+        let style = palette.visualStyle
+        let accent = config.accentSwatch.color
         return VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
             MiniAppSectionHeader("Live HUD Preview") {
-                Text(
-                    config.displayMode == .scroll
-                        ? "\(config.displayMode.displayName) · \(config.direction.displayName) · \(config.speed.displayName)"
-                        : "\(config.displayMode.displayName) · \(Int(config.calmIntervalSeconds))s"
-                )
-                .font(MiniBoxTheme.fontMonoCaption)
-                .foregroundStyle(.secondary)
+                Picker("Layout", selection: $previewSplit) {
+                    Text("Inbox").tag(false)
+                    Text("Split").tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 152)
             }
-
-            ZStack {
-                // Subtle desktop wallpaper backdrop so opacity & corner radius read immediately
-                RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: config.appearanceTheme == .frostedLight
-                                ? [Color(red: 0.78, green: 0.84, blue: 0.90), Color(red: 0.88, green: 0.86, blue: 0.91)]
-                                : [Color(red: 0.14, green: 0.17, blue: 0.22), Color(red: 0.08, green: 0.10, blue: 0.14)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
-                            .strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.8)
-                    )
-
-                // Live miniature HUD strip
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(accentColor)
-                        .frame(width: 7, height: 7)
-
-                    if config.showSourceBadges {
-                        Text(previewSource)
-                            .font(.system(size: max(9, config.fontSize - 3), weight: .bold, design: .monospaced))
-                            .foregroundStyle(accentColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(accentColor.opacity(0.18)))
-                    }
-
-                    Text(previewHeadline)
-                        .font(.system(size: config.fontSize, weight: .medium, design: config.fontStyle.fontDesign))
-                        .foregroundStyle(fgColor)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: 4)
-
-                    if config.showTimestamps {
-                        Text(previewAge)
-                            .font(.system(size: max(9, config.fontSize - 2.5), weight: .medium, design: .monospaced))
-                            .foregroundStyle(fgColor.opacity(0.55))
-                    }
+            HStack(alignment: .top, spacing: scale.space(12)) {
+                if previewSplit {
+                    VStack(alignment: .leading, spacing: scale.space(10)) {
+                        Label("Fila · 2", systemImage: "tray").foregroundStyle(style.secondaryText)
+                        Text("Deploy Agent\nVersão 2.14.0").fontWeight(.semibold)
+                            .padding(scale.space(8)).background(accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                        Text("CI · 42 testes\nTudo passou").foregroundStyle(style.secondaryText)
+                    }.font(scale.font(.caption)).frame(maxWidth: 150, alignment: .leading)
+                    Divider()
                 }
-                .padding(.horizontal, 14)
-                .frame(height: config.density.barHeight)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
-                        .fill(bgColor.opacity(config.opacity))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: config.cornerRadius, style: .continuous)
-                        .strokeBorder(
-                            config.appearanceTheme == .frostedLight
-                                ? Color.black.opacity(0.12)
-                                : Color.white.opacity(0.16),
-                            lineWidth: 0.8
-                        )
-                )
-                .shadow(color: Color.black.opacity(0.28), radius: 10, y: 4)
-                .padding(.horizontal, config.position == .floating ? 34 : 14)
-                .padding(.vertical, 20)
+                VStack(alignment: .leading, spacing: scale.space(8)) {
+                    Label("Deploy Agent  ·  #teste-local", systemImage: "bolt.fill")
+                        .foregroundStyle(accent).font(scale.font(.caption).weight(.semibold))
+                    Text("Liberar a versão 2.14.0?")
+                        .font(scale.font(config.fontSize, weight: .semibold, design: config.fontStyle.fontDesign))
+                    Text("15 min de canário sem erros. Latência p99 de 42 ms.")
+                        .font(scale.font(.callout)).foregroundStyle(style.secondaryText)
+                    if let series = Self.demoVisual.series {
+                        TickerVisualChartView(series: series, accent: accent, height: 48, style: style, compact: true)
+                    }
+                    TickerCardActionFlowLayout(spacing: scale.space(8), lineSpacing: scale.space(6)) {
+                        ForEach(Self.demoActions) { action in
+                            Text(action.label).font(scale.font(12.5, weight: .semibold))
+                                .padding(.horizontal, scale.space(10)).frame(minHeight: scale.controlHeight(29))
+                                .background((action.style == .primary ? accent.opacity(0.24) : style.surface),
+                                            in: RoundedRectangle(cornerRadius: scale.corner(8)))
+                        }
+                    }.accessibilityLabel("Exemplo de ações")
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity)
+            .foregroundStyle(style.primaryText)
+            .padding(scale.space(12))
+            .background(palette.cardBackdropTint).background(.ultraThinMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: config.cornerRadius))
+            .environment(\.colorScheme, palette.preferredColorScheme ?? colorScheme)
         }
     }
 
@@ -2027,24 +1990,49 @@ public struct TickerMainView: View {
         .opacity(rule.isEnabled ? 1.0 : 0.62)
     }
 
+    private static let demoActions = [
+        TickerCardAction(id: "approve", label: "Aprovar", style: .primary),
+        TickerCardAction(id: "revise", label: "Pedir revisão")
+    ]
+
+    private static let demoVisual = TickerVisualPayload(
+        metrics: [.init(label: "Erros 5xx", value: "0", tone: .good),
+                  .init(label: "Latência p99", value: "42 ms", delta: "−9 ms", tone: .good)],
+        series: .init(title: "Latência p99", unit: "ms",
+                      points: [51.0, 48, 50, 46, 43, 42].enumerated().map {
+                          TickerChartPoint(label: "\($0.offset * 3) min", value: $0.element)
+                      }, threshold: 80),
+        diagramMermaid: "flowchart LR\nA[Canário 10%] --> B[Revisão] --> C[100%]"
+    )
+
     private func testTwoWayCard() {
         let interaction = TickerInteractionState(
             templateID: "approval", provenance: "Simulação local · Deploy Agent", ownerPrincipalID: "local",
             expiresAt: Date().addingTimeInterval(1800),
-            actions: [.init(id: "approve", label: "Aprovar", style: .primary),
-                      .init(id: "revise", label: "Pedir revisão")],
+            actions: Self.demoActions,
             blocks: [.keyValue(id: "canary", title: "Teste local · v2.14.0", rows: [
-                .init(label: "Erros 5xx", value: "0 em 15 min"),
-                .init(label: "Latência p99", value: "42 ms")
-            ])],
+                .init(label: "Ambiente", value: "Produção simulada"),
+                .init(label: "Tráfego", value: "10% → 100%"),
+                .init(label: "Limite p99", value: "80 ms")
+            ]), .codeDiff(id: "rollout", title: "rollout.yaml", language: "diff",
+                          snippet: "- traffic_percent: 10\n+ traffic_percent: 100")],
             input: .init(placeholder: "Nota opcional")
         )
         guard let item = store.post(
             text: "Simulação local · Liberar a versão 2.14.0?",
             details: "Sua resposta fica no Ticker. Nenhum deploy será executado.",
-            fullContent: "A versão recebeu 10% do tráfego por 15 minutos, sem erros 5xx. A latência p99 caiu de 51 para 42 ms. Se passar de 80 ms, o plano é voltar à versão anterior.",
+            fullContent: """
+            ## Canário
+            A versão recebeu 10% do tráfego por 15 minutos, sem erros 5xx. A latência p99 caiu de 51 para 42 ms.
+
+            ## Alteração proposta
+            Direcionar 100% do tráfego para a versão 2.14.0 e acompanhar a latência por mais 15 minutos.
+
+            ## Reversão
+            Se o p99 passar de 80 ms, voltar à versão anterior. Esta simulação não executa ações externas.
+            """,
             source: "Deploy Agent", channel: "teste-local", messageType: "approval", priority: .urgent,
-            ttlMinutes: 30, interaction: interaction
+            visual: Self.demoVisual, ttlMinutes: 30, interaction: interaction
         ) else {
             ToastHUD.shared.show(title: "Não foi possível salvar o card de teste", symbolName: "exclamationmark.triangle")
             return
@@ -2392,11 +2380,12 @@ public struct TickerMainView: View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
             MiniAppSectionHeader("Live MCP Board Server") {
                 MiniAppActionButton(
-                    server.status.isRunning ? "Restart Server" : "Start Server",
+                    !config.mcpEnabled ? "Enable & Start Server" : (server.status.isRunning ? "Restart Server" : "Start Server"),
                     symbolName: "arrow.clockwise",
                     variant: .secondary,
                     size: .compact
                 ) {
+                    if !config.mcpEnabled { config.mcpEnabled = true }
                     onRestartServer()
                 }
             }

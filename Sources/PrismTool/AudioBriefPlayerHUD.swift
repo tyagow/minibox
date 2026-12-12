@@ -33,6 +33,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
     private var panel: AudioBriefHUDPanel?
     private var generationTask: Task<Void, Never>?
 
+    static let playbackOwner = "audiobrief"
     private static let cardWidth: CGFloat = 380
     private static let shadowInset: CGFloat = 24
 
@@ -43,12 +44,16 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         self.speechEngine = speechEngine
         self.config = config
         super.init()
-        self.speechEngine.onAudioFileSaved = { [weak self] url in
-            guard let self, var record = self.hudState.record else { return }
-            record.audioFilePath = url.path
-            self.hudState.record = record
-            self.config.attachAudioFile(url, toRecordID: record.id)
-            self.onBriefAudioSaved?(record, url)
+    }
+
+    private func speakRecord(_ record: AudioBriefRecord) {
+        speechEngine.speak(text: record.script, language: record.languageCode,
+                           config: config, ownerID: Self.playbackOwner) { [weak self] url in
+            guard let self, var current = self.hudState.record, current.id == record.id else { return }
+            current.audioFilePath = url.path
+            self.hudState.record = current
+            self.config.attachAudioFile(url, toRecordID: current.id)
+            self.onBriefAudioSaved?(current, url)
         }
     }
 
@@ -118,11 +123,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
                 self.hudState.phase = .ready
                 self.updatePanelHeight()
 
-                self.speechEngine.speak(
-                    text: record.script,
-                    language: record.languageCode,
-                    config: self.config
-                )
+                self.restartPlayback()
             } catch let error as AudioBriefGeneratorError {
                 guard !Task.isCancelled else { return }
                 switch error {
@@ -177,11 +178,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         hudState.phase = .ready
         updatePanelHeight()
 
-        speechEngine.speak(
-            text: record.script,
-            language: record.languageCode,
-            config: config
-        )
+        speakRecord(record)
     }
 
     /// Switches output language (`Auto / PT-BR / EN`) and re-briefs the current input immediately.
@@ -215,15 +212,11 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         presentPanelIfNeeded()
         updatePanelHeight()
 
-        speechEngine.speak(
-            text: record.script,
-            language: record.languageCode,
-            config: config
-        )
+        speakRecord(record)
     }
 
     private var isAudioBriefOwnedPlayback: Bool {
-        speechEngine.activeOwnerID == nil || speechEngine.activeOwnerID == "audiobrief"
+        speechEngine.activeOwnerID == Self.playbackOwner
     }
 
     public func togglePlayPause() {
@@ -247,15 +240,9 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func restartPlayback() {
-        if let record = hudState.record {
-            speechEngine.speak(
-                text: record.script,
-                language: record.languageCode,
-                config: config
-            )
-        } else {
-            speechEngine.restart()
-        }
+        guard speechEngine.state == .idle || isAudioBriefOwnedPlayback,
+              let record = hudState.record else { return }
+        speakRecord(record)
     }
 
     public func stopPlayback() {
@@ -266,9 +253,9 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func cycleSpeed() {
-        let next = config.speedPreset.next
-        config.speedPreset = next
-        speechEngine.updateRate(next.speechRate, restartIfSpeaking: true)
+        guard speechEngine.state == .idle || isAudioBriefOwnedPlayback else { return }
+        config.speedPreset = config.speedPreset.next
+        restartPlayback()
     }
 
     public func toggleTranscript() {
@@ -437,7 +424,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         case .offlineFallbackOffer, .error:
             baseCardHeight = 196
         case .ready:
-            baseCardHeight = hudState.showTranscript ? 326 : 176
+            baseCardHeight = hudState.showTranscript ? 362 : 212
         }
         return baseCardHeight + Self.shadowInset * 2
     }
@@ -496,7 +483,7 @@ private struct AudioBriefPlayerHUDView: View {
     let onDismiss: () -> Void
 
     private var isSpeaking: Bool {
-        speechEngine.state == .speaking
+        canPlay && speechEngine.state == .speaking
     }
 
     private var sourceLabel: String {
@@ -528,7 +515,13 @@ private struct AudioBriefPlayerHUDView: View {
                 fallbackBanner(message: message, isOffline: false)
 
             case .ready:
-                playbackProgressSection
+                if canPlay {
+                    playbackProgressSection
+                } else {
+                    Label("Outra narração em andamento", systemImage: "waveform")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                voiceRow
                 transportRow
 
                 if state.showTranscript, let script = state.record?.script {
@@ -604,6 +597,7 @@ private struct AudioBriefPlayerHUDView: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
+                    .disabled(!canPlay)
                     .help("Switch briefing language (Auto / PT-BR / English)")
 
                     if state.record?.usedFallback == true {
@@ -743,6 +737,32 @@ private struct AudioBriefPlayerHUDView: View {
         )
     }
 
+    private var canPlay: Bool {
+        speechEngine.state == .idle || speechEngine.activeOwnerID == AudioBriefPlayerHUDController.playbackOwner
+    }
+
+    private var voiceRow: some View {
+        let language = state.record?.languageCode ?? state.detectedLanguageCode
+        return HStack(spacing: 6) {
+            Picker("Provedor", selection: Binding(get: { config.voiceProvider }, set: { provider in
+                guard config.voiceProvider != provider else { return }
+                config.voiceProvider = provider
+                onRestart()
+            })) {
+                ForEach(AudioBriefVoiceProvider.allCases) { Text($0.shortBadge).tag($0) }
+            }
+            .labelsHidden()
+            .frame(width: 102)
+            Text(language.lowercased().hasPrefix("pt") ? "PT-BR" : "EN-US")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(AudioBriefTheme.accent)
+            AudioBriefVoicePicker(config: config, languageCode: language, onSelection: onRestart)
+                .frame(minWidth: 0, maxWidth: .infinity)
+        }
+        .controlSize(.small)
+        .disabled(!canPlay)
+    }
+
     // MARK: - Live Progress Bar & Voice Meta
 
     private var playbackProgressSection: some View {
@@ -846,10 +866,13 @@ private struct AudioBriefPlayerHUDView: View {
                 )
             }
             .buttonStyle(.plain)
+            .disabled(!canPlay)
             .help("Play or Pause briefing")
 
             hudControlButton(symbol: "gobackward", help: "Restart from beginning", action: onRestart)
+                .disabled(!canPlay)
             hudControlButton(symbol: "stop.fill", help: "Stop playback", action: onStop)
+                .disabled(!canPlay)
 
             Spacer(minLength: 6)
 
@@ -864,6 +887,7 @@ private struct AudioBriefPlayerHUDView: View {
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
             }
             .buttonStyle(.plain)
+            .disabled(!canPlay)
             .help("Cycle playback speed (1.0× / 1.2× / 1.4×)")
 
             // Copy Audio MP3 file (for ⌘V into Slack/WhatsApp/Finder)
