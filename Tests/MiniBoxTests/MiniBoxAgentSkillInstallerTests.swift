@@ -94,4 +94,14 @@ struct MiniBoxAgentSkillInstallerTests {
             #expect(try String(contentsOf: original, encoding: .utf8) == "safe")
         }
     }
+
+    @Test("The copied instruction works with the skill, MCP or plain HTTP, and the skill knows the spoken phrase")
+    func copiedInstruction() {
+        let prompt = MiniBoxAgentSkillInstaller.quickTalkToMePrompt(serverPort: 5432)
+        #expect(prompt.hasPrefix("A partir de agora, me responda pelo Ticker"))
+        for route in ["minibox-2way", "http://127.0.0.1:5432/mcp", "http://127.0.0.1:5432/api/v1/skill.md"] {
+            #expect(prompt.contains(route))
+        }
+        #expect(MiniBoxAgentSkillInstaller.canonicalSkillMarkdown().contains("me responde pelo ticker"))
+    }
 }
