@@ -63,7 +63,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "arrow.uturn.backward",
-                        tooltip: "Undo (⌘Z)",
+                        tooltip: "Desfazer (⌘Z)",
                         disabled: !state.canUndo
                     ) {
                         state.onUndo?()
@@ -71,7 +71,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "arrow.uturn.forward",
-                        tooltip: "Redo (⌘⇧Z)",
+                        tooltip: "Refazer (⌘⇧Z)",
                         disabled: !state.canRedo
                     ) {
                         state.onRedo?()
@@ -79,7 +79,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "trash",
-                        tooltip: "Clear All Annotations",
+                        tooltip: "Apagar todos os desenhos",
                         disabled: state.annotationCount == 0
                     ) {
                         state.onClear?()
@@ -89,14 +89,14 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "pin.fill",
-                        tooltip: "Pin to Screen (⌘P)"
+                        tooltip: "Fixar na tela (⌘P)"
                     ) {
                         state.onPin?()
                     }
 
                     HUDActionButton(
                         symbol: "square.and.arrow.down",
-                        tooltip: "Save PNG (⌘S)"
+                        tooltip: "Salvar PNG (⌘S)"
                     ) {
                         state.onSave?()
                     }
@@ -118,7 +118,7 @@ struct FloatingToolbarView: View {
                     }
 
                     MiniAppActionButton(
-                        "Copy",
+                        "Copiar",
                         symbolName: "doc.on.doc.fill",
                         variant: .primary,
                         size: .compact,
@@ -126,11 +126,11 @@ struct FloatingToolbarView: View {
                     ) {
                         state.onCopy?()
                     }
-                    .help("Copy to Clipboard (⌘C or Enter)")
+                    .help("Copiar (⌘C ou Enter)")
 
                     HUDActionButton(
                         symbol: "xmark",
-                        tooltip: "Cancel (Esc)",
+                        tooltip: "Sair (Esc)",
                         tint: MiniBoxTheme.signalRed
                     ) {
                         state.onCancel?()
@@ -182,7 +182,7 @@ struct FloatingToolbarView: View {
 
                 if !compact {
                     Spacer(minLength: 6)
-                    hudShortcutHint("↵", label: "Copy")
+                    hudShortcutHint("↵", label: "Copiar")
                     hudShortcutHint("⌘I", label: "Chat")
                 }
             }
@@ -372,7 +372,7 @@ private struct HUDStrokePresetButton: View {
                 isHovering = hovering
             }
         }
-        .help("Stroke width \(width.formatted()) pt ([ / ] or scroll)")
+        .help("Espessura \(width.formatted()) pt ([ e ] ou rolagem)")
     }
 }
 
@@ -416,7 +416,7 @@ private struct HUDFillToggleButton: View {
                 isHovering = hovering
             }
         }
-        .help("Toggle filled shape (or hold Option)")
+        .help("Forma cheia (ou segure Option)")
     }
 }
 

@@ -34,7 +34,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             } catch {
                 self.isActive = false
                 ToastHUD.shared.show(
-                    title: "Capture Failed",
+                    title: "A captura falhou",
                     subtitle: error.localizedDescription,
                     symbolName: "exclamationmark.triangle.fill",
                     accent: .orange,
@@ -157,6 +157,10 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
                 canvas.selectionRect = initialSelection
             }
             canvas.delegate = self
+            if isMouseScreen {
+                canvas.hasPointer = true
+                canvas.currentMousePoint = canvas.convert(panel.convertPoint(fromScreen: mouseLocation), from: nil)
+            }
             panel.contentView = canvas
 
             panels.append(panel)
@@ -210,19 +214,19 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         if copied {
             let subtitle: String
             if saved != nil {
-                subtitle = "\(Int(pixelSize.width)) × \(Int(pixelSize.height)) px • Saved to Gallery"
+                subtitle = "\(Int(pixelSize.width)) × \(Int(pixelSize.height)) px · guardada na galeria"
             } else {
                 subtitle = "\(Int(pixelSize.width)) × \(Int(pixelSize.height)) px"
             }
             ToastHUD.shared.show(
-                title: "Copied to Clipboard",
+                title: "Captura copiada",
                 subtitle: subtitle,
                 symbolName: "doc.on.clipboard.fill",
                 accent: .green
             )
         } else {
             ToastHUD.shared.show(
-                title: "Clipboard Copy Failed",
+                title: "Não consegui copiar",
                 symbolName: "exclamationmark.triangle.fill",
                 accent: .orange
             )
@@ -238,7 +242,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         savePanel.canCreateDirectories = true
         savePanel.directoryURL = defaultSaveDirectory
         savePanel.nameFieldStringValue = ScreenCaptureService.defaultFilename()
-        savePanel.title = "Save Annotated Screenshot"
+        savePanel.title = "Salvar a captura"
 
         savePanel.showHere()
         if savePanel.runModal() == .OK, let url = savePanel.url {
@@ -257,14 +261,14 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
                     ScreenCaptureService.copyToClipboard(image)
                 }
                 ToastHUD.shared.show(
-                    title: "Saved Screenshot",
+                    title: "Captura salva",
                     subtitle: url.lastPathComponent,
                     symbolName: "checkmark.circle.fill",
                     accent: .green
                 )
             } catch {
                 ToastHUD.shared.show(
-                    title: "Save Failed",
+                    title: "Não consegui salvar",
                     subtitle: error.localizedDescription,
                     symbolName: "exclamationmark.triangle.fill",
                     accent: .red,
@@ -280,8 +284,8 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         dismissAll()
         PinnedImageManager.shared.pin(image: image, initialScreenRect: screenRect)
         ToastHUD.shared.show(
-            title: saved == nil ? "Pinned" : "Pinned & Saved",
-            subtitle: "Drag to move • Hover for actions",
+            title: saved == nil ? "Fixada na tela" : "Fixada na tela e guardada",
+            subtitle: "Arraste para mover. Passe o mouse para ver as ações",
             symbolName: "pin.fill",
             accent: .orange
         )
@@ -318,7 +322,7 @@ enum SnapShotHandoff {
     static func askPrism(_ image: CGImage) {
         guard let pngData = AnnotationRenderer.pngData(from: image) else {
             ToastHUD.shared.show(
-                title: "Unable to Encode Screenshot",
+                title: "Não consegui preparar a captura",
                 symbolName: "exclamationmark.triangle.fill",
                 accent: MiniBoxTheme.signalAmber,
                 duration: 2.5

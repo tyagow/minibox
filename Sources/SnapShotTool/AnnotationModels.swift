@@ -19,16 +19,16 @@ public enum AnnotationTool: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .select: return "Select / Move"
-        case .pen: return "Pen"
-        case .highlighter: return "Highlighter"
-        case .arrow: return "Arrow"
-        case .line: return "Line"
-        case .rectangle: return "Rectangle"
-        case .ellipse: return "Ellipse"
-        case .text: return "Text"
-        case .pixelate: return "Blur / Pixelate"
-        case .stepBadge: return "Step Number"
+        case .select: return "Selecionar e mover"
+        case .pen: return "Caneta"
+        case .highlighter: return "Marca-texto"
+        case .arrow: return "Seta"
+        case .line: return "Linha"
+        case .rectangle: return "Retângulo"
+        case .ellipse: return "Elipse"
+        case .text: return "Texto"
+        case .pixelate: return "Borrar"
+        case .stepBadge: return "Número"
         }
     }
 

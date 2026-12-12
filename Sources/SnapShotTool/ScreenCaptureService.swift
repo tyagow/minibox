@@ -20,11 +20,11 @@ public enum ScreenCaptureError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .permissionDenied:
-            return "Screen Recording permission is required to capture the screen."
+            return "Falta a permissão para gravar a tela."
         case .noDisplaysFound:
-            return "No active displays found to capture."
+            return "Nenhum monitor ligado."
         case .captureFailed(let message):
-            return "Screen capture failed: \(message)"
+            return "A captura falhou: \(message)"
         }
     }
 }
@@ -109,7 +109,7 @@ public enum ScreenCaptureService {
 
     public static func savePNG(_ image: CGImage, to url: URL) throws {
         guard let data = AnnotationRenderer.pngData(from: image) else {
-            throw ScreenCaptureError.captureFailed("Could not encode PNG data.")
+            throw ScreenCaptureError.captureFailed("não consegui gerar o PNG.")
         }
         try data.write(to: url, options: .atomic)
     }

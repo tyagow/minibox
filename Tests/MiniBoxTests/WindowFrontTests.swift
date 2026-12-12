@@ -28,7 +28,7 @@ struct WindowFrontTests {
     func oneWayToTheFront() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let files = FileManager.default.enumerator(at: root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil)
-        let allowed = ["MiniBoxWindowFront.swift", "Permissions.swift"]
+        let allowed = ["MiniBoxWindowFront.swift"]
         var found: [String] = []
         while let file = files?.nextObject() as? URL {
             guard file.pathExtension == "swift", !allowed.contains(file.lastPathComponent) else { continue }

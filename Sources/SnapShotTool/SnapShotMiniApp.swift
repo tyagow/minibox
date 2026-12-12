@@ -70,7 +70,7 @@ public final class SnapShotMiniApp: MiniApp {
         [
             MiniAppShortcutAction(
                 id: Self.pasteLastActionID,
-                title: "Paste Last Screenshot",
+                title: "Colar a última captura",
                 symbolName: "doc.on.clipboard.fill",
                 defaultHotkey: .ctrlShiftV
             ) { [weak self] in
@@ -78,7 +78,7 @@ public final class SnapShotMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.galleryActionID,
-                title: "Open SnapShot Gallery",
+                title: "Abrir a galeria de capturas",
                 symbolName: "photo.stack.fill",
                 defaultHotkey: .ctrlShiftG
             ) { [weak self] in
@@ -92,35 +92,35 @@ public final class SnapShotMiniApp: MiniApp {
         return [
             MiniAppMenuAction(
                 id: "snapshot.region",
-                title: "Capture Region & Annotate",
+                title: "Capturar e desenhar",
                 symbolName: "crop"
             ) { [weak self] in
                 self?.captureRegion()
             },
             MiniAppMenuAction(
                 id: Self.pasteLastActionID,
-                title: "Paste Last Screenshot",
+                title: "Colar a última captura",
                 symbolName: "doc.on.clipboard.fill"
             ) { [weak self] in
                 self?.pasteLastScreenshot()
             },
             MiniAppMenuAction(
                 id: Self.galleryActionID,
-                title: count > 0 ? "Screenshots Gallery (\(count))" : "Screenshots Gallery",
+                title: count > 0 ? "Galeria de capturas (\(count))" : "Galeria de capturas",
                 symbolName: "photo.stack"
             ) { [weak self] in
                 self?.openGallery()
             },
             MiniAppMenuAction(
                 id: "snapshot.fullscreen",
-                title: "Capture Full Screen & Annotate",
+                title: "Capturar a tela inteira",
                 symbolName: "rectangle.dashed"
             ) { [weak self] in
                 self?.captureFullScreen()
             },
             MiniAppMenuAction(
                 id: "snapshot.openFolder",
-                title: "Open Screenshots Folder in Finder",
+                title: "Abrir a pasta das capturas",
                 symbolName: "folder.fill"
             ) {
                 SnapShotStorage.shared.openFolderInFinder()
@@ -165,8 +165,8 @@ public final class SnapShotMiniApp: MiniApp {
 
         guard let (image, label) = resolved else {
             ToastHUD.shared.show(
-                title: "No Screenshots Yet",
-                subtitle: "Take a screenshot first with ⌘⇧X",
+                title: "Nenhuma captura ainda",
+                subtitle: "Faça uma com ⌘⇧X",
                 symbolName: "photo.badge.exclamationmark",
                 accent: .orange
             )
@@ -181,7 +181,7 @@ public final class SnapShotMiniApp: MiniApp {
                 try? await Task.sleep(for: .milliseconds(120))
                 Self.postSyntheticPaste()
                 ToastHUD.shared.show(
-                    title: "Pasted Last Screenshot",
+                    title: "Última captura colada",
                     subtitle: label,
                     symbolName: "doc.on.clipboard.fill",
                     accent: .green
@@ -193,8 +193,8 @@ public final class SnapShotMiniApp: MiniApp {
                 _ = Permissions.requestAccessibilityPermission()
             }
             ToastHUD.shared.show(
-                title: "Copied Last Screenshot — Press ⌘V",
-                subtitle: "Grant Accessibility in Settings for instant auto-paste",
+                title: "Última captura copiada. Aperte ⌘V",
+                subtitle: "Com a permissão de Acessibilidade, ela é colada sozinha",
                 symbolName: "doc.on.clipboard.fill",
                 accent: .blue,
                 duration: 2.6
@@ -245,7 +245,7 @@ public final class SnapShotMiniApp: MiniApp {
             backing: .buffered,
             defer: false
         )
-        window.title = "SnapShot Gallery — MiniBox"
+        window.title = "Capturas"
         window.isReleasedWhenClosed = false
         window.center()
         window.contentView = NSHostingView(rootView: view)
