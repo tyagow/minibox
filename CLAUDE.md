@@ -57,7 +57,7 @@ Sources/
 ├── MiniBoxCore/      # Shared SDK: MiniApp protocol, MiniBoxContainer & MiniAppTabBar, MiniBoxAI (12 providers + automatic Local→Cloud fallback), MiniBoxAIKeyVault, MiniBoxHandoff & MiniAppEntityShareMenu, MiniBoxMCPRegistry, MiniBoxCommandSearch, MiniBoxUpdater (GitHub Releases auto-update + SHA-256 verification + atomic swap/relaunch), MiniAppRegistry, HotkeyManager, ToastHUD, Permissions, ContractValidator
 ├── SnapShotTool/     # Mini-app #1: Flameshot-style capture + annotations + auto-save gallery + Ask Prism (⌘I) + MCP snapshot_latest
 ├── PrismTool/        # Mini-app #2: Interactive AI Studio (⌘⇧E card, ⌃⇧E clipboard, ⌘⇧L 30s neural Audio Brief + MP3 export, Vision, De-Slop, Auto-Visual + Mermaid self-heal, scalable History + Per-Item Memory + System Context loader, Benchmark Lab, MCP prism_open/prism_latest/audiobrief_speak)
-├── TickerTool/       # Mini-app #3: Agent decisions & alerts in one window with 2 states, Barra and Inbox (⌘⇧T) + RSS/Atom feeds + private HTTPS streams + AI Agents Instructions Studio + Unified MiniBox MCP Hub (`127.0.0.1:4789/mcp`)
+├── TickerTool/       # Mini-app #3: Agent decisions & alerts in one window with 2 states, Barra and Inbox (⌥⇧⌘T) + RSS/Atom feeds + private HTTPS streams + AI Agents Instructions Studio + Unified MiniBox MCP Hub (`127.0.0.1:4789/mcp`)
 ├── <YourName>Tool/   # Every community/AI mini-app lives in its own isolated module here
 ├── MiniBoxCatalog/   # Single testable registration point for ALL mini-apps
 └── MiniBoxApp/       # Host shell: top Menu Bar item, native sidebar Hub (⌘⇧M), Unified Command Palette (⌘K / ⌘⇧K), Settings (AI Providers & Fallback, Shortcuts)

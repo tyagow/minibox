@@ -85,6 +85,7 @@ struct SurfacePreviewTests {
             let narrow = NSSize(width: (460 * boost).rounded(), height: (560 * boost).rounded())
             try await Self.write(surface, NSSize(width: 920, height: density == .xl ? 63 : 56), "ticker-\(name)-1-barra")
             try await Self.write(surface, narrow, "ticker-\(name)-2-inbox")
+            try await Self.write(surface, NSSize(width: 410, height: 600), "ticker-\(name)-2-estreito")
             hud.showFiltered = true
             try await Self.write(surface, narrow, "ticker-\(name)-3-filtradas")
             hud.showFiltered = false
