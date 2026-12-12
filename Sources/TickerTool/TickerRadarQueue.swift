@@ -1,19 +1,6 @@
 import MiniBoxCore
 import SwiftUI
 
-extension TickerMiniApp: MiniBoxTickerSurfaceBridge {
-    public var feedSnapshot: MiniBoxTickerFeedSnapshot {
-        .init(total: store.activeItems.count, pending: store.pendingActionItems.count)
-    }
-
-    public func setDetached(_ detached: Bool) {
-        if detached { hudController.showHUD(userInitiated: true) }
-        else { hudController.hideHUD(preservingEditing: hudController.state.expanded && hudController.state.isUserEditing) }
-    }
-
-    public func makeRail() -> AnyView { AnyView(TickerSurfaceView(controller: hudController, floating: false)) }
-}
-
 extension TickerHUDController {
     var visibleItems: [TickerItem] {
         if showingOutside { return store.pendingActionItems }
@@ -26,6 +13,44 @@ extension TickerHUDController {
                 if a.item.hasPendingInteraction != b.item.hasPendingInteraction { return a.item.hasPendingInteraction }
                 return a.item.updatedAt > b.item.updatedAt
             }.map(\.item)
+    }
+
+    /// The rows on screen, in screen order.
+    var queue: [TickerItem] {
+        let items = frozenItems ?? visibleItems
+        let shown: (TickerItem) -> Bool = { [self] in showFiltered || reader.placement($0) != .filtered }
+        switch presentation {
+        case .bar: return items.filter(shown)
+        case .list: return groups(by: layout.listGrouping, items.filter(shown)).flatMap(\.items)
+        case .columns: return groups(by: layout.columnGrouping, items.filter(shown)).flatMap(\.items)
+        case .focus, .paths: return decisions
+        case .recap: return recap.lanes.flatMap(\.items)
+        case .filter: return items.filter { reader.placement($0) == .filtered }
+        }
+    }
+
+    func groups(by grouping: TickerRadarGrouping, _ items: [TickerItem]) -> [TickerRadarGroup] {
+        TickerRadarGroup.make(items, by: grouping, place: reader.placement)
+    }
+
+    /// What needs the user. The open one stays until the user moves on, also after the answer.
+    var decisions: [TickerItem] {
+        (frozenItems ?? visibleItems).filter { reader.placement($0) == .needsYou || $0.id == state.selectedItemID }
+    }
+
+    var recap: TickerRecap { TickerRecap(frozenItems ?? visibleItems, minutes: layout.recapMinutes, place: reader.placement) }
+
+    var hint: TickerRadarHint? {
+        let items = visibleItems
+        let waiting = items.filter { reader.placement($0) == .needsYou }
+        let cut = items.filter { reader.placement($0) == .filtered && $0.priority != .normal }
+        return .pick(layout: layout, waitingAgents: Set(waiting.map(\.source)).count, waiting: waiting.count, filteredUrgent: cut.count)
+    }
+
+    /// Focus and Paths always have one decision open. The app opens it, so the sender never sees a false "viewed".
+    func openNextDecision(after id: UUID? = nil) {
+        let waiting = visibleItems.filter { reader.placement($0) == .needsYou && $0.id != id }
+        if let next = waiting.first { open(next, byUser: false) } else if id != nil || state.selectedItemID == nil { closeDetail() }
     }
 
     var outside: [TickerItem] {
@@ -45,7 +70,7 @@ extension TickerHUDController {
 
     func openPendingDecision(_ item: TickerItem) {
         if commandOpen { closeCommand() }
-        if bus.isPrismTickerVisible { bus.dock() } else if !isVisible { showHUD(userInitiated: true) }
+        if place == .floating, !isVisible { showHUD(userInitiated: true) }
         open(item)
     }
 
@@ -60,11 +85,12 @@ extension TickerHUDController {
             TickerResponseBroker.shared.markViewed(interactionID: interaction.interactionID, store: store)
         }
         guard let current = store.items.first(where: { $0.id == item.id }) else { return }
-        var queue = visibleItems
-        if !queue.contains(where: { $0.id == item.id }) { queue.insert(current, at: 0) }
-        frozenItems = queue
+        var items = visibleItems
+        if !items.contains(where: { $0.id == item.id }) { items.insert(current, at: 0) }
+        frozenItems = items
         state.select(current.id, userInitiated: true)
-        state.isUserEditing = true
+        // A card that opened by itself protects nothing yet.
+        state.isUserEditing = byUser || state.isUserEditing
         if byUser, !current.isRead { store.markRead(id: current.id) }
     }
 
@@ -72,7 +98,10 @@ extension TickerHUDController {
         guard let updated = store.items.first(where: { $0.id == id }) else { closeDetail(); return }
         frozenItems = frozenItems?.map { $0.id == id ? updated : $0 }
         showReceipt(of: id)
-        if !commandOpen { finishEditing() }
+        guard !commandOpen else { return }
+        finishEditing()
+        // One decision at a time: the next one comes without a click.
+        if [.focus, .paths].contains(presentation) { openNextDecision(after: id) }
     }
 
     /// The open list is frozen to protect what the user is writing. Once a card is answered there is nothing to protect,
@@ -98,6 +127,9 @@ extension TickerHUDController {
     var focusedDecision: TickerItem? {
         frozenItems?.first { $0.id == state.selectedItemID && $0.hasPendingInteraction && $0.streamID == nil }
     }
+
+    /// No agent may move, resize or hide a window the user is working in.
+    var isProtected: Bool { state.isUserEditing || hasUnsavedUserDraft }
 
     var hasUnsavedUserDraft: Bool {
         if commandOpen { return true }
@@ -165,7 +197,7 @@ extension TickerHUDController {
         let items = frozenItems ?? visibleItems
         let item = items.first { $0.id == state.selectedItemID } ?? items.first(where: \.hasPendingInteraction)
         guard let routeCommand else {
-            returnCommand(text, reason: "O Prism ainda não está conectado ao Ticker")
+            returnCommand(text, reason: "O Chat está desligado. Ligue em Ajustes")
             return
         }
         command = ""

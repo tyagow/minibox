@@ -202,7 +202,7 @@ public final class TickerMCPHandler {
     private let templateStore: TickerTemplateStore
     private let principalStore: TickerPrincipalStore
     private let urgencyStore: TickerUrgencyStore
-    private let surfaceState: MiniBoxSurfaceState
+    private let isHUDProtected: @MainActor () -> Bool
     private let onSetHUDVisible: (@MainActor (Bool) -> Void)?
     private let onHUDCommand: (@MainActor (TickerHUDCommand) -> Void)?
     private let hudPresentation: @MainActor () -> TickerHUDPresentation
@@ -215,7 +215,7 @@ public final class TickerMCPHandler {
         templateStore: TickerTemplateStore = .shared,
         principalStore: TickerPrincipalStore = .shared,
         urgencyStore: TickerUrgencyStore = .shared,
-        surfaceState: MiniBoxSurfaceState = MiniBoxUnifiedSurfaceBus.shared.state,
+        isHUDProtected: @escaping @MainActor () -> Bool = { false },
         onSetHUDVisible: (@MainActor (Bool) -> Void)? = nil,
         onHUDCommand: (@MainActor (TickerHUDCommand) -> Void)? = nil,
         hudPresentation: @escaping @MainActor () -> TickerHUDPresentation = { .bar },
@@ -227,7 +227,7 @@ public final class TickerMCPHandler {
         self.templateStore = templateStore
         self.principalStore = principalStore
         self.urgencyStore = urgencyStore
-        self.surfaceState = surfaceState
+        self.isHUDProtected = isHUDProtected
         self.onSetHUDVisible = onSetHUDVisible
         self.onHUDCommand = onHUDCommand
         self.hudPresentation = hudPresentation
@@ -1776,27 +1776,15 @@ public final class TickerMCPHandler {
                 config.recordMCPActivity(toolName: name, summary: "Missing boolean 'visible'", isError: true)
                 return response
             }
-            if !visible && surfaceState.isUserEditing {
+            if !visible && isHUDProtected() {
                 return mcpToolJSONResponse(["hud_visible": true, "suppressed_while_editing": true,
                                             "active_count": store.activeItems.count])
             }
             config.isHUDVisible = visible
             onSetHUDVisible?(visible)
             let actualVisible = config.isHUDVisible
-            let consolidatedInPrism = visible
-                && !actualVisible
-                && MiniBoxUnifiedSurfaceBus.shared.bridge != nil
-                && MiniBoxUnifiedSurfaceBus.shared.isPrismAvailable
-                && !MiniBoxUnifiedSurfaceBus.shared.detached
-            var payload: [String: Any] = [
-                "hud_visible": actualVisible,
-                "active_count": store.activeItems.count
-            ]
-            if consolidatedInPrism {
-                payload["consolidated_in_prism"] = true
-            }
-            response = mcpToolJSONResponse(payload)
-            activitySummary = actualVisible ? "Showed HUD" : (consolidatedInPrism ? "HUD consolidated in Prism" : "Hid HUD")
+            response = mcpToolJSONResponse(["hud_visible": actualVisible, "active_count": store.activeItems.count])
+            activitySummary = actualVisible ? "Showed HUD" : "Hid HUD"
 
         case "ticker_set_hud_layout":
             guard principal.scope == .fullSuite else {
@@ -1812,7 +1800,7 @@ public final class TickerMCPHandler {
             guard command.hasChanges else {
                 let reason = ignored.isEmpty ? "" : " No effect: \(ignored.joined(separator: ", "))."
                 let err = mcpToolResponse(
-                    text: "Error: provide at least one valid layout parameter ('view_mode' bar or inbox, 'focus_filter', 'dnd_enabled', 'density', 'reading_scale', 'mute_channels', 'unmute_channels', 'auto_promote_interactive_to_inbox', or 'instruction').\(reason)",
+                    text: "Error: provide at least one valid layout parameter ('view_mode' \(TickerHUDPresentation.allCases.map(\.rawValue).joined(separator: ", ")), 'focus_filter', 'dnd_enabled', 'density', 'reading_scale', 'mute_channels', 'unmute_channels', 'auto_promote_interactive_to_inbox', or 'instruction').\(reason)",
                     isError: true
                 )
                 config.recordMCPActivity(toolName: name, summary: "Empty layout patch", isError: true)
@@ -4012,7 +4000,7 @@ public final class TickerMCPHandler {
                     "view_mode": [
                         "type": "string",
                         "enum": TickerHUDPresentation.allCases.map(\.rawValue),
-                        "description": "Window state: 'bar' (compact) or 'inbox' (queue and detail)."
+                        "description": "How the user reads the messages: bar (one line), list, columns (one per AI), focus (one decision at a time), recap (last minutes), paths (what each option changes), filter (what was cut)."
                     ],
                     "focus_filter": [
                         "type": "string",

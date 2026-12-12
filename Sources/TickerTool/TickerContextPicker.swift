@@ -77,7 +77,7 @@ struct TickerContextPicker: View {
                     }
                     Divider()
                     Text("Prism · fixados e recentes").foregroundStyle(.secondary)
-                    ForEach(MiniBoxUnifiedSurfaceBus.shared.prismSnippets) { snippet in
+                    ForEach(MiniBoxUnifiedSurfaceBus.shared.prismSnippets()) { snippet in
                         option(.init(snippet: snippet), label: (snippet.pinned ? "★ " : "") + snippet.title)
                     }
                 }

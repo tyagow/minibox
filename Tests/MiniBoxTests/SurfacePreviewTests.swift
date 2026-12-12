@@ -89,11 +89,11 @@ struct SurfacePreviewTests {
                 readings.first { prompt.contains($0.0) }?.1 ?? Self.answer("ruido", "Rotina sem novidade.", "rotina")
             }
             let hud = TickerHUDController(store: TickerStore(storageURL: url), config: .init(defaults: defaults),
-                                          bus: .init(defaults: defaults), urgency: .init(defaults: defaults), defaults: defaults, reader: reader)
+                                          urgency: .init(defaults: defaults), defaults: defaults, reader: reader)
             hud.config.displayScale.set(readingScale: text, density: density, persist: false)
             let store = hud.store
-            try await Self.write(TickerSurfaceView(controller: hud, floating: true), NSSize(width: 560, height: 420), "ticker-\(name)-0-vazio")
-            try await Self.write(TickerSurfaceView(controller: hud, floating: true), NSSize(width: 560, height: 56), "ticker-\(name)-0-barra")
+            try await Self.write(TickerSurfaceView(controller: hud), NSSize(width: 560, height: 420), "ticker-\(name)-0-vazio")
+            try await Self.write(TickerSurfaceView(controller: hud), NSSize(width: 560, height: 56), "ticker-\(name)-0-barra")
             let yes = TickerCardAction(id: "yes", label: "Publicar", style: .primary), no = TickerCardAction(id: "no", label: "Esperar")
             for text in ["Comecei a tarefa de revisão", "Terminei sem problemas", "[BREAKING] Ataque bloqueado pelo WAF"] {
                 store.post(text: text, source: "Codex", priority: text.contains("BREAKING") ? .breaking : .normal)
@@ -113,7 +113,7 @@ struct SurfacePreviewTests {
             """, source: "Claude Code", interaction: .init(actions: [yes, no])))
             for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 5) }
 
-            let surface = TickerSurfaceView(controller: hud, floating: true)
+            let surface = TickerSurfaceView(controller: hud)
             let boost = min(1.38, 1 + (text - 1) * 0.85)
             let narrow = NSSize(width: (460 * boost).rounded(), height: (560 * boost).rounded())
             try await Self.write(surface, NSSize(width: 920, height: density == .xl ? 63 : 56), "ticker-\(name)-1-barra")
@@ -130,6 +130,17 @@ struct SurfacePreviewTests {
             _ = hud.askForContext(bare)
             try await Self.write(surface, narrow, "ticker-\(name)-7-recibo")
             hud.closeDetail()
+            for view in TickerHUDPresentation.allCases where view != .bar {
+                hud.layout.view = view
+                let first = view.firstSize
+                let size = NSSize(width: (first.width * boost).rounded(), height: (first.height * boost).rounded())
+                try await Self.write(surface, size, "radar-\(name)-\(view.rawValue)")
+                try await Self.write(surface, NSSize(width: 410, height: 600), "radar-\(name)-\(view.rawValue)-estreito")
+                hud.closeDetail()
+            }
+            let options = TickerRadarOptions(controller: hud).environment(\.miniboxScale, hud.config.displayScale.metrics)
+            hud.layout.view = .columns
+            try await Self.write(options, NSSize(width: 440, height: 640), "radar-\(name)-opcoes")
         }
     }
 

@@ -248,7 +248,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
     private func observePendingDecisions() {
         pendingCount = withObservationTracking {
             guard registry.isEnabled("ticker"), let ticker = registry.app(withID: "ticker") as? TickerMiniApp else { return 0 }
-            return ticker.feedSnapshot.pending
+            return ticker.store.pendingActionItems.count
         } onChange: { [weak self] in
             Task { @MainActor in self?.observePendingDecisions() }
         }
@@ -356,7 +356,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             let toggle = addAction(hud.isVisible ? "Ocultar Ticker" : "Mostrar Ticker", ticker.symbolName,
                                    shortcut: registry.hotkey(for: ticker), to: menu) { hud.toggleHUD() }
             addAction("Conectar IA ao Ticker (copiar instrução)", "person.wave.2", to: menu) { hud.copyAgentInstruction() }
-            let pending = ticker.feedSnapshot.pending
+            let pending = ticker.store.pendingActionItems.count
             toggle.badge = pending > 0 ? NSMenuItemBadge(count: pending) : nil
             tickerToggleItem = toggle
             for presentation in TickerHUDPresentation.allCases {

@@ -48,8 +48,8 @@ struct TickerHUDCommandTests {
     @Test("Complete PT-BR and English commands are understood offline")
     func exactCommands() throws {
         func parse(_ text: String) -> TickerHUDCommand? { .parse(text, currentScale: 1) }
-        #expect(parse("Abre o inbox.")?.presentation == .inbox)
-        #expect(parse("modo split")?.presentation == .inbox)
+        #expect(parse("Abre o inbox.")?.presentation == .list)
+        #expect(parse("modo split")?.presentation == .columns)
         #expect(parse("pílula")?.presentation == .bar && parse("strip")?.presentation == .bar)
         #expect(parse("esconde o ticker")?.isVisible == false && parse("show ticker")?.isVisible == true)
         #expect(parse("ativar DND")?.dndEnabled == true && parse("unmute all")?.dndEnabled == false)
@@ -85,12 +85,12 @@ struct TickerHUDCommandTests {
             "view_mode": "inbox_stack", "density": "slim", "focus_filter": "urgent", "reading_scale": 1e300,
             "mute_channels": ["#News", " "], "opacity": 0.5, "preset": "calm_focus", "dnd_enabled": "yes"
         ], currentScale: 1)
-        #expect(command.presentation == .inbox && command.density == .compact)
+        #expect(command.presentation == .list && command.density == .compact)
         #expect(command.focusFilter == .breakingAndPinned && command.readingScale == 2)
         #expect(command.muteChannels == ["news"] && command.dndEnabled == nil)
         #expect(rejected == ["dnd_enabled", "opacity", "preset"])
         let instruction = TickerHUDCommand.parse(arguments: ["instruction": "abre o inbox"], currentScale: 1)
-        #expect(instruction.command.presentation == .inbox && instruction.rejected.isEmpty)
+        #expect(instruction.command.presentation == .list && instruction.rejected.isEmpty)
         #expect(!TickerHUDCommand.parse(arguments: ["instruction": "faça algo"], currentScale: 1).command.hasChanges)
     }
 
@@ -101,7 +101,7 @@ struct TickerHUDCommandTests {
 
         let definition = try #require(env.handler.allToolDefinitions().first { ($0["name"] as? String) == "ticker_set_hud_layout" })
         let schema = try #require((definition["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
-        #expect((schema["view_mode"] as? [String: Any])?["enum"] as? [String] == ["bar", "inbox"])
+        #expect((schema["view_mode"] as? [String: Any])?["enum"] as? [String] == TickerHUDPresentation.allCases.map(\.rawValue))
 
         // 1. Loopback call; unsupported arguments are named in the response.
         let firstBody = try JSONSerialization.data(withJSONObject: [
@@ -180,7 +180,7 @@ struct TickerHUDCommandTests {
             )
         )
         #expect(authResp.statusCode == 200)
-        #expect(env.presented.last == .inbox)
+        #expect(env.presented.last == .list)
         #expect(env.urgencyStore.dndEnabled == false)
         #expect(env.config.autoPromoteInteractiveToInbox == true)
     }

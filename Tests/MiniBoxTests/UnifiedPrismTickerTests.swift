@@ -61,63 +61,6 @@ struct UnifiedPrismTickerTests {
         #expect(MiniBoxContextVault(defaults: defaults).entries.isEmpty)
     }
 
-    private final class Bridge: MiniBoxTickerSurfaceBridge {
-        var events: [Bool] = []
-        var feedSnapshot = MiniBoxTickerFeedSnapshot(total: 3, pending: 1)
-        func setDetached(_ detached: Bool) { events.append(detached) }
-        func makeRail() -> AnyView { AnyView(EmptyView()) }
-    }
-
-    @Test("The Core bridge has a single owner, restores placement and never detaches on collapse")
-    func placement() throws {
-        let suite = "minibox.test.dock.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let bus = MiniBoxUnifiedSurfaceBus(defaults: defaults)
-        let bridge = Bridge()
-        var reveals = 0
-        bus.connect(bridge) { reveals += 1 }
-        #expect(bus.expanded && !bus.detached)
-        bus.toggle()
-        #expect(!bus.expanded && !bus.detached)
-        bridge.feedSnapshot = .init(total: 4, pending: 2)
-        #expect(bus.bridge?.feedSnapshot.pending == 2)
-        bus.detach()
-        bus.detach()
-        #expect(MiniBoxUnifiedSurfaceBus(defaults: defaults).detached)
-        bus.dock()
-        #expect(bus.expanded && !bus.detached && reveals == 1)
-        #expect(bridge.events == [false, true, false])
-    }
-
-    @Test("Workspace modes restore both the visible panes and the last Ticker layout")
-    func workspaceModes() throws {
-        let suite = "minibox.test.panes.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let bridge = Bridge()
-        let bus = MiniBoxUnifiedSurfaceBus(defaults: defaults)
-        bus.connect(bridge) {}
-        #expect(bus.paneMode == .split)
-        bus.togglePrismVisibility()
-        #expect(bus.paneMode == .tickerOnly && bus.expanded)
-        #expect(MiniBoxUnifiedSurfaceBus(defaults: defaults).paneMode == .tickerOnly)
-        bus.toggle()
-        let restored = MiniBoxUnifiedSurfaceBus(defaults: defaults)
-        restored.connect(bridge) {}
-        #expect(restored.paneMode == .prismOnly && !restored.expanded)
-        restored.toggle()
-        #expect(restored.paneMode == .tickerOnly)
-        restored.togglePrismVisibility()
-        #expect(restored.paneMode == .split)
-        restored.toggle()
-        restored.togglePrismVisibility()
-        #expect(restored.paneMode == .split && restored.expanded)
-        restored.detach()
-        restored.setPaneMode(.tickerOnly)
-        #expect(restored.expanded && !restored.detached && bridge.events.suffix(2) == [true, false])
-    }
-
     @Test("Only local Qwen reads the Ticker, and a staged reply belongs to one round")
     func stagedReply() throws {
         let request = try #require(TickerReader.localRequest(model: "Qwen4"))
@@ -214,33 +157,6 @@ struct UnifiedPrismTickerTests {
         let hugeExisting = String(repeating: "A", count: 30_000)
         let merged = try #require(inj.merging(hugeExisting))
         #expect(merged.utf8.count <= MiniBoxContextVault.mergedByteLimit)
-
-        // 3. P2-3: Unified bus hides bridge when disabled and blocks dock when Prism is disabled
-        final class DummyBridge: MiniBoxTickerSurfaceBridge {
-            var feedSnapshot: MiniBoxTickerFeedSnapshot { .init(total: 1, pending: 1) }
-            var detachedCalls: [Bool] = []
-            func setDetached(_ detached: Bool) { detachedCalls.append(detached) }
-            func makeRail() -> AnyView { AnyView(EmptyView()) }
-        }
-        let bus = MiniBoxUnifiedSurfaceBus(defaults: defaults)
-        let dummy = DummyBridge()
-        var tickerEnabled = true
-        var prismEnabled = true
-        var revealCount = 0
-        bus.connect(
-            dummy,
-            isBridgeEnabled: { tickerEnabled },
-            isPrismEnabled: { prismEnabled },
-            reveal: { revealCount += 1 }
-        )
-        #expect(bus.bridge != nil)
-        tickerEnabled = false
-        #expect(bus.bridge == nil)
-        bus.detach()
-        prismEnabled = false
-        bus.dock(reveal: true)
-        #expect(bus.detached == true)
-        #expect(revealCount == 0)
 
         // 4. P1-2: Co-Pilot conversation key changes when item content changes (preventing stale turns on reopen)
         var item = TickerItem(text: "Original", details: "v1")

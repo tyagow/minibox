@@ -40,13 +40,6 @@ struct TickerDynamic2WayUIQualityTests {
         #expect(counts.added == 2 && counts.removed == 1)
     }
 
-    @Test func nativeDiagramResolvesLabelsAndRejectsPartialGraphs() {
-        let flow = TickerFlowGraph("flowchart LR\nA[Teste] --> B{Revisão} --> C\nB --> D[Pausa]")
-        #expect(flow?.paths == [["Teste", "Revisão", "C"], ["Revisão", "Pausa"]])
-        #expect(TickerFlowGraph("graph TD; A --> B; click B callback") == nil)
-        #expect(TickerFlowGraph("graph LR; " + String(repeating: "A --> ", count: 33) + "B") == nil)
-    }
-
     @Test func receiptSaysReceivedOnlyWhenTheAgentDeclaresIt() {
         func line(_ receipt: TickerAgentReceipt? = nil, delivered: Bool = true) -> TickerReceiptLine {
             .evaluate(for: TickerInteractionState(

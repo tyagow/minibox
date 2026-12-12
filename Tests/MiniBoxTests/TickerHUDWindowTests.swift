@@ -5,18 +5,12 @@ import Testing
 
 @MainActor
 struct TickerHUDWindowTests {
-    private final class Bridge: MiniBoxTickerSurfaceBridge {
-        let feedSnapshot = MiniBoxTickerFeedSnapshot(total: 0, pending: 0)
-        func setDetached(_ detached: Bool) {}
-        func makeRail() -> AnyView { AnyView(EmptyView()) }
-    }
-
     private func isolated(_ test: (TickerHUDController, UserDefaults) throws -> Void) throws {
         let suite = "minibox.test.presets.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
         let hud = TickerHUDController(store: TickerStore(storageURL: url), config: .init(defaults: defaults),
-                                      bus: .init(defaults: defaults), urgency: .init(defaults: defaults), defaults: defaults)
+                                      urgency: .init(defaults: defaults), defaults: defaults)
         defer {
             hud.hideHUD()
             defaults.removePersistentDomain(forName: suite)
@@ -85,23 +79,53 @@ struct TickerHUDWindowTests {
         }
     }
 
-    @Test func theWindowHasTwoStatesAndOnePersistedFrame() throws {
+    @Test func everyViewKeepsItsOwnSizeAndTheWindowKeepsOneFrame() throws {
         try isolated { hud, defaults in
             let width = NSApp == nil ? 1440 : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.visibleFrame.width ?? 1440
-            #expect(TickerHUDPresentation.allCases == [.bar, .inbox])
             let before = Set(defaults.dictionaryRepresentation().keys)
             hud.present(.bar, userInitiated: false)
             #expect(hud.presentation == .bar)
             #expect(restingFrame(defaults)?.size == CGSize(width: min(920, width * 0.68).rounded(), height: 56))
-            hud.present(.inbox, userInitiated: false)
-            #expect(hud.presentation == .inbox)
-            #expect(restingFrame(defaults)?.size == CGSize(width: 460, height: 560))
-            #expect(Set(defaults.dictionaryRepresentation().keys).subtracting(before) == ["minibox.ticker.surfaceFrame"])
-            let reopened = TickerHUDController(store: hud.store, config: hud.config, bus: hud.bus,
-                                               urgency: hud.urgency, defaults: defaults)
-            #expect(reopened.presentation == .inbox && reopened.activeDisplayFrame == hud.activeDisplayFrame)
+            hud.present(.columns, userInitiated: false)
+            #expect(hud.presentation == .columns && restingFrame(defaults)?.size == TickerHUDPresentation.columns.firstSize)
+            hud.layout.sizes["focus"] = CGSize(width: 500, height: 600)
+            hud.present(.focus, userInitiated: false)
+            #expect(restingFrame(defaults)?.size == CGSize(width: 500, height: 600))
+            let keys = Set(defaults.dictionaryRepresentation().keys).subtracting(before)
+            #expect(keys == ["minibox.ticker.surfaceFrame", "minibox.ticker.radar.floating"])
+            let reopened = TickerHUDController(store: hud.store, config: hud.config, urgency: hud.urgency, defaults: defaults)
+            #expect(reopened.presentation == .focus && reopened.activeDisplayFrame == hud.activeDisplayFrame)
             hud.resetFloatingPosition()
             #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == nil)
+        }
+    }
+
+    @Test func numberKeysFollowTheIcons() throws {
+        try isolated { hud, defaults in
+            #expect(hud.presentView(key: "3") && hud.layout.view == .columns)
+            #expect(!hud.presentView(key: "8") && !hud.presentView(key: "x"))
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            #expect(main.presentView(key: "1") && main.presentation == .list)
+        }
+    }
+
+    @Test func focusShowsTheNextDecisionWithoutAClickAndNeverMarksItSeen() throws {
+        try isolated { hud, _ in
+            let action = TickerCardAction(id: "ok", label: "OK")
+            let first = try #require(hud.store.post(text: "Primeira", interaction: .init(actions: [action])))
+            let second = try #require(hud.store.post(text: "Segunda", interaction: .init(actions: [action])))
+            hud.present(.focus)
+            hud.openNextDecision()
+            #expect(hud.state.selectedItemID == second.id && !hud.isProtected)
+            #expect(hud.store.items.allSatisfy { !$0.isRead && $0.interaction?.status == .pending })
+            let id = try #require(second.interaction?.interactionID)
+            _ = TickerResponseBroker.shared.commitResponse(interactionID: id, actionID: "ok", store: hud.store)
+            hud.didRespond(to: second.id)
+            #expect(hud.state.selectedItemID == first.id && hud.answeredID == second.id)
+            let last = try #require(first.interaction?.interactionID)
+            _ = TickerResponseBroker.shared.commitResponse(interactionID: last, actionID: "ok", store: hud.store)
+            hud.didRespond(to: first.id)
+            #expect(hud.state.selectedItemID == nil)
         }
     }
 
@@ -112,7 +136,7 @@ struct TickerHUDWindowTests {
             let item = try #require(hud.store.post(text: "Decidir", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
             hud.open(item)
             var command = TickerHUDCommand()
-            command.presentation = .inbox
+            command.presentation = .list
             hud.applyCommand(command, userInitiated: false)
             #expect(hud.presentation == .bar && hud.state.selectedItemID == item.id)
             #expect(restingFrame(defaults) == bar)
@@ -127,14 +151,14 @@ struct TickerHUDWindowTests {
             config.mutedChannels = ["ruido"]
             config.displayScale.set(readingScale: 1.3, density: .compact)
             var command = TickerHUDCommand()
-            command.presentation = .inbox
+            command.presentation = .list
             command.focusFilter = .all
             command.dndEnabled = true
             command.muteChannels = ["news"]
             command.readingScale = 1.8
             command.density = .xl
             hud.applyCommand(command)
-            #expect(hud.presentation == .inbox && hud.urgency.dndEnabled)
+            #expect(hud.presentation == .list && hud.urgency.dndEnabled)
             #expect(config.focusFilter == .all && config.mutedChannels == ["ruido", "news"])
             #expect(config.displayScale.metrics == .init(text: 1.8, density: .xl))
             hud.undoCommand()
@@ -163,9 +187,6 @@ struct TickerHUDWindowTests {
 
     @Test func toggleRestoresExactBarFrame() throws {
         try isolated { hud, defaults in
-            let bridge = Bridge()
-            defer { withExtendedLifetime(bridge) {} }
-            hud.bus.connect(bridge) {}
             hud.present(.bar)
             let bar = try #require(restingFrame(defaults))
             hud.hideHUD()
@@ -214,48 +235,15 @@ struct TickerHUDWindowTests {
         }
     }
 
-    @Test func closingAutoWakeRestoresDockWithoutRevealingPrism() throws {
+    @Test func decisionWakesAHiddenWindowAsABarAndChangesNothingElse() throws {
         try isolated { hud, defaults in
-            let bridge = Bridge()
-            defer { withExtendedLifetime(bridge) {} }
-            var reveals = 0
-            hud.bus.connect(bridge) { reveals += 1 }
-            hud.bus.setPaneMode(.tickerOnly)
-            hud.receiveIncoming(try #require(hud.store.post(text: "Oi?", interaction: .init(actions: [.init(id: "ok", label: "OK")]))))
-            #expect(hud.bus.detached && hud.config.isHUDVisible)
-            hud.hideHUD()
-            #expect(!hud.bus.detached && hud.bus.paneMode == .tickerOnly)
-            #expect(MiniBoxUnifiedSurfaceBus(defaults: defaults).paneMode == .tickerOnly)
-            #expect(reveals == 0)
-        }
-    }
-
-    @Test func decisionWakesOnlyWithoutVisibleRail() throws {
-        try isolated { hud, defaults in
-            let bus = hud.bus
-            let bridge = Bridge()
-            defer { withExtendedLifetime(bridge) {} }
             hud.present(.bar)
             let bar = try #require(restingFrame(defaults))
             hud.hideHUD()
-            bus.connect(bridge) {}
             hud.store.onItemPosted = { [weak hud] item, _ in hud?.receiveIncoming(item) }
-            let decision = TickerInteractionState(actions: [.init(id: "ok", label: "OK")])
-            bus.prismWindowVisible = true
-            _ = try #require(hud.store.post(text: "Visível", interaction: decision))
-            #expect(bus.isPrismTickerVisible && !bus.detached && !hud.config.isHUDVisible)
-            bus.prismWindowVisible = false
-            let incoming = try #require(hud.store.post(text: "Oculto", interaction: decision))
+            let incoming = try #require(hud.store.post(text: "Oculto", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
             #expect(hud.state.selectedItemID == nil && hud.incomingDecision?.id == incoming.id)
-            #expect(bus.detached && hud.config.isHUDVisible)
-            #expect(hud.activeDisplayFrame == bar)
-            #expect(restingFrame(defaults) == bar)
-            hud.hideHUD()
-            bus.dock(reveal: false)
-            bus.prismWindowVisible = true
-            bus.setPaneMode(.prismOnly)
-            _ = try #require(hud.store.post(text: "Só Prism", interaction: decision))
-            #expect(bus.detached && hud.config.isHUDVisible)
+            #expect(hud.config.isHUDVisible && hud.activeDisplayFrame == bar && restingFrame(defaults) == bar)
         }
     }
 }

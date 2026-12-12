@@ -21,40 +21,37 @@ struct UnifiedSurfaceV4Tests {
         .init(actions: [.init(id: "review", label: "Revisar", requiresInput: true)], multiTurn: true)
     }
 
-    @Test("Depth follows dimensions alone and an urgent arrival leaves the active decision in place")
-    func depth() throws {
+    @Test("An urgent arrival leaves the active decision in place")
+    func arrivalDuringAnswer() throws {
         try isolated { defaults, store in
-            let state = MiniBoxSurfaceState(width: 900, height: 68, defaults: defaults)
-            #expect(state.depth == .whisper)
-            state.height = 180
-            #expect(state.depth == .stack)
-            state.height = 181
-            state.width = 639
-            #expect(state.depth == .stack)
-            state.width = 640
-            #expect(state.depth == .wideSplit)
             let item = try #require(store.post(text: "Original", interaction: decision()))
-            let hud = TickerHUDController(store: store, config: .init(defaults: defaults),
-                                          state: state, defaults: defaults)
+            let hud = TickerHUDController(store: store, config: .init(defaults: defaults), defaults: defaults)
             hud.open(item)
             let urgent = try #require(store.post(text: "Urgente", priority: .breaking, interaction: decision()))
-            state.select(urgent.id)
-            #expect(state.isUserEditing && state.selectedItemID == item.id)
+            hud.state.select(urgent.id)
+            #expect(hud.state.isUserEditing && hud.state.selectedItemID == item.id)
             #expect(hud.frozenItems?.map(\.id) == [item.id])
             #expect(store.pendingActionItems.count == 2)
             hud.closeDetail()
-            #expect(!state.isUserEditing && hud.visibleItems.first?.id == urgent.id)
+            #expect(!hud.state.isUserEditing && hud.visibleItems.first?.id == urgent.id)
         }
     }
 
-    @Test("A dock round trip preserves form, focus, selection and the Observer click requirement")
-    func transfer() throws {
+    @Test("Two Radars keep their own view and selection, and share one draft per question")
+    func twoRadars() throws {
         try isolated { defaults, store in
-            let bus = MiniBoxUnifiedSurfaceBus(defaults: defaults)
+            let config = TickerConfigStore(defaults: defaults)
+            let floating = TickerHUDController(store: store, config: config, defaults: defaults)
+            let main = TickerHUDController(store: store, config: config, place: .main, defaults: defaults)
             let item = try #require(store.post(text: "Revisar", interaction: decision()))
-            bus.setPaneMode(.tickerOnly)
-            bus.state.select(item.id)
-            bus.state.isUserEditing = true
+            main.present(.columns)
+            main.present(.bar)
+            #expect(main.presentation == .columns && !config.isHUDVisible)
+            floating.present(.bar)
+            #expect(floating.presentation == .bar && floating.layout.view == .list)
+            main.open(item)
+            #expect(floating.state.selectedItemID == nil && !floating.isProtected && floating.presentation == .bar)
+
             let session = store.decisions
             let draft = session.draft(for: item)
             draft.stage("Prévia", for: item)
@@ -62,27 +59,18 @@ struct UnifiedSurfaceV4Tests {
             draft.formValues = ["reason": "ação"]
             draft.checkedIDs = ["list": ["a"]]
             draft.selectedChoices = ["choice": ["b"]]
-            draft.pendingInputActionID = "review"
-            draft.focusedField = .form("reason")
-            draft.selection = NSRange(location: 1, length: 2)
-            bus.detach()
-            #expect(bus.detached && !bus.expanded && bus.state.isUserEditing)
-            bus.dock()
-            #expect(bus.paneMode == .tickerOnly && !bus.detached && bus.state.isUserEditing)
-            let docked = session.draft(for: item)
-            #expect(docked === draft && docked.inputText == "  👩🏽‍💻 Olá\n  ")
-            bus.detach()
-            #expect(bus.state.selectedItemID == item.id && session.draft(for: item) === docked)
-            #expect(docked.focusedField == .form("reason") && docked.selection == NSRange(location: 1, length: 2))
-            #expect(docked.pendingInputActionID == "review" && docked.stagedObserverNote != nil)
-            #expect(session.commit(docked, actionID: "review", explicitClick: false, store: store) == nil)
-            #expect(store.pendingActionItems.count == 1)
-            let result = session.commit(docked, actionID: "review", explicitClick: true, store: store)
+            floating.open(item)
+            main.closeDetail()
+            #expect(floating.state.selectedItemID == item.id && floating.isProtected)
+            let other = session.draft(for: item)
+            #expect(other === draft && other.inputText == "  👩🏽‍💻 Olá\n  " && other.stagedObserverNote != nil)
+            #expect(session.commit(other, actionID: "review", explicitClick: false, store: store) == nil)
+            let result = session.commit(other, actionID: "review", explicitClick: true, store: store)
             guard case let .committed(response) = result else { Issue.record("Expected one persisted reply"); return }
-            #expect(response.formValues == ["reason": "ação"])
-            #expect(response.checkedIDs == ["list": ["a"]])
+            #expect(response.formValues == ["reason": "ação"] && response.checkedIDs == ["list": ["a"]])
             #expect(response.selectedChoices == ["choice": ["b"]])
-            #expect(session.commit(docked, actionID: "review", explicitClick: true, store: store) == nil)
+            #expect(session.commit(draft, actionID: "review", explicitClick: true, store: store) == nil)
+            #expect(TickerHUDController(store: store, config: config, place: .main, defaults: defaults).presentation == .columns)
         }
     }
 
@@ -105,8 +93,8 @@ struct UnifiedSurfaceV4Tests {
     @Test("Pinned filters narrow the queue and all hidden decisions stay reachable")
     func filters() throws {
         try isolated { defaults, store in
-            let state = MiniBoxSurfaceState(defaults: defaults)
-            let hud = TickerHUDController(store: store, config: .init(defaults: defaults), state: state, defaults: defaults)
+            let hud = TickerHUDController(store: store, config: .init(defaults: defaults), defaults: defaults)
+            let state = hud.state
             let first = try #require(store.post(text: "Revisar", source: "Codex", channel: "ops",
                                                 priority: .urgent, interaction: decision()))
             let other = try #require(store.post(text: "Revisar", source: "Agent", channel: "containment",

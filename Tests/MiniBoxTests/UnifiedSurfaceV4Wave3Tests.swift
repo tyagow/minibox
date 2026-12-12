@@ -23,16 +23,10 @@ struct UnifiedSurfaceV4Wave3Tests {
 
     @Test("Only selected, consented sources reach the byte-bounded local prompt")
     func context() async throws {
-        final class Bridge: MiniBoxTickerSurfaceBridge, MiniBoxPrismSnippetProvider {
-            var feedSnapshot = MiniBoxTickerFeedSnapshot(total: 0, pending: 0)
-            var contextSnippets = [MiniBoxPrismSnippet(id: UUID(), title: "Resumo", preview: "revisão visual", pinned: true)]
-            func setDetached(_ detached: Bool) {}
-            func makeRail() -> AnyView { AnyView(EmptyView()) }
-        }
         try await isolated { store, defaults, item in
-            let bridge = Bridge()
-            let bus = MiniBoxUnifiedSurfaceBus(defaults: defaults)
-            bus.connect(bridge, snippets: bridge, reveal: {})
+            let snippet = MiniBoxPrismSnippet(id: UUID(), title: "Resumo", preview: "revisão visual", pinned: true)
+            let bus = MiniBoxUnifiedSurfaceBus()
+            bus.prismSnippets = { [snippet] }
             let vault = MiniBoxContextVault(defaults: defaults)
             let dir = store.storageURL.deletingLastPathComponent()
             try "Conferir versão".write(to: dir.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
@@ -47,7 +41,7 @@ struct UnifiedSurfaceV4Wave3Tests {
             let draft = store.decisions.draft(for: item)
             draft.attach(TickerContextSource(card: card).id)
             draft.attach(try #require(vault.entries.compactMap(TickerContextSource.init(skill:)).first).id)
-            draft.attach(TickerContextSource(snippet: bridge.contextSnippets[0]).id)
+            draft.attach(TickerContextSource(snippet: snippet).id)
             let connected = TickerConnectedContext(references: draft.references, store: store, vault: vault, bus: bus)
             #expect(connected.snapshot.references.count == 3)
             #expect(connected.text.utf8.count <= MiniBoxContextVault.injectionByteLimit)
@@ -68,7 +62,7 @@ struct UnifiedSurfaceV4Wave3Tests {
             while pilot.isCoPilotBusy(for: item, context: connected.text) { await Task.yield() }
             #expect(pilot.coPilotTurns(for: item, context: connected.text).count == 1)
             let selected = TickerInferenceConsent(vault: vault, draft: draft, store: store, bus: bus)
-            bridge.contextSnippets = []
+            bus.prismSnippets = { [] }
             #expect(!selected.isCurrent)
             let attached = TickerInferenceConsent(vault: vault, draft: draft, store: store, bus: bus)
             draft.references.removeAll { $0.source == "prism" }
@@ -222,17 +216,16 @@ struct UnifiedSurfaceV4Wave3Tests {
     @Test("Opening a decision invalidates delayed commands, protects edits from hide and freezes obsolete forms")
     func editing() async throws {
         try await isolated { store, defaults, item in
-            let state = MiniBoxSurfaceState(defaults: defaults)
             let config = TickerConfigStore(defaults: defaults)
             config.isHUDVisible = true
             config.requireAuthToken = false
-            let hud = TickerHUDController(store: store, config: config,
-                                          state: state, defaults: defaults)
+            let hud = TickerHUDController(store: store, config: config, defaults: defaults)
+            let state = hud.state
             let generation = hud.selectionGeneration
             hud.open(item)
             let draft = store.decisions.draft(for: item)
             draft.inputText = "Manter"
-            let handler = TickerMCPHandler(store: store, config: config, surfaceState: state,
+            let handler = TickerMCPHandler(store: store, config: config, isHUDProtected: { hud.isProtected },
                                            onSetHUDVisible: { _ in Issue.record("Interrupted editing") })
             let rpc = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ticker_set_visible","arguments":{"visible":false}}}"#
             let response = await handler.handleAsync(.init(method: "POST", path: "/mcp",
@@ -257,8 +250,7 @@ struct UnifiedSurfaceV4Wave3Tests {
     @Test("A question sent while an item is open reaches Prism, and an undeliverable one comes back")
     func commandWithOpenItem() async throws {
         try await isolated { store, defaults, item in
-            let hud = TickerHUDController(store: store, config: .init(defaults: defaults),
-                                          state: MiniBoxSurfaceState(defaults: defaults), defaults: defaults)
+            let hud = TickerHUDController(store: store, config: .init(defaults: defaults), defaults: defaults)
             hud.open(item)
             hud.openCommand()
             hud.command = "Por que isso falhou?"
@@ -282,9 +274,8 @@ struct UnifiedSurfaceV4Wave3Tests {
     @Test("All pending items stay reachable outside an active filter")
     func filtersAndOutside() async throws {
         try await isolated { store, defaults, item in
-            let state = MiniBoxSurfaceState(defaults: defaults)
-            let hud = TickerHUDController(store: store, config: .init(defaults: defaults),
-                                          state: state, defaults: defaults)
+            let hud = TickerHUDController(store: store, config: .init(defaults: defaults), defaults: defaults)
+            let state = hud.state
             let other = try #require(store.post(text: "Outro", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
             state.pinnedFilters = [.search("Publicar"), .search("Outro")]
             #expect(hud.visibleItems.count == 2)

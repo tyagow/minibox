@@ -22,7 +22,10 @@ public final class TickerMiniApp: MiniApp {
 
     public let store: TickerStore
     public let config: TickerConfigStore
+    /// The floating window.
     public let hudController: TickerHUDController
+    /// The Radar inside the MiniBox window. It has its own view, selection and options.
+    public let mainRadar: TickerHUDController
     public let feedPoller: TickerFeedPoller
     public let mcpHandler: TickerMCPHandler
     public let mcpServer: TickerMCPServer
@@ -36,12 +39,14 @@ public final class TickerMiniApp: MiniApp {
         self.config = config
         let hud = TickerHUDController(store: store, config: config)
         self.hudController = hud
+        mainRadar = TickerHUDController(store: store, config: config, place: .main)
         let poller = TickerFeedPoller(store: store)
         self.feedPoller = poller
 
         let handler = TickerMCPHandler(
             store: store,
             config: config,
+            isHUDProtected: { hud.isProtected },
             onSetHUDVisible: { visible in
                 if visible {
                     hud.showHUD()
@@ -63,7 +68,8 @@ public final class TickerMiniApp: MiniApp {
             ).promoteToFocus
         }
 
-        store.onItemPosted = { [weak hud] item, _ in
+        store.onItemPosted = { [weak hud, mainRadar] item, _ in
+            mainRadar.refreshAnswered(item)
             hud?.receiveIncoming(item)
         }
 
@@ -143,9 +149,7 @@ public final class TickerMiniApp: MiniApp {
             }
             poller.start()
             TickerRemoteStreamManager.shared.startAllEnabled()
-            if config.isHUDVisible && (MiniBoxUnifiedSurfaceBus.shared.detached || !MiniBoxUnifiedSurfaceBus.shared.isPrismAvailable) {
-                hud.showHUD()
-            }
+            if config.isHUDVisible { hud.showHUD() }
             hud.readBacklog()
         }
     }
@@ -443,7 +447,7 @@ extension TickerHUDController {
         guard !urgency.dndEnabled, !config.isChannelMuted(item.channel) else { return }
         let wake = rule.isUserChoice && !item.hasPendingInteraction ? rule.wakeHUD : needsUser ?? rule.wakeHUD
         let sound = wake || rule.isUserChoice ? rule.sound : .none
-        if !state.isUserEditing { urgency.playSound(sound) }
+        if !isProtected { urgency.playSound(sound) }
         if wake && config.autoShowOnIncoming { announce(item) }
     }
 

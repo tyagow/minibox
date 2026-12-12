@@ -18,39 +18,41 @@ enum AppRegistration {
                 hud.startVoice()
                 return true
             }
-            hud.routeCommand = { [weak hud, weak prism, weak registry] text, item, generation in
-                guard let hud, registry?.isEnabled("ticker") == true else { return }
-                let route = await MiniBoxCapsuleIntentRouter.route(utterance: text, activePendingItem: item)
-                guard registry?.isEnabled("ticker") == true else { return }
-                switch route {
-                // A question always reaches Prism. Only commands that change Ticker need the same item on screen.
-                case let .askPrism(prompt, mode):
-                    guard registry?.isEnabled("prism") == true, let prism else {
-                        hud.returnCommand(text, reason: "Ative o Prism nos Ajustes do MiniBox")
-                        return
+            // Two Radars, the same rules. A command acts on the one that received it.
+            for hud in [ticker.hudController, ticker.mainRadar] {
+                hud.routeCommand = { [weak hud, weak prism, weak registry] text, item, generation in
+                    guard let hud, registry?.isEnabled("ticker") == true else { return }
+                    let route = await MiniBoxCapsuleIntentRouter.route(utterance: text, activePendingItem: item)
+                    guard registry?.isEnabled("ticker") == true else { return }
+                    switch route {
+                    // A question always reaches Prism. Only commands that change Ticker need the same item on screen.
+                    case let .askPrism(prompt, mode):
+                        guard registry?.isEnabled("prism") == true, let prism else {
+                            hud.returnCommand(text, reason: "O Chat está desligado. Ligue em Ajustes")
+                            return
+                        }
+                        prism.openQuickChat(initialPrompt: prompt, mode: mode, autoRun: false)
+                    case _ where !hud.canApplyCommand(generation):
+                        hud.returnCommand(text, reason: "O item aberto mudou. Confira e envie de novo")
+                    case .maximizeHUD:
+                        if !hud.isMaximized { hud.toggleMaximize() }
+                    case let .switchSplashTier(tier):
+                        await switchSplashTier(tier)
+                    case let .applyHUDControl(command):
+                        hud.applyCommand(command)
+                    case let .confirmCardReply(id, _, _, _, actionID, _, _, note):
+                        if let item, item.id == id { hud.prepareReply(item, actionID: actionID, note: note) }
                     }
-                    prism.openQuickChat(initialPrompt: prompt, mode: mode, autoRun: false)
-                case _ where !hud.canApplyCommand(generation):
-                    hud.returnCommand(text, reason: "O item aberto mudou. Confira e envie de novo")
-                case .maximizeHUD:
-                    if !hud.isMaximized { hud.toggleMaximize() }
-                case let .switchSplashTier(tier):
-                    await switchSplashTier(tier)
-                case let .applyHUDControl(command):
-                    hud.applyCommand(command)
-                case let .confirmCardReply(id, _, _, _, actionID, _, _, note):
-                    if let item, item.id == id { hud.prepareReply(item, actionID: actionID, note: note) }
                 }
             }
-            MiniBoxUnifiedSurfaceBus.shared.connect(
-                ticker, snippets: prism,
-                isBridgeEnabled: { [weak registry] in registry?.isEnabled("ticker") ?? false },
-                isPrismEnabled: { [weak registry] in registry?.isEnabled("prism") ?? false },
-                reveal: { [weak registry, weak prism] in
-                    guard registry?.isEnabled("prism") == true else { return }
-                    prism?.revealTickerDrawer()
-                }
-            )
+            let bus = MiniBoxUnifiedSurfaceBus.shared
+            bus.feedSnapshot = { [weak registry, weak ticker] in
+                guard registry?.isEnabled("ticker") == true, let store = ticker?.store else { return nil }
+                return .init(total: store.activeItems.count, pending: store.pendingActionItems.count)
+            }
+            bus.prismSnippets = { [weak registry, weak prism] in
+                registry?.isEnabled("prism") == true ? prism?.contextSnippets ?? [] : []
+            }
         }
         MiniBoxContextVault.shared.refresh(workspaces: PrismWorkspaceStore.shared.savedProjects.map(\.path))
     }

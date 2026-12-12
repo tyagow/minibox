@@ -8,13 +8,6 @@ struct TickerSurfaceEngineTests {
     private let minSize = TickerHUDController.minSize
     private let maxSize = TickerHUDController.maxSize
 
-    @Test("The window height alone decides between Barra and Inbox")
-    func stateFollowsHeight() {
-        #expect(TickerHUDPresentation(height: 48) == .bar)
-        #expect(TickerHUDPresentation(height: TickerHUDPresentation.maxBarHeight) == .bar)
-        #expect(TickerHUDPresentation(height: TickerHUDPresentation.maxBarHeight + 1) == .inbox)
-    }
-
     @Test("TickerSurfaceGeometry clamps and resizes smoothly across all 5 edges/corners without trapping at screen edges")
     func multiEdgeResizeAndClamp() {
         let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)

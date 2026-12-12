@@ -187,14 +187,13 @@ public struct TickerMainView: View {
             showsHeaderDivider: true
         ) {
             let floating = hud.isVisible
-            let docked = hud.bus.isPrismTickerVisible
             HStack(spacing: 10) {
-                Text(floating ? "Flutuante na tela" : docked ? "Acoplado no Prism" : "Oculto")
+                Text(floating ? "Na tela" : "Escondido")
                     .font(.system(size: 11, weight: .medium))
                     .padding(.horizontal, 9).padding(.vertical, 5)
                     .background(.primary.opacity(0.07), in: Capsule())
                 MiniAppActionButton(
-                    floating ? "Ocultar HUD" : docked ? "Destacar Flutuante" : "Mostrar HUD Flutuante",
+                    floating ? "Esconder" : "Mostrar",
                     symbolName: floating ? "eye.slash" : "macwindow.on.rectangle",
                     keycap: "⌥⇧⌘T",
                     variant: floating ? .secondary : .primary,
@@ -204,7 +203,6 @@ public struct TickerMainView: View {
         } content: {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    TickerPresentationPicker(controller: hud)
                     Spacer(minLength: 0)
                     MiniAppActionButton("Simular Card 2-Way", symbolName: "bolt.fill",
                                         variant: .secondary, size: .compact) { testTwoWayCard() }

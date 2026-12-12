@@ -213,7 +213,7 @@ struct TickerConnectedContext {
             case "skill":
                 return vault.entries.lazy.compactMap(TickerContextSource.init(skill:)).first { $0.id == ref }
             case "prism":
-                return bus.prismSnippets.lazy.map(TickerContextSource.init(snippet:)).first { $0.id == ref }
+                return bus.prismSnippets().lazy.map(TickerContextSource.init(snippet:)).first { $0.id == ref }
             default: return nil
             }
         }

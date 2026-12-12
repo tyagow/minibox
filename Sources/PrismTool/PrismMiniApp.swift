@@ -856,16 +856,11 @@ public final class PrismMiniApp: MiniApp {
         cardController.present(ingested: ingested, initialInstruction: initialInstruction)
     }
 
-    // MARK: - Saved Sessions & Ticker Drawer
+    // MARK: - Saved Sessions
 
     public func openSavedSession(id: UUID) {
         launchToken &+= 1
         cardController.presentSavedSession(id: id)
-    }
-
-    public func revealTickerDrawer() {
-        if cardController.hasOpenCard { cardController.showWindow() }
-        else { openQuickChat() }
     }
 
     /// ⌥⌘E: Hide / show the active Prism Card without closing or cancelling the session.
@@ -1041,7 +1036,8 @@ public final class PrismMiniApp: MiniApp {
     }
 }
 
-extension PrismMiniApp: MiniBoxPrismSnippetProvider {
+extension PrismMiniApp {
+    /// Notes that an answer in Radar may quote.
     public var contextSnippets: [MiniBoxPrismSnippet] {
         PrismSessionStore.shared.sortedIndex.prefix(20).compactMap { session in
             guard !session.preview.isEmpty else { return nil }

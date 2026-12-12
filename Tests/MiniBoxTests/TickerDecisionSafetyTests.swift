@@ -63,7 +63,7 @@ struct TickerDecisionSafetyTests {
     func automaticOpenIsNotReading() throws {
         try withStore { store, defaults in
             let hud = TickerHUDController(store: store, config: .init(defaults: defaults),
-                                          bus: .init(defaults: defaults), defaults: defaults)
+                                          defaults: defaults)
             let item = try #require(store.post(text: "Publicar agora?", source: "Codex",
                                                interaction: .init(actions: [publish, wait])))
             hud.open(item, byUser: false)

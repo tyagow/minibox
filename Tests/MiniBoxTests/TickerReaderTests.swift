@@ -16,7 +16,7 @@ struct TickerReaderTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
         let reader = TickerReader(infer: infer)
         let hud = TickerHUDController(store: TickerStore(storageURL: url), config: .init(defaults: defaults),
-                                      bus: .init(defaults: defaults), urgency: .init(defaults: defaults),
+                                      urgency: .init(defaults: defaults),
                                       defaults: defaults, reader: reader)
         defer {
             hud.hideHUD()
