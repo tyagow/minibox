@@ -5,17 +5,19 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
+- **Veto: Radar and Chat** — Ticker is now **Radar**, where your AIs call you. Prism is now **Chat**, where you ask. Together they are **Veto**. MCP tool names, links, settings and data stay the same, so connected AIs keep working.
+- **Actions around the pointer** — `⌥⇧Space` opens all actions around the mouse. They are there at once. Then your private AI reads the window in front and adds up to three ideas that fit it. Nothing goes to a cloud model, password managers are never read, and only a click keeps the text.
 - **Diagrams drawn by MiniBox** — The AI only describes the diagram in Mermaid, a standard language, and MiniBox draws it with native views. No web page, no download. One click changes the same data between flow, step by step, columns, timeline and bars, without a new request. “Percorrer” walks through it with the arrow keys, and one click asks about a step. The drawing grows while the answer arrives.
 - **Diagram in one click** — With a text in the field or an answer on screen, the Diagram icon draws at once. Before, it only changed the mode and waited for another message, and the model could answer with a full HTML page.
 - **Anonymous conversation** — The mask icon (`⌘⇧N`) opens a conversation that is never saved: no history, no search, no memory, no title. It is gone when you close the window or click “Apagar agora”. The window says if the text stays in your network or goes to a cloud model.
-- **“Conectar IA”** — The icon in the open Ticker window, the button in an empty list and the menu bar copy the instruction for another AI. The instruction now asks the AI to keep using Ticker for the whole conversation. The thin bar has no such button.
+- **“Conectar IA”** — The icon in the open Radar window, the button in an empty list and the menu bar copy the instruction for another AI. The instruction now asks the AI to keep using Radar for the whole conversation. The thin bar has no such button.
 - **Right address on screen** — The MCP setup message showed the port as 4.789 on a Mac in Portuguese. The saved address was always correct.
 
 - **A real conversation in every message** — One field at the bottom. Your private AI answers what the message already says, and only with a proof from its text. Everything else goes to the AI that wrote to you, in your own words. You can write on any message, also before it asks. The status line says if that AI read you, is working or is away.
 - **An answered card leaves** — The card confirms, goes up and gives the screen back. One click on the bar opens it again.
-- **Seven ways to see the Ticker** — Bar, list, columns, focus, recap, paths and filter, each with its own window size and options.
+- **Seven ways to see the Radar** — Bar, list, columns, focus, recap, paths and filter, each with its own window size and options.
 - **The window moves from every point of its header** — Also when you press on a button. Corners to resize are larger and visible.
-- **The Center** — A dot that you place anywhere on the screen. Its actions take the form that fits the place: ring, row, column or fan, and they follow the pointer. `⌥⇧Space` opens it with the keyboard.
+- **The Center** — A dot that you place anywhere on the screen. Its actions take the form that fits the place: ring, row, column or fan, and they follow the pointer.
 - **One shortcut for each action** — `⌘⇧E` empty chat, `⌥⇧A` anonymous chat, `⌥⇧D` diagram of the copied text, `⌥⇧V` voice, `⌥⇧E` explain the selection. The chat shortcut no longer reads the clipboard.
 - **Your own server is always in the model list** — A private server on another Mac stayed out of the list while another model was active.
 - **Quiet tests** — A test run opens no visible window, takes no focus, leaves the clipboard alone and removes its files.

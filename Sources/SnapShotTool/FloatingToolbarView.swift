@@ -103,7 +103,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "sparkles",
-                        tooltip: "Ask Prism (⌘I)",
+                        tooltip: "Perguntar ao Chat (⌘I)",
                         tint: Color(red: 0.64, green: 0.58, blue: 1.0)
                     ) {
                         state.onAskPrism?()
@@ -111,7 +111,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "dot.radiowaves.left.and.right",
-                        tooltip: "Enviar pro Ticker",
+                        tooltip: "Mandar ao Radar",
                         tint: .mint
                     ) {
                         state.onSendToTicker?()
@@ -183,7 +183,7 @@ struct FloatingToolbarView: View {
                 if !compact {
                     Spacer(minLength: 6)
                     hudShortcutHint("↵", label: "Copy")
-                    hudShortcutHint("⌘I", label: "Prism")
+                    hudShortcutHint("⌘I", label: "Chat")
                 }
             }
             .padding(.horizontal, 4)
@@ -436,7 +436,7 @@ struct SnapShotTickerPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Enviar pro Ticker", systemImage: "dot.radiowaves.left.and.right")
+            Label("Mandar ao Radar", systemImage: "dot.radiowaves.left.and.right")
                 .font(.headline)
             if reading {
                 ProgressView("Lendo no dispositivo… Você já pode digitar.").controlSize(.small)
@@ -454,7 +454,7 @@ struct SnapShotTickerPreview: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
             HStack {
                 if unavailable {
-                    Text("Ative o Ticker para enviar.").foregroundStyle(.secondary)
+                    Text("O Radar está desligado. Ligue nos ajustes.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Cancelar") { dismiss() }

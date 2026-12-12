@@ -75,7 +75,7 @@ public struct PrismSettingsView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(splashModel != nil ? "Splash reachable at 127.0.0.1:8000" : "Splash server not running on port 8000")
                             .font(.system(size: 12.5, weight: .semibold))
-                        Text(splashModel ?? "Run `qwen4-uncensored start` or configure any Cloud / CLI provider in Prism → Routing")
+                        Text(splashModel ?? "Run `qwen4-uncensored start` or configure any Cloud / CLI provider in Chat → Routing")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
@@ -109,7 +109,7 @@ public struct PrismSettingsView: View {
             }
 
             Section("Active Provider Routing") {
-                LabeledContent("L1 · Prism Card & Chat", value: config.routing.summary.badgeLabel)
+                LabeledContent("L1 · Chat Card & Chat", value: config.routing.summary.badgeLabel)
                 LabeledContent("L2 · Visual & Diagram", value: config.routing.visual.badgeLabel)
                 LabeledContent("L3 · Agent & MCP", value: config.routing.agent.badgeLabel)
                 LabeledContent("Audio Brief Script", value: config.routing.audioBrief.badgeLabel)
@@ -145,7 +145,7 @@ public struct PrismSettingsView: View {
                 )
 
                 Picker(
-                    "Ticker Stream Duration (⌃⇧T)",
+                    "Duração no Radar (⌃⇧T)",
                     selection: Binding(
                         get: { PrismMiniApp.configuredTickerTTLMinutes() },
                         set: { UserDefaults.standard.set($0, forKey: PrismMiniApp.tickerTTLDefaultsKey) }

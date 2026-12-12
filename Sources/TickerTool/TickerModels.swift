@@ -480,17 +480,17 @@ public enum TickerInstructionPackBuilder {
         TickerMCPToolSummary(
             name: "ticker_post",
             ownerAppID: "ticker",
-            description: "Post or upsert a concise headline on the live desktop Ticker HUD (supports details, source, channel, priority, url, dedupe_key, ttl_minutes, pinned)."
+            description: "Post or update a concise headline on Veto Radar, where the user sees it live (supports details, source, channel, priority, url, dedupe_key, ttl_minutes, pinned)."
         ),
         TickerMCPToolSummary(
             name: "ticker_update",
             ownerAppID: "ticker",
-            description: "Update an existing Ticker HUD item in place by UUID or dedupe_key."
+            description: "Update a Veto Radar item in place by UUID or dedupe_key."
         ),
         TickerMCPToolSummary(
             name: "ticker_list",
             ownerAppID: "ticker",
-            description: "List active headlines on the Ticker board filtered by channel, source, or limit."
+            description: "List active Veto Radar items filtered by channel, source, or limit."
         ),
         TickerMCPToolSummary(
             name: "ticker_dismiss",
@@ -500,7 +500,7 @@ public enum TickerInstructionPackBuilder {
         TickerMCPToolSummary(
             name: "ticker_clear",
             ownerAppID: "ticker",
-            description: "Clear Ticker headlines (optionally keeping pinned items or scoping to a single channel)."
+            description: "Clear Veto Radar items (optionally keeping pinned items or scoping to a single channel)."
         ),
         TickerMCPToolSummary(
             name: "ticker_channels",
@@ -510,12 +510,12 @@ public enum TickerInstructionPackBuilder {
         TickerMCPToolSummary(
             name: "ticker_subscribe_feed",
             ownerAppID: "ticker",
-            description: "Subscribe to, list, or remove live RSS/Atom feeds polled onto the Ticker HUD."
+            description: "Subscribe to, list, or remove live RSS/Atom feeds shown on Veto Radar."
         ),
         TickerMCPToolSummary(
             name: "ticker_set_visible",
             ownerAppID: "ticker",
-            description: "Show or hide the live desktop Ticker HUD overlay."
+            description: "Show or hide the floating Veto Radar window."
         ),
         TickerMCPToolSummary(
             name: "ticker_status",
@@ -583,7 +583,7 @@ public enum TickerInstructionPackBuilder {
         snapshot: TickerInstructionPackSnapshot
     ) -> String {
         """
-        ## MiniBox Desktop Ticker & Agent Bridge
+        ## MiniBox Veto Radar
 
         MCP: \(snapshot.mcpEndpointURL)
         \(TickerProtocolContract.initializeInstructions)

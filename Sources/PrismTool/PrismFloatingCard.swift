@@ -126,7 +126,7 @@ public struct PrismConversationTurn: Identifiable, Equatable, Sendable {
         if !PrismToolText.requests(in: stored.markdown).isEmpty, PrismToolText.visible(stored.markdown).isEmpty {
             self.markdown = ""
             self.segments = []
-            self.error = "O modelo pediu uma busca na web e parou. Agora o Prism faz a busca."
+            self.error = "O modelo pediu uma busca na web e parou. Agora o Chat faz a busca."
         }
         self.isRunning = false
         self.tier = stored.tier
@@ -399,8 +399,7 @@ public final class PrismCardSession {
         // Update title cleanly from first completed answer (or first question in pure Quick Chat)
         let isDefaultTitle = title == "New Scratchpad"
             || title == "Quick Chat"
-            || title.hasPrefix("Prism Note ·")
-            || title.hasPrefix("Vision Capture ·")
+            || ["Nota ·", "Imagem ·", "Prism Note ·", "Vision Capture ·"].contains { title.hasPrefix($0) }
         if let firstAnswerTurn = turns.first(where: { !$0.isRunning && $0.error == nil && !$0.markdown.isEmpty }) {
             let answerMarkdown = firstAnswerTurn.calmBrief?.onlyThingThatMatters
                 ?? firstAnswerTurn.deSlopReport?.formattedMarkdown ?? firstAnswerTurn.markdown
@@ -1349,7 +1348,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             restored.loadedFromCache = true
             presentSession(restored, autoRunInstruction: nil, shouldAutoRun: false)
             ToastHUD.shared.show(
-                title: "Prism · Cache (0ms)",
+                title: "Resposta guardada",
                 subtitle: String(cached.title.prefix(48)),
                 symbolName: "bolt.fill",
                 accent: MiniBoxTheme.signalGreen,
@@ -1572,7 +1571,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         let titlePreview = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let subtitle = titlePreview.isEmpty ? "Resposta pronta" : String(titlePreview.prefix(56))
         ToastHUD.shared.show(
-            title: "Prism pronto",
+            title: "Resposta pronta",
             subtitle: subtitle,
             symbolName: "diamond.fill",
             accent: Color(red: 0.36, green: 0.44, blue: 0.96),
@@ -1826,7 +1825,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        cardPanel.title = "Prism"
+        cardPanel.title = "Veto Chat"
         cardPanel.titleVisibility = .hidden
         cardPanel.titlebarAppearsTransparent = true
         cardPanel.titlebarSeparatorStyle = .none
@@ -2005,7 +2004,7 @@ enum PrismSlashCommand: String, CaseIterable, Identifiable {
         case .deep: ("brain", "Analisar em profundidade com o Deep")
         case .fast: ("bolt", "Usar o Qwen4 Fast local")
         case .web: ("globe", "Pesquisar na web ao vivo")
-        case .ticker: ("dot.radiowaves.left.and.right", "Enviar o resumo ao Ticker")
+        case .ticker: ("dot.radiowaves.left.and.right", "Mandar o resumo ao Radar")
         case .audio: ("waveform", "Ouvir a resposta em português")
         }
     }
@@ -2363,7 +2362,7 @@ struct PrismFloatingCardView: View {
 
     @ViewBuilder private var title: some View {
         let generic = session.turns.isEmpty && isPureQuickChat || ["Quick Chat", "New Scratchpad"].contains(session.title)
-        let text = Text(generic && !session.isEphemeral ? "Prism" : session.title).font(metrics.font(.callout).weight(.semibold))
+        let text = Text(generic && !session.isEphemeral ? "Conversa nova" : session.title).font(metrics.font(.callout).weight(.semibold))
         if isPureQuickChat {
             text.foregroundStyle(.white.opacity(0.84)).lineLimit(1)
         } else {
@@ -2786,7 +2785,7 @@ struct PrismFloatingCardView: View {
 
     private func openDocumentFromCard() {
         let panel = NSOpenPanel()
-        panel.title = "Abrir arquivo no Prism"
+        panel.title = "Abrir arquivo no Chat"
         panel.prompt = "Abrir"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -2917,7 +2916,7 @@ struct PrismFloatingCardView: View {
         let firstLine = body
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first(where: { !$0.isEmpty }) ?? "Resposta do Prism"
+            .first(where: { !$0.isEmpty }) ?? "Resposta do Chat"
         let headline = firstLine
             .replacingOccurrences(of: #"^[#>*\-\s]+"#, with: "", options: .regularExpression)
             .prefix(120)
@@ -2926,12 +2925,12 @@ struct PrismFloatingCardView: View {
             title: String(headline),
             details: body,
             sourceAppID: "prism",
-            sourceName: "Prism"
+            sourceName: "Chat"
         )
         let sent = MiniBoxHandoff.shared.broadcastToTicker(entity)
         if sent {
             ToastHUD.shared.show(
-                title: "Enviado ao Ticker",
+                title: "Mandado ao Radar",
                 subtitle: String(headline.prefix(48)),
                 symbolName: "dot.radiowaves.left.and.right",
                 accent: prismAccent
@@ -3163,7 +3162,7 @@ struct PrismFloatingCardView: View {
                     Section { ForEach(PrismFollowUp.all) { item in Button(item.title) { run(item) } } }.disabled(session.isRunning)
                 }
                 Section {
-                    Button("Enviar ao Ticker") { sendTakeaway(turn) }
+                    Button("Mandar ao Radar") { sendTakeaway(turn) }
                     Button("Salvar na memória") {
                         guard let snippet = turn.extractMemorySnippet() else { return }
                         session.addMemoryNote(snippet)
@@ -3906,7 +3905,7 @@ private struct PrismSystemContextPopover: View {
                 VStack(alignment: .leading, spacing: metrics.space(10)) {
                     // Default Prism (None)
                     presetRow(
-                        title: "Padrão do Prism",
+                        title: "Padrão do Chat",
                         subtitle: "Sem instruções extras",
                         symbol: "sparkles",
                         isSelected: activeContext == nil
@@ -5211,7 +5210,7 @@ private struct PrismWorkspacePopover: View {
 
     private func chooseFolderViaPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Escolher Pasta / Projeto para o Prism"
+        panel.title = "Escolher a pasta do projeto"
         panel.prompt = "Anexar Pasta"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -5254,7 +5253,7 @@ struct PrismShortcutsHelperPopover: View {
             ShortcutRow(id: "g.selection", keys: [resolvedShortcutLabel(for: PrismMiniApp.selectionActionID, fallback: "⌥⇧E")], label: "Explicar a seleção"),
             ShortcutRow(id: "g.hide", keys: [resolvedShortcutLabel(for: PrismMiniApp.toggleVisibilityActionID, fallback: "⌥⌘E")], label: "Esconder / Mostrar"),
             ShortcutRow(id: "g.audio", keys: [resolvedShortcutLabel(for: PrismMiniApp.audioBriefActionID, fallback: "⌘⇧L")], label: "Ouvir a seleção"),
-            ShortcutRow(id: "g.ticker", keys: [resolvedShortcutLabel(for: PrismMiniApp.sendToTickerActionID, fallback: "⌃⇧T")], label: "Mandar pro Ticker"),
+            ShortcutRow(id: "g.ticker", keys: [resolvedShortcutLabel(for: PrismMiniApp.sendToTickerActionID, fallback: "⌃⇧T")], label: "Mandar ao Radar"),
             ShortcutRow(id: "g.palette", keys: [resolvedShortcutLabel(for: MiniBoxCommandSearch.openPaletteActionID, fallback: "⌘⇧K")], label: "Paleta de comandos")
         ]
     }
@@ -5272,10 +5271,10 @@ struct PrismShortcutsHelperPopover: View {
     var body: some View {
         MiniBoxPopoverShell(size: .compact) {
             MiniBoxPopoverHeader(icon: "keyboard", accent: prismAccent, title: "Atalhos",
-                                 subtitle: "Global e no Prism", badge: "?")
+                                 subtitle: "Em qualquer programa e no Chat", badge: "?")
             section(title: "Global", rows: Self.globalShortcuts)
             Divider()
-            section(title: "No Prism", rows: Self.localShortcuts)
+            section(title: "No Chat", rows: Self.localShortcuts)
         }
     }
 

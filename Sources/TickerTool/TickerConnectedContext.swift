@@ -172,7 +172,7 @@ struct TickerContextSource: Identifiable {
     }
 
     init(snippet: MiniBoxPrismSnippet) {
-        label = "Prism · \(snippet.title)"
+        label = "Chat · \(snippet.title)"
         evidence = snippet.preview
         id = .init(source: "prism", itemID: snippet.id, contentHash: MiniBoxContextVault.sha256Hex(label + "\n" + evidence))
     }

@@ -30,7 +30,7 @@ public enum TickerProtocolContract {
         static let clear = "Clear eligible board items. Human replies remain in ticker_inbox."
         static let channels = "Find an existing channel for your update."
         static let subscribe = "Subscribe the board to a feed for recurring updates."
-        static let visible = "Show or hide the Ticker HUD when requested."
+        static let visible = "Show or hide the floating Veto Radar window when requested."
         static let layout = "Adjust the HUD layout when requested."
         static let status = "Check HUD state and board activity before changing settings."
     }

@@ -46,7 +46,7 @@ struct UnifiedSurfaceV4Wave3Tests {
             #expect(connected.snapshot.references.count == 3)
             #expect(connected.text.utf8.count <= MiniBoxContextVault.injectionByteLimit)
             let prompt = TickerReader.prompt(item, context: connected.text)
-            #expect(prompt.contains("[1 · Prism") && prompt.contains("revisão visual"))
+            #expect(prompt.contains("[1 · Chat") && prompt.contains("revisão visual"))
             #expect(prompt.contains("Conferir versão") && prompt.contains("Instalação"))
             #expect(!prompt.contains("private") && !prompt.contains("�"))
             #expect(TickerReader.localRequest(model: "Qwen")?.allowFallback == false)

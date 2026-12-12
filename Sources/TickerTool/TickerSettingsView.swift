@@ -30,7 +30,7 @@ public struct TickerSettingsView: View {
                 HStack {
                     Spacer()
                     MiniAppActionButton(
-                        "Reset Ticker Defaults",
+                        "Reset Radar Defaults",
                         symbolName: "arrow.counterclockwise",
                         variant: .ghost,
                         size: .compact
@@ -48,7 +48,7 @@ public struct TickerSettingsView: View {
 
     private var hudAppearanceSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
-            MiniAppSectionHeader("Ticker HUD") {
+            MiniAppSectionHeader("Radar HUD") {
                 MiniAppActionButton(
                     "Reset Window Position",
                     symbolName: "arrow.uturn.backward",

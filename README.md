@@ -14,17 +14,17 @@ A **100% AI-built**, open-source, modular native macOS menu-bar utility suite (S
 
 ### 1. SnapShot (`⌘⇧X` · `⌃⇧V` · `⌃⇧G`)
 Flameshot-style frozen-screen capture & live annotations across displays (`ScreenCaptureKit`, Retina PNG):
-- Diagonal corner & edge resize, Pen (`P`), Highlighter (`H`), Arrow (`A`), Line (`L`), Rect (`R`), Ellipse (`O`), Text (`T`), Blur (`B`), Step Numbers (`N`), Undo/Redo (`⌘Z`/`⌘⇧Z`), Pin (`⌘P`), **Ask Prism (`⌘I`)**.
+- Diagonal corner & edge resize, Pen (`P`), Highlighter (`H`), Arrow (`A`), Line (`L`), Rect (`R`), Ellipse (`O`), Text (`T`), Blur (`B`), Step Numbers (`N`), Undo/Redo (`⌘Z`/`⌘⇧Z`), Pin (`⌘P`), **Ask Chat (`⌘I`)**.
 - Always-on auto-save to `~/Pictures/MiniBox/SnapShot/`, visual **SnapShot Gallery**, **Paste Last Screenshot (`⌃⇧V`)**, dynamic `Send To…` sharing, and MCP tool `snapshot_latest`.
 
-### 2. Prism (`⌘⇧E` · `⌃⇧E` · `⌘⇧L`)
+### 2. Veto Chat (`⌘⇧E` · `⌃⇧E` · `⌘⇧L`)
 One clean AI card with calm summaries, Vision, Audio Briefs & Memory:
 - **Calm summaries**: what needs you, what you can ignore and a reply ready to copy. Full Markdown is one click away.
 - **De-Slop, Vision (`⌘I` from SnapShot), Auto-Visual (Mermaid self-heal + HTML/SVG)**, multi-turn Q&A with auto-scroll toggle & `↓ Bottom`, 2-tier scalable History + Per-Item Memory + System Context loader, and Benchmark Lab.
 - **30s Neural Audio Brief (`⌘⇧L`)**: free Microsoft **Edge Neural** voices (`Thalita` PT-BR, `Andrew` EN), **OpenAI TTS**, or **macOS Offline**, auto-saved `.mp3` files + 1-click **Copy MP3**.
 - MCP tools: `prism_open`, `prism_latest`, `audiobrief_speak`.
 
-### 3. Ticker (`⌥⇧⌘T`)
+### 3. Veto Radar (`⌥⇧⌘T`)
 Queue for agent decisions and alerts + **Unified MiniBox MCP Hub**:
 - One window with two states: **Barra** (compact) and **Inbox** (queue and detail). Drag it anywhere and resize it from any edge; the window height selects the state.
 - **Private filter**: every agent message is read by your own local model and marked as needs you, good to know or noise. Open decisions and failures are never hidden, and nothing goes to a cloud provider.
@@ -32,7 +32,7 @@ Queue for agent decisions and alerts + **Unified MiniBox MCP Hub**:
 - Embedded Streamable HTTP MCP server (`http://127.0.0.1:4789/mcp`) serving all registered mini-app MCP tools + `GET /api/v1/instructions`.
 
 ### Built-In Platform Shell
-- **Global Hub (`⌘⇧M`)** & **Unified Command Palette (`⌘⇧K` anywhere / `⌘K` in Hub)** searching actions, screenshots, Prism sessions and Ticker headlines.
+- **Global Hub (`⌘⇧M`)** & **Unified Command Palette (`⌘⇧K` anywhere / `⌘K` in Hub)** searching actions, screenshots, Chat conversations and Radar messages.
 - **Shared AI Engine & Key Vault**: 12 Cloud, Local, and CLI providers + automatic Local → Cloud fallback configured once in **Settings → AI Providers**.
 - **Native Auto-Updater**: checks GitHub Releases automatically (on launch + every 6 hours), shows update banners in Menu Bar & Hub, verifies **SHA-256**, swaps `MiniBox.app` atomically with rollback protection, and relaunches in 1 click.
 
@@ -92,7 +92,7 @@ git pull --rebase origin main
 ```
 Sources/
 ├── MiniBoxCore/      # Pure shared SDK: MiniApp, MiniBoxContainer, MiniBoxAI + KeyVault + Fallback, MiniBoxHandoff, MiniBoxMCPRegistry, MiniBoxCommandSearch, MiniBoxUpdater, HotkeyManager, ToastHUD, Permissions
-├── SnapShotTool/     # Mini-app #1: Flameshot-style capture, annotations, gallery, Ask Prism (⌘I)
+├── SnapShotTool/     # Mini-app #1: Flameshot-style capture, annotations, gallery, Ask Chat (⌘I)
 ├── PrismTool/        # Mini-app #2: AI Card, calm summaries, Vision, Auto-Visual, Audio Brief, History & Memory
 ├── TickerTool/       # Mini-app #3: Agent decisions & alerts (⌥⇧⌘T), RSS/Atom feeds, private streams, AI Agents Studio & Unified MCP Hub
 ├── MiniBoxCatalog/   # Single testable registration catalog for all mini-apps

@@ -3542,15 +3542,15 @@ public enum TickerPrincipalScope: String, Codable, CaseIterable, Identifiable, S
 
     public var displayName: String {
         switch self {
-        case .tickerOnly: return "Ticker Only"
+        case .tickerOnly: return "Só o Radar"
         case .fullSuite: return "Full MiniBox Suite"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .tickerOnly: return "Can post/query Ticker cards & responses; blocked from bridged MiniBox tools."
-        case .fullSuite: return "Full access to Ticker and all bridged MiniBox mini-app MCP tools."
+        case .tickerOnly: return "Fala com você pelo Radar. Não vê o Chat nem as capturas."
+        case .fullSuite: return "Radar, Chat e capturas."
         }
     }
 

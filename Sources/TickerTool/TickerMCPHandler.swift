@@ -1056,7 +1056,7 @@ public final class TickerMCPHandler {
             }
             if MiniBoxMCPRegistry.shared.tool(named: toolName) != nil {
                 if !principal.scope.allowsBridgedTools {
-                    let msg = "Forbidden: principal token is scoped to Ticker tools only"
+                    let msg = "Forbidden: principal token is scoped to Radar tools only"
                     config.recordMCPActivity(toolName: toolName, summary: msg, isError: true)
                     return .json(jsonRPCResult(id: rpcID, result: mcpToolResponse(text: msg, isError: true)))
                 }
@@ -1097,7 +1097,7 @@ public final class TickerMCPHandler {
             }
             if MiniBoxMCPRegistry.shared.tool(named: toolName) != nil {
                 if !principal.scope.allowsBridgedTools {
-                    let msg = "Forbidden: principal token is scoped to Ticker tools only"
+                    let msg = "Forbidden: principal token is scoped to Radar tools only"
                     config.recordMCPActivity(toolName: toolName, summary: msg, isError: true)
                     return .json(jsonRPCResult(id: rpcID, result: mcpToolResponse(text: msg, isError: true)))
                 }
@@ -4246,7 +4246,7 @@ public extension TickerInstructionPackBuilder {
 
         ### Remote Access via Tailscale Serve (HTTPS)
         - Keep MiniBox bound to localhost (`127.0.0.1`) and expose it privately over your Tailnet with automatic TLS: `tailscale serve --bg \(baseURL)`.
-        - Issue a scoped principal Bearer token (`mbtp_...`, scope `ticker_only` or `full_suite`) in MiniBox Ticker settings and send `Authorization: Bearer <token>` on every remote request.
+        - Issue a scoped principal Bearer token (`mbtp_...`, scope `ticker_only` or `full_suite`) in MiniBox, Radar settings and send `Authorization: Bearer <token>` on every remote request.
         - Remote requests and non-localhost browser `Origin` headers are strictly enforced (fail-closed Bearer auth + strict localhost-only CORS).
         """
     }

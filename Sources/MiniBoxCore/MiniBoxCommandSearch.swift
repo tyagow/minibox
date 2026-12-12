@@ -4,9 +4,9 @@ import SwiftUI
 /// Category badge for results shown in the unified MiniBox Command Palette (`⌘K` / `⌘⇧K`).
 public enum MiniBoxSearchCategory: String, CaseIterable, Identifiable, Sendable {
     case action = "Actions"
-    case prism = "Prism"
+    case prism = "Chat"
     case screenshot = "Screenshots"
-    case ticker = "Ticker"
+    case ticker = "Radar"
 
     public var id: String { rawValue }
 

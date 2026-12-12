@@ -658,7 +658,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
                 return line
             }
         }
-        return hasImage ? "Vision Capture · \(sourceAppName)" : "Prism Note · \(sourceAppName)"
+        return hasImage ? "Imagem · \(sourceAppName)" : "Nota · \(sourceAppName)"
     }
 }
 
@@ -984,10 +984,10 @@ public final class PrismSessionStore {
         \(details)
         """
         let turn = PrismStoredTurn(
-            prompt: "Distill for Ticker Stream (#\(channel) · \(ttlMinutes)m)",
-            displayPrompt: "Ticker Stream · #\(channel)",
+            prompt: "Resumir para o Radar (#\(channel) · \(ttlMinutes) min)",
+            displayPrompt: "Mandado ao Radar · #\(channel)",
             markdown: formattedMarkdown,
-            metrics: "Ticker Stream · \(ttlMinutes)m",
+            metrics: "Radar · \(ttlMinutes) min",
             tier: .quickSummary
         )
         let memory = PrismItemMemory(summary: headline, notes: [])

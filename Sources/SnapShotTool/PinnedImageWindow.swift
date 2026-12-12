@@ -104,8 +104,8 @@ private struct PinnedImageView: View {
                 HStack(spacing: 5) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 5) {
-                            action("sparkles", "Ask Prism") { SnapShotHandoff.askPrism(image) }
-                            action("dot.radiowaves.left.and.right", "Enviar pro Ticker", sendToTicker)
+                            action("sparkles", "Perguntar ao Chat") { SnapShotHandoff.askPrism(image) }
+                            action("dot.radiowaves.left.and.right", "Mandar ao Radar", sendToTicker)
                             action("doc.on.doc.fill", "Copy to Clipboard", copy)
                             action("square.and.arrow.down", "Save PNG", onSave)
                         }
@@ -138,8 +138,8 @@ private struct PinnedImageView: View {
     }
 
     @ViewBuilder private var actions: some View {
-        Button("Ask Prism") { SnapShotHandoff.askPrism(image) }
-        Button("Enviar pro Ticker", action: sendToTicker)
+        Button("Perguntar ao Chat") { SnapShotHandoff.askPrism(image) }
+        Button("Mandar ao Radar", action: sendToTicker)
         Button("Copy to Clipboard", action: copy)
         Button("Save PNG…", action: onSave)
     }

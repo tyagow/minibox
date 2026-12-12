@@ -29,7 +29,7 @@ public final class PrismMiniApp: MiniApp {
     public static let defaultTickerTTLMinutes = 45
 
     public let id = "prism"
-    public let name = "Prism"
+    public let name = "Chat"
     public let tagline = "Interactive AI studio: instant summary card, Vision, De-Slop, 30s neural Audio Briefs & per-item memory."
     public let symbolName = "diamond.fill"
     /// Prism's own signature accent (Electric Indigo) — expresses its own identity while converging on MiniBoxContainer.
@@ -135,7 +135,7 @@ public final class PrismMiniApp: MiniApp {
             MiniBoxEntityAction(
                 id: "prism.open",
                 targetAppID: "prism",
-                title: "Ask Prism",
+                title: "Perguntar ao Chat",
                 symbolName: "diamond.fill",
                 acceptedKinds: [.text, .link]
             ) { [weak self] entity in
@@ -149,7 +149,7 @@ public final class PrismMiniApp: MiniApp {
             MiniBoxEntityAction(
                 id: "prism.vision",
                 targetAppID: "prism",
-                title: "Ask Prism Vision",
+                title: "Perguntar ao Chat sobre a imagem",
                 symbolName: "sparkles",
                 acceptedKinds: [.image]
             ) { [weak self] entity in
@@ -189,8 +189,8 @@ public final class PrismMiniApp: MiniApp {
             MiniBoxMCPTool(
                 name: "prism_open",
                 ownerAppID: "prism",
-                description: "Open a live floating Prism comprehension card on the user's screen with text or an AI report (optionally running an initial instruction like a diagram or De-Slop).",
-                inputSchemaJSON: #"{"type":"object","properties":{"text":{"type":"string","description":"Text or report to open in Prism."},"source":{"type":"string","description":"Origin agent or app label (default: AI Agent)."},"instruction":{"type":"string","description":"Optional instruction to run immediately on the text."}},"required":["text"]}"#
+                description: "Open a Veto Chat window on the user's screen with text or an AI report (optionally running an initial instruction like a diagram or De-Slop).",
+                inputSchemaJSON: #"{"type":"object","properties":{"text":{"type":"string","description":"Text or report to open in Veto Chat."},"source":{"type":"string","description":"Origin agent or app label (default: AI Agent)."},"instruction":{"type":"string","description":"Optional instruction to run immediately on the text."}},"required":["text"]}"#
             ) { [weak self] argsJSON in
                 let args = MiniBoxMCPRegistry.decodeArguments(argsJSON)
                 let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -210,7 +210,7 @@ public final class PrismMiniApp: MiniApp {
                         )
                     }
                 }
-                return ("Opened Prism Card (\(text.count) chars).", false)
+                return ("Opened in Veto Chat (\(text.count) chars).", false)
             }
         )
 
@@ -218,7 +218,7 @@ public final class PrismMiniApp: MiniApp {
             MiniBoxMCPTool(
                 name: "prism_latest",
                 ownerAppID: "prism",
-                description: "List the user's recent Prism comprehension sessions (titles, IDs, source apps, and saved per-item memories) so agents can build on what the user was just reading.",
+                description: "List the user's recent Veto Chat conversations (titles, IDs, source apps, and saved per-item memories) so agents can build on what the user was just reading.",
                 inputSchemaJSON: #"{"type":"object","properties":{"limit":{"type":"integer","description":"Maximum sessions to return (default 5, max 20)."},"query":{"type":"string","description":"Optional search filter."}}}"#
             ) { argsJSON in
                 let args = MiniBoxMCPRegistry.decodeArguments(argsJSON)
@@ -333,8 +333,8 @@ public final class PrismMiniApp: MiniApp {
                 results.append(
                     MiniBoxSearchResult(
                         id: "prism.quickchat.ask",
-                        title: "Perguntar ao Prism: \"\(preview)\"",
-                        subtitle: "Resposta rápida em um novo Quick Chat (Splash / L1)",
+                        title: "Perguntar ao Chat: “\(preview)”",
+                        subtitle: "Resposta rápida numa conversa nova",
                         category: .action,
                         symbolName: "bubble.left.and.text.bubble.right.fill",
                         accent: accent,
@@ -347,12 +347,12 @@ public final class PrismMiniApp: MiniApp {
                 results.append(
                     MiniBoxSearchResult(
                         id: "prism.quickchat.web",
-                        title: "Pesquisar na Web (Prism): \"\(preview)\"",
-                        subtitle: "Busca live na web + síntese rápida com links",
+                        title: "Buscar na web: “\(preview)”",
+                        subtitle: "Resposta curta com os links",
                         category: .action,
                         symbolName: "globe.americas.fill",
                         accent: Color(red: 0.20, green: 0.72, blue: 0.96),
-                        badge: "Web Live",
+                        badge: "Web",
                         score: 16
                     ) { [weak self] in
                         self?.openQuickChat(
@@ -383,7 +383,7 @@ public final class PrismMiniApp: MiniApp {
                 MiniBoxRadarSignal(
                     id: "prism.latest.\(sessionID.uuidString)",
                     appID: "prism",
-                    label: "Último Prism · \(relativeLabel)",
+                    label: "Última conversa · \(relativeLabel)",
                     detail: latest.title,
                     symbolName: "diamond.fill",
                     accent: accent,
@@ -451,7 +451,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.sendToTickerActionID,
-                title: "Distill Selection → Ticker Stream",
+                title: "Mandar a seleção para o Radar",
                 symbolName: "dot.radiowaves.left.and.right",
                 defaultHotkey: HotkeyDescriptor(
                     keyCode: UInt32(kVK_ANSI_T),
@@ -462,7 +462,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.audioBriefActionID,
-                title: "Audio Brief Selected Text",
+                title: "Ouvir o texto selecionado",
                 symbolName: "waveform",
                 defaultHotkey: HotkeyDescriptor(
                     keyCode: UInt32(kVK_ANSI_L),
@@ -473,7 +473,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.audioToggleActionID,
-                title: "Play / Pause Audio Brief",
+                title: "Pausar ou continuar o áudio",
                 symbolName: "playpause.fill",
                 defaultHotkey: nil
             ) { [weak self] in
@@ -481,7 +481,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.toggleVisibilityActionID,
-                title: "Toggle Prism Window Visibility",
+                title: "Mostrar ou esconder o Chat",
                 symbolName: "eye.slash",
                 defaultHotkey: Self.toggleVisibilityHotkey
             ) { [weak self] in
@@ -489,7 +489,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.reopenHistoryActionID,
-                title: "Reopen Last Prism Session",
+                title: "Reabrir a última conversa",
                 symbolName: "clock.arrow.circlepath",
                 defaultHotkey: nil
             ) { [weak self] in
@@ -521,7 +521,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.sendToTickerActionID,
-                title: "Distill Selection → Ticker Stream",
+                title: "Mandar a seleção para o Radar",
                 symbolName: "dot.radiowaves.left.and.right",
                 shortcutHint: "⌃⇧T"
             ) { [weak self] in
@@ -529,7 +529,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.audioBriefActionID,
-                title: "Audio Brief Selected Text",
+                title: "Ouvir o texto selecionado",
                 symbolName: "waveform",
                 shortcutHint: "⌘⇧L"
             ) { [weak self] in
@@ -545,7 +545,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.toggleVisibilityActionID,
-                title: "Toggle Prism Window (Hide / Show)",
+                title: "Mostrar ou esconder o Chat",
                 symbolName: "eye.slash",
                 shortcutHint: "⌥⌘E"
             ) { [weak self] in
@@ -553,21 +553,21 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.reopenHistoryActionID,
-                title: "Reopen Last Prism Session",
+                title: "Reabrir a última conversa",
                 symbolName: "clock.arrow.circlepath"
             ) { [weak self] in
                 _ = self?.reopenLastSession()
             },
             MiniAppMenuAction(
                 id: "prism.open-file",
-                title: "Open Transcript or File…",
+                title: "Abrir arquivo ou transcrição…",
                 symbolName: "doc.text.magnifyingglass"
             ) { [weak self] in
                 self?.openTranscriptOrFile()
             },
             MiniAppMenuAction(
                 id: Self.audioToggleActionID,
-                title: "Play / Pause Audio Brief",
+                title: "Pausar ou continuar o áudio",
                 symbolName: "playpause.fill"
             ) { [weak self] in
                 self?.toggleAudioPlayback()
@@ -689,8 +689,8 @@ public final class PrismMiniApp: MiniApp {
     public func distillSelectionToTickerStream() {
         guard MiniBoxHandoff.shared.canBroadcastToTicker else {
             ToastHUD.shared.show(
-                title: "Ticker Is Not Enabled",
-                subtitle: "Enable Ticker in MiniBox Settings to stream distilled headlines",
+                title: "O Radar está desligado",
+                subtitle: "Ligue nos ajustes do MiniBox",
                 symbolName: "dot.radiowaves.left.and.right",
                 accent: MiniBoxTheme.signalAmber
             )
@@ -718,7 +718,7 @@ public final class PrismMiniApp: MiniApp {
 
             let ttl = Self.configuredTickerTTLMinutes()
             ToastHUD.shared.show(
-                title: "Distilling for Ticker…",
+                title: "Resumindo para o Radar…",
                 subtitle: "Will stream for \(Self.formatTTL(ttl)) without opening a window",
                 symbolName: "dot.radiowaves.left.and.right",
                 accent: self.accentColor,
@@ -751,7 +751,7 @@ public final class PrismMiniApp: MiniApp {
                 details: distilled.details,
                 urlString: sourceURLString,
                 sourceAppID: "prism",
-                sourceName: "Prism · \(ingested.sourceAppName)",
+                sourceName: "Chat · \(ingested.sourceAppName)",
                 channel: distilled.channel,
                 priority: distilled.priority,
                 ttlMinutes: ttl
@@ -772,8 +772,8 @@ public final class PrismMiniApp: MiniApp {
 
             if delivered {
                 ToastHUD.shared.show(
-                    title: "Live on Ticker (\(Self.formatTTL(ttl)))",
-                    subtitle: "\(distilled.headline) · saved to Prism",
+                    title: "Está no Radar por \(Self.formatTTL(ttl))",
+                    subtitle: "\(distilled.headline) · guardado no Chat",
                     symbolName: "dot.radiowaves.left.and.right",
                     accent: MiniBoxTheme.signalGreen,
                     duration: 3.5
@@ -803,8 +803,8 @@ public final class PrismMiniApp: MiniApp {
 
     public func openTranscriptOrFile() {
         let panel = NSOpenPanel()
-        panel.title = "Open Transcript or Document in Prism"
-        panel.prompt = "Analyze in Prism"
+        panel.title = "Abrir documento no Chat"
+        panel.prompt = "Abrir"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -924,7 +924,7 @@ public final class PrismMiniApp: MiniApp {
             return true
         }
         ToastHUD.shared.show(
-            title: "No Saved Prism Sessions",
+            title: "Nenhuma conversa ainda",
             subtitle: "Select text and press ⌘⇧E to create your first session",
             symbolName: "clock.arrow.circlepath",
             accent: MiniBoxTheme.signalAmber
@@ -1007,7 +1007,7 @@ public final class PrismMiniApp: MiniApp {
         let input = AudioBriefInput(
             text: trimmed,
             sourceAppName: source,
-            captureMethod: sessionID != nil ? "Prism Session" : "Direct"
+            captureMethod: sessionID != nil ? "Conversa" : "Direct"
         )
         audioHUDController.startBriefing(input: input, directRead: directRead)
     }

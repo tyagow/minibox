@@ -25,7 +25,7 @@ struct TickerContextPicker: View {
             }
             let prism = context.sources.filter { $0.id.source == "prism" }
             if !prism.isEmpty {
-                chip("Prism · \(prism.count) \(prism.count == 1 ? "trecho" : "trechos")", sources: prism)
+                chip("Chat · \(prism.count) \(prism.count == 1 ? "trecho" : "trechos")", sources: prism)
             }
         }
         .font(metrics.font(.caption).weight(.semibold))
@@ -76,7 +76,7 @@ struct TickerContextPicker: View {
                         option(source, label: source.label)
                     }
                     Divider()
-                    Text("Prism · fixados e recentes").foregroundStyle(.secondary)
+                    Text("Chat · fixados e recentes").foregroundStyle(.secondary)
                     ForEach(MiniBoxUnifiedSurfaceBus.shared.prismSnippets()) { snippet in
                         option(.init(snippet: snippet), label: (snippet.pinned ? "★ " : "") + snippet.title)
                     }

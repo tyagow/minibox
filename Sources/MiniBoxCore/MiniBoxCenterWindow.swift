@@ -20,6 +20,8 @@ public final class MiniBoxCenterController: NSObject {
     /// Reads the screen and proposes actions. Nil when nothing private can read it.
     public var ideas: (() -> AsyncStream<MiniBoxCenterAction>?)?
     private static let ideaCount = 3
+    /// Tests give a pointer of their own.
+    var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     private var thinking: Task<Void, Never>?
     private let defaults: UserDefaults
     private let actions: () -> [MiniBoxCenterAction]
@@ -77,7 +79,7 @@ public final class MiniBoxCenterController: NSObject {
     }
 
     private var visible: CGRect {
-        let mouse = NSEvent.mouseLocation
+        let mouse = pointer()
         return (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame
             ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
@@ -151,7 +153,7 @@ public final class MiniBoxCenterController: NSObject {
         stop()
 
         let area = keyboard ? visible : dotPanel.flatMap { $0.isVisible ? $0.screen?.visibleFrame : nil } ?? visible
-        let mouse = NSEvent.mouseLocation
+        let mouse = pointer()
         let room = area.insetBy(dx: MiniBoxCenterLayout.inset(scale), dy: MiniBoxCenterLayout.inset(scale))
         let dot = keyboard ? CGPoint(x: min(room.maxX, max(room.minX, mouse.x)), y: min(room.maxY, max(room.minY, mouse.y))) : isDragging ? dotPanel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? dotCenter(in: area) : dotCenter(in: area)
         model.hot = nil
@@ -206,7 +208,7 @@ public final class MiniBoxCenterController: NSObject {
         guard let layout = model.layout, let panel = bloomPanel else { return stop() }
         let time = lastFrame == 0 ? 1.0 / 60 : link.timestamp - lastFrame
         lastFrame = link.timestamp
-        let mouse = NSEvent.mouseLocation
+        let mouse = pointer()
         if hypot(mouse.x - origin.x, mouse.y - origin.y) > 4 { pointerCounts = true }
         let reads = model.isOpen && pointerCounts && !isDragging
         if reads {

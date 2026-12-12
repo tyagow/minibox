@@ -299,7 +299,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             button.toolTip = "MiniBox \(release.version.displayTag) available — Click to update"
         } else {
             button.title = showTitle ? " MiniBox" : ""
-            button.toolTip = "MiniBox \(MiniBoxUpdater.shared.currentVersion.displayTag) — Click for SnapShot, Prism & Ticker"
+            button.toolTip = "MiniBox \(MiniBoxUpdater.shared.currentVersion.displayTag): Veto e SnapShot"
         }
         if showTitle && pendingCount > 0 { button.title += " · \(pendingCount)" }
     }
@@ -375,10 +375,10 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
 
         if registry.isEnabled("ticker"), let ticker = registry.app(withID: "ticker") as? TickerMiniApp {
             let hud = ticker.hudController
-            menu.addItem(.sectionHeader(title: "Ticker HUD"))
-            let toggle = addAction(hud.isVisible ? "Ocultar Ticker" : "Mostrar Ticker", ticker.symbolName,
+            menu.addItem(.sectionHeader(title: "Radar"))
+            let toggle = addAction(hud.isVisible ? "Esconder o Radar" : "Mostrar o Radar", ticker.symbolName,
                                    shortcut: registry.hotkey(for: ticker), to: menu) { hud.toggleHUD() }
-            addAction("Conectar IA ao Ticker (copiar instrução)", "person.wave.2", to: menu) { hud.copyAgentInstruction() }
+            addAction("Conectar uma IA (copiar instrução)", "person.wave.2", to: menu) { hud.copyAgentInstruction() }
             let pending = ticker.store.pendingActionItems.count
             toggle.badge = pending > 0 ? NSMenuItemBadge(count: pending) : nil
             tickerToggleItem = toggle
@@ -441,7 +441,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             }
         }
         let paletteShortcut = registry.hotkey(forActionID: MiniBoxCommandSearch.openPaletteActionID, defaultHotkey: .cmdShiftK)
-        addAction("Command Palette…", "magnifyingglass", shortcut: paletteShortcut, to: menu) { [weak self] in
+        addAction("Buscar em tudo…", "magnifyingglass", shortcut: paletteShortcut, to: menu) { [weak self] in
             self?.toggleCommandPalette()
         }
         let centerShortcut = registry.hotkey(forActionID: MiniBoxCenterController.openActionID,
@@ -464,9 +464,9 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             SnapShotStorage.shared.reload()
             let recent = Array(SnapShotStorage.shared.items.prefix(8))
             if !recent.isEmpty {
-                let recentMenuItem = NSMenuItem(title: "Recent Screenshots", action: nil, keyEquivalent: "")
+                let recentMenuItem = NSMenuItem(title: "Últimas capturas", action: nil, keyEquivalent: "")
                 recentMenuItem.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
-                let submenu = NSMenu(title: "Recent Screenshots")
+                let submenu = NSMenu(title: "Últimas capturas")
                 for shot in recent {
                     addAction("\(shot.filename) (\(shot.dimensionsLabel))", to: submenu) {
                         if let cg = SnapShotStorage.shared.loadCGImage(for: shot) {
@@ -974,7 +974,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         let appMenu = NSMenu(title: "MiniBox")
         appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesNow), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "What's New & Changelog…", action: #selector(showChangelogWindow), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "Command Palette…", action: #selector(toggleCommandPalette), keyEquivalent: "k").target = self
+        appMenu.addItem(withTitle: "Buscar em tudo…", action: #selector(toggleCommandPalette), keyEquivalent: "k").target = self
         appMenu.addItem(withTitle: "Settings…", action: #selector(showSettingsWindow), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide MiniBox", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h").target = NSApp

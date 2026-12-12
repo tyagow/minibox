@@ -73,12 +73,12 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         """
         ---
         name: minibox-2way
-        description: Use MiniBox Ticker for blocking approvals, architecture decisions, risky deploys or destructive commands, and completion summaries while Tiago multitasks. Use para aprovações, escolhas de arquitetura, deploys de risco, comandos destrutivos e resumo final enquanto Tiago faz outras tarefas. Trigger on “fala comigo pelo minibox”, “me responde pelo ticker”, “manda no ticker” or “ask me in MiniBox”. Works via MCP or local HTTP.
+        description: Use MiniBox Veto Radar for blocking approvals, architecture decisions, risky deploys or destructive commands, and completion summaries while Tiago multitasks. Use para aprovações, escolhas de arquitetura, deploys de risco, comandos destrutivos e resumo final enquanto Tiago faz outras tarefas. Trigger on “fala comigo pelo minibox”, “me responde pelo radar”, “manda no radar”, “me responde pelo veto”, “me responde pelo ticker” or “ask me in MiniBox”. Works via MCP or local HTTP.
         ---
 
         # Talk to Tiago through MiniBox
 
-        - “Fala comigo pelo MiniBox”, “me responde pelo Ticker”, “manda no Ticker” or “ask me in MiniBox” means send the message now and keep using MiniBox for the rest of the conversation. Use HTTP if MCP is unavailable.
+        - “Fala comigo pelo MiniBox”, “me responde pelo Radar”, “manda no Radar” (antes: Ticker) or “ask me in MiniBox” means send the message now and keep using MiniBox for the rest of the conversation. Use HTTP if MCP is unavailable.
         - **Rich-Context Golden Rule (NEVER send empty 1-liners):** Keep `text` as a short human headline, and **dump rich, complete context into `full_content`** on EVERY update, incident, digest, and decision (affected entities/files/services, tables, metrics, logs, diffs, options, risks, checks, and rollback). Do NOT pre-summarize away evidence — MiniBox's local AI automatically cleans the noise and renders Layer-1 summaries and Layer-2 visuals/charts for Tiago. Omit secrets. Keep the same identity throughout.
         - Peça aprovação 2-way (`ticker_ask` / `/api/interactions`) antes de deploy arriscado, comando destrutivo, bloqueio ou escolha de arquitetura.
         - Envie um resumo completo ao concluir se Tiago estiver em outra tarefa (manchete em `text` + resultado verificado e evidências em `full_content`).
@@ -140,7 +140,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         if english {
             return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Always put a short headline in `text` and dump RICH, complete context in `full_content` (metrics, affected entities/files, diffs, logs, risks, checks, rollback) — do NOT pre-summarize it away because MiniBox's local AI cleans the noise into Layer-1/Layer-2 visuals. Use `ticker_post` for rich status updates and `ticker_ask` (with `multi_turn: true`) for 2-way decisions, then acknowledge the exact `response_id` and report the verified result. If the skill and MCP are unavailable, read the HTTP instructions with `\(fallback)`."
         }
-        return "A partir de agora, me responda pelo Ticker do MiniBox. Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox, em toda esta conversa, até eu pedir para parar. Coloque apenas a manchete curta em `text` e despeje TODO o contexto rico em `full_content` (métricas, entidades/arquivos afetados, diffs, logs, riscos, verificações e rollback) — NÃO enxugue antes, porque a IA local do MiniBox limpa o ruído e gera os visuais de Camada 1 e Camada 2. Use `ticker_post` para atualizações ricas e `ticker_ask` (com `multi_turn: true`) para decisões 2-way, confirme o `response_id` recebido e reporte o resultado verificado. Se a skill e o MCP não estiverem disponíveis, consulte as instruções HTTP com `\(fallback)`."
+        return "A partir de agora, me responda pelo Veto Radar, no MiniBox. Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox, em toda esta conversa, até eu pedir para parar. Coloque apenas a manchete curta em `text` e despeje TODO o contexto rico em `full_content` (métricas, entidades/arquivos afetados, diffs, logs, riscos, verificações e rollback) — NÃO enxugue antes, porque a IA local do MiniBox limpa o ruído e gera os visuais de Camada 1 e Camada 2. Use `ticker_post` para atualizações ricas e `ticker_ask` (com `multi_turn: true`) para decisões 2-way, confirme o `response_id` recebido e reporte o resultado verificado. Se a skill e o MCP não estiverem disponíveis, consulte as instruções HTTP com `\(fallback)`."
     }
 
     public enum MCPRegistrationStatus: Equatable, Sendable {
@@ -185,7 +185,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         No Mac com MiniBox, use Tailscale Serve na rede privada:
         tailscale serve --bg \(local)
 
-        No outro Mac ou VPS, defina MINIBOX_TOKEN no ambiente do cliente com um token exclusivo do agente, criado em Ticker → MCP. Escolha uma configuração:
+        No outro Mac ou VPS, defina MINIBOX_TOKEN no ambiente do cliente com um token exclusivo do agente, criado no MiniBox, em Radar → IAs. Escolha uma configuração:
 
         Codex (~/.codex/config.toml)
         \(remote.registration(for: .codex, requiresToken: true)?.replacingOccurrences(of: local, with: base) ?? "")

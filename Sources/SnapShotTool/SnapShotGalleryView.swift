@@ -297,7 +297,7 @@ public struct SnapShotGalleryView: View {
         }
         .contextMenu {
             Button("Copy to Clipboard") { copyItem(item) }
-            Button("Ask Prism") { askPrismItem(item) }
+            Button("Perguntar ao Chat") { askPrismItem(item) }
             Button("Annotate Again") { onReannotate(item) }
             Button("Pin to Screen") { pinItem(item) }
             Divider()
@@ -367,7 +367,7 @@ public struct SnapShotGalleryView: View {
 
                 HStack(spacing: 8) {
                     MiniAppActionButton(
-                        "Ask Prism",
+                        "Perguntar ao Chat",
                         symbolName: "sparkles",
                         variant: .secondary,
                         size: .compact,
@@ -547,8 +547,8 @@ public struct SnapShotGalleryView: View {
         let handled = MiniBoxHandoff.shared.sendImageForAnalysis(payload)
         if !handled {
             ToastHUD.shared.show(
-                title: "Prism is not enabled",
-                subtitle: "Enable Prism in MiniBox to analyze screenshots",
+                title: "O Chat está desligado",
+                subtitle: "Ligue nos ajustes do MiniBox",
                 symbolName: "exclamationmark.triangle.fill",
                 accent: MiniBoxTheme.signalAmber,
                 duration: 2.5

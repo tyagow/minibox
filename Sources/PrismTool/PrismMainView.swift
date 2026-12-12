@@ -73,7 +73,7 @@ public struct PrismMainView: View {
 
     public var body: some View {
         MiniAppStageContainer(
-            title: "Prism",
+            title: "Chat",
             subtitle: "Sessões, áudio e agentes",
             symbolName: "diamond.fill",
             statusColor: splashModelDetected != nil ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber,
@@ -283,13 +283,13 @@ public struct PrismMainView: View {
                 .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.secondary)
 
-            Text(isFiltered ? "No matching Prism sessions" : "No saved Prism sessions yet")
+            Text(isFiltered ? "No matching Chat sessions" : "No saved Chat sessions yet")
                 .font(.system(size: 14, weight: .semibold))
 
             Text(
                 isFiltered
                     ? "Try searching by app name, memory note, or system context."
-                    : "Select text anywhere and press ⌘⇧E for Prism Card or ⌘⇧L for a 30s Audio Brief — every item is saved with memory."
+                    : "Select text anywhere and press ⌘⇧E for Chat Card or ⌘⇧L for a 30s Audio Brief — every item is saved with memory."
             )
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
@@ -608,7 +608,7 @@ public struct PrismMainView: View {
                                     MiniBoxEntity.text(
                                         scratchInput,
                                         sourceAppID: "prism",
-                                        sourceName: "Prism Studio"
+                                        sourceName: "Chat"
                                     )
                                 }
                             }
@@ -625,7 +625,7 @@ public struct PrismMainView: View {
                             }
 
                             MiniAppActionButton(
-                                "Prism Card",
+                                "Conversa",
                                 symbolName: "diamond.fill",
                                 keycap: "⌘⇧E",
                                 variant: .primary,
@@ -1090,8 +1090,8 @@ public struct PrismMainView: View {
 
     private func previewVoice(languageCode: String) {
         let sample = languageCode.lowercased().hasPrefix("pt")
-            ? "Olá! Aqui é o Prism AudioBrief no MiniBox. Descanse os olhos por trinta segundos enquanto eu te passo o essencial."
-            : "Hey, this is Prism AudioBrief in MiniBox. Rest your eyes for thirty seconds while I walk you through the key takeaways."
+            ? "Olá! Aqui é o Chat AudioBrief no MiniBox. Descanse os olhos por trinta segundos enquanto eu te passo o essencial."
+            : "Hey, this is Chat AudioBrief in MiniBox. Rest your eyes for thirty seconds while I walk you through the key takeaways."
         speechEngine.speak(text: sample, language: languageCode, config: audioConfig, ownerID: "prism.voicePreview")
     }
 
@@ -1191,7 +1191,7 @@ public struct PrismMainView: View {
                 )
                 profileEditorCard(
                     title: "Audio Brief · Spoken Condensation",
-                    subtitle: "Provider used by ⌘⇧L and Prism Audio Brief to condense long text into a crisp 30s spoken script.",
+                    subtitle: "Provider used by ⌘⇧L and Chat Audio Brief to condense long text into a crisp 30s spoken script.",
                     symbol: "waveform",
                     accent: AudioBriefTheme.accent,
                     profile: $config.routing.audioBrief

@@ -395,7 +395,7 @@ public enum PrismPromptBuilder {
         hasNativeTools: Bool = false
     ) -> String {
         let identityLine = activeModelLabel.map {
-            "Runtime identity (only mention if the user asks): You are running inside MiniBox Prism via \($0)."
+            "Runtime identity (only mention if the user asks): You are running inside MiniBox Veto Chat via \($0)."
         } ?? ""
 
         let loadedSystemBlock: String
@@ -422,7 +422,7 @@ public enum PrismPromptBuilder {
             switch tier {
             case .quickSummary:
                 chatPrompt = """
-                You are Prism, a fast, razor-sharp macOS AI assistant inside MiniBox.
+                You are Veto Chat, a fast, razor-sharp macOS AI assistant inside MiniBox.
                 \(identityLine)
                 Answer the user's question or request directly, accurately, and concisely in the SAME language as the user's message.
                 Lead with the direct answer first — no filler, no preamble, no forced "TL;DR:" wrapper unless helpful.
@@ -430,13 +430,13 @@ public enum PrismPromptBuilder {
                 """
             case .visualCanvas:
                 chatPrompt = """
-                You are Prism Visual Studio inside MiniBox. Your job is to turn the user's request (and any prior conversation turns) into one diagram that explains it at a glance.
+                You are Veto Chat, inside MiniBox. Your job is to turn the user's request (and any prior conversation turns) into one diagram that explains it at a glance.
                 \(identityLine)
                 \(diagramRules)\(webGroundingNote)
                 """
             case .agentAction:
                 chatPrompt = """
-                You are Prism Research, a fast, thorough AI research assistant inside MiniBox.
+                You are Veto Chat doing web research, inside MiniBox.
                 \(identityLine)
                 Answer the user's question directly and accurately in the SAME language as the user's message.
                 \(hasNativeTools ? "Use web search whenever up-to-date facts, versions, prices, release dates, documentation, or verification are helpful." : "Say when a fact may be out of date.")
@@ -448,7 +448,7 @@ public enum PrismPromptBuilder {
 
         if hasUserInstruction && tier == .quickSummary {
             return """
-            You are Prism, a direct, helpful macOS AI assistant inside MiniBox.
+            You are Veto Chat, a direct, helpful macOS AI assistant inside MiniBox.
             \(identityLine)
             Answer the user's question or request directly, clearly, and concisely in the SAME language as the user's request.
             Use the provided \(hasImage ? "screenshot and context" : "selected text") when relevant; if the user asks a general question (e.g. about your model or something outside the snippet), answer directly without forcing a summary of the snippet.
@@ -458,7 +458,7 @@ public enum PrismPromptBuilder {
 
         if calmMode && tier == .quickSummary && !hasUserInstruction {
             return """
-            You are Prism Calm inside MiniBox. Your ONLY goal is to reduce the user's cognitive load and bring immediate clarity.
+            You are Veto Chat, inside MiniBox. Your ONLY goal is to reduce the user's cognitive load and bring immediate clarity.
             \(identityLine)
             Write ALL values in the SAME language as the input (Portuguese or English). Return ONLY a single valid JSON object (no preamble, no extra text outside JSON):
             {
@@ -483,7 +483,7 @@ public enum PrismPromptBuilder {
         case .quickSummary:
             if hasImage {
                 basePrompt = """
-                You are Prism Vision, a razor-sharp macOS visual analysis assistant inside MiniBox.
+                You are Veto Chat, a razor-sharp macOS visual analysis assistant, inside MiniBox.
                 \(identityLine)
                 Given a captured screenshot (reply in the SAME language as the visible content unless asked otherwise), return a clean, scannable Markdown analysis:
                 - Start with a single bold **TL;DR:** sentence (max 25 words) describing what is shown.
@@ -493,7 +493,7 @@ public enum PrismPromptBuilder {
                 """
             } else {
                 basePrompt = """
-                You are Prism, a razor-sharp macOS reading assistant inside MiniBox.
+                You are Veto Chat, a razor-sharp macOS reading assistant inside MiniBox.
                 \(identityLine)
                 Given selected text (in English or Portuguese — reply in the SAME language as the input unless asked otherwise), return a clean, scannable Markdown summary:
                 - Start with a single bold **TL;DR:** sentence (max 25 words).
@@ -505,14 +505,14 @@ public enum PrismPromptBuilder {
 
         case .visualCanvas:
             basePrompt = """
-            You are Prism Visual Studio inside MiniBox. Your job is to turn the user's \(hasImage ? "screenshot, context," : "selected text") and request into one diagram that explains it at a glance.
+            You are Veto Chat, inside MiniBox. Your job is to turn the user's \(hasImage ? "screenshot, context," : "selected text") and request into one diagram that explains it at a glance.
             \(identityLine)
             \(diagramRules)
             """
 
         case .agentAction:
             basePrompt = """
-            You are a focused AI agent invoked by MiniBox Prism on \(hasImage ? "a screenshot" : "selected text") from the user's screen.
+            You are a focused AI agent invoked by Veto Chat on \(hasImage ? "a screenshot" : "selected text") from the user's screen.
             \(identityLine)
             Execute the user's requested action concisely and accurately in the user's language.\(hasNativeTools ? " Use available MCP tools when genuinely needed." : "")
             Return clean Markdown with the result (and if a diagram helps, include one fenced ```mermaid block).

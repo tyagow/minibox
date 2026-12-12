@@ -176,7 +176,7 @@ public struct TickerMainView: View {
 
     public var body: some View {
         MiniAppStageContainer(
-            title: "Ticker",
+            title: "Radar",
             subtitle: "Inbox, decisões de agentes e feeds ao vivo.",
             symbolName: "dot.radiowaves.left.and.right",
             statusColor: server.status.isRunning ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber,
@@ -233,7 +233,7 @@ public struct TickerMainView: View {
                         ),
                         MiniAppTabItem(
                             .mcp,
-                            title: "MCP Hub",
+                            title: "IAs",
                             symbolName: "network",
                             badge: "\(allHubTools.count)"
                         )
@@ -335,7 +335,7 @@ public struct TickerMainView: View {
 
     private var composerSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
-            MiniAppSectionHeader("Broadcast to Ticker HUD") {
+            MiniAppSectionHeader("Mandar ao Radar") {
                 HStack(spacing: 6) {
                     Button {
                         withAnimation(MiniBoxTheme.hoverAnimation) {
@@ -659,7 +659,7 @@ public struct TickerMainView: View {
                             .font(.system(size: 22, weight: .light))
                             .foregroundStyle(TickerTheme.accent.opacity(0.85))
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(store.activeItems.isEmpty ? "Ticker board is quiet" : "No headlines match this filter")
+                            Text(store.activeItems.isEmpty ? "Radar board is quiet" : "No headlines match this filter")
                                 .font(MiniBoxTheme.fontRowTitle)
                             Text(
                                 store.activeItems.isEmpty
@@ -1784,7 +1784,7 @@ public struct TickerMainView: View {
         )
         guard let item = store.post(
             text: "Simulação local · Liberar a versão 2.14.0?",
-            details: "Sua resposta fica no Ticker. Nenhum deploy será executado.",
+            details: "Sua resposta fica no Radar. Nenhum deploy será executado.",
             fullContent: """
             ## Canário
             A versão recebeu 10% do tráfego por 15 minutos, sem erros 5xx. A latência p99 caiu de 51 para 42 ms.
@@ -1808,7 +1808,7 @@ public struct TickerMainView: View {
     private var agentQuickTestSection: some View {
         VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
             MiniAppSectionHeader("Interactive Quick Test") {
-                Text("Preview each priority live on the Ticker HUD")
+                Text("Preview each priority live on the Radar HUD")
                     .font(MiniBoxTheme.fontRowSubtitle)
                     .foregroundStyle(.secondary)
             }
@@ -2031,7 +2031,7 @@ public struct TickerMainView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Waiting for agent tool calls")
                                 .font(MiniBoxTheme.fontRowTitle)
-                            Text("The last 25 calls to \(config.mcpEndpointURL) (Ticker, Prism, SnapShot, and /api/v1/instructions) appear here live.")
+                            Text("The last 25 calls to \(config.mcpEndpointURL) (Radar, Chat, SnapShot, and /api/v1/instructions) appear here live.")
                                 .font(MiniBoxTheme.fontRowSubtitle)
                                 .foregroundStyle(.secondary)
                         }
@@ -2576,7 +2576,7 @@ public struct TickerMainView: View {
         }
         guard store.dismiss(id: item.id) else { return }
         ToastHUD.shared.show(
-            title: "Headline removida · Ticker",
+            title: "Item removido",
             subtitle: snapshot.text,
             symbolName: "xmark.circle.fill",
             accent: TickerTheme.accent,
@@ -2595,7 +2595,7 @@ public struct TickerMainView: View {
         }
         ToastHUD.shared.show(
             title: count == 1 ? "1 item lido removido" : "\(count) itens lidos removidos",
-            subtitle: "Ticker Board",
+            subtitle: "Radar",
             symbolName: "checkmark.circle.fill",
             accent: TickerTheme.accent,
             actionTitle: "Desfazer"
@@ -2611,7 +2611,7 @@ public struct TickerMainView: View {
         selectedItemID = nil
         ToastHUD.shared.show(
             title: count == 1 ? "1 headline limpa" : "\(count) headlines limpas",
-            subtitle: "Ticker Board",
+            subtitle: "Radar",
             symbolName: "trash.fill",
             accent: TickerTheme.breaking,
             actionTitle: "Desfazer"

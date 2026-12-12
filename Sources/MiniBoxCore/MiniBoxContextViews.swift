@@ -105,7 +105,7 @@ public struct MiniBoxContextPanel: View {
         VStack(alignment: .leading, spacing: metrics.space(14)) {
             MiniBoxPopoverHeader(icon: "square.stack.3d.up", accent: .indigo, title: "Skills & Contexto",
                                  subtitle: editing == nil
-                                    ? "A seleção vale para o observador local e acompanha o próximo envio do Prism, inclusive para modelos externos."
+                                    ? "A seleção vale para o observador local e acompanha o próximo envio do Chat, inclusive para modelos externos."
                                     : "Conteúdo do bloco")
             if let entry = editing {
                 editor(entry)

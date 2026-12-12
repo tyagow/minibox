@@ -173,6 +173,7 @@ struct CenterTests {
         let defaults = Self.defaults()
         let registry = Self.registry(defaults)
         let center = MiniBoxCenterController(defaults: defaults) { MiniBoxCatalog.centerActions(in: registry) }
+        center.pointer = { CGPoint(x: 400, y: 400) }
         let (ideas, idea) = AsyncStream<MiniBoxCenterAction>.makeStream()
         center.open(atPointer: "Editor", ideas: ideas)
         defer { center.close() }

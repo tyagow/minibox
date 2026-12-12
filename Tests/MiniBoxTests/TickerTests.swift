@@ -28,7 +28,7 @@ struct TickerTests {
         #expect(violations.isEmpty, "Violations: \(violations)")
 
         #expect(app.id == "ticker")
-        #expect(app.name == "Ticker")
+        #expect(app.name == "Radar")
         #expect(app.symbolName == "dot.radiowaves.left.and.right")
         #expect(app.category == .productivity)
         #expect(app.supportsStandaloneWindow == false)
@@ -822,7 +822,7 @@ struct TickerTests {
         ) { _ in ("ok", false) }
 
         let claudeMD = TickerInstructionPackBuilder.claudeMarkdownSnippet(config: config, extraMCPTools: [extraTool])
-        #expect(claudeMD.contains("## MiniBox Desktop Ticker & Agent Bridge"))
+        #expect(claudeMD.contains("## MiniBox Veto Radar"))
         #expect(claudeMD.contains("Deploys, PR reviews, AI launches"))
         #expect(claudeMD.contains("Dismiss alerts once resolved."))
         #expect(claudeMD.contains("minibox_agent_instructions"))

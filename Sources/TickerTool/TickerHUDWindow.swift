@@ -537,7 +537,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 self.showHUD()
                 self.dismissQuickPost()
                 ToastHUD.shared.show(
-                    title: "Posted to Ticker",
+                    title: "Está no Radar",
                     subtitle: text,
                     symbolName: "dot.radiowaves.left.and.right",
                     accent: self.config.accentSwatch.color
@@ -681,7 +681,7 @@ private struct TickerQuickPostView: View {
                     .frame(width: 7, height: 7)
                     .shadow(color: palette.accent.opacity(0.55), radius: 3)
 
-                Text("Quick Post to Ticker")
+                Text("Escrever um aviso no Radar")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(palette.primaryText)
 
@@ -796,7 +796,7 @@ internal func openTickerItemInPiQuickChat(_ item: TickerItem) {
     if !opened {
         ToastHUD.shared.show(
             title: "Quick Chat (⚡ Pi) indisponível",
-            subtitle: "Ative o Prism / Quick Chat nas configurações do MiniBox",
+            subtitle: "O Chat está desligado. Ligue nos ajustes do MiniBox.",
             symbolName: "bolt.horizontal.fill",
             accent: TickerTheme.urgent
         )

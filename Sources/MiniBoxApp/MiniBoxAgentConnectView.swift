@@ -129,7 +129,7 @@ struct MiniBoxAgentConnectView: View {
                     Text(verbatim: "Porta \(config.mcpPort)").font(MiniBoxTheme.fontMonoCaption)
                 }
                 if requiresToken {
-                    Text("Defina MINIBOX_TOKEN no ambiente do cliente com o token Bearer do Ticker. As configurações copiadas usam essa variável.")
+                    Text("Defina MINIBOX_TOKEN no ambiente do cliente com o token Bearer do Radar. As configurações copiadas usam essa variável.")
                         .foregroundStyle(.secondary)
                 }
                 Divider()
@@ -208,7 +208,7 @@ struct MiniBoxAgentConnectView: View {
                 }
                 if serverFailed || health.handshake == false || health.inboxError != nil {
                     HStack {
-                        Button("Abrir ajustes do Ticker", action: openTickerSettings)
+                        Button("Abrir ajustes do Radar", action: openTickerSettings)
                         Button("Tentar novamente") { Task { await checkHealth() } }.disabled(checking)
                     }
                 }
@@ -490,7 +490,7 @@ struct MiniBoxAgentConnectView: View {
         } catch {
             result.handshake = false
             result.handshakeError = (error as? URLError)?.code == .userAuthenticationRequired
-                ? "O handshake exige um token Bearer válido. Ative a autenticação em Ticker → MCP."
+                ? "O handshake exige um token Bearer válido. Ative a autenticação em Radar → MCP."
                 : "Handshake não confirmado. Confira o nonce e a caixa de respostas."
         }
         do {

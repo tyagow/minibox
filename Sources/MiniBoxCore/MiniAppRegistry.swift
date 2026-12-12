@@ -142,8 +142,8 @@ public final class MiniAppRegistry {
     /// Window-local shortcuts reserved by MiniBox surfaces (never registered globally via Carbon,
     /// but checked by `conflictingActionTitle` so global hotkeys do not collide with them).
     private static let reservedLocalShortcuts: [(title: String, descriptor: HotkeyDescriptor)] = [
-        ("Alternar Ticker no Prism", HotkeyDescriptor(keyCode: 17, carbonModifiers: UInt32(cmdKey))), // ⌘T
-        ("Alternar Prism no Ticker", HotkeyDescriptor(keyCode: 42, carbonModifiers: UInt32(cmdKey))) // ⌘\
+        ("Mostrar o Radar no Chat", HotkeyDescriptor(keyCode: 17, carbonModifiers: UInt32(cmdKey))), // ⌘T
+        ("Mostrar o Chat no Radar", HotkeyDescriptor(keyCode: 42, carbonModifiers: UInt32(cmdKey))) // ⌘\
     ]
 
     public static func isReservedLocalShortcut(_ hotkey: HotkeyDescriptor) -> Bool {

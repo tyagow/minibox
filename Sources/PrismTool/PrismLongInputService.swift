@@ -962,7 +962,7 @@ public enum PrismTickerDistiller {
         ).text
 
         let system = """
-        Distill the user's selected text into a crisp desktop Ticker HUD item in the SAME language as the input.
+        Distill the user's selected text into a crisp Veto Radar item in the SAME language as the input.
         Return ONLY valid JSON (no markdown fences, no commentary):
         {
           "headline": "Single razor-sharp 1-line headline <= 115 characters capturing the core fact/action",

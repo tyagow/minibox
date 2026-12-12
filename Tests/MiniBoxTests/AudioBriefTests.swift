@@ -19,7 +19,7 @@ struct AudioBriefTests {
         #expect(violations.isEmpty, "Violations: \(violations)")
 
         #expect(app.id == "prism")
-        #expect(app.name == "Prism")
+        #expect(app.name == "Chat")
         #expect(app.symbolName == "diamond.fill")
         #expect(app.category == .text)
         #expect(app.tagline.count <= 160)

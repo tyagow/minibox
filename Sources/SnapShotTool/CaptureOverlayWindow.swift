@@ -327,8 +327,8 @@ enum SnapShotHandoff {
         let handled = MiniBoxHandoff.shared.sendImageForAnalysis(payload)
         if !handled {
             ToastHUD.shared.show(
-                title: "Prism is not enabled",
-                subtitle: "Enable Prism in MiniBox to analyze screenshots",
+                title: "O Chat está desligado",
+                subtitle: "Ligue nos ajustes do MiniBox",
                 symbolName: "exclamationmark.triangle.fill",
                 accent: MiniBoxTheme.signalAmber,
                 duration: 2.5

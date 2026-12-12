@@ -8,7 +8,7 @@ public final class TickerMiniApp: MiniApp {
     public static let quickPostActionID = "ticker.post"
 
     public let id = "ticker"
-    public let name = "Ticker"
+    public let name = "Radar"
     public let tagline = "Customizable macOS desktop news HUD with live RSS/Atom feeds and an embedded MCP board for you and external AI agents."
     public let symbolName = "dot.radiowaves.left.and.right"
     public let accentColor = TickerTheme.accent
@@ -81,7 +81,7 @@ public final class TickerMiniApp: MiniApp {
             MiniBoxEntityAction(
                 id: "ticker.broadcast",
                 targetAppID: "ticker",
-                title: "Broadcast to Ticker HUD",
+                title: "Mandar ao Radar",
                 symbolName: "dot.radiowaves.left.and.right",
                 acceptedKinds: [.text, .link]
             ) { [weak self] entity in
@@ -100,7 +100,7 @@ public final class TickerMiniApp: MiniApp {
             let pendingActions = self.store.pendingActionItems
             if !pendingActions.isEmpty {
                 let count = pendingActions.count
-                let label = count == 1 ? "1 ação pendente · Ticker" : "\(count) ações pendentes · Ticker"
+                let label = count == 1 ? "1 ação pendente · Radar" : "\(count) ações pendentes · Radar"
                 signals.append(
                     MiniBoxRadarSignal(
                         id: "ticker.pending-actions",
@@ -123,7 +123,7 @@ public final class TickerMiniApp: MiniApp {
             }
             if !unreadAlerts.isEmpty {
                 let count = unreadAlerts.count
-                let label = count == 1 ? "1 alerta · Ticker" : "\(count) alertas · Ticker"
+                let label = count == 1 ? "1 alerta · Radar" : "\(count) alertas · Radar"
                 signals.append(
                     MiniBoxRadarSignal(
                         id: "ticker.alerts",
@@ -158,7 +158,7 @@ public final class TickerMiniApp: MiniApp {
         [
             MiniAppShortcutAction(
                 id: Self.quickPostActionID,
-                title: "Quick Post to Ticker HUD",
+                title: "Escrever um aviso no Radar",
                 symbolName: "plus.bubble.fill",
                 defaultHotkey: nil
             ) { [weak self] in
@@ -171,7 +171,7 @@ public final class TickerMiniApp: MiniApp {
         [
             MiniAppMenuAction(
                 id: "ticker.toggle",
-                title: hudController.isVisible ? "Hide Ticker HUD" : "Show Ticker HUD",
+                title: hudController.isVisible ? "Esconder o Radar" : "Mostrar o Radar",
                 symbolName: "dot.radiowaves.left.and.right",
                 shortcutHint: "⌥⇧⌘T"
             ) { [weak self] in
@@ -179,22 +179,22 @@ public final class TickerMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.quickPostActionID,
-                title: "Quick Post Headline",
+                title: "Escrever um aviso no Radar",
                 symbolName: "plus.bubble.fill"
             ) { [weak self] in
                 self?.openQuickPost()
             },
             MiniAppMenuAction(
                 id: "ticker.refreshfeeds",
-                title: "Refresh Feeds Now",
+                title: "Atualizar as notícias",
                 symbolName: "arrow.clockwise"
             ) { [weak self] in
                 guard let self else { return }
                 Task { @MainActor in
                     await self.feedPoller.refreshAllFeeds()
                     ToastHUD.shared.show(
-                        title: "Feeds Refreshed",
-                        subtitle: "\(self.store.feeds.count) subscribed feed(s) checked",
+                        title: "Notícias atualizadas",
+                        subtitle: "\(self.store.feeds.count) fontes conferidas",
                         symbolName: "arrow.clockwise.circle.fill",
                         accent: TickerTheme.accent
                     )
@@ -202,14 +202,14 @@ public final class TickerMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: "ticker.copymcp",
-                title: "Copy MCP Endpoint URL",
+                title: "Copiar o endereço para IAs",
                 symbolName: "doc.on.clipboard"
             ) { [weak self] in
                 guard let self else { return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(self.config.mcpEndpointURL, forType: .string)
                 ToastHUD.shared.show(
-                    title: "MCP URL Copied",
+                    title: "Endereço copiado",
                     subtitle: self.config.mcpEndpointURL,
                     symbolName: "doc.on.clipboard.fill",
                     accent: TickerTheme.accent
@@ -261,8 +261,8 @@ public final class TickerMiniApp: MiniApp {
             }
         }
         ToastHUD.shared.show(
-            title: "Ticker AI Agents Studio",
-            subtitle: "Standing rules & Unified MCP Hub",
+            title: "IAs conectadas",
+            subtitle: "Conecte uma IA ao Radar",
             symbolName: "sparkles.rectangle.stack",
             accent: TickerTheme.accent
         )
@@ -273,15 +273,15 @@ public final class TickerMiniApp: MiniApp {
 
         if let toggleScore = MiniBoxCommandSearch.matchScore(
             query: query,
-            title: "Toggle Ticker HUD",
-            subtitle: hudController.isVisible ? "Hide the Ticker window" : "Show the Ticker window",
-            extra: "ticker hud bar marquee news overlay"
+            title: "Mostrar ou esconder o Radar",
+            subtitle: hudController.isVisible ? "Esconde a janela flutuante" : "Mostra a janela flutuante",
+            extra: "ticker toggle hud bar marquee news overlay"
         ) {
             results.append(
                 MiniBoxSearchResult(
                     id: "ticker.action.toggle-hud",
-                    title: "Toggle Ticker HUD",
-                    subtitle: hudController.isVisible ? "Hide the Ticker window" : "Show the Ticker window",
+                    title: "Mostrar ou esconder o Radar",
+                    subtitle: hudController.isVisible ? "Esconde a janela flutuante" : "Mostra a janela flutuante",
                     category: .action,
                     symbolName: "dot.radiowaves.left.and.right",
                     accent: TickerTheme.accent,
@@ -295,19 +295,19 @@ public final class TickerMiniApp: MiniApp {
 
         if let studioScore = MiniBoxCommandSearch.matchScore(
             query: query,
-            title: "Open Ticker AI Agents Studio",
-            subtitle: "Standing AI rules, copyable prompts & Unified MiniBox MCP Hub",
-            extra: "ticker ai agents mcp instructions claude codex curl webhook"
+            title: "Conectar IAs ao Radar",
+            subtitle: "Conexões, instruções e computadores com permissão",
+            extra: "ticker ai agents studio mcp hub instructions claude codex curl webhook"
         ) {
             results.append(
                 MiniBoxSearchResult(
                     id: "ticker.action.open-agents-studio",
-                    title: "Open Ticker AI Agents Studio",
-                    subtitle: "Standing AI instructions, copyable packs & Unified MCP Hub",
+                    title: "Conectar IAs ao Radar",
+                    subtitle: "Conexões, instruções e computadores com permissão",
                     category: .action,
                     symbolName: "sparkles.rectangle.stack",
                     accent: TickerTheme.accent,
-                    badge: "MCP Hub",
+                    badge: "IAs",
                     score: query.isEmpty ? 54 : studioScore + 4
                 ) { [weak self] in
                     self?.openAIAgentsStudio()
