@@ -215,8 +215,7 @@ public final class SnapShotMiniApp: MiniApp {
     public func openGallery() {
         SnapShotStorage.shared.reload()
         if let existing = galleryWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
+            existing.showHere()
             return
         }
 
@@ -253,8 +252,7 @@ public final class SnapShotMiniApp: MiniApp {
         MiniBoxWindowDragInstaller.install(on: window)
 
         self.galleryWindow = window
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.showHere()
     }
 
     public func makeSettingsView() -> AnyView? {

@@ -255,10 +255,7 @@ public final class TickerMiniApp: MiniApp {
     public func openAIAgentsStudio() {
         config.activeTab = .agents
         if NSApp != nil {
-            NSApp.activate(ignoringOtherApps: true)
-            if let hubWindow = NSApp.windows.first(where: { !($0 is NSPanel) }) {
-                hubWindow.makeKeyAndOrderFront(nil)
-            }
+            NSApp.windows.first { !($0 is NSPanel) }?.showHere()
         }
         ToastHUD.shared.show(
             title: "IAs conectadas",

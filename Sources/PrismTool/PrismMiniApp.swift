@@ -810,7 +810,7 @@ public final class PrismMiniApp: MiniApp {
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = PrismDocumentLoader.allowedContentTypes
 
-        NSApp?.activate(ignoringOtherApps: true)
+        panel.showHere()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         openDocumentURL(url)
     }

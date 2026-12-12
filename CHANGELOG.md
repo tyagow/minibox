@@ -20,6 +20,7 @@ Format follows a clean, anti-bloat release log (newest first).
 - **The Center** — A dot that you place anywhere on the screen. Its actions take the form that fits the place: ring, row, column or fan, and they follow the pointer.
 - **One shortcut for each action** — `⌘⇧E` empty chat, `⌥⇧A` anonymous chat, `⌥⇧D` diagram of the copied text, `⌥⇧V` voice, `⌥⇧E` explain the selection. The chat shortcut no longer reads the clipboard.
 - **Your own server is always in the model list** — A private server on another Mac stayed out of the list while another model was active.
+- **No more jump to another desktop** — A capture, the search or a MiniBox window no longer moves you to another desktop. Windows open on the desktop in use, also over an app in full screen, on every monitor. All monitors are captured at the same moment, and the keyboard follows the pointer between them.
 - **Quiet tests** — A test run opens no visible window, takes no focus, leaves the clipboard alone and removes its files.
 
 ## [5.1.1] - 2026-12-12
