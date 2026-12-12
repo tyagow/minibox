@@ -67,8 +67,9 @@ struct StateLine: View {
     @Environment(\.miniboxScale) private var scale
 
     var body: some View {
+        let textScale = scale.text
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            mark.alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 * scale.text }
+            mark.alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 * textScale }
             Text(state.text).font(scale.font(12.5))
                 .foregroundStyle(state.kind == .problem ? SettingsLook.warning : SettingsLook.muted)
                 .fixedSize(horizontal: false, vertical: true)
