@@ -59,6 +59,8 @@ struct SurfacePreviewTests {
                                           bus: .init(defaults: defaults), urgency: .init(defaults: defaults), defaults: defaults, reader: reader)
             hud.config.displayScale.set(readingScale: text, density: density, persist: false)
             let store = hud.store
+            try await Self.write(TickerSurfaceView(controller: hud, floating: true), NSSize(width: 560, height: 420), "ticker-\(name)-0-vazio")
+            try await Self.write(TickerSurfaceView(controller: hud, floating: true), NSSize(width: 560, height: 56), "ticker-\(name)-0-barra")
             let yes = TickerCardAction(id: "yes", label: "Publicar", style: .primary), no = TickerCardAction(id: "no", label: "Esperar")
             for text in ["Comecei a tarefa de revisão", "Terminei sem problemas", "[BREAKING] Ataque bloqueado pelo WAF"] {
                 store.post(text: text, source: "Codex", priority: text.contains("BREAKING") ? .breaking : .normal)

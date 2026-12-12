@@ -45,6 +45,8 @@ private struct TickerSurfaceContent: View {
     @State private var hovered: UUID?
     @State private var showArchive = false
     @State private var restoreFailed = false
+    @State private var hoveredTool: String?
+    @State private var copiedInstruction = false
     @State private var host = TickerHostWindowBox()
     @FocusState private var commandFocused: Bool
     private let engine = TickerAILayerEngine.shared
@@ -161,6 +163,9 @@ private struct TickerSurfaceContent: View {
             if waiting.count > 1 {
                 Text("+\(waiting.count - 1)").monospacedDigit().foregroundStyle(palette.secondaryText).help("Outras esperando você")
             }
+            if lead == nil, controller.archiveNoticeCount == 0 {
+                icon(copiedInstruction ? "checkmark" : Self.teachSymbol, "Copiar instrução para uma IA", action: copyInstruction)
+            }
             icon("chevron.down", "Abrir Inbox") { controller.present(.inbox) }
             if floating { icon("xmark", "Esconder") { controller.hideHUD() } }
         }
@@ -242,10 +247,10 @@ private struct TickerSurfaceContent: View {
                 chip(fresh == 1 ? "1 nova" : "\(fresh) novas", help: "Atualizar a lista", action: controller.closeDetail)
             }
             Spacer(minLength: 0)
-            if controller.voice.state.isListening { icon("waveform", "Parar ditado", action: controller.toggleVoice) }
+            MiniBoxToolDock(groups: [tools], hovered: $hoveredTool, size: 28, isFramed: false, labelEdge: .bottom)
+                .popover(isPresented: $showArchive) { archiveDrawer }
             Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Mais")
-                .popover(isPresented: $showArchive) { archiveDrawer }
             if floating {
                 icon("chevron.up", "Recolher para a Barra") {
                     controller.closeDetail()
@@ -257,6 +262,35 @@ private struct TickerSurfaceContent: View {
         .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8))
         .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(44))
         .miniBoxWindowDragHandle()
+        .zIndex(1)
+    }
+
+    /// What the user reaches for stays in sight. The menu keeps only rare options.
+    private var tools: [MiniBoxDockItem] {
+        let onlyPending = state.pinnedFilters == [.pending]
+        let archived = store.archivedItems.count
+        return [
+            MiniBoxDockItem(id: "teach", symbol: copiedInstruction ? "checkmark" : Self.teachSymbol,
+                            title: copiedInstruction ? "Copiado. Cole na IA" : "Copiar instrução para uma IA",
+                            color: MiniBoxTheme.signalGreen, isOn: copiedInstruction, action: copyInstruction),
+            MiniBoxDockItem(id: "pending", symbol: "hand.raised", title: "Só decisões", color: MiniBoxTheme.signalAmber,
+                            isOn: onlyPending) { controller.changeFilters(onlyPending ? [] : [.pending]) },
+            MiniBoxDockItem(id: "dictate", symbol: "mic", title: "Ditar", color: MiniBoxTheme.signalGreen,
+                            isOn: controller.voice.state.isListening, action: controller.toggleVoice),
+            MiniBoxDockItem(id: "archive", symbol: "archivebox", title: "Arquivadas", hint: archived == 0 ? "" : "\(archived)",
+                            isOn: showArchive) { restoreFailed = false; showArchive = true }
+        ]
+    }
+
+    private static let teachSymbol = "person.wave.2"
+
+    private func copyInstruction() {
+        controller.copyAgentInstruction()
+        copiedInstruction = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copiedInstruction = false
+        }
     }
 
     private func chip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
@@ -269,18 +303,14 @@ private struct TickerSurfaceContent: View {
     }
 
     @ViewBuilder private var menu: some View {
-        let onlyPending = state.pinnedFilters == [.pending]
-        Toggle("Só decisões", isOn: .init(get: { onlyPending }, set: { controller.changeFilters($0 ? [.pending] : []) }))
         let active = store.activeItems
         Menu("Por origem") { filterButtons(Set(active.map(\.source)).sorted().map(MiniBoxSurfaceFilter.source)) }
         Menu("Por canal") { filterButtons(Set(active.map(\.channel)).sorted().map(MiniBoxSurfaceFilter.channel)) }
         Divider()
         let done = active.filter { !$0.hasPendingInteraction }.count
         Button("Arquivar tudo que não espera resposta (\(done))") { controller.archiveCompleted() }.disabled(done == 0)
-        Button("Arquivadas (\(store.archivedItems.count))") { restoreFailed = false; showArchive = true }
         Divider()
         Button("Comando…", action: controller.openCommand)
-        Button("Ditar", action: controller.toggleVoice)
         if controller.commandUndo != nil { Button("Desfazer comando", action: controller.undoCommand) }
         Divider()
         if let selected { Button("Levar esta mensagem ao Prism") { openTickerItemInPiQuickChat(selected) } }
@@ -395,6 +425,10 @@ private struct TickerSurfaceContent: View {
                     if items.isEmpty {
                         Text(state.pinnedFilters.isEmpty ? "Nenhuma mensagem." : "Nada com este filtro.")
                             .foregroundStyle(palette.tertiaryText).frame(maxWidth: .infinity).padding(.top, metrics.space(60))
+                        if state.pinnedFilters.isEmpty {
+                            pill(copiedInstruction ? "Copiado. Cole na IA" : "Copiar instrução para uma IA", primary: true, action: copyInstruction)
+                                .frame(maxWidth: .infinity).padding(.top, metrics.space(12))
+                        }
                     }
                 }.padding(metrics.space(9))
             }

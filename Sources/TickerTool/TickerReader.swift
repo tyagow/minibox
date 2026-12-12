@@ -57,7 +57,7 @@ final class TickerLocalInferenceGate {
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    func withPermit<T>(_ operation: () async -> T) async -> T {
+    func withPermit<T: Sendable>(_ operation: () async -> T) async -> T {
         if busy {
             await withCheckedContinuation { continuation in
                 waiters.append(continuation)

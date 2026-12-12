@@ -355,6 +355,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             menu.addItem(.sectionHeader(title: "Ticker HUD"))
             let toggle = addAction(hud.isVisible ? "Ocultar Ticker" : "Mostrar Ticker", ticker.symbolName,
                                    shortcut: registry.hotkey(for: ticker), to: menu) { hud.toggleHUD() }
+            addAction("Copiar instrução para uma IA", "person.wave.2", to: menu) { hud.copyAgentInstruction() }
             let pending = ticker.feedSnapshot.pending
             toggle.badge = pending > 0 ? NSMenuItemBadge(count: pending) : nil
             tickerToggleItem = toggle

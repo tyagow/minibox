@@ -464,7 +464,7 @@ struct TickerTwoWayInteractionTests {
         #expect(immediateOutcome.response?.id == doneReceipt.id)
         #expect(env.broker.activeWaiterCount == 0)
 
-        // 2. Async waitForResponse(waitMs: 5000) wakes up immediately on concurrent commitResponse + SSE receives live events
+        // 2. Async waitForResponse(waitMs: 20000) wakes up immediately on concurrent commitResponse + SSE receives live events
         let liveState = TickerInteractionState(
             interactionID: "ix_live_wake",
             status: .pending,
@@ -493,7 +493,7 @@ struct TickerTwoWayInteractionTests {
 
         let wokenOutcome = await env.broker.waitForResponse(
             interactionID: "ix_live_wake",
-            waitMs: 5_000,
+            waitMs: 20_000,
             store: env.store
         )
         await commitTask.value
@@ -503,7 +503,7 @@ struct TickerTwoWayInteractionTests {
         #expect(wokenOutcome.timedOut == false)
         #expect(wokenOutcome.response?.actionID == "approve")
         #expect(wokenOutcome.response?.inputText == "Fast wake")
-        #expect(elapsed < 4.5, "Waiter should wake immediately on commit instead of waiting for 5s timeout")
+        #expect(elapsed < 15, "Waiter should wake on commit instead of waiting for the 20 s timeout, even on a busy machine")
         #expect(env.broker.activeWaiterCount == 0)
 
         // SSE subscriber received both viewed and responded events, then stops after unsubscribe

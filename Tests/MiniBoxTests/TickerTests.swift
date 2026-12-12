@@ -1006,7 +1006,8 @@ struct TickerTests {
         store.post(text: "Canary #999 deployed cleanly", source: "CI", channel: "deploy", priority: .urgent)
 
         let headlineMatches = MiniBoxCommandSearch.shared.search(query: "Canary #999")
-        #expect(headlineMatches.contains(where: { $0.category == .ticker && $0.title.contains("Canary #999") }))
+        let foundHeadline = headlineMatches.contains { $0.category == .ticker && $0.title.contains("Canary #999") }
+        #expect(foundHeadline)
 
         let actionMatches = MiniBoxCommandSearch.shared.search(query: "AI Agents Studio")
         let studioAction = try #require(actionMatches.first(where: { $0.id == "ticker.action.open-agents-studio" }))

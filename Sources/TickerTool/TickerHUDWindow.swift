@@ -283,6 +283,16 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
+    /// Copies one message that teaches any agent on this Mac to ask and report here.
+    public func copyAgentInstruction() {
+        NSPasteboard.general.clearContents()
+        let copied = NSPasteboard.general.setString(MiniBoxAgentSkillInstaller.quickTalkToMePrompt(serverPort: config.mcpPort), forType: .string)
+        ToastHUD.shared.show(title: copied ? "Instrução copiada" : "Não foi possível copiar",
+                             subtitle: copied ? "Cole na conversa com a IA. Ela passa a falar com você aqui." : nil,
+                             symbolName: copied ? "doc.on.clipboard.fill" : "exclamationmark.triangle.fill",
+                             accent: copied ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
+    }
+
     public func hideHUD(preservingEditing: Bool = false) {
         config.isHUDVisible = false
         stopExpiryTimer()
