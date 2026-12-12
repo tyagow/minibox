@@ -193,6 +193,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var incomingDecisionID: UUID?
     var detailChanges: [TickerReadDiffEngine.Change] = []
     var showingOutside = false
+    private var lastArchiveIDs: Set<UUID> = []
+    private var archivedSelection: UUID?
+    private(set) var archiveNoticeCount = 0
+    @ObservationIgnored private var archiveNoticeTask: Task<Void, Never>?
     public var routeCommand: ((String, TickerItem?, UInt64) async -> Void)?
     private var hudPanel: TickerHUDPanel?
     private var quickPostPanel: TickerQuickPostPanel?
@@ -244,6 +248,80 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     func migrateDeck() { state.mergeDeck(deckStore.widgets.map(\.savedView)) }
+
+    // Follow the same pending-first clusters the user sees, including a frozen detail queue.
+    private var queueOrder: [UUID] {
+        TickerAILayerEngine.shared.buildSemanticClusters(for: frozenItems ?? visibleItems).flatMap(\.itemIDs)
+    }
+
+    func moveSelection(by step: Int) {
+        let ids = queueOrder
+        let index = ids.firstIndex { $0 == state.selectedItemID }.map { $0 + step } ?? (step > 0 ? 0 : ids.count - 1)
+        guard ids.indices.contains(index), let item = store.activeItems.first(where: { $0.id == ids[index] }) else { return }
+        open(item, keeping: ids)
+    }
+
+    private func open(_ item: TickerItem, keeping order: [UUID]) {
+        open(item)
+        // Marking a decision viewed updates its timestamp. Keep J/K moving forward.
+        let position = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        frozenItems?.sort { position[$0.id, default: .max] < position[$1.id, default: .max] }
+    }
+
+    func archiveItem(_ item: TickerItem) {
+        let order = queueOrder
+        guard let archived = store.archive(id: item.id) else { return }
+        didArchive([archived], order: order)
+    }
+
+    func archiveCompleted(group: [UUID]? = nil) {
+        let order = queueOrder
+        let batch = group.map { store.archiveGroup(Set($0)) } ?? store.archiveCompletedAndRead()
+        didArchive(batch, order: order)
+    }
+
+    private func didArchive(_ batch: [TickerItem], order: [UUID]) {
+        guard !batch.isEmpty else { return }
+        let ids = Set(batch.map(\.id))
+        lastArchiveIDs = ids
+        archivedSelection = state.selectedItemID.flatMap { ids.contains($0) ? $0 : nil }
+        frozenItems?.removeAll { ids.contains($0.id) }
+        if let incomingDecisionID, ids.contains(incomingDecisionID) { self.incomingDecisionID = nil }
+        archiveNoticeCount = batch.count
+        archiveNoticeTask?.cancel()
+        archiveNoticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.archiveNoticeCount = 0
+        }
+        guard let archivedSelection, let index = order.firstIndex(of: archivedSelection) else { return }
+        let current = visibleItems
+        let remaining = Set(current.map(\.id))
+        let next = order.dropFirst(index + 1).first(where: remaining.contains)
+            ?? order.prefix(index).last(where: remaining.contains)
+        if let item = current.first(where: { $0.id == next }) ?? current.first { open(item, keeping: order) }
+        else { closeDetail() }
+    }
+
+    @discardableResult
+    func restoreArchive(_ ids: Set<UUID>) -> Bool {
+        guard store.restoreArchived(ids: ids) else { return false }
+        lastArchiveIDs.subtract(ids)
+        archiveNoticeCount = min(archiveNoticeCount, lastArchiveIDs.count)
+        if let archivedSelection, ids.contains(archivedSelection),
+           let restored = store.activeItems.first(where: { $0.id == archivedSelection }) {
+            self.archivedSelection = nil
+            open(restored)
+        } else if frozenItems != nil {
+            frozenItems?.append(contentsOf: visibleItems.filter { ids.contains($0.id) })
+        }
+        return true
+    }
+
+    @discardableResult
+    func undoArchive() -> Bool {
+        restoreArchive(lastArchiveIDs)
+    }
 
     public var isVisible: Bool { hudPanel?.isVisible == true }
     // Legacy callers use this to promote an implicit compact launch on explicit toggle.
@@ -779,6 +857,34 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 private final class TickerHUDPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    private var triageController: TickerHUDController? {
+        guard isKeyWindow, !(firstResponder is NSTextView), !(firstResponder is NSTextField) else { return nil }
+        return delegate as? TickerHUDController
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           event.charactersIgnoringModifiers == "z", triageController?.undoArchive() == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, let controller = triageController,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "j", "\u{f701}": controller.moveSelection(by: 1); return
+            case "k", "\u{f700}": controller.moveSelection(by: -1); return
+            case "e", "\u{7f}", "\u{8}", "\u{f728}":
+                if let item = controller.store.items.first(where: { $0.id == controller.state.selectedItemID }) {
+                    if !event.isARepeat { controller.archiveItem(item) }
+                    return
+                }
+            default: break
+            }
+        }
+        super.sendEvent(event)
+    }
 }
 
 private final class TickerQuickPostPanel: NSPanel {

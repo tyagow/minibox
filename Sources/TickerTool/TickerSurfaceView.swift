@@ -77,6 +77,9 @@ private struct TickerSurfaceContent: View {
     @State private var showApp = false
     @State private var showFilters: Bool?
     @State private var hoveredItem: UUID?
+    @State private var hoveredGroup: String?
+    @State private var showArchive = false
+    @State private var restoreFailed = false
     @State private var collapsedGroups: Set<String> = []
     @State private var showViews = false
     @State private var showWaiting = false
@@ -241,7 +244,12 @@ private struct TickerSurfaceContent: View {
             }
             .help("Perfil do app ativo")
             .popover(isPresented: $showApp) { appRule }
-            if hidden > 0 {
+            if compact && controller.archiveNoticeCount > 0 {
+                ViewThatFits(in: .horizontal) {
+                    undoPill.fixedSize()
+                    Button("Desfazer") { controller.undoArchive() }.foregroundStyle(.mint)
+                }
+            } else if hidden > 0 {
                 Button(narrow ? "+\(hidden)" : "+\(hidden) \(hidden == 1 ? "pendência" : "pendências") fora do filtro", action: controller.revealOutside)
                     .help("Ver pendências fora do filtro")
                     .font(metrics.font(.caption).bold()).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.8)
@@ -274,6 +282,10 @@ private struct TickerSurfaceContent: View {
                 }
                 .help("Filtros, silêncio e seleções salvas")
             }
+            Menu { archiveActions } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("Mais opções de arquivamento")
+                .popover(isPresented: $showArchive) { archiveDrawer }
             if !compact && (selected != nil || controller.showingOutside) {
                 Button(action: controller.closeDetail) { Image(systemName: "chevron.backward.circle") }.help("Voltar à fila")
             }
@@ -350,6 +362,59 @@ private struct TickerSurfaceContent: View {
         }
     }
 
+    @ViewBuilder private var archiveActions: some View {
+        let count = store.activeItems.filter { !$0.hasPendingInteraction }.count
+        Button("Arquivar concluídas (\(count))", systemImage: "archivebox") { controller.archiveCompleted() }
+            .disabled(count == 0)
+        Button("Arquivadas (\(store.archivedItems.count))", systemImage: "tray.full") {
+            restoreFailed = false
+            showArchive = true
+        }
+    }
+
+    private var archiveDrawer: some View {
+        MiniBoxPopoverShell(size: .compact) {
+            MiniBoxPopoverHeader(icon: "archivebox", accent: .mint, title: "Arquivadas",
+                                 subtitle: "Mais recentes primeiro", badge: "\(store.archivedItems.count)")
+            if store.archivedItems.isEmpty { Text("Nenhuma mensagem arquivada.").foregroundStyle(.secondary) }
+            if restoreFailed {
+                Text(store.lastPersistenceError ?? "Fila cheia. Arquive uma mensagem antes de restaurar.").foregroundStyle(.orange)
+            }
+            ForEach(store.archivedItems) { item in
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.source).font(metrics.font(.caption)).foregroundStyle(.secondary)
+                        Text(item.text).lineLimit(2).help(item.text)
+                    }
+                    Spacer()
+                    Button("Restaurar") {
+                        restoreFailed = !controller.restoreArchive([item.id])
+                        if store.archivedItems.isEmpty { showArchive = false }
+                    }.controlSize(.small)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var undoPill: some View {
+        let count = controller.archiveNoticeCount
+        if count > 0 {
+            Button {
+                if !controller.undoArchive() { restoreFailed = true; showArchive = true }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(count == 1 ? "Arquivado ·" : "\(count) itens arquivados ·")
+                    Text("Desfazer").bold().foregroundStyle(.mint)
+                    Text("⌘Z").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                .padding(.horizontal, 10).frame(height: 28)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
+            }.help("Desfazer arquivamento (⌘Z)").padding(.vertical, 4)
+        }
+    }
+
     private var waitingDrawer: some View {
         MiniBoxPopoverShell(size: .compact) {
             MiniBoxPopoverHeader(icon: "clock", accent: .mint, title: "Em espera",
@@ -413,6 +478,8 @@ private struct TickerSurfaceContent: View {
             } label: {
                 Image(systemName: state.muteInformational ? "bell.slash.fill" : "bell")
             }.help("Silenciar informativos")
+            Menu { archiveActions } label: { Image(systemName: "archivebox") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Arquivar e restaurar")
             Button { showViews.toggle() } label: { Image(systemName: "bookmark") }
                 .popover(isPresented: $showViews) { presets }
                 .help("Filtros salvos")
@@ -513,7 +580,8 @@ private struct TickerSurfaceContent: View {
         let queueWidth = state.paneWidth(.queue, available: available, minimum: queueMin, otherMinimum: detailMin)
         HStack(spacing: 0) {
             if split || selected == nil {
-                feed.frame(width: split ? queueWidth : nil)
+                feed.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }
+                    .frame(width: split ? queueWidth : nil)
                     .background(split ? palette.subtleSurface.opacity(0.48) : .clear)
             }
             if split {
@@ -525,10 +593,10 @@ private struct TickerSurfaceContent: View {
                     VStack {
                         Button("Card atualizado · Recarregar") { controller.open(item) }
                             .buttonStyle(.borderedProminent).padding(.top, metrics.space(10))
-                        detail(item, draft: draft, width: split ? available - queueWidth : width).disabled(true)
+                        detail(item, draft: draft, width: split ? available - queueWidth : width, split: split).disabled(true)
                     }
                 } else {
-                    detail(item, draft: draft, width: split ? available - queueWidth : width).id(item.id)
+                    detail(item, draft: draft, width: split ? available - queueWidth : width, split: split).id(item.id)
                 }
             } else if split {
                 ContentUnavailableView("Selecione uma mensagem", systemImage: "text.alignleft")
@@ -542,12 +610,25 @@ private struct TickerSurfaceContent: View {
         let queue = items
         let groups = engine.buildSemanticClusters(for: queue)
         let byID = Dictionary(queue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: metrics.space(3)) {
-                if queue.isEmpty { ContentUnavailableView("Fila em dia", systemImage: "tray") }
-                ForEach(groups) { group in
-                    let collapsed = collapsedGroups.contains(group.id)
-                    if group.itemIDs.count > 1 {
+        return ScrollViewReader { proxy in
+            ScrollView {
+                queueRows(groups, byID: byID)
+            }
+            .onChange(of: state.selectedItemID) { _, id in
+                guard let id, let group = groups.first(where: { $0.itemIDs.contains(id) }) else { return }
+                collapsedGroups.remove(group.id)
+                proxy.scrollTo(id)
+            }
+        }
+    }
+
+    private func queueRows(_ groups: [TickerSemanticCluster], byID: [UUID: TickerItem]) -> some View {
+        LazyVStack(alignment: .leading, spacing: metrics.space(3)) {
+            if byID.isEmpty { ContentUnavailableView("Fila em dia", systemImage: "tray") }
+            ForEach(groups) { group in
+                let collapsed = collapsedGroups.contains(group.id)
+                if group.itemIDs.count > 1 {
+                    HStack(spacing: 2) {
                         Button {
                             if collapsed { collapsedGroups.remove(group.id) } else { collapsedGroups.insert(group.id) }
                         } label: {
@@ -567,15 +648,36 @@ private struct TickerSurfaceContent: View {
                             .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(6))
                             .contentShape(Rectangle())
                         }.help(collapsed ? "Expandir \(group.title)" : "Recolher \(group.title)")
-                    }
-                    if !collapsed || group.itemIDs.count == 1 {
-                        ForEach(group.itemIDs, id: \.self) { id in
-                            if let item = byID[id] { row(item) }
+                        if !group.hasPendingAction {
+                            archiveButton("Arquivar grupo", highlighted: hoveredGroup == group.id) {
+                                controller.archiveCompleted(group: group.itemIDs)
+                            }
                         }
                     }
+                    .onHover { inside in
+                        if inside { hoveredGroup = group.id } else if hoveredGroup == group.id { hoveredGroup = nil }
+                    }
                 }
-            }.padding(metrics.space(9))
+                if !collapsed || group.itemIDs.count == 1 {
+                    ForEach(group.itemIDs, id: \.self) { id in
+                        if let item = byID[id] { row(item).id(id) }
+                    }
+                }
+            }
+        }.padding(metrics.space(9))
+    }
+
+    private func archiveButton(_ title: String, highlighted: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "archivebox")
+                .font(metrics.font(.callout).weight(.medium))
+                .frame(width: 25, height: 24)
+                .background(.primary.opacity(highlighted ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title).help(title)
+        .opacity(highlighted ? 1 : 0.44)
     }
 
     private func row(_ item: TickerItem) -> some View {
@@ -583,16 +685,23 @@ private struct TickerSurfaceContent: View {
         let urgent = item.priority != .normal
         let accent = urgent ? MiniBoxTheme.vermilion : (pending ? MiniBoxTheme.signalAmber : palette.secondaryText)
         let active = state.selectedItemID == item.id
+        let current = store.items.first(where: { $0.id == item.id }) ?? item
         let status = TickerAILayerEngine.statusLabel(for: item)
         return VStack(alignment: .leading, spacing: metrics.space(5)) {
-            Button { controller.open(item) } label: {
-                Text(engine.cleanLayer1Title(for: item))
-                    .font(metrics.font(max(13, controller.config.fontSize), weight: active || pending ? .semibold : .medium,
-                                       design: controller.config.fontStyle.fontDesign))
-                    .foregroundStyle(palette.primaryText.opacity(active || pending ? 1 : 0.84))
-                    .lineLimit(2).multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.help(item.text)
+            HStack(alignment: .top, spacing: 4) {
+                Button { controller.open(item) } label: {
+                    Text(engine.cleanLayer1Title(for: item))
+                        .font(metrics.font(max(13, controller.config.fontSize), weight: active || pending ? .semibold : .medium,
+                                           design: controller.config.fontStyle.fontDesign))
+                        .foregroundStyle(palette.primaryText.opacity(active || pending ? 1 : 0.84))
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.help(item.text)
+                archiveButton("Arquivar (E)", highlighted: hoveredItem == item.id) {
+                    controller.archiveItem(item)
+                }
+                .opacity(pending && !current.isRead && hoveredItem != item.id ? 0 : 1)
+            }
             HStack(spacing: metrics.space(5)) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: metrics.space(5)) {
@@ -603,6 +712,7 @@ private struct TickerSurfaceContent: View {
                 }
                 Text("·")
                 Text(item.updatedAt, style: .time).monospacedDigit()
+                if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
                 Spacer(minLength: 0)
                 if pending {
                     Button("Responder") { controller.open(item) }
@@ -624,7 +734,7 @@ private struct TickerSurfaceContent: View {
             if pending || urgent {
                 Capsule().fill(accent).frame(width: 3)
             } else {
-                Circle().fill(accent.opacity(item.isRead ? 0.26 : 0.66)).frame(width: 5, height: 5)
+                Circle().fill(accent.opacity(current.isRead ? 0.26 : 0.66)).frame(width: 5, height: 5)
             }
         }
         .padding(metrics.space(11))
@@ -635,6 +745,19 @@ private struct TickerSurfaceContent: View {
             if inside { hoveredItem = item.id } else if hoveredItem == item.id { hoveredItem = nil }
         }
         .contextMenu {
+            Button("Arquivar (E)", systemImage: "archivebox") { controller.archiveItem(item) }
+            Button(current.isRead ? "Marcar como não lida" : "Marcar como lida",
+                   systemImage: current.isRead ? "envelope" : "envelope.open") {
+                store.markRead(id: item.id, isRead: !current.isRead)
+            }
+            Button(current.isPinned ? "Desafixar" : "Fixar", systemImage: current.isPinned ? "pin.slash" : "pin") {
+                store.togglePin(id: item.id)
+            }
+            Button("Copiar texto", systemImage: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(item.text, forType: .string)
+            }
+            Divider()
             ForEach([MiniBoxSurfaceFilter.source(item.source), .channel(item.channel), .status(status)], id: \.self) { filter in
                 Button("Fixar \(filter.label)", systemImage: "pin") { controller.pin(filter) }
             }
@@ -650,17 +773,12 @@ private struct TickerSurfaceContent: View {
             }.help("Fixar \(filter.label)")
     }
 
-    private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft, width: CGFloat) -> some View {
+    private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft, width: CGFloat, split: Bool) -> some View {
         let connected = TickerConnectedContext(references: draft.references, store: store)
         let decision = item.hasPendingInteraction && item.streamID == nil
         let prompt = VStack(alignment: .leading, spacing: metrics.space(8)) {
-            HStack(spacing: 6) {
-                Text(item.source + "  ·  #" + item.channel).font(metrics.font(.caption))
-                    .foregroundStyle(palette.primaryText.opacity(0.54)).lineLimit(1).help(item.source + " · #" + item.channel)
-                if decision && connected.sources.isEmpty {
-                    Spacer(minLength: 0)
-                    TickerContextPicker(item: item, store: store, draft: draft, context: connected).fixedSize().clipShape(Capsule())
-                }
+            TickerDetailHeader(item: item, store: store, draft: draft, context: decision ? connected : nil) {
+                controller.archiveItem(item)
             }
             Text(decision ? item.text : engine.cleanLayer1Title(for: item))
                 .font(metrics.font(max(20, controller.config.fontSize + 6), weight: .bold, design: controller.config.fontStyle.fontDesign))
@@ -686,9 +804,6 @@ private struct TickerSurfaceContent: View {
                             }.padding(metrics.space(10)).frame(maxWidth: .infinity, alignment: .leading)
                                 .background(.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: metrics.corner(10)))
                         }
-                        if !connected.sources.isEmpty {
-                            TickerContextPicker(item: item, store: store, draft: draft, context: connected)
-                        }
                     }
                     TickerGenerativeDetailView(item: item, style: palette.visualStyle, accent: .mint,
                                                onHeightChanged: nil, store: store,
@@ -700,6 +815,7 @@ private struct TickerSurfaceContent: View {
                 .padding(inset).frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !split { undoPill } }
             if decision {
                 replyDock(item)
                     .padding(.horizontal, inset).padding(.vertical, metrics.space(13))

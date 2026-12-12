@@ -6,6 +6,7 @@ import TickerTool
 
 private enum HubDestination: Hashable {
     case tool(String)
+    case agentSkills
     case appHoverProfiles
     case contextVault
     case screenshotsLibrary
@@ -183,6 +184,11 @@ struct LauncherHubView: View {
                     // WORKSPACE OS Section
                     VStack(alignment: .leading, spacing: metrics.space(3)) {
                         sidebarSectionHeader("Workspace OS")
+                        SidebarRowButton(
+                            title: "Conectar Agentes", symbol: "link",
+                            accentTint: MiniBoxTheme.signalAmber, badge: nil, keycap: nil,
+                            isSelected: selection == .agentSkills, isDimmed: false
+                        ) { selection = .agentSkills }
                         SidebarRowButton(
                             title: "Hover & Apps",
                             symbol: "macwindow.on.rectangle",
@@ -558,6 +564,11 @@ struct LauncherHubView: View {
     @ViewBuilder
     private var detailStage: some View {
         switch selection {
+        case .agentSkills:
+            MiniBoxAgentConnectView {
+                TickerConfigStore.shared.activeTab = .mcp
+                selection = .tool("ticker")
+            }
         case .contextVault:
             MiniBoxContextPanel()
         case .appHoverProfiles:

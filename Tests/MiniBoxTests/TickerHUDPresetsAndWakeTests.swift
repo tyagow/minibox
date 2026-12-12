@@ -26,6 +26,61 @@ struct TickerHUDPresetsAndWakeTests {
         try test(hud, defaults)
     }
 
+    @Test func archivePersistsAndBulkTriageKeepsOpenDecisions() throws {
+        try isolated { hud, defaults in
+            let store = hud.store
+            let action = TickerCardAction(id: "ok", label: "OK")
+            let pending = try #require(store.post(text: "Decidir", interaction: .init(actions: [action])))
+            store.markRead(id: pending.id)
+            let read = try #require(store.post(text: "Lida"))
+            store.markRead(id: read.id)
+            let replied = try #require(store.post(text: "Respondida", interaction: .init(status: .responded, actions: [action])))
+            let info = try #require(store.post(text: "Informe", fullContent: "Detalhes", pinned: true))
+            #expect(store.archive(id: info.id) == info)
+            #expect(store.archive(id: info.id) == nil)
+            let reloaded = TickerStore(storageURL: store.storageURL, defaults: defaults)
+            #expect(reloaded.archivedItems.map(\.id) == [info.id])
+            #expect(reloaded.restoreArchived(id: info.id))
+            store.reload()
+            #expect(store.archivedItems.isEmpty)
+            #expect(store.activeItems.first?.fullContent == "Detalhes")
+            let batch = store.archiveCompletedAndRead()
+            #expect(Set(batch.map(\.id)) == [read.id, replied.id, info.id])
+            store.reload()
+            #expect(store.archivedItems.map(\.id) == batch.map(\.id))
+            #expect(store.activeItems.map(\.id) == [pending.id])
+            #expect(store.pendingActionItems.first?.id == pending.id)
+
+            let newer = try #require(store.post(text: "Outra decisão", interaction: .init(actions: [action])))
+            hud.moveSelection(by: 1)
+            #expect(hud.state.selectedItemID == newer.id)
+            hud.moveSelection(by: 1)
+            #expect(hud.state.selectedItemID == pending.id)
+            hud.moveSelection(by: -1)
+            #expect(hud.state.selectedItemID == newer.id)
+        }
+    }
+
+    @Test func archivingAdvancesAndUndoRestoresSelectionAndBatch() throws {
+        try isolated { hud, _ in
+            let next = try #require(hud.store.post(text: "Próxima"))
+            let first = try #require(hud.store.post(text: "Primeira", details: "Original", pinned: true))
+            hud.open(first)
+            let original = try #require(hud.store.activeItems.first)
+            hud.archiveItem(first)
+            #expect(hud.state.selectedItemID == next.id)
+            #expect(hud.frozenItems?.map(\.id) == [next.id])
+            #expect(hud.undoArchive())
+            #expect(hud.state.selectedItemID == first.id)
+            #expect(hud.store.activeItems.first == original)
+            hud.archiveCompleted()
+            #expect(hud.state.selectedItemID == nil && hud.store.activeItems.isEmpty)
+            #expect(hud.undoArchive())
+            #expect(hud.store.activeItems.map(\.id) == [first.id, next.id])
+            #expect(hud.store.archivedItems.isEmpty)
+        }
+    }
+
     @Test func presetsPersist() throws {
         try isolated { hud, defaults in
             let width = NSApp == nil ? 1440 : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.visibleFrame.width ?? 1440

@@ -14,6 +14,11 @@
 
 ## Release ledger · 2026-12-11 – 2026-12-12
 
+### `v4.3.1` — Ticker archive and two-way agent onboarding
+- [x] **Ticker HUD** — Persistent archive, group triage, restore and undo, plus keyboard navigation and archiving.
+- [x] **Agent setup** — Hub connection flow with file confirmation, automatic Codex and Cursor MCP setup, missing-skill prompt in AI Agents and runtime-specific storage labels.
+- [x] **HTTP fallback** — Bilingual skill triggers and a real localhost test covering evidence, simulated approval with a note, inbox recovery and both agent receipts.
+
 ### `v4.3.0` — Flagship Obsidian Redesign, Zero-Password Local Secrets, Command-Center Menu Bar & Splash Recovery
 - [x] **W1 (Zero-Password Reinstalls):** `MiniBoxProtectedSecretStore` (`0700`/`0600` atomic symlink-safe store) with seamless one-time Keychain migration for self-signed builds + `setup-signing.sh` System Trust (`-d`) verification.
 - [x] **W2 (Flagship Ticker Visual Redesign):** Obsidian tonal layering, clean queue rows, pinned frosted bottom **Action Dock** verified pixel-identical across scrolling at 1.0× and 1.44×/XL, `⌘⇧F` / header double-click Maximize, smarter Split auto-wake.

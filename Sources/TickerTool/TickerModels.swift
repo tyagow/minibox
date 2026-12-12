@@ -2430,6 +2430,13 @@ public final class TickerStore {
     public nonisolated static let maxTTLMinutes = 43_200 // 30 days cap to prevent TimeInterval/Int overflow
 
     public private(set) var items: [TickerItem] = []
+    public private(set) var archivedItems: [TickerItem] = []
+
+    // Keep both sides of a move in the same atomic write.
+    private struct Board: Codable {
+        let items: [TickerItem]
+        let archivedItems: [TickerItem]
+    }
     @ObservationIgnored var reads: TickerReadDiffEngine?
 
     private func reconcileBoard(event: TickerItem? = nil, previous: TickerItem? = nil, explicitMessageType: Bool = false) {
@@ -2934,6 +2941,52 @@ public final class TickerStore {
         return true
     }
 
+    @discardableResult
+    public func archive(id: UUID) -> TickerItem? {
+        guard let item = activeItems.first(where: { $0.id == id }) else { return nil }
+        return archiveItems([item]).first
+    }
+
+    @discardableResult
+    public func archiveCompletedAndRead() -> [TickerItem] {
+        archiveItems(activeItems.filter { !$0.hasPendingInteraction })
+    }
+
+    func archiveGroup(_ ids: Set<UUID>) -> [TickerItem] {
+        archiveItems(activeItems.filter { ids.contains($0.id) && !$0.hasPendingInteraction })
+    }
+
+    private func archiveItems(_ batch: [TickerItem]) -> [TickerItem] {
+        guard !batch.isEmpty else { return [] }
+        let previous = items
+        let history = archivedItems
+        let ids = Set(batch.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        // A full board must fit in one undo, even when the archive was already full.
+        archivedItems = Array((batch + history).prefix(Self.maxStoredItems))
+        guard save() else {
+            items = previous
+            archivedItems = history
+            return []
+        }
+        for item in batch where item.interaction?.status.isOpen == true {
+            TickerResponseBroker.shared.notifyDismissed(item: item)
+        }
+        return batch
+    }
+
+    @discardableResult
+    public func restoreArchived(id: UUID) -> Bool {
+        restoreArchived(ids: [id])
+    }
+
+    func restoreArchived(ids: Set<UUID>) -> Bool {
+        let batch = archivedItems.filter { ids.contains($0.id) }
+        guard !batch.isEmpty, items.count + batch.count <= Self.maxStoredItems else { return false }
+        restoreItems(batch)
+        return !archivedItems.contains { ids.contains($0.id) }
+    }
+
     public func markRead(id: UUID, isRead: Bool = true) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].isRead = isRead
@@ -3011,9 +3064,13 @@ public final class TickerStore {
 
     public func restoreItems(_ restored: [TickerItem]) {
         guard !restored.isEmpty else { return }
+        let previous = items
+        let history = archivedItems
+        let archivedIDs = Set(history.map(\.id))
         var existingIDs = Set(items.map(\.id))
         var didInsert = false
-        for item in restored where existingIDs.insert(item.id).inserted {
+        for var item in restored where existingIDs.insert(item.id).inserted {
+            if archivedIDs.contains(item.id), item.isExpired() { item.expiresAt = nil }
             items.append(item)
             didInsert = true
         }
@@ -3028,7 +3085,12 @@ public final class TickerStore {
         if items.count > Self.maxStoredItems {
             items = Array(items.prefix(Self.maxStoredItems))
         }
-        save()
+        let retained = Set(items.map(\.id))
+        archivedItems.removeAll { retained.contains($0.id) }
+        if !save() {
+            items = previous
+            archivedItems = history
+        }
     }
 
     // MARK: - Feed Subscriptions Management
@@ -3076,13 +3138,17 @@ public final class TickerStore {
     }
 
     private func load() {
+        archivedItems = []
         guard let data = try? Data(contentsOf: storageURL) else {
             items = []
             return
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let decoded = try? decoder.decode([TickerItem].self, from: data) {
+        if let board = try? decoder.decode(Board.self, from: data) {
+            items = board.items
+            archivedItems = Array(board.archivedItems.prefix(Self.maxStoredItems))
+        } else if let decoded = try? decoder.decode([TickerItem].self, from: data) {
             items = decoded
         } else {
             items = []
@@ -3098,7 +3164,8 @@ public final class TickerStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(items)
+            let data = try archivedItems.isEmpty ? encoder.encode(items)
+                : encoder.encode(Board(items: items, archivedItems: archivedItems))
             try data.write(to: storageURL, options: .atomic)
             lastPersistenceError = nil
             reconcileBoard(event: event, previous: previous, explicitMessageType: explicitMessageType)

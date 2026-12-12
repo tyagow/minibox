@@ -2,6 +2,46 @@ import AppKit
 import MiniBoxCore
 import SwiftUI
 
+struct TickerDetailHeader: View {
+    @Environment(\.miniboxScale) private var metrics
+    let item: TickerItem
+    let store: TickerStore
+    let draft: TickerDecisionSession.Draft
+    let context: TickerConnectedContext?
+    let onArchive: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
+            if context?.sources.isEmpty == false { source }
+            HStack(alignment: .top, spacing: 6) {
+                if context?.sources.isEmpty != false { source.padding(.vertical, metrics.space(5)) }
+                Spacer(minLength: 0)
+                if let context {
+                    TickerContextPicker(item: item, store: store, draft: draft, context: context)
+                        .fixedSize(horizontal: context.sources.isEmpty, vertical: true)
+                }
+                Button(action: onArchive) {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Arquivar", systemImage: "archivebox").fixedSize()
+                        Image(systemName: "archivebox")
+                    }
+                    .padding(.horizontal, metrics.space(9)).padding(.vertical, metrics.space(5))
+                    .background(.primary.opacity(0.08), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.primary.opacity(0.15)))
+                }
+                .accessibilityLabel("Arquivar")
+                .help("Arquivar (E)")
+            }
+        }
+        .font(metrics.font(.caption).weight(.semibold))
+    }
+
+    private var source: some View {
+        Text(item.source + "  ·  #" + item.channel).lineLimit(1).foregroundStyle(.secondary)
+            .help(item.source + " · #" + item.channel)
+    }
+}
+
 /// Layer 2 content shared by both hosts.
 /// Compiles raw dumps (`fullContent`, `details`, `visual`, `blocks`) into a cached,
 /// context-adaptive layout with a 1-click `⚡ Enxuto ↔ 📄 Completo` toggle and inline Co-Pilot.

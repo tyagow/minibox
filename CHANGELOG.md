@@ -3,6 +3,12 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.3.1] - 2026-12-12
+
+- **Ticker archive and keyboard triage** — Move through the HUD with J/K or the arrow keys, archive with E or Delete, and undo with ⌘Z. Restore items from the archive or clear a group while leaving pending decisions in place.
+- **Connect agents from the Hub** — Review the file list once to install or update the skill for detected agents and configure MCP for Codex and Cursor. Ticker highlights missing skills and shows where this build stores tokens.
+- **Two-way messages without MCP** — The bilingual `minibox-2way` skill includes local HTTP examples for decisions, replies and receipts. A loopback integration test runs those curl examples against the Ticker server and checks that a simulated approval and note reach the agent and leave the inbox after acknowledgment.
+
 ## [4.3.0] - 2026-12-12
 
 - **Flagship Ticker HUD Visual Redesign & Pinned Action Dock** — Flattened nested borders into clean Obsidian tonal layers, simplified queue rows with vertical status indicators and collapsible clusters, pinned the reply composer + voice + primary/secondary actions in a frosted bottom **Action Dock** that stays visible while scrolling 200+ lines of evidence at 1.44× / XL, added `⌘⇧F` / header double-click Maximize, and smarter Split auto-wake geometry.

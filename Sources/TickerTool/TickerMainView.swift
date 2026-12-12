@@ -3,6 +3,11 @@ import Carbon.HIToolbox
 import MiniBoxCore
 import SwiftUI
 
+extension TickerSecretStorage {
+    static let displayName = MiniBoxProtectedSecretStore.hasAppleTeamSignedRuntime()
+        ? "macOS Keychain" : "Armazenamento local protegido (0600)"
+}
+
 @MainActor
 public struct TickerMainView: View {
     @Bindable private var store: TickerStore
@@ -1560,8 +1565,8 @@ public struct TickerMainView: View {
 
     @ViewBuilder
     private var agentsTabContent: some View {
-        TickerProtocolHealthStrip(board: store, principals: principalStore.principals)
         TickerAgentSkillCard(port: config.mcpPort)
+        TickerProtocolHealthStrip(board: store, principals: principalStore.principals)
         agentPresetsSection
         agentStandingInstructionsSection
         agentUrgencyRulesSection
@@ -2547,14 +2552,14 @@ public struct TickerMainView: View {
 
         return VStack(alignment: .leading, spacing: MiniBoxTheme.spaceSM) {
             MiniAppSectionHeader("Scoped Agent Tokens (Principals)", count: principalStore.principals.count) {
-                Text("Keychain-backed · mbtp_*")
+                Text(TickerSecretStorage.displayName)
                     .font(MiniBoxTheme.fontMonoCaption)
                     .foregroundStyle(.secondary)
             }
 
             MiniAppSurface(cornerRadius: MiniBoxTheme.radiusMD, padding: 14, elevated: true) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Crie tokens nomeados com escopo mínimo por agente ou laptop. O segredo completo aparece uma única vez e fica guardado no macOS Keychain.")
+                    Text("Crie tokens nomeados com escopo mínimo por agente ou laptop. O segredo completo aparece uma única vez.")
                         .font(MiniBoxTheme.fontRowSubtitle)
                         .foregroundStyle(.secondary)
 
@@ -3027,15 +3032,31 @@ private struct TickerAgentSkillCard: View {
     let port: Int
     @State private var detected = Set<MiniBoxAgentTarget>()
     @State private var selected = Set<MiniBoxAgentTarget>()
+    @State private var missingSkill = false
     @State private var result: String?
     private var installer: MiniBoxAgentSkillInstaller { .init(serverPort: port) }
 
     var body: some View {
         MiniAppSurface(padding: 14, elevated: true, accent: TickerTheme.accent) {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Self-Install Skill nos Agentes", systemImage: "bubble.left.and.bubble.right.fill")
+                if missingSkill {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Nenhum agente deste Mac tem a skill minibox-2way instalada ainda", systemImage: "exclamationmark.triangle.fill")
+                            .font(MiniBoxTheme.fontRowTitle).foregroundStyle(MiniBoxTheme.signalAmber)
+                        if detected.isEmpty {
+                            Text("Nenhum agente detectado. Abra o cliente ou use Conectar Agentes no Hub para instalar em um projeto.")
+                        } else {
+                            Button("Instalar Skills nos Agentes Detectados", systemImage: "arrow.down.circle.fill") {
+                                installSkills(in: detected)
+                            }.buttonStyle(.borderedProminent).controlSize(.large)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .background(MiniBoxTheme.signalAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                }
+                Label("Skill minibox-2way", systemImage: "bubble.left.and.bubble.right.fill")
                     .font(MiniBoxTheme.fontStageTitleCompact)
-                Text("Escolha onde instalar ou atualizar minibox-2way. A atualização substitui o SKILL.md local. Configure o MCP no cliente para conversar.")
+                Text("Escolha os agentes para instalar ou atualizar a skill. Ela funciona por HTTP local sem MCP. Para configurar também o MCP, abra Conectar Agentes no Hub.")
                     .font(MiniBoxTheme.fontRowSubtitle).foregroundStyle(.secondary)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], spacing: 6) {
                     ForEach(MiniBoxAgentTarget.agents, id: \.self) { target in
@@ -3058,21 +3079,37 @@ private struct TickerAgentSkillCard: View {
         .onAppear {
             detected = Set(installer.detectedTargets())
             selected = detected
+            checkSkills()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            checkSkills()
         }
     }
 
+    private func checkSkills() {
+        missingSkill = !MiniBoxAgentTarget.agents.contains { target in
+            let status = installer.inspectStatus(for: target)
+            return status == .installedCurrent || status == .needsUpdate
+        }
+    }
+
+    private func installSkills(in targets: Set<MiniBoxAgentTarget>) {
+        do {
+            let count = try installer.installAllDetected(excluding: Set(MiniBoxAgentTarget.agents).subtracting(targets))
+            result = count == 0 ? "Nenhuma alteração necessária." : "Instalações concluídas: \(count). Reinicie os clientes."
+        } catch { result = error.localizedDescription }
+        checkSkills()
+    }
+
     @ViewBuilder private var actions: some View {
-        Button("Instalar Skill nos Agentes (Self-Install)", systemImage: "arrow.down.circle") {
-            do {
-                let excluded = Set(MiniBoxAgentTarget.agents).subtracting(selected)
-                let count = try installer.installAllDetected(excluding: excluded)
-                result = count == 0 ? "Nenhuma alteração necessária." : "Instalações concluídas: \(count)."
-            } catch { result = error.localizedDescription }
-        }.buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+        Button("Instalar nos selecionados", systemImage: "arrow.down.circle") {
+            installSkills(in: selected)
+        }.buttonStyle(.bordered).disabled(selected.isEmpty)
         Button("Copiar prompt: fala comigo pelo MiniBox", systemImage: "doc.on.doc") {
             NSPasteboard.general.clearContents()
-            let copied = NSPasteboard.general.setString(MiniBoxAgentSkillInstaller.shortPrompt, forType: .string)
-            result = copied ? "✓ Copiado · \(MiniBoxAgentSkillInstaller.shortPrompt)" : "Não foi possível copiar."
+            let prompt = MiniBoxAgentSkillInstaller.quickTalkToMePrompt(serverPort: port)
+            let copied = NSPasteboard.general.setString(prompt, forType: .string)
+            result = copied ? "✓ Prompt com instruções para MCP e HTTP copiado." : "Não foi possível copiar."
         }
     }
 }

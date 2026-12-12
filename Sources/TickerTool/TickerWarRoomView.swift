@@ -1267,7 +1267,7 @@ public struct TickerWarRoomView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("No private server connected yet")
                                 .font(.system(size: 12.5, weight: .semibold))
-                            Text("Use Connect Server to subscribe to your company's closed HTTPS SSE stream with a Keychain-stored read-only token, or Run Drill to preview live visuals right now.")
+                            Text("Use Connect Server for a private HTTPS stream or Run Drill for a preview. Read-only token storage · \(TickerSecretStorage.displayName).")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineSpacing(1.5)
@@ -1324,7 +1324,7 @@ public struct TickerWarRoomView: View {
                                 streamMetaChip("TLS", symbol: "lock.fill")
                             }
                             if streamManager.hasToken(for: stream.id) {
-                                streamMetaChip("Keychain", symbol: "key.fill")
+                                streamMetaChip(TickerSecretStorage.displayName, symbol: "key.fill")
                             }
                         }
                         HStack(spacing: 6) {
@@ -1449,7 +1449,7 @@ public struct TickerWarRoomView: View {
                 GET  <base>/channels                  → { "channels": [{ "id": "waf-attacks", "name": "WAF Attacks" }] }
                 GET  <base>/events?channels=a,b       → { "events": [ { text, channel, priority, status, dedupe_key, details, visual } ] }
                 GET  <base>/stream?channels=a,b       → text/event-stream (event: item | dismiss | heartbeat, supports Last-Event-ID)
-                Auth: Authorization: Bearer <read-only-subscriber-token> (HTTPS required; tokens stored in macOS Keychain)
+                Auth: Authorization: Bearer <read-only-subscriber-token> (HTTPS required · \(TickerSecretStorage.displayName))
                 """)
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(.primary.opacity(0.88))
@@ -2385,7 +2385,7 @@ private struct AddRemoteStreamSheet: View {
                 subscriberName: awsSubscriberName.isEmpty ? nil : awsSubscriberName
             )
             subscriberToken = tok
-            statusMessage = "Fetched read-only token from AWS Secrets Manager (kept in Keychain only)."
+            statusMessage = "Fetched read-only token from AWS Secrets Manager. Storage on save · \(TickerSecretStorage.displayName)."
             if baseURL.count > 10 {
                 await probeChannels()
             }

@@ -23,6 +23,8 @@ struct MiniBoxAgentConnectView: View {
     @State private var health = Health()
     @State private var registrations: [Target: Installer.MCPRegistrationStatus] = [:]
     @State private var configureTarget: Target?
+    @State private var confirmingAll = false
+    @State private var connectionFiles = [String]()
     @State private var tailscaleHost = ""
 
     private struct Health {
@@ -48,8 +50,8 @@ struct MiniBoxAgentConnectView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: MiniBoxTheme.spaceMD) {
                 Text("Conectar Agentes & Skills").font(metrics.font(.title))
-                checklist
                 hero
+                checklist
                 remoteSetup
                 MiniAppSectionHeader("Agentes neste Mac") {
                     Button("Reverificar", systemImage: "arrow.clockwise", action: refresh)
@@ -102,16 +104,30 @@ struct MiniBoxAgentConnectView: View {
     private var hero: some View {
         MiniAppSurface(padding: 16, elevated: true) {
             VStack(alignment: .leading, spacing: 12) {
+                Button("Conectar Todos os Agentes (Skills + MCP)", systemImage: "link") {
+                    refresh()
+                    connectionFiles = detectedFiles()
+                    confirmingAll = !connectionFiles.isEmpty
+                }
+                .controlSize(.large).buttonStyle(.borderedProminent).disabled(detected.isEmpty)
+                .alert("Conectar agentes detectados?", isPresented: $confirmingAll) {
+                    Button("Cancelar", role: .cancel) {}
+                    Button("Conectar todos") { connectAll() }
+                } message: {
+                    Text("O MiniBox pode criar ou atualizar estes arquivos, preservando outros servidores MCP e skills externas.\n\n"
+                         + connectionFiles.joined(separator: "\n")
+                         + (requiresToken ? "\n\nDefina MINIBOX_TOKEN no ambiente dos clientes." : ""))
+                }
+                Text("A skill usa HTTP local mesmo sem MCP. O MiniBox também configura o MCP do Codex e do Cursor. Para o MCP do Claude Code, copie o comando na linha do agente.")
+                    .foregroundStyle(.secondary)
                 HStack {
                     Button(action: installDetected) {
                         Label(installTitle, systemImage: allCurrent ? "checkmark" : "arrow.down.circle")
                     }
-                    .buttonStyle(.borderedProminent).disabled(pending.isEmpty)
+                    .buttonStyle(.bordered).disabled(pending.isEmpty)
                     Spacer()
                     Text("Porta \(config.mcpPort)").font(MiniBoxTheme.fontMonoCaption)
                 }
-                Text("A skill orienta o agente. O MCP conecta o cliente. Atualizar a skill substitui o SKILL.md local.")
-                    .foregroundStyle(.secondary)
                 if requiresToken {
                     Text("Defina MINIBOX_TOKEN no ambiente do cliente com o token Bearer do Ticker. As configurações copiadas usam essa variável.")
                         .foregroundStyle(.secondary)
@@ -128,7 +144,7 @@ struct MiniBoxAgentConnectView: View {
                         ForEach(Prompt.allCases, id: \.self) { Text($0.rawValue) }
                     }.labelsHidden().pickerStyle(.segmented).fixedSize()
                 }
-                Text(prompt == .short ? "Use quando a skill já estiver instalada." : "Inclui o endereço do MCP e instruções para um agente novo.")
+                Text(prompt == .short ? "Use quando a skill já estiver instalada." : "Inclui o MCP e o comando HTTP para uma sessão sem a skill.")
                     .foregroundStyle(.secondary)
                 if let feedback { Text(feedback).textSelection(.enabled) }
             }
@@ -234,7 +250,7 @@ struct MiniBoxAgentConnectView: View {
         if detected.isEmpty { return "Nenhum agente detectado" }
         if allCurrent { return "Todos atualizados" }
         if pending.isEmpty { return "Confira os caminhos bloqueados" }
-        return pending.count == 1 ? "Instalar em 1 agente" : "Instalar em \(pending.count) agentes"
+        return pending.count == 1 ? "Só skill em 1 agente" : "Só skill em \(pending.count) agentes"
     }
 
     private func row(_ target: Target) -> some View {
@@ -246,7 +262,7 @@ struct MiniBoxAgentConnectView: View {
                     Image(systemName: icon(target)).foregroundStyle(.secondary).frame(width: 22)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(target.name).font(MiniBoxTheme.fontRowTitle)
-                        Text((target == workspace ? "./" : "~/") + target.relativeDirectory)
+                        Text((target == workspace ? "./" : "~/") + installer.skillDirectory(for: target))
                             .font(MiniBoxTheme.fontMonoCaption).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -265,7 +281,7 @@ struct MiniBoxAgentConnectView: View {
                                 let root: URL
                                 if case .workspace(let url) = target { root = url }
                                 else { root = installer.homeDirectory }
-                                NSWorkspace.shared.open(root.appendingPathComponent(target.relativeDirectory))
+                                NSWorkspace.shared.open(root.appendingPathComponent(installer.skillDirectory(for: target)))
                             }
                         }
                         if status == .needsUpdate {
@@ -347,6 +363,27 @@ struct MiniBoxAgentConnectView: View {
         let targets = Target.agents + (workspace.map { [$0] } ?? [])
         registrations = Dictionary(uniqueKeysWithValues: targets.map { ($0, installer.inspectMCPRegistration(for: $0)) })
         statuses = Dictionary(uniqueKeysWithValues: targets.map { ($0, installer.inspectStatus(for: $0)) })
+    }
+
+    private func detectedFiles() -> [String] {
+        installer.detectedTargets().flatMap { target in
+            var paths = ["~/" + installer.skillDirectory(for: target) + "/SKILL.md"]
+            if (target == .codex || target == .cursor), let path = target.mcpConfigPath {
+                paths.append("~/" + path)
+            }
+            return paths
+        }
+    }
+
+    private func connectAll() {
+        defer { refresh() }
+        guard connectionFiles == detectedFiles() else {
+            feedback = "Os agentes detectados mudaram. Confira a lista e tente novamente."
+            return
+        }
+        let result = installer.installAndConfigureAllDetected(requiresToken: requiresToken)
+        let totals = "Skills instaladas ou atualizadas: \(result.skillsInstalled). Clientes MCP configurados: \(result.mcpConfigured)."
+        feedback = ([totals] + result.failures + ["Reinicie os clientes para carregar as alterações."]).joined(separator: "\n")
     }
 
     private func installDetected() {

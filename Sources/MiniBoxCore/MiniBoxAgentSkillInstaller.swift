@@ -24,7 +24,7 @@ public enum MiniBoxAgentTarget: Hashable, Sendable {
         case .claude, .workspace: ".claude"
         case .codex: ".codex"
         case .cursor: ".cursor"
-        case .antigravity: ".gemini/antigravity"
+        case .antigravity: ".gemini/config"
         case .pi: ".pi"
         }
     }
@@ -73,24 +73,52 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         """
         ---
         name: minibox-2way
-        description: Communicate 2-way with Tiago via MiniBox Ticker HUD — post concise updates, ask structured decisions with complete full_content evidence, check ticker_inbox for human replies, acknowledge response_id, and report completion.
+        description: Use MiniBox Ticker for blocking approvals, architecture decisions, risky deploys or destructive commands, and completion summaries while Tiago multitasks. Use para aprovações, escolhas de arquitetura, deploys de risco, comandos destrutivos e resumo final enquanto Tiago faz outras tarefas. Trigger on “fala comigo pelo minibox”, “manda no ticker” or “ask me in MiniBox”. Works via MCP or local HTTP.
         ---
 
         # Talk to Tiago through MiniBox
 
-        Use the minibox MCP at http://127.0.0.1:\(serverPort)/mcp on Tiago's Mac.
-        Read `minibox_agent_instructions` for local rules. Use the same configured identity throughout. Keep secrets out of messages, evidence and files.
+        - “Fala comigo pelo MiniBox”, “manda no Ticker” or “ask me in MiniBox” means send the message now. Use HTTP if MCP is unavailable.
+        - Peça aprovação antes de um deploy arriscado ou comando destrutivo. Ask when blocked or choosing an architecture.
+        - Envie um resumo ao concluir se Tiago estiver em outra tarefa. Send a verified result, no approval card needed.
+        - Give a short human headline. For every decision include the actual change or options, diff, risks, checks and rollback in `full_content`. Omit secrets. Keep the same identity throughout.
 
-        1. Use `ticker_post` for short updates and the final outcome. For decisions use `ticker_ask` to post and wait, or `ticker_post_interactive` to continue independent work while waiting.
-        2. Layer 1 is a short human headline without raw IDs. Before asking for approval put the complete plan, full diff, evidence, risks and rollback in Layer 2 (`full_content`). Give clear choices including decline.
-        3. Set `multi_turn: true` for discussion. Follow the server's `next` instructions automatically within the authorized scope. Save `item_id` and `interaction_id`. Check `ticker_inbox` at the start and end of each turn and use `ticker_get_response` with the existing `interaction_id` and `wait_ms: 15000` while pending. Never duplicate a pending request or interpret timeout, silence or expiry as approval.
-        4. For each answer acknowledge the exact `response_id` with `ticker_update(id: item_id, response_id: response_id, agent_receipt_phase: "received")`. Read the choice and any text. Use `ticker_reply` with the same `interaction_id`, current `response_id` and `message` for clarification. Never act beyond explicit approval.
-        5. Verify the result and call `ticker_update` with the same item and response IDs, `agent_receipt_phase` set to `completed` or `failed`, and evidence in `agent_receipt_detail`. Never claim execution or delivery without confirmation.
+        ## 1. Prefer connected minibox MCP at http://127.0.0.1:\(serverPort)/mcp
 
-        REST fallback at http://127.0.0.1:\(serverPort)/api/ using the client's configured authorization:
-        POST items for updates, POST interactions to ask, GET inbox or GET interactions/<interaction_id>?wait_ms=15000 for replies,
-        POST interactions/<interaction_id>/reply to continue and PATCH items/<item_id> for receipts.
-        If unreachable, report the connection failure in chat and keep approval-dependent work paused.
+        1. Read `minibox_agent_instructions`. Check `ticker_inbox` at turn start and end. Use `ticker_post` for updates.
+        2. Use `ticker_ask` to wait or `ticker_post_interactive` to keep working independently. Supply `text`, `template: "approval"` or explicit actions, and concrete `full_content`. Set `multi_turn: true` for discussion.
+        3. Follow `next`. Save `item_id` and `interaction_id`. While pending repeat `ticker_get_response` with that interaction and `wait_ms: 25000`. For clarification use `ticker_reply` with the current interaction_id, response_id and message.
+        4. Read the choice and note. Call `ticker_update(id: item_id, response_id: response_id, agent_receipt_phase: "received")`. After verification call it again with `completed` or `failed` and truthful `agent_receipt_detail`.
+
+        ## 2. Instant HTTP fallback without MCP (Claude Code, Codex, Cursor, Antigravity, Pi)
+
+        With MiniBox running, use these curl commands directly. If authentication is enabled, use the client's configured Authorization header on every request. Never print or save credentials. Read GET /api/v1/instructions for local rules.
+        Replace the example with real evidence before posting. For a summary only, POST a JSON object with text and full_content to /api/items.
+
+        ```sh
+        curl -fsS -X POST 'http://127.0.0.1:\(serverPort)/api/interactions' -H 'Content-Type: application/json' -d '{"text":"Aplicar o limite em staging?","template":"approval","full_content":"Staging only. Change queue limit from 20 to 30. Dry run passed. Risk of higher memory use. Restore 20 to roll back."}'
+        ```
+
+        Substitute the returned IDs for the placeholders. Repeat only the GET while pending. Check the inbox at turn start and end. Match your own interaction and item before handling a response.
+
+        ```sh
+        curl -fsS 'http://127.0.0.1:\(serverPort)/api/interactions/<interaction_id>?wait_ms=25000'
+        curl -fsS 'http://127.0.0.1:\(serverPort)/api/inbox'
+        ```
+
+        Read `response.action_id` and `response.input_text` (inbox rows use `action_id` and `note`). Acknowledge the exact `response_id` first. For a multi-turn follow-up, POST the response_id and message to /api/interactions/<interaction_id>/reply.
+
+        ```sh
+        curl -fsS -X PATCH 'http://127.0.0.1:\(serverPort)/api/items/<item_id>' -H 'Content-Type: application/json' -d '{"response_id":"<response_id>","agent_receipt_phase":"received"}'
+        ```
+
+        Act only within explicit approval. After verification replace the detail with actual evidence, using `failed` if unsuccessful.
+
+        ```sh
+        curl -fsS -X PATCH 'http://127.0.0.1:\(serverPort)/api/items/<item_id>' -H 'Content-Type: application/json' -d '{"response_id":"<response_id>","agent_receipt_phase":"completed","agent_receipt_detail":"<verified result>"}'
+        ```
+
+        Never repost a pending question. Timeout, silence and expiry never grant approval. If unreachable, report the failure in chat and keep dependent work paused.
 
         """
     }
@@ -106,11 +134,13 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
     public static let shortPrompt = "Me responde pelo MiniBox (skill minibox-2way)."
 
     public static func quickTalkToMePrompt(serverPort: Int = 4789, english: Bool = false) -> String {
-        let endpoint = "http://127.0.0.1:\(serverPort)/mcp"
+        let base = "http://127.0.0.1:\(serverPort)"
+        let endpoint = base + "/mcp"
+        let fallback = "curl -fsS \(base)/api/v1/skill.md"
         if english {
-            return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Send short updates with ticker_post, ask for decisions with ticker_ask (complete evidence in full_content and multi_turn:true), acknowledge the exact response_id and report the final result."
+            return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Send short updates with ticker_post, ask for decisions with ticker_ask (complete evidence in full_content and multi_turn:true), acknowledge the exact response_id and report the final result. If the skill and MCP are unavailable, read the HTTP instructions with `\(fallback)`."
         }
-        return "Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox: mande atualizações curtas com ticker_post, peça decisões com ticker_ask (com evidência completa em full_content e multi_turn:true), confirme o response_id recebido e reporte o resultado final."
+        return "Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox: mande atualizações curtas com ticker_post, peça decisões com ticker_ask (com evidência completa em full_content e multi_turn:true), confirme o response_id recebido e reporte o resultado final. Se a skill e o MCP não estiverem disponíveis, consulte as instruções HTTP com `\(fallback)`."
     }
 
     public enum MCPRegistrationStatus: Equatable, Sendable {
@@ -313,6 +343,23 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         }
     }
 
+    // The App and CLI share ~/.gemini/config. Older IDE-only installs use ~/.gemini/antigravity.
+    private func hasDirectory(_ path: String, baseHome: URL? = nil) -> Bool {
+        let fd = open((baseHome ?? homeDirectory).appendingPathComponent(path).path,
+                      O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        close(fd)
+        return true
+    }
+
+    public func skillDirectory(for target: MiniBoxAgentTarget, baseHome: URL? = nil) -> String {
+        if target == .antigravity, !hasDirectory(target.agentDirectory, baseHome: baseHome),
+           hasDirectory(".gemini/antigravity", baseHome: baseHome) {
+            return ".gemini/antigravity/skills/minibox-2way"
+        }
+        return target.relativeDirectory
+    }
+
     public func detectedTargets() -> [MiniBoxAgentTarget] {
         let fm = FileManager.default
         let systemHome = homeDirectory.path == fm.homeDirectoryForCurrentUser.path
@@ -325,13 +372,12 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
             bins.contains { fm.isExecutableFile(atPath: "\($0)/\(name)") }
         }
         return MiniBoxAgentTarget.agents.filter { target in
-            let path = homeDirectory.appendingPathComponent(target.agentDirectory).path
-            let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
-            if fd >= 0 { close(fd); return true }
+            if hasDirectory(target.agentDirectory) { return true }
             switch target {
             case .claude: return executable("claude")
             case .codex: return executable("codex")
             case .cursor: return systemHome && fm.fileExists(atPath: "/Applications/Cursor.app")
+            case .antigravity: return hasDirectory(".gemini/antigravity") || executable("agy")
             case .pi: return executable("pi")
             default: return false
             }
@@ -373,20 +419,35 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
 
     @discardableResult
     public func installAllDetected(excluding excluded: Set<MiniBoxAgentTarget> = []) throws -> Int {
-        var installed = 0
+        let result = installDetected(excluding: excluded, mcpRequiresToken: nil)
+        if !result.failures.isEmpty { throw InstallationError.failures(result.failures.joined(separator: "\n")) }
+        return result.skillsInstalled
+    }
+
+    /// Each write is atomic. A blocked skill or config never rolls back another successful write.
+    public func installAndConfigureAllDetected(requiresToken: Bool) -> (skillsInstalled: Int, mcpConfigured: Int, failures: [String]) {
+        installDetected(excluding: [], mcpRequiresToken: requiresToken)
+    }
+
+    private func installDetected(
+        excluding excluded: Set<MiniBoxAgentTarget>, mcpRequiresToken: Bool?
+    ) -> (skillsInstalled: Int, mcpConfigured: Int, failures: [String]) {
+        var skills = 0, clients = 0
         var failures = [String]()
         for target in detectedTargets() where !excluded.contains(target) {
-            do {
-                let status = inspectStatus(for: target)
-                if status == .installedCurrent { continue }
-                try install(target: target)
-                installed += 1
-            } catch {
-                failures.append("\(target.name) — \(error.localizedDescription)")
+            if inspectStatus(for: target) != .installedCurrent {
+                do {
+                    try install(target: target)
+                    skills += 1
+                } catch { failures.append("\(target.name) · Skill — \(error.localizedDescription)") }
             }
+            guard let requiresToken = mcpRequiresToken, target == .codex || target == .cursor else { continue }
+            do {
+                try configureMCPClient(for: target, requiresToken: requiresToken)
+                clients += 1
+            } catch { failures.append("\(target.name) · MCP — \(error.localizedDescription)") }
         }
-        if !failures.isEmpty { throw InstallationError.failures(failures.joined(separator: "\n")) }
-        return installed
+        return (skills, clients, failures)
     }
 
     public func install(target: MiniBoxAgentTarget) throws {
@@ -447,7 +508,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         guard current >= 0 else { throw fileError() }
         var parent: Int32 = -1
         defer { close(current); if parent >= 0 { close(parent) } }
-        for part in (relativePath ?? target.relativeDirectory).split(separator: "/") {
+        for part in (relativePath ?? skillDirectory(for: target, baseHome: baseHome)).split(separator: "/") {
             let name = String(part)
             if create && mkdirat(current, name, 0o700) != 0 && errno != EEXIST { throw fileError() }
             let child = openat(current, name, flags)
