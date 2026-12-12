@@ -72,7 +72,8 @@ struct SettingsHome: View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(SettingsLook.muted)
             TextField("", text: $navigation.query, prompt: Text("Buscar ajuste").foregroundStyle(SettingsLook.muted))
-                .textFieldStyle(.plain)
+                .textFieldStyle(.plain).font(scale.font(.body))
+                .frame(minHeight: 22 * scale.text)
                 .focused($isSearching)
                 .onExitCommand { navigation.query = ""; isSearching = false }
                 .accessibilityLabel("Buscar ajuste")
@@ -93,18 +94,23 @@ struct SettingsHome: View {
 
     // MARK: Panes
 
-    private var listWidth: CGFloat { 168 * scale.text + scale.space(28) }
+    private var listWidth: CGFloat { 180 * scale.text + scale.space(40) }
 
     private func paneList(_ entries: [SettingEntry], _ results: [SettingEntry]?) -> some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    paneGroup("Veto", SettingsPane.veto, entries, results)
-                    paneGroup("MiniBox", SettingsPane.miniBox, entries, results).padding(.top, scale.space(10))
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        paneGroup("Veto", SettingsPane.veto, entries, results)
+                        paneGroup("MiniBox", SettingsPane.miniBox, entries, results).padding(.top, scale.space(10))
+                    }
+                    .padding(scale.space(8))
                 }
-                .padding(scale.space(8))
+                .scrollIndicators(.never)
+                .onChange(of: navigation.pane, initial: true) { _, pane in
+                    Task { @MainActor in reader.scrollTo(pane) }
+                }
             }
-            .scrollIndicators(.never)
             problemBanner(entries.filter(\.isProblem).count)
         }
         .frame(width: listWidth)
@@ -121,6 +127,7 @@ struct SettingsHome: View {
                     navigation.pane = pane
                     navigation.target = nil
                 }
+                .id(pane)
                 .opacity(results.map { found in found.contains { $0.pane == pane } ? 1 : 0.4 } ?? 1)
             }
         }
@@ -132,7 +139,7 @@ struct SettingsHome: View {
             HStack(spacing: 6) {
                 Text(count == 1 ? "Falta 1 coisa" : "Faltam \(count) coisas")
                     .font(scale.font(12.5, weight: .medium)).foregroundStyle(token.foregroundColor)
-                    .lineLimit(2).minimumScaleFactor(0.85)
+                    .lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 Button("Resolver") { navigation.openNextProblem() }
                     .buttonStyle(SettingsButtonStyle(kind: .fix))

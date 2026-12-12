@@ -43,7 +43,8 @@ struct AIChoice: Identifiable, Equatable {
 
 @MainActor @Observable
 final class AIJobs {
-    enum Answer: Equatable { case testing, answered(Double), silent }
+    /// `present`: the server is there, but nobody asked it a question yet, so no time is known.
+    enum Answer: Equatable { case testing, present, answered(Double), silent }
     /// Sends one short question and returns when the answer is complete.
     typealias Ask = @Sendable (MiniBoxAIProfile) async throws -> Void
     /// The name of the model at an address, or nil when nobody answers.
@@ -94,16 +95,17 @@ final class AIJobs {
         }
     }
 
-    /// "gemini-2.5-flash" reads "Gemini 2.5 Flash".
+    /// "gemini-2.5-flash" reads "Gemini 2.5 Flash", and "claude-sonnet-4-6" reads "Claude Sonnet 4.6".
     nonisolated static func modelName(_ model: String) -> String {
-        MiniBoxAIProfile.shortName(model).split(whereSeparator: { $0 == "-" || $0 == " " })
-            .map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        let name = MiniBoxAIProfile.shortName(model).replacing(/(\d)-(\d)(?!\d)/) { "\($0.output.1).\($0.output.2)" }
+        return name.split(whereSeparator: { $0 == "-" || $0 == " " })
+            .map { $0.lowercased() == "gpt" ? "GPT" : $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
     nonisolated static func place(_ profile: MiniBoxAIProfile) -> String {
         if MiniBoxPrivateEndpoint.isRemote(profile) { return "outro Mac seu" }
         if profile.backend.isLocal || MiniBoxPrivateEndpoint.isPrivate(profile) { return "neste Mac" }
-        return profile.backend.usesHTTP ? "na nuvem" : "programa neste Mac"
+        return profile.backend.usesHTTP ? "na nuvem" : "neste Mac"
     }
 
     // MARK: Choices
@@ -188,9 +190,12 @@ final class AIJobs {
         }.value
         await local.refresh()
         if let remote, answers[Self.key(remote)] != .testing {
-            let start = ContinuousClock.now
-            let model = await probe(remote.resolvedEndpointURL)
-            answers[Self.key(remote)] = model == nil ? .silent : .answered(Self.seconds(since: start))
+            let key = Self.key(remote)
+            if await probe(remote.resolvedEndpointURL) == nil {
+                answers[key] = .silent
+            } else if answers[key] == nil || answers[key] == .silent {
+                answers[key] = .present
+            }
         }
     }
 

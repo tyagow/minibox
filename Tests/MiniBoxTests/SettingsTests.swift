@@ -79,12 +79,12 @@ final class SettingsDesk {
     func press(_ title: String, in id: String) throws {
         let control = try entry(id).controls.first { if case .button(let button) = $0 { button.title == title } else { false } }
         guard case .button(let button) = control else { Issue.record("no button \(title)"); return }
-        if let revert = button.perform() { context.undo.register(id) { _ = button.perform() } revert: { revert() } }
+        if let revert = button.perform() { context.undo.register(try entry(id).title) { _ = button.perform() } revert: { revert() } }
     }
 
     func flip(_ id: String) throws {
         for case .toggle(let isOn, let set) in try entry(id).controls {
-            context.undo.perform(id) { set(!isOn) } revert: { set(isOn) }
+            context.undo.perform(try entry(id).title) { set(!isOn) } revert: { set(isOn) }
         }
     }
 }
@@ -154,7 +154,7 @@ struct SettingsTests {
         let desk = SettingsDesk()
         try desk.flip("radar-quiet")
         #expect(desk.context.urgency.dndEnabled)
-        #expect(desk.context.undo.offered?.title == "radar-quiet")
+        #expect(desk.context.undo.offered?.title == "Silêncio")
         desk.context.undo.undoOffered()
         #expect(!desk.context.urgency.dndEnabled && desk.context.undo.offered == nil)
         desk.undoManager.undo()
@@ -242,6 +242,8 @@ struct SettingsTests {
         #expect(jobs.remote?.resolvedEndpointURL == remote.resolvedEndpointURL, "the other Mac stays in the list")
         #expect(AIJobs.name(remote) == "Qwen3.8 Flash")
         #expect(AIJobs.modelName("gemini-2.5-flash") == "Gemini 2.5 Flash")
+        #expect(AIJobs.modelName("claude-sonnet-4-6") == "Claude Sonnet 4.6")
+        #expect(AIJobs.modelName("gpt-5.2-mini") == "GPT 5.2 Mini")
     }
 
     @Test func testsEachAIOnce() async {
@@ -386,6 +388,19 @@ struct SettingsTests {
         #expect(shown && desk.navigation.pane == .display && desk.navigation.target == "screen-text")
     }
 
+    @Test("Opening the window does not replace the measured time with the time of a ping")
+    func refreshKeepsTheTime() async {
+        let jobs = SettingsDesk().context.jobs
+        jobs.config.routing.summary = .init(backend: .openAICompatible, model: "org/Qwen3.8-Flash-GGUF", endpointURL: "http://100.64.0.12:8000/v1")
+        let talk = jobs.profile(.talk), key = AIJobs.key(talk)
+        await jobs.refresh()
+        #expect(jobs.answers[key] == .present)
+        await jobs.test(talk)
+        let measured = jobs.answers[key]
+        await jobs.refresh()
+        #expect(measured != .present && jobs.answers[key] == measured)
+    }
+
     @Test func releaseNotesAreReadable() {
         #expect(ReleaseNotes.lines("## Novo\n- **Radar** abre com `⌥`\n* Outra\ntexto\n- https://example.com") == ["Radar abre com ⌥", "Outra"])
     }
@@ -395,7 +410,9 @@ struct SettingsTests {
 @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MINIBOX_PREVIEW_DIR"] != nil))
 struct SettingsPreviewTests {
     static func desk() async throws -> SettingsDesk {
-        let desk = SettingsDesk(denied: [.microphone], taken: [SnapShotMiniApp.pasteLastActionID]), context = desk.context
+        let desk = SettingsDesk(denied: [.microphone], taken: [SnapShotMiniApp.pasteLastActionID], answers: { profile in
+            try await Task.sleep(for: .milliseconds(profile.backend == .codexCLI ? 2400 : 700))
+        }), context = desk.context
         let remote = MiniBoxAIProfile(backend: .openAICompatible, model: "org/Qwen3.8-Flash-GGUF", endpointURL: "http://100.64.0.12:8000/v1")
         context.jobs.config.routing = .init(summary: remote, visual: .init(backend: .openRouter), agent: .init(backend: .codexCLI, effort: .high), audioBrief: remote)
         context.jobs.vault.setSavedKey("invented-key-for-a-picture", for: .gemini)

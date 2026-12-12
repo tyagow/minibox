@@ -59,20 +59,13 @@ struct AIJobPicker: View {
     }
 
     private var effort: some View {
-        let levels: [(MiniBoxAIEffort, String)] = [(.medium, "Normal"), (.high, "Bastante"), (.xhigh, "Máximo")]
         let now = context.jobs.profile(.long).effort
+        let levels = [MiniBoxAIEffort.medium: "Normal", .high: "Bastante", .xhigh: "Máximo"]
+        let options = [MiniBoxAIEffort.medium, .high, .xhigh].map { SettingOption(id: $0.rawValue, title: levels[$0] ?? "") }
         return VStack(alignment: .leading, spacing: 6) {
             DetailTitle(text: "Quanto pensar antes de responder")
-            HStack(spacing: 8) {
-                ForEach(levels, id: \.0) { level, title in
-                    Button { set(level, from: now) } label: {
-                        HStack(spacing: 6) {
-                            if level == now { Image(systemName: "checkmark") }
-                            Text(title)
-                        }
-                    }
-                    .buttonStyle(SettingsButtonStyle(kind: level == now ? .normal : .quiet))
-                }
+            SettingSegments(choice: .init(options: options, selected: now.rawValue) { _ in }, label: "Quanto pensar") { id in
+                if let level = MiniBoxAIEffort(rawValue: id), level != now { set(level, from: now) }
             }
         }
     }

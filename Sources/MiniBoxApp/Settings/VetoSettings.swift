@@ -43,7 +43,7 @@ extension SettingsContext {
             state = .problem("\(AIJobs.name(profile)) não responde: \(obstacle). \(now)")
         } else {
             let sentence = "\(AIJobs.name(profile)) · \(AIJobs.place(profile))" + (same ? " · igual à conversa" : "")
-            state = seconds(profile) == nil ? .plain(sentence) : .good(sentence)
+            state = jobs.answers[key] == nil ? .plain(sentence) : .good(sentence)
         }
         var controls: [SettingControl] = []
         if obstacle == nil { controls.append(.timing(seconds: seconds(profile))) }
@@ -119,6 +119,7 @@ extension SettingsContext {
         if let remote, let address {
             switch jobs.answers[AIJobs.key(remote)] {
             case .answered(let time): remoteState = .good("\(AIJobs.name(remote)) · \(address) · responde em \(time.shortSeconds)")
+            case .present: remoteState = .good("\(AIJobs.name(remote)) · \(address) · ligada")
             case .silent: remoteState = .init(kind: .off, text: "\(address) não responde agora.")
             case .testing: remoteState = .busy("Procurando \(address)…")
             case nil: remoteState = .plain("\(AIJobs.name(remote)) · \(address)")

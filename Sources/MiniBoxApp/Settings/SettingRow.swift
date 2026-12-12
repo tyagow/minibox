@@ -226,8 +226,14 @@ private struct SettingControlView: View {
 
     private func disclose(_ open: String, _ close: String) -> some View {
         let isOpen = navigation.opened == entry.id
-        return Button(isOpen ? close : open) {
+        return Button {
             withAnimation(reduceMotion ? nil : .spring(duration: 0.28)) { navigation.opened = isOpen ? nil : entry.id }
+        } label: {
+            // Both words keep their place, so the row does not move when the word changes.
+            ZStack {
+                Text(open).opacity(isOpen ? 0 : 1)
+                Text(close).opacity(isOpen ? 1 : 0)
+            }
         }
         .buttonStyle(SettingsButtonStyle(kind: .normal))
         .accessibilityLabel("\(isOpen ? close : open), \(entry.title)")
@@ -252,7 +258,7 @@ private struct SettingControlView: View {
 }
 
 /// One click on the word, not a menu and then a click.
-private struct SettingSegments: View {
+struct SettingSegments: View {
     let choice: SettingChoice
     let label: String
     let pick: (String) -> Void

@@ -185,7 +185,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         No Mac com MiniBox, use Tailscale Serve na rede privada:
         tailscale serve --bg \(local)
 
-        No outro Mac ou VPS, defina MINIBOX_TOKEN no ambiente do cliente com um token exclusivo do agente, criado no MiniBox, em Radar → IAs. Escolha uma configuração:
+        No outro Mac ou VPS, defina MINIBOX_TOKEN no ambiente do cliente com um token exclusivo do agente, criado no MiniBox, em Ajustes → Agentes. Escolha uma configuração:
 
         Codex (~/.codex/config.toml)
         \(remote.registration(for: .codex, requiresToken: true)?.replacingOccurrences(of: local, with: base) ?? "")

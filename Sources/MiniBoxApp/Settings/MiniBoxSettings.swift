@@ -16,10 +16,10 @@ extension SettingsContext {
     }
 
     private func flagEntry(_ id: String, _ pane: SettingsPane, _ group: String, _ title: String, words: String, key: String,
-                           default value: Bool, on: String = "Ligado", off: String = "Desligado",
+                           default value: Bool, on: String? = nil, off: String = "Desligado",
                            then after: @escaping @MainActor () -> Void = {}) -> SettingEntry {
         let isOn = flag(key, default: value)
-        return .init(id: id, pane: pane, group: group, title: title, words: words, state: isOn ? .plain(on) : .off(off),
+        return .init(id: id, pane: pane, group: group, title: title, words: words, state: isOn ? on.map { .plain($0) } ?? .good("Ligado") : .off(off),
                      controls: [.toggle(isOn) { [self] in setFlag(key, $0); after() }])
     }
 
@@ -29,7 +29,7 @@ extension SettingsContext {
         let group = "Capturas", captures = captures, count = captures.items.count
         let folder = SettingEntry(
             id: "capture-folder", pane: .snapshot, group: group, title: "Onde salvar", words: "pasta arquivo captura screenshot folder snapshot print",
-            state: .plain("\(Self.short(captures.folderURL)) · \(count == 1 ? "1 captura" : "\(count) capturas")"),
+            state: .plain("\(Self.short(captures.folderURL)) · \(count == 0 ? "nenhuma captura" : count == 1 ? "1 captura" : "\(count) capturas")"),
             controls: [.button("Abrir", style: .quiet) { captures.openFolderInFinder(); return nil },
                        .button("Trocar…") { [self] in
                            let old = captures.folderURL
@@ -46,7 +46,11 @@ extension SettingsContext {
         ]
     }
 
-    static func short(_ folder: URL) -> String { (folder.path as NSString).abbreviatingWithTildeInPath }
+    /// A long path shows its end, the part that says where the folder is.
+    static func short(_ folder: URL) -> String {
+        let path = (folder.path as NSString).abbreviatingWithTildeInPath
+        return path.count <= 48 ? path : "…/" + folder.pathComponents.suffix(2).joined(separator: "/")
+    }
 
     private func pickFolder(_ prompt: String) -> URL? {
         let panel = NSOpenPanel()
@@ -178,7 +182,7 @@ extension SettingsContext {
         let atLogin = loginItem.isOn()
         return [
             .init(id: "screen-text", pane: .display, group: "Tela", title: "Tamanho do texto", words: "fonte letra zoom escala scale acessibilidade aumentar",
-                  isWide: true, state: .plain("\(percent)% em todas as janelas do MiniBox. ⌘+ e ⌘− também funcionam."),
+                  state: .plain("\(percent)% em todas as janelas do MiniBox. ⌘+ e ⌘− também funcionam."),
                   controls: [step("textformat.size.smaller", -0.05, "Texto menor"),
                              .segments(.init(options: sizes.map { .init(id: "\($0)", title: "\($0)%") }, selected: "\(percent)") {
                                  if let size = Double($0) { scale.set(readingScale: size / 100) }
@@ -334,7 +338,7 @@ extension SettingsContext {
     func summary(_ pane: SettingsPane, _ entries: [SettingEntry]) -> SettingState {
         let problems = entries.filter { $0.pane == pane && $0.isProblem }.count
         switch pane {
-        case .ai: return problems == 0 ? .plain("Tudo pronto") : .problem(problems == 1 ? "1 trabalho sem a IA escolhida" : "\(problems) trabalhos sem a IA escolhida")
+        case .ai: return problems == 0 ? .plain("Tudo pronto") : .problem(problems == 1 ? "1 trabalho com problema" : "\(problems) trabalhos com problema")
         case .agents:
             if !ticker.mcpEnabled { return .problem("Desligado") }
             let old = agents.links.values.filter { $0 == .outdated }.count, on = agents.links.values.filter { $0 == .connected }.count
