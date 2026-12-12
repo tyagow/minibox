@@ -963,11 +963,6 @@ public struct TickerMainView: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .font(MiniBoxTheme.fontRowTitle)
-
-                    Toggle("Return to the queue after responding", isOn: $config.autoDismissInspectOnRespond)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .font(MiniBoxTheme.fontRowTitle)
                 }
             }
         }

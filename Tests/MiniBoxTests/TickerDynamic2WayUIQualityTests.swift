@@ -408,15 +408,15 @@ struct TickerDynamic2WayUIQualityTests {
         #expect(!oneWaySecurityPrompts.contains("Sugerir resposta"))
     }
 
-    @Test("4-stage receipt progression strictly separates Transporte confirmado from Agente confirmou via declaredByAgent")
-    func fourStageReceiptProgressionSemantics() {
+    @Test("Receipt progression completes the received step only when the agent declares it")
+    func receiptProgressionSemantics() {
         let baseActions = [TickerCardAction(id: "ok", label: "OK", style: .primary)]
 
         // Stage 1: Saved locally, awaiting transport
         let savedOnly = TickerInteractionState(status: .responded, actions: baseActions)
         let p1 = TickerReceiptProgression.evaluate(for: savedOnly)
-        #expect(p1.steps.map(\.label) == ["Salvo", "Transporte", "Agente confirmou", "Concluído"])
-        #expect(p1.steps.map(\.state) == [.completed, .active, .pending, .pending])
+        #expect(p1.steps.map(\.label) == ["Salvo", "IA recebeu", "Concluído"])
+        #expect(p1.steps.map(\.state) == [.completed, .active, .pending])
 
         // Stage 2: Transport confirmed (deliveredToAgentAt set, no agent receipt)
         let transportOnly = TickerInteractionState(
@@ -425,9 +425,9 @@ struct TickerDynamic2WayUIQualityTests {
             deliveredToAgentAt: Date()
         )
         let p2 = TickerReceiptProgression.evaluate(for: transportOnly)
-        #expect(p2.steps.map(\.state) == [.completed, .completed, .active, .pending])
+        #expect(p2.steps.map(\.state) == [.completed, .active, .pending])
 
-        // Stage 2 (legacy non-declared received receipt): MUST NOT claim "Agente confirmou"
+        // Stage 2 (legacy non-declared received receipt): MUST NOT claim "IA recebeu"
         let legacyNonDeclared = TickerInteractionState(
             status: .responded,
             actions: baseActions,
@@ -435,7 +435,7 @@ struct TickerDynamic2WayUIQualityTests {
             deliveredToAgentAt: Date()
         )
         let p2Legacy = TickerReceiptProgression.evaluate(for: legacyNonDeclared)
-        #expect(p2Legacy.steps.map(\.state) == [.completed, .completed, .active, .pending])
+        #expect(p2Legacy.steps.map(\.state) == [.completed, .active, .pending])
 
         // Stage 3: Explicitly declared by agent (`declaredByAgent == true`)
         let agentDeclared = TickerInteractionState(
@@ -445,7 +445,7 @@ struct TickerDynamic2WayUIQualityTests {
             deliveredToAgentAt: Date()
         )
         let p3 = TickerReceiptProgression.evaluate(for: agentDeclared)
-        #expect(p3.steps.map(\.state) == [.completed, .completed, .completed, .active])
+        #expect(p3.steps.map(\.state) == [.completed, .completed, .active])
 
         // Stage 4: Completed
         let completed = TickerInteractionState(
@@ -455,7 +455,7 @@ struct TickerDynamic2WayUIQualityTests {
             deliveredToAgentAt: Date()
         )
         let p4 = TickerReceiptProgression.evaluate(for: completed)
-        #expect(p4.steps.map(\.state) == [.completed, .completed, .completed, .completed])
+        #expect(p4.steps.map(\.state) == [.completed, .completed, .completed])
 
         // Failed state
         let failed = TickerInteractionState(
@@ -465,6 +465,7 @@ struct TickerDynamic2WayUIQualityTests {
             deliveredToAgentAt: Date()
         )
         let pFailed = TickerReceiptProgression.evaluate(for: failed)
+        #expect(pFailed.steps.map(\.label) == ["Salvo", "IA recebeu", "Falhou"])
         #expect(pFailed.steps.last?.state == TickerReceiptProgression.StepState.failed)
     }
 }

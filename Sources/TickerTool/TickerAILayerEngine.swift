@@ -1178,7 +1178,13 @@ public final class TickerAILayerEngine {
     public static func statusLabel(for item: TickerItem) -> String {
         if item.hasPendingInteraction { return "Sua decisão" }
         if let interaction = item.interaction {
-            return interaction.response == nil ? "Encerrado" : "Respondido"
+            guard interaction.response != nil else { return "Encerrado" }
+            switch interaction.agentReceipt?.phase {
+            case .failed: return "Falhou"
+            case .completed: return "Concluído"
+            case .received where interaction.agentReceipt?.declaredByAgent == true: return "IA recebeu"
+            default: return "Aguardando a IA"
+            }
         }
         let text = item.text.uppercased()
         switch item.incidentStatus {

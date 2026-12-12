@@ -48,13 +48,14 @@ extension TickerHUDController {
         }
     }
 
-    func open(_ item: TickerItem) {
+    /// A card the app opened by itself is not "read": the sender would see a false "viewed" and habits would be wrong.
+    func open(_ item: TickerItem, byUser: Bool = true) {
         guard let current = store.activeItems.first(where: { $0.id == item.id }) else { closeDetail(); return }
         if incomingDecisionID == item.id { incomingDecisionID = nil }
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)
         expandTemporarily()
-        if let interaction = current.interaction, current.streamID == nil, interaction.status == .pending {
+        if byUser, let interaction = current.interaction, current.streamID == nil, interaction.status == .pending {
             TickerResponseBroker.shared.markViewed(interactionID: interaction.interactionID, store: store)
         }
         guard let current = store.items.first(where: { $0.id == item.id }) else { return }
@@ -64,12 +65,11 @@ extension TickerHUDController {
         state.select(current.id, userInitiated: true)
         state.isUserEditing = true
         detailChanges = reads.open(current)
-        if !current.isRead { store.markRead(id: current.id) }
+        if byUser, !current.isRead { store.markRead(id: current.id) }
     }
 
     func didRespond(to id: UUID) {
         guard let updated = store.items.first(where: { $0.id == id }) else { closeDetail(); return }
-        if config.autoDismissInspectOnRespond { closeDetail(); return }
         frozenItems = frozenItems?.map { $0.id == id ? updated : $0 }
         if !commandOpen { finishEditing() }
     }

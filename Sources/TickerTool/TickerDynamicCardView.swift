@@ -743,13 +743,13 @@ public struct TickerDynamicCardView: View {
         switch interaction.agentReceipt?.phase {
         case .received:
             return interaction.agentReceipt?.declaredByAgent == true
-                ? (.teal, "checkmark.circle.fill", "Agente confirmou")
-                : (.blue, "paperplane.fill", "Transporte confirmado")
+                ? (.teal, "checkmark.circle.fill", "IA recebeu")
+                : (.blue, "paperplane.fill", "Entregue, sem confirmação")
         case .completed: return (MiniBoxTheme.signalGreen, "checkmark.seal.fill", "Concluído")
         case .failed: return (TickerTheme.breaking, "exclamationmark.triangle.fill", "Falhou")
         case nil:
             if interaction.deliveredToAgentAt != nil {
-                return (.blue, "paperplane.fill", "Transporte confirmado")
+                return (.blue, "paperplane.fill", "Entregue, sem confirmação")
             }
             return (MiniBoxTheme.signalAmber, "clock.arrow.circlepath", "Salvo")
         }
@@ -1571,13 +1571,10 @@ public struct TickerDynamicCardView: View {
                     .onSubmit {
                         if isListening {
                             voiceController.stopListening(commitFinal: true)
-                        } else if let pendingAction {
-                            commitAction(pendingAction, interaction: interaction)
-                        } else if draft.hasUnconfirmedObserverDraft {
-                            // Never commit an Observer-staged draft via Return without an explicit action choice!
-                            draft.commitFeedback = "Escolha um botão de ação abaixo para confirmar o envio."
-                        } else if let primary = interaction.actions.first(where: { $0.style == .primary }) ?? interaction.actions.first {
-                            commitAction(primary, interaction: interaction)
+                        } else if let action = draft.keyboardAction(in: interaction.actions, command: false) {
+                            commitAction(action, interaction: interaction)
+                        } else {
+                            draft.commitFeedback = "Nota pronta. Escolha um botão para enviar."
                         }
                     }
                 }
@@ -2071,18 +2068,10 @@ public struct TickerDynamicCardView: View {
         // ⌘↩ triggers the pending-input action (if any) or the primary action inside the focused card's own window.
         if mods == .command,
            Int(event.keyCode) == kVK_Return || Int(event.keyCode) == kVK_ANSI_KeypadEnter {
-            let preferredAction = draft.pendingInputActionID.flatMap { targetID in
-                interaction.actions.first(where: { $0.id == targetID })
-            }
-            if preferredAction == nil && draft.hasUnconfirmedObserverDraft {
-                // Never commit an Observer-staged draft via ⌘↩ without an explicit action choice!
-                draft.commitFeedback = "Escolha um botão de ação abaixo para confirmar o envio."
+            guard let action = draft.keyboardAction(in: interaction.actions, command: true) else {
+                draft.commitFeedback = "Nota pronta. Escolha um botão para enviar."
                 return nil
             }
-            let primaryAction = preferredAction
-                ?? interaction.actions.first(where: { $0.style == .primary })
-                ?? interaction.actions.first
-            guard let action = primaryAction else { return event }
             if action.requiresInput && !hasAnyProvidedTextInput {
                 focusInputAndRequestNote(for: action)
                 return nil
@@ -2120,7 +2109,7 @@ public struct TickerDynamicCardView: View {
     }
 }
 
-// MARK: - 4-Stage Receipt Progression (Salvo → Transporte → Agente confirmou → Concluído)
+// MARK: - Receipt progression (Salvo → IA recebeu → Concluído)
 
 public struct TickerReceiptProgression: Equatable, Sendable {
     public enum StepState: Equatable, Sendable {
@@ -2146,49 +2135,21 @@ public struct TickerReceiptProgression: Equatable, Sendable {
 
     public nonisolated static func evaluate(for interaction: TickerInteractionState) -> TickerReceiptProgression {
         let receipt = interaction.agentReceipt
-        let delivered = interaction.deliveredToAgentAt != nil
         let agentDeclared = receipt?.declaredByAgent == true
 
-        let savedState: StepState = .completed
-        let transportState: StepState
-        let agentConfirmedState: StepState
-        let completedState: StepState
-
+        // Transport alone is not proof: only a receipt declared by the agent completes the middle step.
+        let received: StepState
+        let completed: StepState
         switch receipt?.phase {
-        case .failed:
-            transportState = (delivered || agentDeclared) ? .completed : .failed
-            agentConfirmedState = agentDeclared ? .completed : .pending
-            completedState = .failed
-        case .completed:
-            transportState = .completed
-            agentConfirmedState = .completed
-            completedState = .completed
-        case .received:
-            transportState = .completed
-            if agentDeclared {
-                agentConfirmedState = .completed
-                completedState = .active
-            } else {
-                agentConfirmedState = .active
-                completedState = .pending
-            }
-        case nil:
-            if delivered {
-                transportState = .completed
-                agentConfirmedState = .active
-                completedState = .pending
-            } else {
-                transportState = .active
-                agentConfirmedState = .pending
-                completedState = .pending
-            }
+        case .completed: (received, completed) = (.completed, .completed)
+        case .failed: (received, completed) = (agentDeclared ? .completed : .failed, .failed)
+        case .received: (received, completed) = agentDeclared ? (.completed, .active) : (.active, .pending)
+        case nil: (received, completed) = (.active, .pending)
         }
-
         return TickerReceiptProgression(steps: [
-            Step(id: "saved", label: "Salvo", state: savedState),
-            Step(id: "transport", label: "Transporte", state: transportState),
-            Step(id: "agent_confirmed", label: "Agente confirmou", state: agentConfirmedState),
-            Step(id: "completed", label: "Concluído", state: completedState)
+            Step(id: "saved", label: "Salvo", state: .completed),
+            Step(id: "received", label: "IA recebeu", state: received),
+            Step(id: "completed", label: completed == .failed ? "Falhou" : "Concluído", state: completed)
         ])
     }
 }

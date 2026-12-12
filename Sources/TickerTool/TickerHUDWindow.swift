@@ -83,8 +83,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         open(item, keeping: ids)
     }
 
-    private func open(_ item: TickerItem, keeping order: [UUID]) {
-        open(item)
+    private func open(_ item: TickerItem, keeping order: [UUID], byUser: Bool = true) {
+        open(item, byUser: byUser)
         // Marking a decision viewed updates its timestamp. Keep J/K moving forward.
         let position = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
         frozenItems?.sort { position[$0.id, default: .max] < position[$1.id, default: .max] }
@@ -121,7 +121,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         let remaining = Set(current.map(\.id))
         let next = order.dropFirst(index + 1).first(where: remaining.contains)
             ?? order.prefix(index).last(where: remaining.contains)
-        if let item = current.first(where: { $0.id == next }) ?? current.first { open(item, keeping: order) }
+        if let item = current.first(where: { $0.id == next }) ?? current.first { open(item, keeping: order, byUser: false) }
         else { closeDetail() }
     }
 
@@ -211,7 +211,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             if state.selectedItemID != item.id { incomingDecisionID = item.id }
             return
         }
-        open(item)
+        open(item, byUser: userInitiated)
     }
 
     public func showHUD(userInitiated: Bool = false) {

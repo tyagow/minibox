@@ -95,6 +95,16 @@ final class TickerDecisionSession {
             commitFeedback = nil
         }
 
+        /// Return never turns a note into an approval: "não publique" plus Enter must not press "Publicar".
+        /// Only an action the user already chose, or a plain text submit, can leave from the keyboard.
+        func keyboardAction(in actions: [TickerCardAction], command: Bool) -> TickerCardAction? {
+            if let pendingInputActionID { return actions.first { $0.id == pendingInputActionID } }
+            guard !hasUnconfirmedObserverDraft else { return nil }
+            if actions.count == 1, actions[0].id == "submit" { return actions[0] }
+            guard command, inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return actions.first { $0.style == .primary } ?? actions.first
+        }
+
         func discard() {
             preparedActionID = nil
             inputText = ""

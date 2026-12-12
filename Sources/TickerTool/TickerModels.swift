@@ -29,7 +29,6 @@ public enum TickerDefaultsKey {
     public static let agentInstructions = "minibox.ticker.agentInstructions"
     public static let principals = "minibox.ticker.principals"
     public static let strictRemoteAuth = "minibox.ticker.strictRemoteAuth"
-    public static let autoDismissInspectOnRespond = "minibox.ticker.autoDismissInspectOnRespond"
     public static let autoPromoteInteractiveToInbox = "minibox.ticker.autoPromoteInteractiveToInbox"
     public static let voiceLanguage = "minibox.ticker.voiceLanguage"
 }
@@ -1415,9 +1414,6 @@ public final class TickerConfigStore {
         didSet { defaults.set(strictRemoteAuth, forKey: TickerDefaultsKey.strictRemoteAuth) }
     }
 
-    public var autoDismissInspectOnRespond: Bool {
-        didSet { defaults.set(autoDismissInspectOnRespond, forKey: TickerDefaultsKey.autoDismissInspectOnRespond) }
-    }
 
     public var agentInstructions: TickerAgentInstructions {
         didSet {
@@ -1494,10 +1490,6 @@ public final class TickerConfigStore {
 
         self.strictRemoteAuth = defaults.object(forKey: TickerDefaultsKey.strictRemoteAuth) != nil
             ? defaults.bool(forKey: TickerDefaultsKey.strictRemoteAuth)
-            : true
-
-        self.autoDismissInspectOnRespond = defaults.object(forKey: TickerDefaultsKey.autoDismissInspectOnRespond) != nil
-            ? defaults.bool(forKey: TickerDefaultsKey.autoDismissInspectOnRespond)
             : true
     }
 
@@ -1580,7 +1572,6 @@ public final class TickerConfigStore {
         allowExternalBind = false
         requireAuthToken = false
         strictRemoteAuth = true
-        autoDismissInspectOnRespond = true
     }
 
     public nonisolated static func generateRandomToken() -> String {
@@ -1623,6 +1614,17 @@ public final class TickerStore {
     let decisions: TickerDecisionSession
 
     public nonisolated static let maxStoredItems = 150
+
+    /// The size limit never drops an open decision. It removes the last ordinary items first.
+    nonisolated static func trimmed(_ items: [TickerItem]) -> [TickerItem] {
+        var excess = items.count - maxStoredItems
+        guard excess > 0 else { return items }
+        return items.reversed().filter { item in
+            guard excess > 0, !item.hasPendingInteraction else { return true }
+            excess -= 1
+            return false
+        }.reversed()
+    }
     public nonisolated static let maxTTLMinutes = 43_200 // 30 days cap to prevent TimeInterval/Int overflow
 
     public private(set) var items: [TickerItem] = []
@@ -1975,7 +1977,7 @@ public final class TickerStore {
         let previousItems = items
         items.insert(item, at: 0)
         if items.count > Self.maxStoredItems {
-            items = Array(items.prefix(Self.maxStoredItems))
+            items = Self.trimmed(items)
         }
         guard save() else {
             items = previousItems
@@ -2260,7 +2262,7 @@ public final class TickerStore {
             return lhs.updatedAt > rhs.updatedAt
         }
         if items.count > Self.maxStoredItems {
-            items = Array(items.prefix(Self.maxStoredItems))
+            items = Self.trimmed(items)
         }
         let retained = Set(items.map(\.id))
         archivedItems.removeAll { retained.contains($0.id) }
