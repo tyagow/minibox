@@ -796,8 +796,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
 
     @objc func showHubWindow() {
         if let existing = hubWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
+            existing.showHere()
             return
         }
 
@@ -830,8 +829,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         MiniBoxWindowDragInstaller.install(on: window)
 
         self.hubWindow = window
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.showHere()
     }
 
     @objc func showSettingsWindow() {
@@ -842,8 +840,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         settingsNavigation.selectedPane = pane
 
         if let existing = settingsWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
+            existing.showHere()
             return
         }
 
@@ -875,16 +872,14 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         MiniBoxWindowDragInstaller.install(on: window)
 
         self.settingsWindow = window
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.showHere()
     }
 
     private func openStandaloneWindow(for app: any MiniApp) {
         guard let view = app.makeMainView() else { return }
 
         if let existing = standaloneWindows[app.id] {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
+            existing.showHere()
             return
         }
 
@@ -906,8 +901,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         MiniBoxWindowDragInstaller.install(on: window)
 
         standaloneWindows[app.id] = window
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.showHere()
     }
 
     private func applyDockPolicy(showInDock: Bool) {
@@ -916,8 +910,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
 
     @objc func showChangelogWindow() {
         if let existing = changelogWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
+            existing.showHere()
             Task { await MiniBoxUpdater.shared.loadChangelog(force: false) }
             return
         }
@@ -940,8 +933,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         MiniBoxWindowDragInstaller.install(on: window)
 
         self.changelogWindow = window
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.showHere()
     }
 
     @objc private func checkForUpdatesNow() {

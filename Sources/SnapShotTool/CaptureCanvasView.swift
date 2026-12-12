@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 public protocol CaptureCanvasDelegate: AnyObject {
     func canvasDidActivateSelection(_ canvas: CaptureCanvasView)
+    func canvasDidReceivePointer(_ canvas: CaptureCanvasView)
     func canvas(_ canvas: CaptureCanvasView, didRequestCopy image: CGImage, pixelSize: CGSize)
     func canvas(_ canvas: CaptureCanvasView, didRequestSave image: CGImage)
     func canvas(_ canvas: CaptureCanvasView, didRequestPin image: CGImage, screenRect: NSRect)
@@ -397,7 +398,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         return super.hitTest(point)
     }
 
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     public override func mouseMoved(with event: NSEvent) {
+        delegate?.canvasDidReceivePointer(self)
         currentMousePoint = convert(event.locationInWindow, from: nil)
         let newHovered: SelectionHandle?
         if let sel = selectionRect?.standardized {

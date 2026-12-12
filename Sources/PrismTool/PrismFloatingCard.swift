@@ -1537,11 +1537,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
     /// Reliably activates MiniBox (even as a background Menu Bar accessory app on macOS 14/15/26)
     /// and orders the Prism card to the front as key window.
     private func bringPanelToFront(_ window: NSWindow) {
-        NSRunningApplication.current.activate(options: [.activateAllWindows])
-        NSApp?.activate(ignoringOtherApps: true)
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        window.orderFrontRegardless()
-        window.makeKeyAndOrderFront(nil)
+        window.showHere()
     }
 
     private func applyPinLevel(to window: NSWindow?, pinned: Bool) {
@@ -1551,7 +1547,7 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         window.level = pinned ? .floating : .normal
         window.collectionBehavior = pinned
             ? [.canJoinAllSpaces, .fullScreenAuxiliary]
-            : [.fullScreenPrimary, .managed, .participatesInCycle]
+            : [.moveToActiveSpace, .fullScreenAuxiliary, .participatesInCycle]
     }
 
     // MARK: - Hidden-Ready Toast Binding
@@ -5220,7 +5216,7 @@ private struct PrismWorkspacePopover: View {
            let url = PrismWorkspaceStore.validateDirectory(current) {
             panel.directoryURL = url
         }
-        NSApp?.activate(ignoringOtherApps: true)
+        panel.showHere()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         session.setWorkspacePath(url.path)
     }
