@@ -1635,12 +1635,8 @@ public final class TickerStore {
         let items: [TickerItem]
         let archivedItems: [TickerItem]
     }
-    @ObservationIgnored var reads: TickerReadDiffEngine?
 
-    private func reconcileBoard() {
-        decisions.reconcile(items)
-        reads?.retainItems(Set(items.lazy.filter { !$0.isExpired() }.map(\.id)))
-    }
+    private func reconcileBoard() { decisions.reconcile(items) }
     public private(set) var feeds: [TickerFeedSubscription] = []
     public private(set) var lastPersistenceError: String? = nil
     public let storageURL: URL
@@ -1660,8 +1656,7 @@ public final class TickerStore {
 
     public init(
         storageURL: URL = TickerStore.defaultStorageURL,
-        feedsStorageURL: URL? = nil,
-        defaults: UserDefaults? = nil
+        feedsStorageURL: URL? = nil
     ) {
         self.storageURL = storageURL
         decisions = TickerDecisionSession()
@@ -1669,7 +1664,6 @@ public final class TickerStore {
             .deletingLastPathComponent()
             .appendingPathComponent("ticker-feeds.json", isDirectory: false)
         decisions.store = self
-        reads = defaults.map { TickerReadDiffEngine(defaults: $0) } ?? (storageURL == Self.defaultStorageURL ? .shared : nil)
         load()
         reconcileBoard()
         loadFeeds()

@@ -18,9 +18,14 @@ extension TickerHUDController {
     var visibleItems: [TickerItem] {
         if showingOutside { return store.pendingActionItems }
         let visible = store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter)
-        return MiniBoxSurfaceFilter.apply(state.pinnedFilters, to: visible).filter {
-            !state.muteInformational || $0.hasPendingInteraction || $0.priority != .normal || $0.isPinned
-        }
+        return MiniBoxSurfaceFilter.apply(state.pinnedFilters, to: visible)
+            .map { (item: $0, place: reader.placement($0).rawValue) }
+            .sorted { a, b in
+                if a.place != b.place { return a.place < b.place }
+                if a.item.isPinned != b.item.isPinned { return a.item.isPinned }
+                if a.item.hasPendingInteraction != b.item.hasPendingInteraction { return a.item.hasPendingInteraction }
+                return a.item.updatedAt > b.item.updatedAt
+            }.map(\.item)
     }
 
     var outside: [TickerItem] {
@@ -39,13 +44,9 @@ extension TickerHUDController {
     }
 
     func openPendingDecision(_ item: TickerItem) {
-        if bus.isPrismTickerVisible {
-            if commandOpen { closeCommand() }
-            bus.dock()
-            open(item)
-        } else {
-            showHUDForIncomingDecision(item, userInitiated: true)
-        }
+        if commandOpen { closeCommand() }
+        if bus.isPrismTickerVisible { bus.dock() } else if !isVisible { showHUD(userInitiated: true) }
+        open(item)
     }
 
     /// A card the app opened by itself is not "read": the sender would see a false "viewed" and habits would be wrong.
@@ -64,13 +65,13 @@ extension TickerHUDController {
         frozenItems = queue
         state.select(current.id, userInitiated: true)
         state.isUserEditing = true
-        detailChanges = reads.open(current)
         if byUser, !current.isRead { store.markRead(id: current.id) }
     }
 
     func didRespond(to id: UUID) {
         guard let updated = store.items.first(where: { $0.id == id }) else { closeDetail(); return }
         frozenItems = frozenItems?.map { $0.id == id ? updated : $0 }
+        showReceipt(of: id)
         if !commandOpen { finishEditing() }
     }
 
@@ -78,7 +79,6 @@ extension TickerHUDController {
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)
         state.select(nil, userInitiated: true)
-        detailChanges = []
         showingOutside = false
         if !commandOpen {
             restoreTemporaryFrame()
@@ -100,7 +100,7 @@ extension TickerHUDController {
 
     var incomingDecision: TickerItem? {
         guard let incomingDecisionID else { return nil }
-        return store.pendingActionItems.first { $0.id == incomingDecisionID }
+        return store.activeItems.first { $0.id == incomingDecisionID && ($0.hasPendingInteraction || !$0.isRead) }
     }
 
     func toggleVoice() {
@@ -130,10 +130,9 @@ extension TickerHUDController {
         }
     }
 
-    func changeFilters(_ filters: [MiniBoxSurfaceFilter], mute: Bool? = nil) {
+    func changeFilters(_ filters: [MiniBoxSurfaceFilter]) {
         closeDetail()
         state.pinnedFilters = filters
-        if let mute { state.muteInformational = mute }
     }
 
     func pin(_ filter: MiniBoxSurfaceFilter) {
@@ -185,6 +184,21 @@ extension TickerHUDController {
         let draft = store.decisions.draft(for: current)
         guard draft.inputText.isEmpty else { return }
         draft.prepare(.init(actionID: action.id, note: note, confidenceLabel: "Sugestão"), for: current)
+    }
+
+    /// One click: the agent gets the list of what is missing, as an answer that approves nothing.
+    @discardableResult
+    func askForContext(_ item: TickerItem) -> Bool {
+        guard let current = store.items.first(where: { $0.id == item.id }), current.hasPendingInteraction,
+              current.streamID == nil, let interaction = current.interaction else { return false }
+        let missing = reader.reading(for: current)?.missing ?? []
+        let note = "Ainda não decidi. Faltam dados: "
+            + (missing.isEmpty ? "o que muda, o impacto, o risco e como desfazer" : missing.joined(separator: "; ")) + "."
+        guard case .committed = TickerResponseBroker.shared.commitResponse(
+            interactionID: interaction.interactionID, actionID: TickerCardAction.needMoreContext.id, inputText: note, store: store)
+        else { return false }
+        didRespond(to: item.id)
+        return true
     }
 
     func undoCommand() {

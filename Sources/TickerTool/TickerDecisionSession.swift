@@ -178,7 +178,7 @@ final class TickerDecisionSession {
         guard !draft.isSuperseded, let id = draft.key.interactionID, let current = store.item(interactionID: id),
               current.streamID == nil, current.hasPendingInteraction, !current.isExpired(),
               draft.key == Key(current), drafts[current.id] === draft,
-              let action = current.interaction?.actions.first(where: { $0.id == actionID }) else {
+              let action = current.interaction?.action(id: actionID) else {
             draft.commitFeedback = "A solicitação mudou ou foi encerrada. Abra novamente para revisar."
             return nil
         }

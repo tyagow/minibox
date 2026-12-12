@@ -180,18 +180,6 @@ public enum MiniBoxSurfaceFilter: Hashable, Codable, Sendable {
     case source(String), channel(String), status(String), priority(String), type(String), search(String), pending
 }
 
-public struct MiniBoxSavedFilterView: Identifiable, Codable, Equatable, Sendable {
-    public let id: UUID
-    public let name: String
-    public let filters: [MiniBoxSurfaceFilter]
-
-    public init(id: UUID = UUID(), name: String, filters: [MiniBoxSurfaceFilter]) {
-        self.id = id
-        self.name = name
-        self.filters = filters
-    }
-}
-
 @MainActor @Observable
 public final class MiniBoxSurfaceState {
     public enum Depth: Sendable { case whisper, stack, wideSplit }
@@ -213,13 +201,7 @@ public final class MiniBoxSurfaceState {
     public var height: CGFloat
     public private(set) var selectedItemID: UUID?
     public var isUserEditing = false
-    public var muteInformational = false
     public var pinnedFilters: [MiniBoxSurfaceFilter] = []
-    public var savedFilterViews: [MiniBoxSavedFilterView] {
-        didSet {
-            defaults.set(try? JSONEncoder().encode(savedFilterViews), forKey: Self.viewsKey)
-        }
-    }
     public enum Split: String, Sendable {
         case rail, queue
 
@@ -243,7 +225,6 @@ public final class MiniBoxSurfaceState {
         min(max(0, available - otherMinimum), max(minimum, available * ratio(split)))
     }
 
-    private static let viewsKey = "minibox.core.savedFilterViews"
     private let defaults: UserDefaults
 
     public init(detached: Bool = false, width: CGFloat = 432, height: CGFloat = 540,
@@ -256,9 +237,6 @@ public final class MiniBoxSurfaceState {
         self.defaults = defaults
         rail = Split.rail.clamp(defaults.object(forKey: Split.rail.key) as? Double ?? 0.46)
         queue = Split.queue.clamp(defaults.object(forKey: Split.queue.key) as? Double ?? 0.38)
-        savedFilterViews = defaults.data(forKey: Self.viewsKey).flatMap {
-            try? JSONDecoder().decode([MiniBoxSavedFilterView].self, from: $0)
-        } ?? []
     }
 
     public var depth: Depth { Self.depth(width: width, height: height) }

@@ -50,20 +50,7 @@ public final class TickerMiniApp: MiniApp {
                 }
             },
             onHUDCommand: { hud.applyCommand($0, userInitiated: false) },
-            hudPresentation: { hud.presentation },
-            onIncomingItem: { item in
-                guard !item.hasPendingInteraction, !hud.state.isUserEditing, !TickerUrgencyStore.shared.dndEnabled,
-                      !config.isChannelMuted(item.channel),
-                      item.priority == .breaking else {
-                    return
-                }
-                ToastHUD.shared.show(
-                    title: "Breaking · \(item.source)",
-                    subtitle: TickerAILayerEngine.shared.cleanLayer1Title(for: item),
-                    symbolName: "dot.radiowaves.left.and.right",
-                    accent: TickerTheme.breaking
-                )
-            }
+            hudPresentation: { hud.presentation }
         )
         self.mcpHandler = handler
         self.mcpServer = TickerMCPServer(handler: handler)
@@ -119,16 +106,16 @@ public final class TickerMiniApp: MiniApp {
                         urgency: .urgent
                     ) { [weak self] in
                         guard let self, let firstPending = self.store.pendingActionItems.first else { return }
-                        self.hudController.showHUDForIncomingDecision(firstPending, userInitiated: true)
+                        self.hudController.openPendingDecision(firstPending)
                     }
                 )
             }
 
+            // The reading decides what is an alert, not the sender.
             let unreadAlerts = self.store.activeItems.filter {
-                !$0.isRead && !$0.hasPendingInteraction && ($0.priority == .breaking || $0.priority == .urgent)
+                !$0.isRead && !$0.hasPendingInteraction && self.hudController.reader.placement($0) == .needsYou
             }
             if !unreadAlerts.isEmpty {
-                let hasBreaking = unreadAlerts.contains(where: { $0.priority == .breaking })
                 let count = unreadAlerts.count
                 let label = count == 1 ? "1 alerta · Ticker" : "\(count) alertas · Ticker"
                 signals.append(
@@ -138,18 +125,10 @@ public final class TickerMiniApp: MiniApp {
                         label: label,
                         detail: unreadAlerts.first?.source,
                         symbolName: "dot.radiowaves.left.and.right",
-                        accent: hasBreaking ? TickerTheme.breaking : TickerTheme.urgent,
-                        urgency: hasBreaking ? .urgent : .attention
+                        accent: TickerTheme.urgent,
+                        urgency: .attention
                     ) { [weak self] in
-                        guard let self else { return }
-                        self.config.activeTab = .board
-                        NotificationCenter.default.post(
-                            name: MiniAppRegistry.selectToolNotification,
-                            object: self.id
-                        )
-                        if NSApp != nil {
-                            self.hudController.showHUD()
-                        }
+                        self?.hudController.showHUD(userInitiated: true)
                     }
                 )
             }
@@ -167,6 +146,7 @@ public final class TickerMiniApp: MiniApp {
             if config.isHUDVisible && (MiniBoxUnifiedSurfaceBus.shared.detached || !MiniBoxUnifiedSurfaceBus.shared.isPrismAvailable) {
                 hud.showHUD()
             }
+            hud.readBacklog()
         }
     }
 
@@ -435,17 +415,39 @@ public final class TickerMiniApp: MiniApp {
 }
 
 extension TickerHUDController {
-    func receiveIncoming(_ item: TickerItem) {
-        guard !state.muteInformational || item.hasPendingInteraction || item.priority != .normal else { return }
-        let decision = urgency.evaluate(item, mutedChannels: config.mutedChannels)
-        if !state.isUserEditing {
-            TickerLocalObserverEngine.prepare(item)
-            if decision.sound != .none { urgency.playSound(decision.sound) }
+    /// Questions reach the user at once. Everything else waits for the private reading, and noise stays silent.
+    @discardableResult
+    func receiveIncoming(_ item: TickerItem, patience: Double = 6) -> Task<Void, Never>? {
+        reader.read(item)
+        guard !(item.hasPendingInteraction && item.streamID == nil) else {
+            alert(item, config.autoPromoteInteractiveToInbox ? true : nil)
+            return nil
         }
-        let interactive = item.hasPendingInteraction && item.streamID == nil && config.autoPromoteInteractiveToInbox
-        guard (interactive || decision.wakeHUD), config.autoShowOnIncoming,
-              !urgency.dndEnabled, !config.isChannelMuted(item.channel),
-              interactive || !state.isUserEditing || !isVisible else { return }
-        showHUDForIncomingDecision(interactive ? item : nil)
+        return Task { [weak self] in
+            guard let self else { return }
+            let reading = await reader.waitForReading(item, seconds: patience)
+            guard let current = store.activeItems.first(where: { $0.id == item.id }), !current.isRead else { return }
+            switch (reader.placement(current), reading) {
+            case (.filtered, _): return
+            case (_, nil): alert(current, nil)
+            case (.needsYou, _): alert(current, true)
+            case (.goodToKnow, _): alert(current, false)
+            }
+        }
+    }
+
+    /// `needsUser` is the verdict. Without one, the older rules apply, sender priority included.
+    private func alert(_ item: TickerItem, _ needsUser: Bool?) {
+        let rule = urgency.evaluate(item, mutedChannels: config.mutedChannels)
+        guard !urgency.dndEnabled, !config.isChannelMuted(item.channel) else { return }
+        let wake = rule.isUserChoice && !item.hasPendingInteraction ? rule.wakeHUD : needsUser ?? rule.wakeHUD
+        let sound = wake || rule.isUserChoice ? rule.sound : .none
+        if !state.isUserEditing { urgency.playSound(sound) }
+        if wake && config.autoShowOnIncoming { announce(item) }
+    }
+
+    /// Items that arrived while the app was closed also get a reading.
+    func readBacklog() {
+        for item in store.activeItems.reversed() where !item.isRead || item.hasPendingInteraction { reader.read(item) }
     }
 }

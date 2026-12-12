@@ -4,23 +4,6 @@ import Testing
 
 @MainActor
 struct TickerTimeDiffAndSessionTests {
-    @Test func readDiffFollowsTheLogicalAlertAcrossReplacementAndRestart() throws {
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let stream = UUID()
-        let first = TickerItem(text: "Service", details: "Down", priority: .urgent, streamID: stream,
-                               dedupeKey: "stream:\(stream.uuidString):db")
-        #expect(TickerReadDiffEngine(defaults: defaults).open(first).isEmpty)
-
-        let reopened = TickerReadDiffEngine(defaults: defaults)
-        let next = TickerItem(text: "Service", details: "Stable", streamID: stream, dedupeKey: "db")
-        #expect(first.id != next.id && TickerReadDiffEngine.logicalKey(for: first) == TickerReadDiffEngine.logicalKey(for: next))
-        #expect(Set(reopened.open(next).map(\.label)) == ["Prioridade", "Detalhes"])
-        #expect(reopened.open(next).isEmpty)
-        #expect(reopened.open(TickerItem(text: "Other", streamID: UUID(), dedupeKey: "db")).isEmpty)
-    }
-
     @Test func localRepliesBelongToThePostingSession() async throws {
         let suite = UUID().uuidString
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)

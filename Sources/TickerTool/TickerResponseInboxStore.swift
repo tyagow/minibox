@@ -61,7 +61,8 @@ struct TickerInboxResponseEntry: Codable, Sendable {
         let phase = terminalPhase ?? (acknowledgedAt == nil ? nil : "received")
         return payload.merging(TickerProtocolContract.guidance(
             interactionID: interactionID, itemID: itemID, status: .responded,
-            responseID: responseID, phase: phase, multiTurn: multiTurn && canReply
+            responseID: responseID, phase: phase, multiTurn: multiTurn && canReply,
+            needsContext: canReply && actionID == TickerCardAction.needMoreContext.id
         )) { _, new in new }
     }
 }

@@ -17,7 +17,7 @@ struct TickerDecisionSafetyTests {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: url)
         }
-        try body(TickerStore(storageURL: url, defaults: defaults), defaults)
+        try body(TickerStore(storageURL: url), defaults)
     }
 
     @Test("A typed note plus Return or ⌘Return never presses the primary action")

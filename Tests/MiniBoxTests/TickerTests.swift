@@ -139,7 +139,8 @@ struct TickerTests {
         #expect(store.activeItems.count == 1)
         #expect(store.activeItems.first?.source == "Claude Code")
         #expect(store.activeItems.first?.priority == .breaking)
-        #expect(hudVisibleUpdates == [true])
+        // A sender cannot open the window by calling its own post "breaking". The reading decides.
+        #expect(hudVisibleUpdates.isEmpty)
 
         // 4. tools/call -> ticker_dismiss
         let itemID = try #require(store.activeItems.first?.id.uuidString)

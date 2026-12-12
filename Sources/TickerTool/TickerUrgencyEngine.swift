@@ -162,13 +162,17 @@ public struct TickerUrgencyDecision: Equatable, Sendable {
     public let sound: TickerSoundChoice
     public let wakeHUD: Bool
     public let promoteToFocus: Bool
+    /// The user tied this rule to a channel, a type or a template. A priority rule only repeats what the sender claims.
+    public let isUserChoice: Bool
 
     public init(
         matchedRuleName: String?,
         sound: TickerSoundChoice,
         wakeHUD: Bool,
-        promoteToFocus: Bool
+        promoteToFocus: Bool,
+        isUserChoice: Bool = false
     ) {
+        self.isUserChoice = isUserChoice
         self.matchedRuleName = matchedRuleName
         self.sound = sound
         self.wakeHUD = wakeHUD
@@ -299,7 +303,8 @@ public final class TickerUrgencyStore {
                 matchedRuleName: rule.name,
                 sound: rule.sound,
                 wakeHUD: rule.wakeHUD,
-                promoteToFocus: rule.promoteToFocus
+                promoteToFocus: rule.promoteToFocus,
+                isUserChoice: rule.matchKind != .priority
             )
         }
 
@@ -327,22 +332,6 @@ public final class TickerUrgencyStore {
         guard choice != .none else { return }
         guard !Self.isRunningTests && NSApp != nil else { return }
         NSSound(named: NSSound.Name(choice.rawValue))?.play()
-    }
-
-    @discardableResult
-    public func handleIncomingItem(
-        _ item: TickerItem,
-        config: TickerConfigStore = .shared,
-        onWakeHUD: (() -> Void)? = nil
-    ) -> TickerUrgencyDecision {
-        let decision = evaluate(item, mutedChannels: config.mutedChannels)
-        if decision.sound != .none {
-            playSound(decision.sound)
-        }
-        if decision.wakeHUD && config.autoShowOnIncoming {
-            onWakeHUD?()
-        }
-        return decision
     }
 
     private func saveRules() {

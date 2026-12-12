@@ -1274,38 +1274,22 @@ struct TickerTwoWayInteractionTests {
 
         // Muted channel suppresses sound and wakeHUD
         config.setChannelMuted("deploys", muted: true)
-        var wakeCount = 0
-        let mutedDecision = reloadedAfterDelete.handleIncomingItem(
-            allFourItem,
-            config: config,
-            onWakeHUD: { wakeCount += 1 }
-        )
+        let mutedDecision = reloadedAfterDelete.evaluate(allFourItem, mutedChannels: config.mutedChannels)
         #expect(mutedDecision == .silent)
         #expect(mutedDecision.sound == .none)
         #expect(mutedDecision.wakeHUD == false)
-        #expect(wakeCount == 0)
 
         // Unmuted channel triggers wakeHUD
-        let unmutedDecision = reloadedAfterDelete.handleIncomingItem(
-            priorityOnlyItem,
-            config: config,
-            onWakeHUD: { wakeCount += 1 }
-        )
+        let unmutedDecision = reloadedAfterDelete.evaluate(priorityOnlyItem, mutedChannels: config.mutedChannels)
         #expect(unmutedDecision.sound == .hero)
         #expect(unmutedDecision.wakeHUD == true)
-        #expect(wakeCount == 1)
 
         // DND enabled suppresses sound and wakeHUD even for unmuted breaking approval cards, and persists
         reloadedAfterDelete.dndEnabled = true
-        let dndDecision = reloadedAfterDelete.handleIncomingItem(
-            priorityOnlyItem,
-            config: config,
-            onWakeHUD: { wakeCount += 1 }
-        )
+        let dndDecision = reloadedAfterDelete.evaluate(priorityOnlyItem, mutedChannels: config.mutedChannels)
         #expect(dndDecision == .silent)
         #expect(dndDecision.sound == .none)
         #expect(dndDecision.wakeHUD == false)
-        #expect(wakeCount == 1)
 
         let reloadedWithDND = TickerUrgencyStore(defaults: defaults)
         #expect(reloadedWithDND.dndEnabled == true)
@@ -1680,13 +1664,13 @@ struct TickerTwoWayInteractionTests {
         ]))
         #expect(hudWakes.isEmpty)
 
-        // Unmuted breaking item with DND off -> wakes HUD once
+        // Even with everything on, the handler never opens the window. Only the private reading does (TickerReaderTests).
         _ = gatedHandler.handle(try makeJSONRequest(method: "POST", path: "/api/items", headers: authRemote, body: [
             "text": "Breaking live alert",
             "channel": "deploys",
             "priority": "breaking"
         ]))
-        #expect(hudWakes == [true])
+        #expect(hudWakes.isEmpty)
 
         // 7. Pass-3 P0-2: Broker waitForResponse and cancelInteraction deny empty-owner interaction for non-local principals
         let ownerlessItem = env.store.post(

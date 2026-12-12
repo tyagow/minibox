@@ -118,26 +118,4 @@ struct UnifiedSurfaceV4Tests {
             #expect(state.selectedItemID == other.id && hud.outside.isEmpty)
         }
     }
-
-    @Test("Read checkpoints report changed lines, severity, replies, repeat updates and evict by last open")
-    func changes() throws {
-        try isolated { defaults, _ in
-            let engine = TickerReadDiffEngine(defaults: defaults)
-            var item = TickerItem(text: "Plano", fullContent: "a\nb\nc", interaction: decision())
-            #expect(engine.open(item).isEmpty)
-            item.fullContent = "a\nd\nc"
-            item.priority = .breaking
-            item.interaction?.threadMessages.append(.init(role: .agent, author: "Codex", text: "Novo"))
-            let diff = engine.open(item)
-            #expect(diff.map(\.label) == ["Prioridade", "Mensagens", "Conteúdo"])
-            #expect(diff.last == .init(label: "Conteúdo", before: "b", after: "d"))
-            #expect(TickerReadDiffEngine(defaults: defaults).open(item).isEmpty)
-            item.updatedAt.addTimeInterval(1)
-            #expect(engine.open(item).first?.label == "Atualização")
-            for i in 0..<300 { _ = engine.open(.init(text: "Item \(i)")) }
-            #expect(engine.count == 300)
-            item.text = "Evicted"
-            #expect(TickerReadDiffEngine(defaults: defaults).open(item).isEmpty)
-        }
-    }
 }

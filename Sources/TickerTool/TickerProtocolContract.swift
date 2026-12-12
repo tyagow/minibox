@@ -3,7 +3,7 @@ import MiniBoxCore
 
 public enum TickerProtocolContract {
     public static let initializeInstructions = """
-    Read minibox_agent_instructions for standing rules. Rich-Context Rule: keep text as a short human headline and ALWAYS dump full, un-abbreviated context in full_content (entities, metrics, tables, diffs, logs, risks, verification, rollback) on BOTH ticker_post updates and 2-way decisions — MiniBox's local AI automatically cleans noise into Layer-1 summaries and Layer-2 visuals. Never send bare 1-liners with empty full_content. Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for dialogue. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. Delivery alone confirms no action. Never fake execution.
+    Read minibox_agent_instructions for standing rules. Rich-Context Rule: keep text as a short human headline and ALWAYS dump full, un-abbreviated context in full_content (entities, metrics, tables, diffs, logs, risks, verification, rollback) on BOTH ticker_post updates and 2-way decisions — MiniBox's private AI reads everything before the human does and decides what reaches them, so say what changed, what it costs and what you need. Your own priority does not decide. Never send bare 1-liners with empty full_content. Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for dialogue. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. If action_id is need_more_context, nothing was approved: send the missing facts in full_content with ticker_reply, then wait again. Delivery alone confirms no action. Never fake execution.
     """
 
     // Use the same port-specific bytes as the installer and its on-disk hash.
@@ -58,6 +58,11 @@ public enum TickerProtocolContract {
         ) != nil
     }
 
+    /// Refusing is always safe to offer as a quick answer. Any other destructive action needs the full card.
+    static func isRisky(_ action: TickerCardAction) -> Bool {
+        action.style == .destructive && !["reject", "deny", "cancel", "decline"].contains(action.id.lowercased())
+    }
+
     static func requiresEvidence(for item: TickerItem) -> Bool {
         guard let interaction = item.interaction else { return false }
         if interaction.requiresEvidence { return true }
@@ -68,7 +73,7 @@ public enum TickerProtocolContract {
             let label = action.label.lowercased()
             if id.hasPrefix("approve_") || label.hasPrefix("approve ") || label.hasPrefix("aprovar ") { return true }
             if id == "approve", item.fullContent != nil { return true }
-            return action.style == .destructive && !["reject", "deny", "cancel", "decline"].contains(id)
+            return isRisky(action)
         }
     }
 
@@ -87,7 +92,7 @@ public enum TickerProtocolContract {
                 // Bare approve/reject choices are also used for lightweight questions.
                 if id.hasPrefix("approve_") || label.hasPrefix("approve ") || label.hasPrefix("aprovar ") { return true }
                 if id == "approve", args["full_content"] != nil { return true }
-                return action.style == .destructive && !["reject", "deny", "cancel", "decline"].contains(id)
+                return isRisky(action)
             }
     }
 
@@ -100,7 +105,7 @@ public enum TickerProtocolContract {
     }
 
     static func guidance(interactionID: String, itemID: UUID, status: TickerInteractionStatus,
-                         responseID: UUID?, phase: String?, multiTurn: Bool) -> [String: Any] {
+                         responseID: UUID?, phase: String?, multiTurn: Bool, needsContext: Bool = false) -> [String: Any] {
         func step(_ tool: String, _ arguments: [String: Any], _ text: String) -> [String: Any] {
             ["next": ["tool": tool, "arguments": arguments], "guidance": text]
         }
@@ -110,6 +115,10 @@ public enum TickerProtocolContract {
         }
         guard status == .responded, let responseID, phase == nil || phase == "received" else {
             return ["next": NSNull(), "guidance": "Closed (\(phase ?? status.rawValue)). No further action."]
+        }
+        if needsContext {
+            return step("ticker_reply", ["interaction_id": interactionID, "response_id": responseID.uuidString],
+                        "Nothing was approved. Send the missing facts in full_content, then wait for the decision.")
         }
         if phase == "received", multiTurn {
             return step("ticker_reply", ["interaction_id": interactionID, "response_id": responseID.uuidString],

@@ -24,18 +24,23 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         ToastHUD.shared.show(title: "Comando não enviado", subtitle: reason,
                              symbolName: "exclamationmark.triangle", accent: MiniBoxTheme.signalAmber)
     }
-    let reads: TickerReadDiffEngine
+    let reader: TickerReader
     var command = ""
     var commandOpen = false
     var commandUndo: TickerHUDUndo?
     var frozenItems: [TickerItem]?
     var incomingDecisionID: UUID?
-    var detailChanges: [TickerReadDiffEngine.Change] = []
+    /// The item the user answered last. The bar shows its receipt for two minutes.
+    var answeredID: UUID?
+    var showFiltered = false
     var showingOutside = false
     private var lastArchiveIDs: Set<UUID> = []
     private var archivedSelection: UUID?
     private(set) var archiveNoticeCount = 0
     @ObservationIgnored private var archiveNoticeTask: Task<Void, Never>?
+    @ObservationIgnored private var answeredTask: Task<Void, Never>?
+    /// The window was hidden and an arrival opened it. It may hide again by itself.
+    private var wokeItself = false
     public var routeCommand: ((String, TickerItem?, UInt64) async -> Void)?
     private var hudPanel: TickerHUDPanel?
     private var quickPostPanel: TickerQuickPostPanel?
@@ -53,13 +58,18 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     static let minSize = NSSize(width: 360, height: 48)
     static let maxSize = NSSize(width: 4000, height: 2400)
 
-    public init(store: TickerStore, config: TickerConfigStore, bus: MiniBoxUnifiedSurfaceBus = .shared,
+    public convenience init(store: TickerStore, config: TickerConfigStore, bus: MiniBoxUnifiedSurfaceBus = .shared,
                 state: MiniBoxSurfaceState? = nil, urgency: TickerUrgencyStore = .shared,
                 defaults: UserDefaults = .standard) {
+        self.init(store: store, config: config, bus: bus, state: state, urgency: urgency, defaults: defaults, reader: .shared)
+    }
+
+    init(store: TickerStore, config: TickerConfigStore, bus: MiniBoxUnifiedSurfaceBus = .shared,
+         state: MiniBoxSurfaceState? = nil, urgency: TickerUrgencyStore = .shared,
+         defaults: UserDefaults = .standard, reader: TickerReader) {
         self.store = store
         self.defaults = defaults
-        self.reads = store.reads ?? TickerReadDiffEngine(defaults: defaults)
-        store.reads = reads
+        self.reader = reader
         self.config = config
         self.bus = bus
         self.state = state ?? bus.state
@@ -71,9 +81,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         voice.onTranscript = { [weak self] text, _ in self?.command = text }
     }
 
-    // Follow the same pending-first clusters the user sees, including a frozen detail queue.
+    /// The order on screen. J and K never stop on a filtered row that is not visible.
     private var queueOrder: [UUID] {
-        TickerAILayerEngine.shared.buildSemanticClusters(for: frozenItems ?? visibleItems).flatMap(\.itemIDs)
+        (frozenItems ?? visibleItems).filter { showFiltered || reader.placement($0) != .filtered }.map(\.id)
     }
 
     func moveSelection(by step: Int) {
@@ -189,6 +199,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     public func present(_ presentation: TickerHUDPresentation, userInitiated: Bool = true) {
         guard userInitiated || (!state.isUserEditing && !bus.isPrismTickerVisible) else { return }
         let target = frame(for: presentation)
+        if userInitiated { wokeItself = false }
         frameBeforeTemporaryExpand = nil
         temporaryFrame = nil
         frameBeforeMaximize = nil
@@ -196,33 +207,42 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         if userInitiated || isVisible { presentFloating(target, animate: userInitiated) }
     }
 
-    public func showHUDForIncomingDecision(_ item: TickerItem? = nil, userInitiated: Bool = false) {
-        if !userInitiated && bus.isPrismTickerVisible {
-            if let item {
-                if frozenItems != nil && state.selectedItemID != item.id { incomingDecisionID = item.id }
-                ToastHUD.shared.show(title: "Nova decisão 2-Way · \(item.source)", symbolName: "bolt.fill", accent: .orange)
-            }
+    /// An arrival never opens a card, grows the window, moves it or takes the keyboard. It only becomes visible.
+    func announce(_ item: TickerItem) {
+        if bus.isPrismTickerVisible {
+            if frozenItems != nil && state.selectedItemID != item.id { incomingDecisionID = item.id }
+            ToastHUD.shared.show(title: "\(item.source) precisa de você", symbolName: "bolt.fill", accent: MiniBoxTheme.signalAmber)
             return
         }
-        if userInitiated && commandOpen { closeCommand() }
-        expandTemporarily(waking: true)
-        guard let item else { return }
-        if !userInitiated && hasUnsavedUserDraft {
-            if state.selectedItemID != item.id { incomingDecisionID = item.id }
-            return
+        if state.selectedItemID != item.id { incomingDecisionID = item.id }
+        guard !isVisible else { return }
+        wokeItself = true
+        presentFloating(frame(for: .bar), autoWake: true)
+    }
+
+    /// Keeps the receipt of the last answer in the bar, then gives the desktop back.
+    func showReceipt(of id: UUID) {
+        answeredID = id
+        answeredTask?.cancel()
+        answeredTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(120))
+            guard !Task.isCancelled, let self else { return }
+            answeredID = nil
+            if wokeItself, presentation == .bar, !commandOpen, state.selectedItemID == nil,
+               !visibleItems.contains(where: { reader.placement($0) == .needsYou }) { hideHUD() }
         }
-        open(item, byUser: userInitiated)
     }
 
     public func showHUD(userInitiated: Bool = false) {
         if userInitiated {
+            wokeItself = false
             presentFloating(clamped(savedFrame ?? frame(for: .inbox)))
             return
         }
         guard !state.isUserEditing else { return }
         if bus.bridge != nil && bus.isPrismAvailable && !bus.detached {
             if NSApp == nil || bus.isPrismTickerVisible { config.isHUDVisible = false }
-            else { showHUDForIncomingDecision() }
+            else { presentFloating(frame(for: .bar), autoWake: true) }
             return
         }
         if hudPanel == nil { presentFloating(clamped(savedFrame ?? frame(for: .bar))) }
@@ -339,43 +359,14 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         return savedFrame ?? frame(for: .bar)
     }
 
-    static func decisionFrame(in visible: NSRect, itemCount: Int, textScale: CGFloat) -> NSRect {
-        let split = visible.width >= 1200 && (itemCount > 1 || textScale > 1.15)
-        let boost = min(1.38, 1 + max(0, textScale - 1) * 0.85)
-        let width = split ? min(visible.width - 64, 1024 * boost) : min(632, 560 * boost)
-        let height = min(visible.height - 48, (split ? 720 : 680) * boost)
-        let frame = NSRect(x: visible.midX - width / 2, y: visible.maxY - height - (visible.height - height) * 0.35,
-                           width: width, height: height)
-        return TickerSurfaceGeometry.clampFrame(frame, minSize: minSize, maxSize: maxSize, in: visible)
-    }
-
-    func expandTemporarily(waking: Bool = false) {
-        guard waking || config.isHUDVisible else { return }
-        let original = currentFrame
-        var frame = original
-        let needsRoom = frame.height < 220 || (waking && (frame.width < 460 || frame.height < 540))
-        // A second arrival can widen a temporary Inbox, but never move a user's edited or repositioned panel.
-        let temporaryInbox = frame == temporaryFrame && frame.width < 640
-        if waking, !isMaximized, !hasUnsavedUserDraft, (needsRoom || !isVisible || temporaryInbox),
-           NSApp != nil, let visible = activeScreen()?.visibleFrame, visible.width >= 1100 {
-            let target = Self.decisionFrame(in: visible, itemCount: visibleItems.count,
-                                            textScale: config.displayScale.metrics.text)
-            if needsRoom || !isVisible || target.width > frame.width {
-                frameBeforeTemporaryExpand = frameBeforeTemporaryExpand ?? frame
-                frame = target
-            }
-        } else if needsRoom && frameBeforeTemporaryExpand == nil {
-            frameBeforeTemporaryExpand = frame
-            frame = self.frame(for: .inbox)
-        }
-        if frame != original {
-            temporaryFrame = frame
-        }
-        if waking {
-            presentFloating(clamped(frame), autoWake: true)
-        } else if let panel = hudPanel, panel.frame != frame {
-            panel.setFrame(frame, display: true, animate: true)
-        }
+    /// Gives a card room to be read, and goes back to the bar when the user closes it.
+    func expandTemporarily() {
+        guard config.isHUDVisible, frameBeforeTemporaryExpand == nil, currentFrame.height < 220 else { return }
+        wokeItself = false
+        frameBeforeTemporaryExpand = currentFrame
+        let frame = self.frame(for: .inbox)
+        temporaryFrame = frame
+        hudPanel?.setFrame(frame, display: true, animate: true)
     }
 
     func restoreTemporaryFrame() {

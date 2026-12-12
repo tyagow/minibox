@@ -979,7 +979,19 @@ public enum TickerInteractionStatus: String, CaseIterable, Codable, Equatable, S
     }
 }
 
+extension TickerCardAction {
+    /// Every local card accepts this answer, even when the agent did not offer it. It never counts as an approval.
+    static let needMoreContext = TickerCardAction(id: "need_more_context", label: "Pedir contexto", closesCard: false)
+}
+
+extension TickerInteractionState {
+    func action(id: String) -> TickerCardAction? {
+        actions.first { $0.id == id } ?? (id == TickerCardAction.needMoreContext.id ? .needMoreContext : nil)
+    }
+}
+
 public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
+    var asksForContext: Bool { actionID == TickerCardAction.needMoreContext.id }
     public let id: UUID
     public let actionID: String
     public let actionLabel: String
@@ -1987,28 +1999,6 @@ public final class TickerTemplateStore {
         return removed
     }
 
-    @discardableResult
-    public func saveFromInteraction(
-        name: String,
-        description: String = "",
-        interaction: TickerInteractionState,
-        priority: TickerPriority = .normal
-    ) -> TickerCardTemplate {
-        let baseID = TickerInteractionRuntime.slugify(name, fallback: "custom_card")
-        let template = TickerCardTemplate(
-            id: baseID,
-            name: name,
-            description: description.isEmpty ? "Saved from interactive card" : description,
-            category: "custom",
-            isBuiltIn: false,
-            defaultPriority: priority,
-            blocks: interaction.blocks,
-            actions: interaction.actions,
-            input: interaction.input
-        )
-        return saveCustomTemplate(template)
-    }
-
     private func load() {
         guard let data = try? Data(contentsOf: storageURL) else {
             customTemplates = []
@@ -2370,7 +2360,7 @@ public final class TickerResponseBroker {
             return .closed(interaction.status)
         }
 
-        guard let matchedAction = interaction.actions.first(where: { $0.id == trimmedActionID }) else {
+        guard let matchedAction = interaction.action(id: trimmedActionID) else {
             return .invalidAction
         }
 
@@ -2388,6 +2378,8 @@ public final class TickerResponseBroker {
 
         let persisted = store.updateInteraction(interactionID: interactionID) { state in
             state.status = .responded
+            // The agent must be able to reopen the question with the facts the user asked for.
+            if response.asksForContext { state.multiTurn = true }
             state.viewedAt = state.viewedAt ?? now
             state.response = response
             state.deliveryError = nil
@@ -2910,7 +2902,7 @@ public final class TickerResponseBroker {
                 errorMessage: "Persistence error saving inbox receipt."
             )
         }
-        if let persistedItem { TickerLocalObserverEngine.prepare(persistedItem) }
+        if let persistedItem { TickerReader.shared.read(persistedItem) }
         if closedOpenCardWithoutHumanResponse {
             let cancelOutcome = TickerWaitOutcome(
                 status: .cancelled,

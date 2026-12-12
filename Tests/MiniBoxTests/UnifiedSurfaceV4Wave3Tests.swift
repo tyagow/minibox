@@ -13,7 +13,7 @@ struct UnifiedSurfaceV4Wave3Tests {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: root)
         }
-        let store = TickerStore(storageURL: root.appendingPathComponent("board.json"), defaults: defaults)
+        let store = TickerStore(storageURL: root.appendingPathComponent("board.json"))
         let item = try #require(store.post(text: "Publicar?", source: "Codex", interaction: .init(actions: [
             .init(id: "go", label: "Publicar", style: .primary),
             .init(id: "edit", label: "Ajustar", requiresInput: true)
@@ -51,33 +51,22 @@ struct UnifiedSurfaceV4Wave3Tests {
             let connected = TickerConnectedContext(references: draft.references, store: store, vault: vault, bus: bus)
             #expect(connected.snapshot.references.count == 3)
             #expect(connected.text.utf8.count <= MiniBoxContextVault.injectionByteLimit)
-            let engine = TickerLocalObserverEngine { _, prompt in
-                #expect(prompt.contains("[1 · Prism") && prompt.contains("revisão visual"))
-                #expect(prompt.contains("Conferir versão") && prompt.contains("Instalação"))
-                #expect(!prompt.contains("private") && !prompt.contains("�"))
-                return #"{"intent":"Verifique [3]","draft":"Pode validar?"}"#
-            }
-            engine.observe(item, context: connected.text)
-            await engine.refinement?.value
-            #expect(engine.brief(for: item, context: connected.text).refined)
-            #expect(TickerLocalObserverEngine.localRequest(model: "Qwen")?.allowFallback == false)
+            let prompt = TickerReader.prompt(item, context: connected.text)
+            #expect(prompt.contains("[1 · Prism") && prompt.contains("revisão visual"))
+            #expect(prompt.contains("Conferir versão") && prompt.contains("Instalação"))
+            #expect(!prompt.contains("private") && !prompt.contains("�"))
+            #expect(TickerReader.localRequest(model: "Qwen")?.allowFallback == false)
             #expect(draft.inputText.isEmpty && store.items.first(where: { $0.id == item.id })?.interaction?.response == nil)
             let consent = TickerInferenceConsent(vault: vault, draft: draft, store: store, bus: bus)
-            let queued = TickerLocalObserverEngine { _, _ in
-                Issue.record("Revoked context reached inference")
-                return nil
-            }
-            let pilot = TickerAILayerEngine(cacheURL: nil)
+            let pilot = TickerAILayerEngine()
             await TickerLocalInferenceGate.shared.withPermit {
-                queued.observe(item, context: connected.text, consent: consent)
                 pilot.askCoPilot(about: item, question: "Resumo?", context: connected.text, consent: consent)
                 await Task.yield()
                 vault.toggle(skill)
                 #expect(!consent.isCurrent)
             }
-            await queued.refinement?.value
             while pilot.isCoPilotBusy(for: item, context: connected.text) { await Task.yield() }
-            #expect(queued.pending.isEmpty && pilot.coPilotTurns(for: item, context: connected.text).count == 1)
+            #expect(pilot.coPilotTurns(for: item, context: connected.text).count == 1)
             let selected = TickerInferenceConsent(vault: vault, draft: draft, store: store, bus: bus)
             bridge.contextSnippets = []
             #expect(!selected.isCurrent)
@@ -225,8 +214,8 @@ struct UnifiedSurfaceV4Wave3Tests {
             let context = TickerConnectedContext(references: [TickerContextSource(card: card).id], store: store)
             #expect(!card.observerEvidence.contains("sensitive") && !card.observerEvidence.contains("tail_secret") && !card.observerEvidence.contains("c2Vuc2l0aXZl"))
             #expect(!context.text.contains("sensitive") && !context.text.contains("tail_secret") && !context.text.contains("c2Vuc2l0aXZl") && context.text.contains("Evidência"))
-            #expect(!TickerLocalObserverEngine.prompt(card, context: secrets).contains("sensitive") && !TickerLocalObserverEngine.prompt(card, context: secrets).contains("tail_secret"))
-            #expect(!TickerLocalObserverEngine.prompt(card, context: secrets).contains("c2Vuc2l0aXZl"))
+            #expect(!TickerReader.prompt(card, context: secrets).contains("sensitive") && !TickerReader.prompt(card, context: secrets).contains("tail_secret"))
+            #expect(!TickerReader.prompt(card, context: secrets).contains("c2Vuc2l0aXZl"))
         }
     }
 
@@ -290,29 +279,21 @@ struct UnifiedSurfaceV4Wave3Tests {
         }
     }
 
-    @Test("All pending items are reachable, deep changes are reported and removed checkpoints disappear")
-    func filtersAndReads() async throws {
+    @Test("All pending items stay reachable outside an active filter")
+    func filtersAndOutside() async throws {
         try await isolated { store, defaults, item in
             let state = MiniBoxSurfaceState(defaults: defaults)
             let hud = TickerHUDController(store: store, config: .init(defaults: defaults),
                                           state: state, defaults: defaults)
-            let body = String(repeating: "x", count: 1500)
-            let other = try #require(store.post(text: "Outro", fullContent: body, interaction: .init(actions: [.init(id: "ok", label: "OK")])))
+            let other = try #require(store.post(text: "Outro", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
             state.pinnedFilters = [.search("Publicar"), .search("Outro")]
             #expect(hud.visibleItems.count == 2)
             state.pinnedFilters = [.search("ausente")]
             #expect(hud.outside.count == 2)
             hud.revealOutside()
-            #expect(state.selectedItemID == nil && hud.visibleItems.count == 2 && hud.reads.count == 0)
+            #expect(state.selectedItemID == nil && hud.visibleItems.count == 2)
             hud.open(other)
-            store.updateItem(id: other.id, fullContent: body + "fim", priority: .breaking)
-            hud.open(other)
-            #expect(hud.detailChanges.contains { $0.label == "Conteúdo" })
-            store.dismiss(id: other.id)
-            #expect(hud.reads.count == 0)
-            hud.open(item)
-            store.clear()
-            #expect(TickerReadDiffEngine(defaults: defaults).count == 0)
+            #expect(state.selectedItemID == other.id)
         }
     }
 

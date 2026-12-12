@@ -204,7 +204,7 @@ public struct TickerMainView: View {
         } content: {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    TickerPresentationPicker(controller: hud, inHub: true)
+                    TickerPresentationPicker(controller: hud)
                     Spacer(minLength: 0)
                     MiniAppActionButton("Simular Card 2-Way", symbolName: "bolt.fill",
                                         variant: .secondary, size: .compact) { testTwoWayCard() }
@@ -768,14 +768,14 @@ public struct TickerMainView: View {
 
                     if let details = item.details {
                         VStack(alignment: .leading, spacing: 3) {
-                            let takeaway = TickerAILayerEngine.shared.cleanLayer1Takeaway(for: item)
-                            Text(isExpanded ? details : takeaway)
+                            let sentence = TickerReader.shared.reading(for: item)?.sentence ?? details
+                            Text(isExpanded ? details : sentence)
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(isExpanded ? nil : 2)
                                 .textSelection(.enabled)
 
-                            if details != takeaway {
+                            if details != sentence {
                                 Button {
                                     withAnimation(MiniBoxTheme.hoverAnimation) {
                                         if isExpanded {

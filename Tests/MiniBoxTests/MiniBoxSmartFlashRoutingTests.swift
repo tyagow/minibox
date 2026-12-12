@@ -90,8 +90,7 @@ struct MiniBoxSmartFlashRoutingTests {
     /// Port 1 is reserved and has no listener, so the kernel refuses the connection immediately.
     private static let refusedURL = "http://127.0.0.1:1/v1"
     private static let flashModel = "Qwen3.8-Flash-Next-125B"
-    private static let blueprint =
-        #"{"human_title":"Publicação pronta","human_takeaway":"Pede sua decisão","executive_summary":"Tudo testado.","suggested_questions":["Qual o risco?"]}"#
+    private static let reading = #"{"veredito":"saber","frase":"Deploy pronto","motivo":"resultado"}"#
 
     private func flash(_ url: String, effort: MiniBoxAIEffort = .high) -> MiniBoxAIProfile {
         MiniBoxAIProfile(backend: .openAICompatible, model: Self.flashModel, effort: effort, endpointURL: url, timeoutSeconds: 15)
@@ -114,15 +113,14 @@ struct MiniBoxSmartFlashRoutingTests {
 
     // MARK: - Ticker
 
-    @Test("Ticker JSON blueprints reach the M5 with thinking disabled and secrets redacted")
-    func blueprintDisablesThinking() async throws {
-        let m5 = try await MockInferenceServer(answer: Self.blueprint)
+    @Test("Ticker readings reach the M5 with thinking disabled and secrets redacted")
+    func readingDisablesThinking() async throws {
+        let m5 = try await MockInferenceServer(answer: Self.reading)
         let m4 = try await MockInferenceServer()
         let item = TickerItem(text: "Deploy pronto", fullContent: "password=hunter2-super-secret")
-        let result = await TickerAILayerEngine.runLocalQwenBlueprintRefinement(
-            for: item, contentHash: "hash", route: .init(preferred: flash(m5.baseURL), local: splash(m4.baseURL))
-        )
-        #expect(result?.humanTitle == "Publicação pronta" && result?.isAIRefined == true)
+        let answer = await TickerReader.answer(MiniBoxReading.instructions, await TickerReader.evidence(item).text, output: .json,
+                                               route: .init(preferred: flash(m5.baseURL), local: splash(m4.baseURL)))
+        #expect(MiniBoxReading.parse(answer ?? "", source: "Deploy pronto")?.sentence == "Deploy pronto")
         #expect(m5.chats.count == 1 && m4.requests.isEmpty)
         #expect(thinkingDisabled(m5.chats.first))
         #expect(m5.chats.first?.body["model"] as? String == Self.flashModel)
@@ -145,21 +143,19 @@ struct MiniBoxSmartFlashRoutingTests {
         #expect(m4.requests.isEmpty)
     }
 
-    @Test("Blueprints and Co-Pilot answers fall back to this Mac when the M5 refuses or fails", arguments: [true, false])
+    @Test("Readings and Co-Pilot answers fall back to this Mac when the M5 refuses or fails", arguments: [true, false])
     func tickerFallsBackToLocal(refused: Bool) async throws {
         let failing = try await MockInferenceServer(status: 404)
-        let json = try await MockInferenceServer(answer: Self.blueprint)
+        let json = try await MockInferenceServer(answer: Self.reading)
         let chat = try await MockInferenceServer(answer: "Resposta local")
         let m5 = flash(refused ? Self.refusedURL : failing.baseURL)
         let item = TickerItem(text: "Deploy pronto")
 
-        let blueprint = await TickerAILayerEngine.runLocalQwenBlueprintRefinement(
-            for: item, contentHash: "hash", route: .init(preferred: m5, local: splash(json.baseURL))
-        )
+        let reading = await TickerReader.answer("s", "u", output: .json, route: .init(preferred: m5, local: splash(json.baseURL)))
         let answer = await TickerAILayerEngine.runLocalCoPilotAnswer(
             item: item, context: "", priorTurns: [], route: .init(preferred: m5, local: splash(chat.baseURL))
         )
-        #expect(blueprint?.humanTitle == "Publicação pronta")
+        #expect(reading == Self.reading)
         #expect(answer == "Resposta local")
         #expect(thinkingDisabled(json.chats.first) && json.chats.first?.body["model"] as? String == "Qwen4-35B")
         #expect(chat.chats.count == 1 && failing.chats.count == (refused ? 0 : 2))

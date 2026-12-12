@@ -118,40 +118,25 @@ struct UnifiedPrismTickerTests {
         #expect(restored.expanded && !restored.detached && bridge.events.suffix(2) == [true, false])
     }
 
-    @Test("Local Qwen, immediate fallback, one refinement per version, and staging without a response")
-    func observer() async throws {
-        let request = try #require(TickerLocalObserverEngine.localRequest(model: "Qwen4"))
+    @Test("Only local Qwen reads the Ticker, and a staged reply belongs to one round")
+    func stagedReply() throws {
+        let request = try #require(TickerReader.localRequest(model: "Qwen4"))
         #expect(request.profile.backend == .splashLocal)
         #expect(request.profile.resolvedEndpointURL == "http://127.0.0.1:8000/v1")
         #expect(!request.allowFallback)
-        #expect(TickerLocalObserverEngine.localRequest(model: "remote") == nil)
+        #expect(TickerReader.localRequest(model: "remote") == nil)
         let card = TickerInteractionState(actions: [.init(id: "go", label: "Publicar")], callbackURL: "https://private.invalid")
         var item = TickerItem(text: "Deploy em produção", fullContent: "Plano completo", interaction: card)
-        let engine = TickerLocalObserverEngine { _, prompt in
-            #expect(prompt.contains("Política") && prompt.contains("Plano completo") && prompt.contains("Publicar"))
-            #expect(!prompt.contains("private.invalid"))
-            return #"{"intent":"Revisar versão","risk":"Impacto no site","draft":"Qual o plano de reversão?"}"#
-        }
-        let base = engine.brief(for: item, context: "Política")
-        #expect(!base.refined && base.risk != nil)
-        #expect(TickerLocalObserverEngine.parse("{}", baseline: base) == base)
-        engine.observe(item, context: "Política")
-        engine.observe(item, context: "Política")
-        #expect(engine.pending.count == 1)
-        await engine.refinement?.value
-        let result = engine.brief(for: item, context: "Política")
-        #expect(result.refined && result.draft == "Qual o plano de reversão?")
-        engine.observe(item, context: "Política")
-        #expect(engine.pending.isEmpty)
-        #expect(!engine.brief(for: item, context: "").refined)
-        let staged = try #require(TickerStagedReply(item: item, text: result.draft))
-        #expect(staged.note(for: item) == result.draft)
+        let prompt = TickerReader.prompt(item, context: "Política")
+        #expect(prompt.contains("Política") && prompt.contains("Plano completo") && prompt.contains("Publicar"))
+        #expect(!prompt.contains("private.invalid"))
+        let staged = try #require(TickerStagedReply(item: item, text: "Qual o plano de reversão?"))
+        #expect(staged.note(for: item) == "Qual o plano de reversão?")
         #expect(item.hasPendingInteraction && item.interaction?.response == nil)
         item.interaction?.actions[0].label = "Outra rodada"
         #expect(staged.note(for: item) == nil)
-        #expect(!engine.brief(for: item, context: "Política").refined)
         item.interaction = nil
-        #expect(TickerStagedReply(item: item, text: result.draft) == nil)
+        #expect(TickerStagedReply(item: item, text: "x") == nil)
     }
 
     @Test("Raw status and metadata never turn a read-only alert into a request")
@@ -159,9 +144,8 @@ struct UnifiedPrismTickerTests {
         let logs = "Source: waf_logs · Rule: waf_curl_sensitive_path · Severity: BREACH"
         let item = TickerItem(text: "[NEEDS DECISION] [INVESTIGATING] [CONTAINED] [BREACH] Acesso suspeito · \(logs)",
                               details: logs, channel: "containment")
-        let engine = TickerAILayerEngine(cacheURL: nil)
+        let engine = TickerAILayerEngine()
         #expect(engine.cleanLayer1Title(for: item) == "Acesso suspeito")
-        #expect(engine.cleanLayer1Takeaway(for: item) == "Confira o alcance da contenção")
         #expect(TickerAILayerEngine.statusLabel(for: item) != "Sua decisão")
         #expect(item.observerEvidence.contains(logs))
     }

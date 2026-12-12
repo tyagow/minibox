@@ -408,76 +408,21 @@ struct TickerLayered2WayTests {
         #expect(singleReopen.statusCode == 409)
     }
 
-    @Test("TickerAILayerEngine cleans noisy security IDs, caps sections, invalidates on pending change, and clusters correlated IPs")
+    @Test("Headlines lose raw IDs and rule slugs, and long evidence stays inside the byte cap")
     @MainActor
-    func aiLayerHumanizerClusteringAndBounds() {
-        let engine = TickerAILayerEngine(cacheURL: nil)
-
-        let wafAlert = TickerItem(
+    func humanHeadlineAndBounds() {
+        let alert = TickerItem(
             text: "[INVESTIGATING] waf_curl_sensitive_path on 189.68.90.167 (inc_a8225ee6bbae)",
             details: "Source: waf_logs · Rule: waf_curl_sensitive_path · Severity: WARNING · Events: 4",
-            source: "Active Defense · WAF",
-            channel: "waf-attacks",
-            priority: .urgent,
-            incidentStatus: .investigating
+            source: "Active Defense · WAF", channel: "waf-attacks", priority: .urgent, incidentStatus: .investigating
         )
-        let dbAlert = TickerItem(
-            text: "[INVESTIGATING] db_sso_attacker_ip_session on 189.68.90.167 (inc_00feb3747e59)",
-            details: "Source: db_audit · Rule: db_sso_attacker_ip_session · Severity: HIGH",
-            source: "Active Defense · DB Audit",
-            channel: "app-security",
-            priority: .breaking,
-            incidentStatus: .investigating
-        )
-        let planDecision = TickerItem(
-            text: "Aprovar plano v3.0",
-            details: "Arquitetura em layers",
-            fullContent: """
-            ## Fase 1 — 2-Way Confiável
-            Auto-ACK no momento da leitura e threads multi-turn.
+        let title = TickerAILayerEngine().cleanLayer1Title(for: alert)
+        #expect(!title.contains("inc_a8225ee6bbae") && !title.contains("waf_curl_sensitive_path"))
+        #expect(title.contains("189.68.90.167"))
 
-            ## Fase 2 — Layer 1 Limpo
-            Remove IDs criptográficos e agrupa por causa-raiz.
-            """,
-            source: "Arquiteto",
-            channel: "minibox-plan",
-            priority: .urgent,
-            interaction: TickerInteractionState(
-                actions: [TickerCardAction(id: "approve", label: "Aprovar", style: .primary)]
-            )
-        )
-
-        // 1. Layer 1 humanizer strips raw IDs & translates slugs while keeping raw entities for Layer 2
-        let wafBP = engine.blueprint(for: wafAlert)
-        #expect(!wafBP.humanTitle.contains("inc_a8225ee6bbae"))
-        #expect(!wafBP.humanTitle.contains("waf_curl_sensitive_path"))
-        #expect(wafBP.humanTitle.contains("189.68.90.167"))
-        #expect(wafBP.entities.contains("189.68.90.167"))
-        #expect(wafBP.entities.contains("inc_a8225ee6bbae"))
-        #expect(wafBP.keyFacts.contains(where: { $0.label == "IP Origem" && $0.value == "189.68.90.167" }))
-
-        // 2. Markdown fullContent compiles into clean collapsible Layer 2 sections & respects 16-section cap
-        let planBP = engine.blueprint(for: planDecision)
-        #expect(planBP.archetype == .planReview)
-        #expect(planBP.sections.count == 2)
-
-        let hugeMD = (1...30).map { "## Section \($0)\nBody \($0)" }.joined(separator: "\n\n")
-        let hugeItem = TickerItem(text: "Huge doc", fullContent: hugeMD)
-        let hugeBP = engine.blueprint(for: hugeItem)
-        #expect(hugeBP.sections.count <= 16)
-
-        // 3. UTF-8 byte cap strictly enforced at 65,536 bytes even for 4-byte emoji characters
-        let emojiDump = String(repeating: "🔥", count: 25_000) // 100,000 UTF-8 bytes
-        let capped = TickerItem.sanitizeFullContent(emojiDump)
+        // 4-byte characters must not break the 65,536-byte cap.
+        let capped = TickerItem.sanitizeFullContent(String(repeating: "🔥", count: 25_000))
         #expect((capped?.utf8.count ?? 0) <= TickerItem.maxFullContentLength)
-
-        // 4. Layer 1.5 Semantic Clustering surfaces decisions first & correlates BOTH 189.68.90.167 alerts into ONE island!
-        let clusters = engine.buildSemanticClusters(for: [wafAlert, dbAlert, planDecision])
-        #expect(clusters.count == 2)
-        #expect(clusters[0].hasPendingAction == true)
-        #expect(clusters[0].itemIDs == [planDecision.id])
-        #expect(clusters[1].sharedEntity == "189.68.90.167")
-        #expect(Set(clusters[1].itemIDs) == Set([wafAlert.id, dbAlert.id]))
     }
 
     @Test("Read-only remote stream strips outbound webhooks/actions/inputs and cannot mutate another principal's cards")

@@ -56,7 +56,7 @@ public enum TickerReplyDrafter {
             """
 
             let result = await TickerLocalInferenceGate.shared.withPermit {
-                await TickerLocalObserverEngine.localAnswer(systemPrompt, userPrompt)
+                await TickerReader.localAnswer(systemPrompt, userPrompt)
             }
             if let result, let parsed = parseDraftReplyJSON(result, validActionIDs: validActionIDs) {
                 return parsed

@@ -14,89 +14,60 @@ struct TickerSurfaceView: View {
     }
 }
 
-/// Switches the window between its two states.
+/// Switches the window between its two states, from the Hub.
 struct TickerPresentationPicker: View {
     let controller: TickerHUDController
-    var inHub = false
-    var iconsOnly = false
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(TickerHUDPresentation.allCases) { presentation in
                 let selected = controller.isVisible && TickerHUDPresentation(height: controller.state.height) == presentation
-                Button {
-                    controller.present(presentation)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: presentation.symbolName)
-                        if !iconsOnly { Text(presentation.title) }
-                    }
-                    .padding(.horizontal, inHub ? 10 : (iconsOnly ? 5 : 7)).frame(height: 24)
-                    .background(.primary.opacity(selected ? 0.16 : 0), in: Capsule())
-                    .contentShape(Capsule())
-                }
-                .help(presentation.title)
-                .accessibilityLabel(presentation.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                Button { controller.present(presentation) } label: {
+                    Label(presentation.title, systemImage: presentation.symbolName)
+                        .padding(.horizontal, 10).frame(height: 24)
+                        .background(.primary.opacity(selected ? 0.16 : 0), in: Capsule())
+                        .contentShape(Capsule())
+                }.accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .buttonStyle(.plain)
-        .font(.system(size: inHub ? 12 : 11, weight: .medium))
+        .font(.system(size: 12, weight: .medium))
         .fixedSize()
         .padding(3).background(.primary.opacity(0.07), in: Capsule())
     }
 }
 
+/// Bar: one line and its answer. Inbox: what needs the user, what is good to know, and one line for the rest.
 private struct TickerSurfaceContent: View {
     @Environment(\.miniboxScale) private var metrics
     @Bindable var controller: TickerHUDController
     let floating: Bool
-    private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
-    private var bus: MiniBoxUnifiedSurfaceBus { controller.bus }
-    private let engine = TickerAILayerEngine.shared
-    private var state: MiniBoxSurfaceState { controller.state }
-    private var store: TickerStore { controller.store }
-    private var items: [TickerItem] { controller.frozenItems ?? controller.visibleItems }
-    private var selected: TickerItem? { items.first { $0.id == state.selectedItemID } }
-    private var lead: TickerItem? { selected ?? items.first(where: \.hasPendingInteraction) ?? items.first }
-    @State private var preview = false
-    @State private var hovering = false
-    @State private var hoveredItem: UUID?
-    @State private var hoveredGroup: String?
+    @State private var hovered: UUID?
     @State private var showArchive = false
     @State private var restoreFailed = false
-    @State private var collapsedGroups: Set<String> = []
-    @State private var showViews = false
-    @State private var dropTarget = false
-    @State private var viewName = ""
-    @State private var dragFilter: MiniBoxSurfaceFilter?
     @State private var host = TickerHostWindowBox()
     @FocusState private var commandFocused: Bool
+    private let engine = TickerAILayerEngine.shared
+
+    private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
+    private var bus: MiniBoxUnifiedSurfaceBus { controller.bus }
+    private var state: MiniBoxSurfaceState { controller.state }
+    private var store: TickerStore { controller.store }
+    private var reader: TickerReader { controller.reader }
+    private var items: [TickerItem] { controller.frozenItems ?? controller.visibleItems }
+    private var selected: TickerItem? { items.first { $0.id == state.selectedItemID } }
 
     var body: some View {
         GeometryReader { proxy in
             let depth = MiniBoxSurfaceState.depth(width: proxy.size.width, height: proxy.size.height)
             let compact = depth == .whisper
-            let narrow = proxy.size.width < metrics.space(500) + 95 * (metrics.text - 1)
+            let split = depth == .wideSplit && selected != nil
             VStack(spacing: 0) {
-                header(compact: compact, narrow: narrow)
-                    .onChange(of: metrics, initial: true) { _, value in
-                        if floating && compact { controller.fitBar(value) }
-                    }
-                if !compact {
-                    if let item = controller.incomingDecision {
-                        Button("Nova decisão · Abrir") {
-                            if controller.commandOpen { controller.closeCommand() }
-                            controller.open(item)
-                        }
-                        .help(item.source)
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(.orange, in: Capsule()).padding(.bottom, 6)
-                    }
+                if compact { bar } else {
+                    header(split: split)
                     Rectangle().fill(palette.divider).frame(height: 0.75)
                     if controller.commandOpen { commandBar }
-                    content(split: depth == .wideSplit, width: proxy.size.width)
+                    content(split: split, width: proxy.size.width)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .center : .top)
@@ -113,42 +84,27 @@ private struct TickerSurfaceContent: View {
                 state.width = size.width
                 state.height = size.height
             }
-            .onHover { hovering = $0 }
-            .task(id: hovering && compact) {
-                endPreview()
-                guard compact, hovering else { return }
-                try? await Task.sleep(for: .milliseconds(360))
-                guard !Task.isCancelled, !state.isUserEditing, controller.outside.isEmpty else { return }
-                controller.frozenItems = controller.visibleItems
-                state.isUserEditing = true
-                preview = true
+            .onChange(of: metrics, initial: true) { _, value in
+                if floating && compact { controller.fitBar(value) }
             }
         }
         .background(TickerHostWindowBinder(box: host))
-        .onAppear {
-            if controller.focusedDecision != nil { state.isUserEditing = true }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: MiniBoxUnifiedSurfaceBus.stopObserverVoiceNotification)) { note in
-            if note.object == nil || (note.object as? NSWindow) === host.window {
-                if !floating && !state.detached {
-                    controller.voice.stopListening(commitFinal: false)
-                    controller.decisionVoice.stopListening(commitFinal: false)
-                }
+        .background {
+            if floating {
+                Button("", action: controller.toggleMaximize).keyboardShortcut("f", modifiers: [.command, .shift])
+                    .opacity(0).accessibilityHidden(true)
             }
         }
-        .onDisappear {
-            endPreview()
-            if !floating && !state.detached { controller.endEditing() }
+        .onAppear { if controller.focusedDecision != nil { state.isUserEditing = true } }
+        .onReceive(NotificationCenter.default.publisher(for: MiniBoxUnifiedSurfaceBus.stopObserverVoiceNotification)) { note in
+            guard note.object == nil || (note.object as? NSWindow) === host.window, !floating, !state.detached else { return }
+            controller.voice.stopListening(commitFinal: false)
+            controller.decisionVoice.stopListening(commitFinal: false)
         }
+        .onDisappear { if !floating && !state.detached { controller.endEditing() } }
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .font(metrics.font(12, weight: .medium))
-    }
-
-    private func endPreview() {
-        guard preview else { return }
-        preview = false
-        if !controller.commandOpen && state.selectedItemID == nil { controller.resume() }
     }
 
     @ViewBuilder private var handles: some View {
@@ -162,160 +118,182 @@ private struct TickerSurfaceContent: View {
         }
     }
 
-    private func header(compact: Bool, narrow: Bool) -> some View {
-        let hidden = controller.outside.count
-        let pending = store.pendingActionItems.count
-        let decisionVoice = controller.focusedDecision.map { _ in controller.decisionVoice }
-        let listening = (decisionVoice ?? controller.voice).state.isListening
-        return HStack(spacing: compact ? metrics.space(7) : 7) {
-            if floating {
-                MiniBoxWindowDragGrip()
+    private func icon(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .medium))
+                .foregroundStyle(palette.secondaryText)
+                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
+        }.help(help).accessibilityLabel(help)
+    }
+
+    // MARK: - Bar
+
+    private var bar: some View {
+        let waiting = items.filter { reader.placement($0) == .needsYou }
+        let lead = controller.incomingDecision ?? waiting.first
+        let answered = lead == nil ? store.items.first { $0.id == controller.answeredID } : nil
+        let unread = items.filter { !$0.isRead && reader.placement($0) == .goodToKnow }.count
+        return HStack(spacing: metrics.space(9)) {
+            if controller.archiveNoticeCount > 0 {
+                undoPill
+            } else {
+                Button {
+                    if let item = lead ?? answered { controller.open(item) } else { controller.present(.inbox) }
+                } label: {
+                    HStack(spacing: metrics.space(9)) {
+                        Circle().fill(lead != nil ? MiniBoxTheme.signalAmber : MiniBoxTheme.signalGreen)
+                            .frame(width: metrics.icon(8), height: metrics.icon(8))
+                        if let item = lead ?? answered {
+                            Text(item.source).foregroundStyle(palette.secondaryText).lineLimit(1).fixedSize()
+                            Text(answered != nil ? TickerAILayerEngine.statusLabel(for: item) : line(item)).lineLimit(1)
+                        } else {
+                            Text(unread == 0 ? "Tudo em dia" : "Tudo em dia · \(unread) para saber")
+                                .foregroundStyle(palette.secondaryText).lineLimit(1)
+                        }
+                    }.contentShape(Rectangle())
+                }
+                .font(metrics.font(14, weight: .semibold)).help(lead?.text ?? "Abrir Inbox")
             }
-            if floating || state.paneMode == .split {
-                MiniBoxScaleButton(store: controller.config.displayScale)
+            Spacer(minLength: 0)
+            if let lead, controller.archiveNoticeCount == 0 { quickButtons(lead) }
+            if waiting.count > 1 {
+                Text("+\(waiting.count - 1)").monospacedDigit().foregroundStyle(palette.secondaryText).help("Outras esperando você")
             }
-            if floating && !compact {
-                TickerPresentationPicker(controller: controller, iconsOnly: narrow)
-            }
-            headerActions(compact: compact, hidden: hidden, pending: pending, listening: listening,
-                          decision: decisionVoice != nil, narrow: narrow)
+            icon("chevron.down", "Abrir Inbox") { controller.present(.inbox) }
+            if floating { icon("xmark", "Esconder") { controller.hideHUD() } }
         }
-        .padding(.horizontal, compact ? metrics.space(12) : 10)
-        .frame(maxWidth: .infinity)
-        .frame(height: compact ? metrics.controlHeight(42) : 42)
+        .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8))
+        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(42))
+        .foregroundStyle(palette.primaryText)
         .miniBoxWindowDragHandle()
     }
 
-    private func headerActions(compact: Bool, hidden: Int, pending: Int, listening: Bool, decision: Bool, narrow: Bool) -> some View {
-        HStack(spacing: narrow ? 7 : metrics.space(9)) {
-            if compact && controller.archiveNoticeCount > 0 {
-                ViewThatFits(in: .horizontal) {
-                    undoPill.fixedSize()
-                    Button("Desfazer") { controller.undoArchive() }.foregroundStyle(.mint)
-                }
-            } else if hidden > 0 {
-                Button(narrow ? "+\(hidden)" : "+\(hidden) \(hidden == 1 ? "pendência" : "pendências") fora do filtro", action: controller.revealOutside)
-                    .help("Ver pendências fora do filtro")
-                    .font(metrics.font(.caption).bold()).foregroundStyle(.black).lineLimit(1).minimumScaleFactor(0.8)
-                    .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(5)).background(.orange, in: Capsule())
-            } else if compact {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    whisper
-                }
+    /// A question stays in the sender's words. News is told by the reading.
+    private func line(_ item: TickerItem) -> String {
+        item.hasPendingInteraction ? engine.cleanLayer1Title(for: item)
+            : reader.reading(for: item)?.sentence ?? engine.cleanLayer1Title(for: item)
+    }
+
+    /// One click answers only a simple question that the reading understood and found complete.
+    @ViewBuilder private func quickButtons(_ item: TickerItem) -> some View {
+        if item.hasPendingInteraction, item.streamID == nil {
+            let actions = quickActions(item)
+            if actions.isEmpty {
+                pill("Responder", primary: true) { controller.open(item) }
             } else {
-                if floating {
-                    Label("\(pending)", systemImage: "bolt.fill").monospacedDigit()
-                        .font(metrics.font(.caption))
-                        .foregroundStyle(pending > 0 ? Color.orange : .secondary)
-                        .help("Decisões pendentes")
-                }
-                if let frozen = controller.frozenItems {
-                    let ids = Set(frozen.map(\.id))
-                    let count = controller.visibleItems.filter { !ids.contains($0.id) && (!$0.isRead || $0.hasPendingInteraction) }.count
-                    if count > 0 {
-                        Button("+\(count)", action: controller.closeDetail).monospacedDigit().foregroundStyle(.mint)
-                            .help("Ver novas mensagens")
+                ForEach(actions) { action in
+                    pill(action.label, primary: action.id == actions[0].id) {
+                        let draft = store.decisions.draft(for: item)
+                        if case .committed = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) {
+                            controller.didRespond(to: item.id)
+                        } else { controller.open(item) }
                     }
                 }
+            }
+        }
+    }
+
+    private func quickActions(_ item: TickerItem) -> [TickerCardAction] {
+        let draft = store.decisions.draft(for: item)
+        guard let interaction = item.interaction, interaction.blocks.isEmpty, interaction.input == nil,
+              (1...2).contains(interaction.actions.count),
+              !interaction.actions.contains(where: { $0.requiresInput || TickerProtocolContract.isRisky($0) }),
+              let reading = reader.reading(for: item), reading.missing.isEmpty, !reading.isPartial,
+              !draft.hasUnconfirmedObserverDraft, draft.inputText.isEmpty else { return [] }
+        return interaction.actions
+    }
+
+    private func pill(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        let token = MiniBoxTheme.actionToken(for: .primaryMint)
+        return Button(action: action) {
+            Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
+                .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(28))
+                .foregroundStyle(primary ? token.foregroundColor : palette.primaryText)
+                .background(primary ? token.backgroundColor : .white.opacity(0.1), in: Capsule()).contentShape(Capsule())
+        }.fixedSize()
+    }
+
+    // MARK: - Inbox header
+
+    private func header(split: Bool) -> some View {
+        let count = items.filter { reader.placement($0) == .needsYou }.count
+        let outside = controller.outside.count
+        let fresh = controller.frozenItems.map { frozen in
+            let known = Set(frozen.map(\.id))
+            return controller.visibleItems.filter { !known.contains($0.id) && !$0.isRead && reader.placement($0) != .filtered }.count
+        } ?? 0
+        return HStack(spacing: metrics.space(8)) {
+            if controller.showingOutside || (selected != nil && !split) {
+                icon("chevron.backward", "Voltar à lista", action: controller.closeDetail)
+            }
+            Text(count == 0 ? "Tudo em dia" : count == 1 ? "1 precisa de você" : "\(count) precisam de você")
+                .font(metrics.font(14, weight: .semibold)).foregroundStyle(palette.primaryText).lineLimit(1)
+            ForEach(state.pinnedFilters, id: \.self) { filter in
+                chip(filter.label + "  ×", help: "Tirar o filtro") {
+                    controller.changeFilters(state.pinnedFilters.filter { $0 != filter })
+                }
+            }
+            if outside > 0 { chip("+\(outside) fora do filtro", help: "Ver decisões fora do filtro", action: controller.revealOutside) }
+            if let item = controller.incomingDecision, selected != nil {
+                chip("Nova de \(item.source)", help: "Abrir") { controller.open(item) }
+            } else if fresh > 0 {
+                chip(fresh == 1 ? "1 nova" : "\(fresh) novas", help: "Atualizar a lista", action: controller.closeDetail)
             }
             Spacer(minLength: 0)
-            if !compact {
-                Button {
-                    controller.changeFilters(state.pinnedFilters, mute: !state.muteInformational)
-                } label: {
-                    Image(systemName: state.muteInformational ? "bell.slash.fill" : "bell")
-                }.help("Silenciar informativos")
-                if controller.commandUndo != nil {
-                    Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
-                }
-            }
-            Menu { archiveActions } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("Mais opções de arquivamento")
+            if controller.voice.state.isListening { icon("waveform", "Parar ditado", action: controller.toggleVoice) }
+            Menu { menu } label: { Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Mais")
                 .popover(isPresented: $showArchive) { archiveDrawer }
-            if !compact && (selected != nil || controller.showingOutside) {
-                Button(action: controller.closeDetail) { Image(systemName: "chevron.backward.circle") }.help("Voltar à fila")
-            }
-            if floating && compact {
-                Button { controller.present(.inbox) } label: {
-                    Label("Inbox", systemImage: "rectangle.stack")
-                        .font(.system(size: 11, weight: .semibold)).fixedSize()
-                        .padding(.horizontal, 8).frame(height: 25)
-                        .background(.primary.opacity(0.12), in: Capsule())
-                }.help("Abrir Inbox")
-            }
-            if compact && controller.commandUndo != nil {
-                Button(action: controller.undoCommand) { Image(systemName: "arrow.uturn.backward") }.help("Desfazer comando")
-            }
-            Button { controller.openCommand() } label: { Image(systemName: "command") }.help("Comando rápido")
-            Button(action: controller.toggleVoice) {
-                Image(systemName: listening ? "waveform" : "mic")
-                    .foregroundStyle(listening ? Color.orange : .primary)
-            }.help(!decision ? "Ditar comando" : "Preparar resposta por voz")
             if floating {
-                Button { controller.toggleMaximize() } label: {
-                    Image(systemName: controller.isMaximized
-                          ? "arrow.down.right.and.arrow.up.left"
-                          : "arrow.up.left.and.arrow.down.right")
+                icon("chevron.up", "Recolher para a Barra") {
+                    controller.closeDetail()
+                    controller.present(.bar)
                 }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
-                .help(controller.isMaximized ? "Restaurar tamanho anterior (⌘⇧F)" : "Maximizar janela (⌘⇧F)")
-                if bus.isPrismAvailable && bus.bridge != nil {
-                    Button { bus.dock() } label: { Image(systemName: "sidebar.right") }.help("Acoplar no Prism")
-                }
-                Button { controller.hideHUD() } label: {
-                    Image(systemName: "xmark").foregroundStyle(.secondary)
-                }.help("Ocultar painel")
+                icon("xmark", "Esconder") { controller.hideHUD() }
             }
         }
-        .font(.system(size: metrics.icon(13), weight: .medium))
-        .frame(minHeight: compact ? metrics.controlHeight(42) : 32)
+        .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8))
+        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(44))
+        .miniBoxWindowDragHandle()
     }
 
-    @ViewBuilder private var whisper: some View {
-        if let item = lead {
-            let headline = engine.cleanLayer1Title(for: item)
-            Button { controller.open(item) } label: {
-                HStack(spacing: metrics.space(5)) {
-                    Text("◉").foregroundStyle(item.hasPendingInteraction ? Color.orange : .mint)
-                    Text(preview ? engine.cleanLayer1Takeaway(for: item) :
-                         "\(item.source)\(item.hasPendingInteraction ? " precisa de você" : "") · \(headline)").font(metrics.font(.callout)).lineLimit(1)
-                    if items.count > 1 { Text("+\(items.count - 1)").foregroundStyle(.secondary) }
-                }
-            }.help(headline)
-            if preview {
-                if let interaction = item.interaction, item.hasPendingInteraction, item.streamID == nil {
-                    ForEach(interaction.actions.prefix(2)) { action in
-                        Button(action.label) {
-                            // Whisper never submits a hidden form or an unreviewed draft.
-                            let draft = store.decisions.draft(for: item)
-                            if action.requiresInput || !interaction.blocks.isEmpty || interaction.input != nil ||
-                                draft.hasUnconfirmedObserverDraft || !draft.inputText.isEmpty {
-                                controller.open(item)
-                                return
-                            }
-                            if case .committed = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) {
-                                controller.closeDetail()
-                            } else { controller.open(item) }
-                        }.foregroundStyle(.mint).lineLimit(1)
-                    }
-                } else {
-                    Button("Abrir") { controller.open(item) }.foregroundStyle(.mint)
-                }
-                Button("Fila") { controller.expandTemporarily() }.foregroundStyle(.secondary)
-            }
-        } else {
-            Button("Fila em dia") { controller.expandTemporarily() }.foregroundStyle(.secondary)
+    private func chip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(metrics.font(.caption).weight(.semibold)).lineLimit(1)
+                .padding(.horizontal, metrics.space(8)).frame(minHeight: metrics.controlHeight(22))
+                .foregroundStyle(MiniBoxTheme.signalAmber)
+                .background(MiniBoxTheme.signalAmber.opacity(0.13), in: Capsule()).contentShape(Capsule())
+        }.help(help)
+    }
+
+    @ViewBuilder private var menu: some View {
+        let onlyPending = state.pinnedFilters == [.pending]
+        Toggle("Só decisões", isOn: .init(get: { onlyPending }, set: { controller.changeFilters($0 ? [.pending] : []) }))
+        let active = store.activeItems
+        Menu("Por origem") { filterButtons(Set(active.map(\.source)).sorted().map(MiniBoxSurfaceFilter.source)) }
+        Menu("Por canal") { filterButtons(Set(active.map(\.channel)).sorted().map(MiniBoxSurfaceFilter.channel)) }
+        Divider()
+        let done = active.filter { !$0.hasPendingInteraction }.count
+        Button("Arquivar tudo que não espera resposta (\(done))") { controller.archiveCompleted() }.disabled(done == 0)
+        Button("Arquivadas (\(store.archivedItems.count))") { restoreFailed = false; showArchive = true }
+        Divider()
+        Button("Comando…", action: controller.openCommand)
+        Button("Ditar", action: controller.toggleVoice)
+        if controller.commandUndo != nil { Button("Desfazer comando", action: controller.undoCommand) }
+        Divider()
+        if let selected { Button("Levar esta mensagem ao Prism") { openTickerItemInPiQuickChat(selected) } }
+        if floating {
+            if bus.isPrismAvailable && bus.bridge != nil { Button("Pôr ao lado do Prism") { bus.dock() } }
+            Button(controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Maximizar (⌘⇧F)", action: controller.toggleMaximize)
         }
+        let scale = controller.config.displayScale
+        Button("Texto maior (⌘+)") { scale.set(readingScale: scale.metrics.text + 0.1) }
+        Button("Texto menor (⌘−)") { scale.set(readingScale: scale.metrics.text - 0.1) }
     }
 
-    @ViewBuilder private var archiveActions: some View {
-        let count = store.activeItems.filter { !$0.hasPendingInteraction }.count
-        Button("Arquivar concluídas (\(count))", systemImage: "archivebox") { controller.archiveCompleted() }
-            .disabled(count == 0)
-        Button("Arquivadas (\(store.archivedItems.count))", systemImage: "tray.full") {
-            restoreFailed = false
-            showArchive = true
+    private func filterButtons(_ filters: [MiniBoxSurfaceFilter]) -> some View {
+        ForEach(filters, id: \.self) { filter in
+            Button(filter.label) { controller.changeFilters([filter]) }
         }
     }
 
@@ -349,117 +327,14 @@ private struct TickerSurfaceContent: View {
             Button {
                 if !controller.undoArchive() { restoreFailed = true; showArchive = true }
             } label: {
-                HStack(spacing: 5) {
-                    Text(count == 1 ? "Arquivado ·" : "\(count) itens arquivados ·")
+                HStack(spacing: metrics.space(6)) {
+                    Text(count == 1 ? "Arquivada" : "\(count) arquivadas")
                     Text("Desfazer").bold().foregroundStyle(.mint)
-                    Text("⌘Z").foregroundStyle(.secondary)
                 }
-                .font(.system(size: 11, weight: .medium)).lineLimit(1)
-                .padding(.horizontal, 10).frame(height: 28)
-                .background(palette.card, in: Capsule())
-                .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
-            }.help("Desfazer arquivamento (⌘Z)").padding(.vertical, 4)
-        }
-    }
-
-    private func quickFilter(_ title: String, _ filters: [MiniBoxSurfaceFilter], color: Color = .mint) -> some View {
-        let active = !controller.showingOutside && state.pinnedFilters == filters
-        return Button {
-            controller.changeFilters(active ? [] : filters)
-        } label: {
-            Text(title).lineLimit(1).padding(.horizontal, 7).frame(height: 22)
-                .foregroundStyle(active ? Color.black : color)
-                .background(color.opacity(active ? 0.94 : 0.13), in: Capsule())
-                .contentShape(Capsule())
-        }.accessibilityAddTraits(active ? .isSelected : [])
-    }
-
-    private var filterStrip: some View {
-        let config = controller.config
-        let queue = store.visibleItems(mutedChannels: config.mutedChannels, focusFilter: config.focusFilter).filter {
-            !state.muteInformational || $0.hasPendingInteraction || $0.priority != .normal || $0.isPinned
-        }
-        let pending = queue.filter(\.hasPendingInteraction).count
-        let urgent = [MiniBoxSurfaceFilter.priority("urgent"), .priority("breaking")]
-        func top(_ values: [String]) -> [String] {
-            let counts = Dictionary(grouping: values, by: { $0 }).mapValues(\.count)
-            return counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3).map(\.key)
-        }
-        let agents = top(queue.map(\.source)).map(MiniBoxSurfaceFilter.source)
-        let channels = top(queue.map(\.channel)).map(MiniBoxSurfaceFilter.channel)
-        let pinned = state.pinnedFilters
-        let extras = Array(agents.prefix(2)) + channels + Array(agents.dropFirst(2))
-        let custom = pinned.count == 1 && pinned.contains(where: { extras.contains($0) }) ? [] : pinned
-        return HStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    quickFilter("Tudo (\(queue.count))", [])
-                    quickFilter("⚡ Decisões (\(pending))", [.pending], color: pending > 0 ? .orange : .secondary)
-                    if queue.contains(where: { $0.priority != .normal }) || pinned == urgent {
-                        quickFilter("🔴 Urgentes", urgent, color: .red)
-                    }
-                    if custom != [.pending] && custom != urgent {
-                        ForEach(custom, id: \.self) { filter in
-                            Button { remove(filter) } label: {
-                                HStack(spacing: 4) { Text(filter.label); Image(systemName: "xmark") }
-                                    .padding(.horizontal, 7).frame(height: 22)
-                                    .background(.mint.opacity(0.26), in: Capsule()).foregroundStyle(.mint)
-                            }
-                            .simultaneousGesture(DragGesture(minimumDistance: 5).onEnded { drag in
-                                if abs(drag.translation.height) > 20 { remove(filter) }
-                            })
-                        }
-                    }
-                    ForEach(extras, id: \.self) { filter in
-                        quickFilter(filter.label, [filter], color: pinned == [filter] ? .mint : palette.primaryText)
-                    }
-                }.fixedSize().frame(height: 28)
-            }
-            .contentShape(Rectangle())
-            .dropDestination(for: String.self) { payload, _ in
-                guard let filter = dragFilter, payload.first == filter.label else { return false }
-                controller.pin(filter)
-                dragFilter = nil
-                return true
-            }
-            Button { showViews.toggle() } label: { Image(systemName: "bookmark").frame(width: 18, height: 24) }
-                .popover(isPresented: $showViews) { presets }.help("Filtros salvos")
-            Button { restoreFailed = false; showArchive = true } label: {
-                Image(systemName: "archivebox").frame(width: 18, height: 24)
-            }.help("Arquivadas (\(store.archivedItems.count))").accessibilityLabel("Arquivadas")
-        }
-        .font(.system(size: min(12, 11 * metrics.text), weight: .semibold))
-        .padding(.horizontal, 8).frame(height: 28)
-    }
-
-    private func remove(_ filter: MiniBoxSurfaceFilter) {
-        controller.changeFilters(state.pinnedFilters.filter { $0 != filter })
-    }
-
-    private var presets: some View {
-        MiniBoxPopoverShell(size: .compact) {
-            MiniBoxPopoverHeader(icon: "line.3.horizontal.decrease.circle", accent: .mint, title: "Filtros salvos",
-                                 subtitle: "Salve ou aplique uma seleção.", badge: "\(state.savedFilterViews.count)")
-            HStack {
-                TextField("Nome da seleção", text: $viewName)
-                Button("Salvar") {
-                    state.savedFilterViews.append(.init(name: viewName, filters: state.pinnedFilters))
-                    viewName = ""
-                    showViews = false
-                }.disabled(viewName.trimmingCharacters(in: .whitespaces).isEmpty || state.pinnedFilters.isEmpty)
-            }
-            if !state.savedFilterViews.isEmpty {
-                Divider()
-                ForEach(state.savedFilterViews) { view in
-                    HStack {
-                        Button(view.name) { controller.changeFilters(view.filters); showViews = false }
-                        Spacer()
-                        Button {
-                            state.savedFilterViews.removeAll { $0.id == view.id }
-                        } label: { Image(systemName: "trash") }
-                    }
-                }
-            }
+                .font(metrics.font(.callout)).lineLimit(1)
+                .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(28))
+                .background(palette.card, in: Capsule()).overlay(Capsule().strokeBorder(palette.divider))
+            }.help("Desfazer (⌘Z)").padding(.vertical, metrics.space(4))
         }
     }
 
@@ -473,8 +348,10 @@ private struct TickerSurfaceContent: View {
                 Button(action: controller.closeCommand) { Image(systemName: "xmark") }
             }
             if let message = controller.voice.state.errorMessage { Text(message).foregroundStyle(.orange) }
-        }.padding(metrics.space(12)).background(.white.opacity(0.05))
+        }.padding(metrics.space(12)).background(palette.card)
     }
+
+    // MARK: - List and detail
 
     @ViewBuilder private func content(split: Bool, width: CGFloat) -> some View {
         let available = max(0, width - 10)
@@ -483,276 +360,151 @@ private struct TickerSurfaceContent: View {
         let queueWidth = state.paneWidth(.queue, available: available, minimum: queueMin, otherMinimum: detailMin)
         HStack(spacing: 0) {
             if split || selected == nil {
-                VStack(spacing: 0) {
-                    filterStrip
-                    feed.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }
-                }
-                .frame(width: split ? queueWidth : nil)
-                .background(split ? palette.card : .clear)
+                feed.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.frame(width: split ? queueWidth : nil)
             }
             if split {
                 MiniBoxSplitDivider(state: state, split: .queue, available: available, minimum: queueMin, otherMinimum: detailMin)
             }
             if let item = selected {
                 let draft = store.decisions.draft(for: item)
-                if draft.isSuperseded && item.hasPendingInteraction {
-                    VStack {
-                        Button("Card atualizado · Recarregar") { controller.open(item) }
-                            .buttonStyle(.borderedProminent).padding(.top, metrics.space(10))
-                        detail(item, draft: draft, width: split ? available - queueWidth : width, split: split).disabled(true)
+                let stale = draft.isSuperseded && item.hasPendingInteraction
+                VStack(spacing: 0) {
+                    if stale {
+                        pill("A pergunta mudou · Recarregar", primary: true) { controller.open(item) }.padding(metrics.space(10))
                     }
-                } else {
-                    detail(item, draft: draft, width: split ? available - queueWidth : width, split: split).id(item.id)
-                }
-            } else if split {
-                ContentUnavailableView("Selecione uma mensagem", systemImage: "text.alignleft")
+                    detail(item, draft: draft).disabled(stale)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { if !split { undoPill } }
+                }.id(item.id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
     }
 
     private var feed: some View {
-        let queue = items
-        let groups = engine.buildSemanticClusters(for: queue)
-        let byID = Dictionary(queue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let groups = Dictionary(grouping: items, by: reader.placement)
+        let filtered = groups[.filtered] ?? []
         return ScrollViewReader { proxy in
             ScrollView {
-                queueRows(groups, byID: byID)
+                LazyVStack(alignment: .leading, spacing: metrics.space(3)) {
+                    section("Precisa de você", groups[.needsYou] ?? [])
+                    section("Vale saber", groups[.goodToKnow] ?? [])
+                    if !filtered.isEmpty { filteredLine(filtered) }
+                    if controller.showFiltered { ForEach(filtered) { row($0).id($0.id) } }
+                    if items.isEmpty {
+                        Text(state.pinnedFilters.isEmpty ? "Nenhuma mensagem." : "Nada com este filtro.")
+                            .foregroundStyle(palette.tertiaryText).frame(maxWidth: .infinity).padding(.top, metrics.space(60))
+                    }
+                }.padding(metrics.space(9))
             }
-            .onChange(of: state.selectedItemID) { _, id in
-                guard let id, let group = groups.first(where: { $0.itemIDs.contains(id) }) else { return }
-                collapsedGroups.remove(group.id)
-                proxy.scrollTo(id)
-            }
+            .onChange(of: state.selectedItemID) { _, id in if let id { proxy.scrollTo(id) } }
         }
     }
 
-    private func queueRows(_ groups: [TickerSemanticCluster], byID: [UUID: TickerItem]) -> some View {
-        LazyVStack(alignment: .leading, spacing: metrics.space(3)) {
-            if byID.isEmpty { ContentUnavailableView("Fila em dia", systemImage: "tray") }
-            ForEach(groups) { group in
-                let collapsed = collapsedGroups.contains(group.id)
-                if group.itemIDs.count > 1 {
-                    HStack(spacing: 2) {
-                        Button {
-                            if collapsed { collapsedGroups.remove(group.id) } else { collapsedGroups.insert(group.id) }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                                    .font(.system(size: metrics.icon(9), weight: .bold))
-                                Text(group.title).lineLimit(1)
-                                Spacer(minLength: 0)
-                                if group.hasCriticalAlert {
-                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                                        .accessibilityLabel("Crítico")
-                                }
-                                Text("\(group.itemIDs.count)").monospacedDigit()
-                            }
-                            .font(metrics.font(.caption).weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(6))
-                            .contentShape(Rectangle())
-                        }.help(collapsed ? "Expandir \(group.title)" : "Recolher \(group.title)")
-                        if !group.hasPendingAction {
-                            archiveButton("Arquivar grupo", highlighted: hoveredGroup == group.id) {
-                                controller.archiveCompleted(group: group.itemIDs)
-                            }
-                        }
-                    }
-                    .onHover { inside in
-                        if inside { hoveredGroup = group.id } else if hoveredGroup == group.id { hoveredGroup = nil }
-                    }
-                }
-                if !collapsed || group.itemIDs.count == 1 {
-                    ForEach(group.itemIDs, id: \.self) { id in
-                        if let item = byID[id] { row(item).id(id) }
-                    }
-                }
-            }
-        }.padding(metrics.space(9))
+    @ViewBuilder private func section(_ title: String, _ rows: [TickerItem]) -> some View {
+        if !rows.isEmpty {
+            Text(title).font(metrics.font(.caption).weight(.semibold)).foregroundStyle(palette.tertiaryText)
+                .padding(.horizontal, metrics.space(11)).padding(.top, metrics.space(8))
+            ForEach(rows) { row($0).id($0.id) }
+        }
     }
 
-    private func archiveButton(_ title: String, highlighted: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "archivebox")
-                .font(metrics.font(.callout).weight(.medium))
-                .frame(width: 25, height: 24)
-                .background(.primary.opacity(highlighted ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
+    /// The filter is honest: it says how much it hid, and how much of that the senders called urgent.
+    private func filteredLine(_ rows: [TickerItem]) -> some View {
+        let urgent = rows.filter { $0.priority != .normal }.count
+        let count = rows.count == 1 ? "1 filtrada" : "\(rows.count) filtradas"
+        return Button { controller.showFiltered.toggle() } label: {
+            HStack(spacing: metrics.space(6)) {
+                Image(systemName: controller.showFiltered ? "chevron.down" : "chevron.right").imageScale(.small)
+                Text(urgent == 0 ? count : count + " · \(urgent) " + (urgent == 1 ? "dizia ser urgente" : "diziam ser urgentes"))
+                Spacer(minLength: 0)
+            }
+            .font(metrics.font(.callout)).foregroundStyle(palette.secondaryText)
+            .padding(.horizontal, metrics.space(11)).padding(.vertical, metrics.space(10)).contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(title).help(title)
-        .opacity(highlighted ? 1 : 0.44)
     }
 
     private func row(_ item: TickerItem) -> some View {
-        let pending = item.hasPendingInteraction && item.streamID == nil
-        let urgent = item.priority != .normal
-        let accent = urgent ? MiniBoxTheme.vermilion : (pending ? MiniBoxTheme.signalAmber : palette.secondaryText)
+        let reading = reader.reading(for: item)
+        let place = reader.placement(item)
+        let needs = place == .needsYou
+        let current = store.items.first { $0.id == item.id } ?? item
         let active = state.selectedItemID == item.id
-        let current = store.items.first(where: { $0.id == item.id }) ?? item
-        let status = TickerAILayerEngine.statusLabel(for: item)
-        return VStack(alignment: .leading, spacing: metrics.space(5)) {
-            HStack(alignment: .top, spacing: 4) {
-                Button { controller.open(item) } label: {
-                    Text(engine.cleanLayer1Title(for: item))
-                        .font(metrics.font(14, weight: active || pending ? .semibold : .medium,
-                                           design: controller.config.fontStyle.fontDesign))
-                        .foregroundStyle(palette.primaryText.opacity(active || pending ? 1 : 0.84))
-                        .lineLimit(2).multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.help(item.text)
-                archiveButton("Arquivar (E)", highlighted: hoveredItem == item.id) {
-                    controller.archiveItem(item)
-                }
-                .opacity(pending && !current.isRead && hoveredItem != item.id ? 0 : 1)
+        let strong = needs || (!current.isRead && place != .filtered)
+        return VStack(alignment: .leading, spacing: metrics.space(6)) {
+            HStack(alignment: .top, spacing: metrics.space(6)) {
+                Text(line(item))
+                    .font(metrics.font(14, weight: strong ? .semibold : .regular, design: controller.config.fontStyle.fontDesign))
+                    .foregroundStyle(strong || active ? palette.primaryText : palette.secondaryText)
+                    .lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                if hovered == item.id { icon("archivebox", "Arquivar (E)") { controller.archiveItem(item) } }
             }
-            HStack(spacing: metrics.space(5)) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.space(5)) {
-                        badge(.source(item.source))
-                        badge(.channel(item.channel))
-                    }
-                    badge(.source(item.source))
+            if item.hasPendingInteraction {
+                if let reading { Text(reading.sentence).font(metrics.font(.callout)).foregroundStyle(palette.secondaryText).lineLimit(2) }
+                if let gaps = reading?.missing, !gaps.isEmpty {
+                    Text("Falta: " + gaps.joined(separator: " · ")).font(metrics.font(.caption))
+                        .foregroundStyle(MiniBoxTheme.signalAmber).lineLimit(1)
                 }
-                Text("·")
-                Text(item.updatedAt, style: .time).monospacedDigit()
-                if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
+            }
+            HStack(spacing: metrics.space(8)) {
+                HStack(spacing: metrics.space(5)) {
+                    if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
+                    Text(item.source + " · ") + Text(item.updatedAt, style: .time)
+                    if place == .filtered, let reason = reading?.reason { Text("· " + reason) }
+                    else if reader.isReading(item) { Text("· lendo…") }
+                    else if current.interaction?.response != nil { Text("· " + TickerAILayerEngine.statusLabel(for: current)) }
+                }.lineLimit(1).font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText)
                 Spacer(minLength: 0)
-                if pending {
-                    Button("Responder") { controller.open(item) }
-                        .font(metrics.font(.micro).weight(.semibold))
-                        .foregroundStyle(accent).padding(.horizontal, metrics.space(7)).padding(.vertical, metrics.space(3))
-                        .background(accent.opacity(0.12), in: Capsule()).layoutPriority(1)
-                } else if item.interaction != nil || item.incidentStatus != nil {
-                    badge(.status(status)).foregroundStyle(accent)
-                }
-            }
-            .font(metrics.font(.caption)).foregroundStyle(palette.secondaryText.opacity(0.83)).lineLimit(1)
-        }
-        .padding(.leading, metrics.space(13))
-        .overlay(alignment: .leading) {
-            if pending || urgent {
-                Capsule().fill(accent).frame(width: 3)
-            } else {
-                Circle().fill(accent.opacity(current.isRead ? 0.26 : 0.66)).frame(width: 5, height: 5)
+                if place == .filtered {
+                    Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint).font(metrics.font(.caption))
+                } else if !active { quickButtons(item) }
             }
         }
         .padding(metrics.space(11))
-        .background(Color.primary.opacity(active ? 0.105 : hoveredItem == item.id ? 0.045 : 0),
+        .overlay(alignment: .leading) {
+            if needs { Capsule().fill(MiniBoxTheme.signalAmber).frame(width: 3).padding(.vertical, metrics.space(11)) }
+        }
+        .background(.white.opacity(active ? 0.1 : hovered == item.id ? 0.045 : 0),
                     in: RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous))
         .contentShape(Rectangle())
+        .onTapGesture { controller.open(item) }
+        .accessibilityElement(children: .contain).accessibilityAction { controller.open(item) }
         .onHover { inside in
-            if inside { hoveredItem = item.id } else if hoveredItem == item.id { hoveredItem = nil }
+            if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
         }
         .contextMenu {
-            Button("Arquivar (E)", systemImage: "archivebox") { controller.archiveItem(item) }
-            Button(current.isRead ? "Marcar como não lida" : "Marcar como lida",
-                   systemImage: current.isRead ? "envelope" : "envelope.open") {
-                store.markRead(id: item.id, isRead: !current.isRead)
-            }
-            Button(current.isPinned ? "Desafixar" : "Fixar", systemImage: current.isPinned ? "pin.slash" : "pin") {
-                store.togglePin(id: item.id)
-            }
-            Button("Copiar texto", systemImage: "doc.on.doc") {
+            Button("Arquivar (E)") { controller.archiveItem(item) }
+            Button(current.isRead ? "Marcar como não lida" : "Marcar como lida") { store.markRead(id: item.id, isRead: !current.isRead) }
+            Button(current.isPinned ? "Desafixar" : "Fixar") { store.togglePin(id: item.id) }
+            if reader.isRescued(item) { Button("Filtrar de novo") { reader.setRescued(false, item) } }
+            Button("Copiar texto") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(item.text, forType: .string)
             }
             Divider()
-            ForEach([MiniBoxSurfaceFilter.source(item.source), .channel(item.channel), .status(status)], id: \.self) { filter in
-                Button("Fixar \(filter.label)", systemImage: "pin") { controller.pin(filter) }
-            }
+            filterButtons([.source(item.source), .channel(item.channel)])
         }
-        .draggable("minibox.ticker.card.\(item.id.uuidString)")
     }
 
-    private func badge(_ filter: MiniBoxSurfaceFilter) -> some View {
-        Button(filter.label) { controller.pin(filter) }
-            .onDrag {
-                dragFilter = filter
-                return NSItemProvider(object: filter.label as NSString)
-            }.help("Fixar \(filter.label)")
-    }
-
-    private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft, width: CGFloat, split: Bool) -> some View {
-        let connected = TickerConnectedContext(references: draft.references, store: store)
-        let decision = item.hasPendingInteraction && item.streamID == nil
-        let prompt = VStack(alignment: .leading, spacing: metrics.space(8)) {
-            TickerDetailHeader(item: item, store: store, draft: draft, context: decision ? connected : nil) {
-                controller.archiveItem(item)
-            }
-            let title = engine.cleanLayer1Title(for: item)
-            if decision && title != item.text {
-                DisclosureGroup {
-                    Text(verbatim: item.text).textSelection(.enabled).font(metrics.font(.body))
-                } label: {
-                    Text(title).font(metrics.font(20, weight: .bold)).lineLimit(2)
-                }
-            } else {
-                Text(title)
-                    .font(metrics.font(20, weight: .bold, design: controller.config.fontStyle.fontDesign))
-                    .foregroundStyle(palette.primaryText.opacity(0.96))
-                    .lineSpacing(metrics.space(2))
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
-        }
+    private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
         let inset = metrics.space(18)
         return VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: metrics.space(14)) {
-                    prompt
-                    if !controller.detailChanges.isEmpty { changes(item) }
-                    TickerGenerativeDetailView(item: item, style: palette.visualStyle, accent: .mint,
-                                               onHeightChanged: nil, store: store,
-                                               onActionCommitted: { _, _ in controller.didRespond(to: item.id) },
-                                               sideBySide: width >= 740 * max(1, metrics.text), draft: draft,
-                                               context: decision ? connected.text : MiniBoxContextVault.shared.injection.text)
-                }
-                .padding(inset).frame(maxWidth: .infinity, alignment: .leading)
+                TickerReadingView(item: item, controller: controller, palette: palette, draft: draft)
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .padding(inset).frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .safeAreaInset(edge: .bottom, spacing: 0) { if !split { undoPill } }
-            if decision {
-                replyDock(item)
-                    .padding(.horizontal, inset).padding(.vertical, metrics.space(13))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.card)
-                    .overlay(alignment: .top) { Rectangle().fill(palette.divider).frame(height: 0.75) }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
+            if item.hasPendingInteraction && item.streamID == nil {
+                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .response) {
+                    controller.didRespond(to: item.id)
+                }
+                .frame(maxWidth: 760, alignment: .leading)
+                .padding(.horizontal, inset).padding(.vertical, metrics.space(13))
+                .frame(maxWidth: .infinity)
+                .background(palette.card)
+                .overlay(alignment: .top) { Rectangle().fill(palette.divider).frame(height: 0.75) }
+                .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: metrics.corner(12)).strokeBorder(.mint.opacity(dropTarget && decision ? 0.8 : 0), lineWidth: 2).allowsHitTesting(false))
-        .dropDestination(for: String.self) { values, _ in
-            guard !draft.isSuperseded, decision, let payload = values.first, payload.hasPrefix("minibox.ticker.card."),
-                  let id = UUID(uuidString: String(payload.dropFirst("minibox.ticker.card.".count))),
-                  id != item.id, let card = store.activeItems.first(where: { $0.id == id }) else { return false }
-            draft.attach(TickerContextSource(card: card).id)
-            return true
-        } isTargeted: { dropTarget = $0 }
-    }
-
-    private func replyDock(_ item: TickerItem) -> some View {
-        var card = TickerDynamicCardView(item: item, style: palette.visualStyle, store: store,
-                                         onActionCommitted: { _, _ in controller.didRespond(to: item.id) })
-        card.embedded = true
-        card.section = .response
-        return card
-    }
-
-    private func changes(_ item: TickerItem) -> some View {
-        VStack(alignment: .leading, spacing: metrics.space(9)) {
-            Label("O que mudou desde a última leitura", systemImage: "clock.arrow.circlepath").font(metrics.font(.headline))
-            ForEach(controller.detailChanges, id: \.label) { change in
-                Text(change.label).font(metrics.font(.caption).bold()).foregroundStyle(.secondary)
-                Text("Antes  \(change.before)").foregroundStyle(.secondary)
-                Text("Agora  \(change.after)").foregroundStyle(.mint)
-            }
-            DisclosureGroup("Ver original completo") {
-                Text([item.text, item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n\n"))
-                    .font(metrics.font(.body).monospaced()).textSelection(.enabled)
-            }
-        }.padding(metrics.space(12)).background(.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: metrics.corner(12)))
     }
 }

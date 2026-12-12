@@ -15,7 +15,7 @@ struct TickerHUDWindowTests {
         let suite = "minibox.test.presets.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
-        let hud = TickerHUDController(store: TickerStore(storageURL: url, defaults: defaults), config: .init(defaults: defaults),
+        let hud = TickerHUDController(store: TickerStore(storageURL: url), config: .init(defaults: defaults),
                                       bus: .init(defaults: defaults), urgency: .init(defaults: defaults), defaults: defaults)
         defer {
             hud.hideHUD()
@@ -42,7 +42,7 @@ struct TickerHUDWindowTests {
             let info = try #require(store.post(text: "Informe", fullContent: "Detalhes", pinned: true))
             #expect(store.archive(id: info.id) == info)
             #expect(store.archive(id: info.id) == nil)
-            let reloaded = TickerStore(storageURL: store.storageURL, defaults: defaults)
+            let reloaded = TickerStore(storageURL: store.storageURL)
             #expect(reloaded.archivedItems.map(\.id) == [info.id])
             #expect(reloaded.restoreArchived(id: info.id))
             store.reload()
@@ -144,26 +144,16 @@ struct TickerHUDWindowTests {
         }
     }
 
-    @Test func decisionWakeCentersOnTheActiveDisplayAndFitsXL() {
-        let screen = NSRect(x: -1440, y: 90, width: 1440, height: 850)
-        let inbox = TickerHUDController.decisionFrame(in: screen, itemCount: 1, textScale: 1)
-        let split = TickerHUDController.decisionFrame(in: screen, itemCount: 2, textScale: 1)
-        let xl = TickerHUDController.decisionFrame(in: screen, itemCount: 1, textScale: 1.44)
-        #expect(inbox.width > 460 && inbox.width < 640 && inbox.midX == screen.midX)
-        #expect(split.width >= 900 && split.midX == screen.midX)
-        #expect(xl.width > split.width && screen.contains(xl) && xl.midY >= screen.midY)
-    }
-
-    @Test func maximizeDuringWakePreservesRestingBar() throws {
+    @Test func maximizeWhileReadingPreservesRestingBar() throws {
         try isolated { hud, defaults in
             hud.present(.bar)
             let bar = try #require(restingFrame(defaults))
-            hud.showHUDForIncomingDecision()
-            let decision = hud.activeDisplayFrame
+            hud.open(try #require(hud.store.post(text: "Ler")))
+            let reading = hud.activeDisplayFrame
             hud.toggleMaximize()
             #expect(hud.isMaximized && restingFrame(defaults) == bar)
             hud.toggleMaximize()
-            #expect(!hud.isMaximized && hud.activeDisplayFrame == decision)
+            #expect(!hud.isMaximized && hud.activeDisplayFrame == reading)
             hud.toggleMaximize()
             hud.closeDetail()
             #expect(!hud.isMaximized && hud.activeDisplayFrame == bar && hud.presentation == .bar)
@@ -185,21 +175,20 @@ struct TickerHUDWindowTests {
         }
     }
 
-    @Test func newDecisionReplacesStaleSelectionAndRestoresBar() throws {
+    @Test func arrivalNeverMovesGrowsOrReplacesWhatTheUserHasOpen() throws {
         try isolated { hud, defaults in
             hud.present(.bar)
             let bar = try #require(restingFrame(defaults))
-            let old = try #require(hud.store.post(text: "Anterior", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
-            hud.open(old)
-            let new = try #require(hud.store.post(text: "Nova", interaction: .init(actions: [.init(id: "go", label: "Ir")])))
-            hud.showHUDForIncomingDecision(new)
-            #expect(hud.state.selectedItemID == new.id && hud.focusedDecision?.id == new.id)
-            #expect(hud.activeDisplayFrame.height >= 540)
-            #expect(restingFrame(defaults) == bar)
-            let draft = hud.store.decisions.draft(for: new)
+            let first = try #require(hud.store.post(text: "Primeira", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
+            hud.receiveIncoming(first)
+            #expect(hud.state.selectedItemID == nil && hud.incomingDecision?.id == first.id)
+            #expect(hud.activeDisplayFrame == bar && hud.presentation == .bar)
+            hud.open(first)
+            let draft = hud.store.decisions.draft(for: first)
             draft.inputText = "Minha resposta"
-            hud.receiveIncoming(old)
-            #expect(hud.state.selectedItemID == new.id && hud.incomingDecision?.id == old.id)
+            let second = try #require(hud.store.post(text: "Segunda", interaction: .init(actions: [.init(id: "go", label: "Ir")])))
+            hud.receiveIncoming(second)
+            #expect(hud.state.selectedItemID == first.id && hud.incomingDecision?.id == second.id)
             #expect(draft.inputText == "Minha resposta")
             hud.closeDetail()
             #expect(hud.presentation == .bar && restingFrame(defaults) == bar)
@@ -213,7 +202,7 @@ struct TickerHUDWindowTests {
             var reveals = 0
             hud.bus.connect(bridge) { reveals += 1 }
             hud.bus.setPaneMode(.tickerOnly)
-            hud.showHUDForIncomingDecision()
+            hud.receiveIncoming(try #require(hud.store.post(text: "Oi?", interaction: .init(actions: [.init(id: "ok", label: "OK")]))))
             #expect(hud.bus.detached && hud.config.isHUDVisible)
             hud.hideHUD()
             #expect(!hud.bus.detached && hud.bus.paneMode == .tickerOnly)
@@ -238,9 +227,9 @@ struct TickerHUDWindowTests {
             #expect(bus.isPrismTickerVisible && !bus.detached && !hud.config.isHUDVisible)
             bus.prismWindowVisible = false
             let incoming = try #require(hud.store.post(text: "Oculto", interaction: decision))
-            #expect(hud.state.selectedItemID == incoming.id)
+            #expect(hud.state.selectedItemID == nil && hud.incomingDecision?.id == incoming.id)
             #expect(bus.detached && hud.config.isHUDVisible)
-            #expect(hud.activeDisplayFrame.width >= 460 && hud.activeDisplayFrame.height >= 560)
+            #expect(hud.activeDisplayFrame == bar)
             #expect(restingFrame(defaults) == bar)
             hud.hideHUD()
             bus.dock(reveal: false)

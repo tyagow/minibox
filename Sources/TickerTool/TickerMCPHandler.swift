@@ -1897,7 +1897,7 @@ public final class TickerMCPHandler {
         return result.merging(TickerProtocolContract.guidance(
             interactionID: state.interactionID, itemID: item.id, status: state.effectiveStatus,
             responseID: state.response?.id, phase: state.agentReceipt?.declaredByAgent == true ? state.agentReceipt?.phase.rawValue : nil,
-            multiTurn: state.multiTurn
+            multiTurn: state.multiTurn, needsContext: state.response?.asksForContext == true
         )) { _, new in new }
     }
 
@@ -1915,7 +1915,8 @@ public final class TickerMCPHandler {
             ? state?.agentReceipt?.phase.rawValue : nil
         return result.merging(TickerProtocolContract.guidance(
             interactionID: outcome.interactionID, itemID: itemID, status: outcome.status,
-            responseID: outcome.response?.id, phase: phase, multiTurn: state?.multiTurn == true
+            responseID: outcome.response?.id, phase: phase, multiTurn: state?.multiTurn == true,
+            needsContext: outcome.response?.asksForContext == true
         )) { _, new in new }
     }
 
@@ -2285,10 +2286,6 @@ public final class TickerMCPHandler {
             ))
         }
 
-        if config.autoShowOnIncoming
-            && urgencyStore.evaluate(outcome.item, mutedChannels: config.mutedChannels).wakeHUD {
-            onSetHUDVisible?(true)
-        }
         onIncomingItem?(outcome.item)
         return .success(PostedItemResult(
             item: outcome.item,
@@ -2553,10 +2550,6 @@ public final class TickerMCPHandler {
             ))
         }
 
-        if config.autoShowOnIncoming
-            && urgencyStore.evaluate(outcome.item, mutedChannels: config.mutedChannels).wakeHUD {
-            onSetHUDVisible?(true)
-        }
         onIncomingItem?(outcome.item)
 
         let storedInteraction = outcome.item.interaction ?? interaction
@@ -2832,10 +2825,6 @@ public final class TickerMCPHandler {
            let refreshedItem = store.items.first(where: { $0.id == itemID }) {
             // A follow-up updates the existing interaction without going through store.post.
             store.onItemPosted?(refreshedItem, true)
-            if config.autoShowOnIncoming
-                && urgencyStore.evaluate(refreshedItem, mutedChannels: config.mutedChannels).wakeHUD {
-                onSetHUDVisible?(true)
-            }
             onIncomingItem?(refreshedItem)
         }
         return .json(guided([
