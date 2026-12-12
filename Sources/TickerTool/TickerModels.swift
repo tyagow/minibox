@@ -2451,7 +2451,14 @@ public final class TickerStore {
     private struct Board: Codable {
         let items: [TickerItem]
         let archivedItems: [TickerItem]
+        let seals: [String: TickerReadDiffEngine.Seal]?
     }
+    private var seals: [String: TickerReadDiffEngine.Seal] = [:]
+
+    func seal(for item: TickerItem) -> TickerReadDiffEngine.Seal? {
+        seals[TickerReadDiffEngine.logicalKey(for: item)]
+    }
+
     @ObservationIgnored var reads: TickerReadDiffEngine?
 
     private func reconcileBoard(event: TickerItem? = nil, previous: TickerItem? = nil, explicitMessageType: Bool = false) {
@@ -2611,7 +2618,8 @@ public final class TickerStore {
         mutate(&state)
         items[idx].interaction = state
         items[idx].updatedAt = Date()
-        if !save() {
+        let changed = state.status != previous.interaction?.status && !state.status.isOpen
+        if !save(previous: previous, sealing: changed ? items[idx] : nil) {
             items[idx] = previous
             return nil
         }
@@ -2770,13 +2778,14 @@ public final class TickerStore {
             if let ttl = ttlMinutes, ttl > 0, !existing.isPinned {
                 let safeTTL = min(ttl, Self.maxTTLMinutes)
                 let refreshedExpiry = now.addingTimeInterval(TimeInterval(safeTTL) * 60.0)
-                if existing.expiresAt != refreshedExpiry {
-                    existing.expiresAt = refreshedExpiry
-                    items[existingIdx] = existing
-                    guard save() else {
-                        items[existingIdx] = previous
-                        return nil
-                    }
+                existing.expiresAt = refreshedExpiry
+                items[existingIdx] = existing
+            }
+            // The first identical replay closes a real delta. Further identical polls are no-ops.
+            if existing.expiresAt != previous.expiresAt || seal(for: existing)?.difference != .unchanged {
+                guard save(previous: previous, sealing: existing) else {
+                    items[existingIdx] = previous
+                    return nil
                 }
             }
             return TickerPostOutcome(item: existing, wasUpdated: true)
@@ -3153,6 +3162,7 @@ public final class TickerStore {
     }
 
     private func load() {
+        seals = [:]
         archivedItems = []
         guard let data = try? Data(contentsOf: storageURL) else {
             items = []
@@ -3161,6 +3171,7 @@ public final class TickerStore {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let board = try? decoder.decode(Board.self, from: data) {
+            seals = board.seals ?? [:]
             items = board.items
             archivedItems = Array(board.archivedItems.prefix(Self.maxStoredItems))
         } else if let decoded = try? decoder.decode([TickerItem].self, from: data) {
@@ -3171,7 +3182,8 @@ public final class TickerStore {
     }
 
     @discardableResult
-    private func save(event: TickerItem? = nil, previous: TickerItem? = nil, explicitMessageType: Bool = false) -> Bool {
+    private func save(event: TickerItem? = nil, previous: TickerItem? = nil, explicitMessageType: Bool = false,
+                      sealing: TickerItem? = nil) -> Bool {
         let fm = FileManager.default
         let dir = storageURL.deletingLastPathComponent()
         do {
@@ -3179,9 +3191,25 @@ public final class TickerStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
-            let data = try archivedItems.isEmpty ? encoder.encode(items)
-                : encoder.encode(Board(items: items, archivedItems: archivedItems))
+            // Commit history and board together. Older boards have no seals, so seed from the pre-edit row.
+            var next = seals
+            if let incoming = sealing ?? event {
+                let key = TickerReadDiffEngine.logicalKey(for: incoming)
+                let prior = next[key] ?? previous.map { .init($0, after: nil, now: $0.updatedAt) }
+                next[key] = .init(incoming, after: prior)
+            }
+            let active = Set(items.map(TickerReadDiffEngine.logicalKey))
+            let cutoff = Date.now.addingTimeInterval(-TickerReadDiffEngine.Seal.window)
+            // A stream may re-post with a fresh UUID after expiry, dismissal or eviction.
+            let detached = next.filter { !active.contains($0.key) }
+                .sorted { $0.value.currentSnapshot.sealedAt > $1.value.currentSnapshot.sealedAt }
+            for (index, entry) in detached.enumerated() where entry.key.hasPrefix("id:") ||
+                index >= Self.maxStoredItems || entry.value.currentSnapshot.sealedAt < cutoff {
+                next.removeValue(forKey: entry.key)
+            }
+            let data = try encoder.encode(Board(items: items, archivedItems: archivedItems, seals: next))
             try data.write(to: storageURL, options: .atomic)
+            seals = next
             lastPersistenceError = nil
             reconcileBoard(event: event, previous: previous, explicitMessageType: explicitMessageType)
             MiniBoxCalmRadar.shared.notifyChanged()

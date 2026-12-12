@@ -56,7 +56,7 @@ extension TickerItem {
     }
 }
 
-/// Single shared MainActor permit gate ensuring at most ONE local Qwen inference runs at a time
+/// Single shared MainActor permit gate ensuring at most ONE private Qwen inference runs at a time
 /// across Observer briefs, Layer 2 blueprint refinements, and interactive Co-Pilot questions.
 @MainActor
 final class TickerLocalInferenceGate {
@@ -80,6 +80,23 @@ final class TickerLocalInferenceGate {
             }
         }
         return await operation()
+    }
+}
+
+/// Private servers allowed to read Ticker evidence: the M5 Max when configured, then this Mac. Never a cloud provider.
+struct TickerInferenceRoute: Sendable {
+    /// `.json` skips reasoning for strict, short output. `.conversation` uses low effort for better Portuguese.
+    enum Output: Sendable { case json, conversation }
+
+    var preferred: MiniBoxAIProfile?
+    var local = TickerLocalObserverEngine.observerProfile
+
+    static func current(defaults: UserDefaults = .standard) -> Self {
+        guard var flash = MiniBoxPrivateEndpoint.preferredFlashProfile(defaults: defaults),
+              flash.model.isEmpty || flash.model == "auto" || TickerLocalObserverEngine.localRequest(model: flash.model) != nil
+        else { return .init() }
+        flash.timeoutSeconds = TickerLocalObserverEngine.observerProfile.timeoutSeconds
+        return .init(preferred: flash)
     }
 }
 
@@ -183,7 +200,7 @@ final class TickerLocalObserverEngine {
         return .init(intent: intent, risk: risk.isEmpty ? baseline.risk : risk, draft: draft, refined: true)
     }
 
-    nonisolated private static let observerProfile = MiniBoxAIProfile(backend: .splashLocal, model: "auto", effort: .off, timeoutSeconds: 20)
+    nonisolated static let observerProfile = MiniBoxAIProfile(backend: .splashLocal, model: "auto", effort: .off, timeoutSeconds: 20)
 
     nonisolated static func localRequest(model: String) -> (profile: MiniBoxAIProfile, allowFallback: Bool)? {
         guard model.localizedCaseInsensitiveContains("qwen") else { return nil }
@@ -191,11 +208,28 @@ final class TickerLocalObserverEngine {
     }
 
     nonisolated static func localAnswer(_ system: String, _ prompt: String) async -> String? {
-        guard let result = try? await MiniBoxAIRunner.shared.complete(
-            profile: observerProfile, systemPrompt: system, userPrompt: redactLikelySecrets(prompt),
-            temperature: 0.2, disableThinking: true, allowFallback: false,
-            acceptsSplashModel: { localRequest(model: $0) != nil }
-        ) else { return nil }
+        await answer(system, prompt, output: .json)
+    }
+
+    nonisolated static func answer(
+        _ system: String, _ prompt: String, output: TickerInferenceRoute.Output, route: TickerInferenceRoute = .current()
+    ) async -> String? {
+        let accepts: @Sendable (String) -> Bool = { localRequest(model: $0) != nil }
+        let evidence = redactLikelySecrets(prompt)
+        let result: MiniBoxAIChatResult?
+        if let preferred = route.preferred {
+            result = try? await MiniBoxAIRunner.shared.complete(
+                profile: preferred, systemPrompt: system, userPrompt: evidence, temperature: 0.2,
+                reasoningEffort: output == .conversation ? "low" : nil, enableThinking: output == .json ? false : nil,
+                allowCloudFallback: false, privateFallback: route.local, acceptsSplashModel: accepts
+            )
+        } else {
+            result = try? await MiniBoxAIRunner.shared.complete(
+                profile: route.local, systemPrompt: system, userPrompt: evidence, temperature: 0.2,
+                disableThinking: true, allowFallback: false, allowCloudFallback: false, acceptsSplashModel: accepts
+            )
+        }
+        guard let result else { return nil }
         let text = TickerAILayerEngine.stripThinkAndCodeFences(result.text)
         return text.isEmpty ? nil : text
     }

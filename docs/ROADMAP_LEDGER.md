@@ -14,6 +14,13 @@
 
 ## Release ledger · 2026-12-11 – 2026-12-12
 
+### `v5.0.0` — Prumo, Desfazer o Tempo and M5 Max smart routing
+- [x] **Prumo** — Measure WCAG contrast and size from real pixels, refuse rules that already pass (anti-hallucination gate), and verify the window again automatically.
+- [x] **Desfazer o Tempo** — Hold Space to compare each card with its previous state, keyed by `(streamID, dedupeKey)`. Separate local agents by session ID and remove dead Ticker synthesis code.
+- [x] **M5 Max Flash 125B smart routing** — No thinking for Ticker JSON, `low` for Co-Pilot and everyday Prism routes, `xhigh` for the agent tier. Fall back to local M4 Splash before any cloud provider, and never send Ticker evidence to the cloud.
+- [x] **Obsidian Style Guide** — Rule R18 (`UI-CONTRAST-001`) with WCAG action tokens and an automated audit check.
+- [ ] **Routing follow-ups** — Add a button for the Flash preset in Prism settings. Let AudioBrief use `low` effort (it currently asks for no thinking). Show which machine answered in Ticker, where the label still says “Qwen local”.
+
 ### `v4.5.0` — Prism Artifact Studio
 - [x] Browse conversation artifacts in a resizable preview and source pane inside Prism, alongside the existing Ticker dock.
 - [x] Show transient provider reasoning, elapsed time and reported decode speed.

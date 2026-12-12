@@ -6,6 +6,106 @@ final class TickerReadDiffEngine {
     static let shared = TickerReadDiffEngine()
     static let key = "minibox.ticker.readCheckpoints"
 
+    nonisolated static func logicalKey(for item: TickerItem) -> String {
+        guard let key = item.dedupeKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty
+        else { return "id:\(item.id.uuidString)" }
+        if let stream = item.streamID {
+            // RemoteStreamClient already namespaces incoming dedupe keys.
+            let prefix = "stream:\(stream.uuidString):"
+            return key.hasPrefix(prefix) ? key : prefix + key
+        }
+        return "dedupe:\(key)"
+    }
+
+    enum Field: Hashable {
+        case status, priority, text, details, fullContent, metrics
+    }
+
+    // Value equality is the fingerprint. No timestamps, transport UUIDs or truncated excerpts.
+    struct Payload: Codable, Equatable {
+        let incident: TickerIncidentStatus?
+        let interaction: String?
+        let priority: TickerPriority
+        let text: String
+        let details: String?
+        let fullContent: String?
+        let metrics: [TickerMetricCard]
+
+        init(_ item: TickerItem) {
+            incident = item.incidentStatus
+            // Opening a pending decision is local read metadata, not a new incident.
+            interaction = item.interaction.map { $0.effectiveStatus.isOpen ? "Pendente" : $0.effectiveStatus.displayName }
+            priority = item.priority
+            text = item.text
+            details = item.details
+            fullContent = item.fullContent
+            metrics = item.visual?.metrics ?? []
+        }
+
+        var status: String {
+            [incident?.label, interaction].compactMap { $0 }.joined(separator: " · ")
+        }
+
+        var severity: Int {
+            let incidentRank = switch incident {
+            case .detected: 3
+            case .investigating: 2
+            case .mitigating: 1
+            default: 0
+            }
+            return (2 - priority.sortRank) * 4 + incidentRank
+        }
+
+        func changes(from old: Payload) -> Set<Field> {
+            var fields: Set<Field> = []
+            if incident != old.incident || interaction != old.interaction { fields.insert(.status) }
+            if priority != old.priority { fields.insert(.priority) }
+            if text != old.text { fields.insert(.text) }
+            if details != old.details { fields.insert(.details) }
+            if fullContent != old.fullContent { fields.insert(.fullContent) }
+            if metrics != old.metrics { fields.insert(.metrics) }
+            return fields
+        }
+    }
+
+    struct Snapshot: Codable {
+        let payloadFingerprint: Payload
+        let sealedAt: Date
+        var severity: Int { payloadFingerprint.severity }
+    }
+
+    struct Seal: Codable {
+        enum Difference: Equatable { case initial, unchanged, changed(Set<Field>) }
+        static let window: TimeInterval = 8 * 3600
+        let previousSnapshot: Snapshot?
+        let currentSnapshot: Snapshot
+        private let peaks: [Snapshot]
+
+        init(_ item: TickerItem, after prior: Seal?, now: Date = .now) {
+            previousSnapshot = prior?.currentSnapshot
+            let current = Snapshot(payloadFingerprint: Payload(item), sealedAt: now)
+            currentSnapshot = current
+            // Keep only peaks that can win as older peaks expire, at most one per severity.
+            var candidates = prior?.peaks.filter { now.timeIntervalSince($0.sealedAt) <= Self.window } ?? []
+            if let previousSnapshot, prior?.previousSnapshot != nil,
+               now.timeIntervalSince(previousSnapshot.sealedAt) <= Self.window {
+                candidates.removeAll { $0.severity <= previousSnapshot.severity }
+                candidates.append(previousSnapshot)
+            }
+            peaks = candidates.filter { $0.severity > current.severity }
+        }
+
+        func worstIntermediateSnapshot(at now: Date = .now) -> Snapshot? {
+            peaks.first { now.timeIntervalSince($0.sealedAt) <= Self.window }
+        }
+
+        var difference: Difference {
+            guard let old = previousSnapshot?.payloadFingerprint else { return .initial }
+            let current = currentSnapshot.payloadFingerprint
+            return old == current ? .unchanged : .changed(current.changes(from: old))
+        }
+    }
+
     struct Change: Equatable {
         let label: String
         let before: String
@@ -14,6 +114,7 @@ final class TickerReadDiffEngine {
 
     private struct Checkpoint: Codable {
         let id: UUID
+        let logicalKey: String?
         let contentHash: String
         let title: String
         let status: String
@@ -29,6 +130,7 @@ final class TickerReadDiffEngine {
 
         init(_ item: TickerItem) {
             id = item.id
+            logicalKey = TickerReadDiffEngine.logicalKey(for: item)
             contentHash = TickerAILayerEngine.contentHash(for: item)
             title = String(item.text.prefix(180))
             status = item.interaction?.effectiveStatus.displayName ?? "—"
@@ -63,8 +165,9 @@ final class TickerReadDiffEngine {
 
     func open(_ item: TickerItem) -> [Change] {
         let now = Checkpoint(item)
-        let previous = recent.first { $0.id == item.id }
-        recent.removeAll { $0.id == item.id }
+        let matches: (Checkpoint) -> Bool = { $0.logicalKey.map { $0 == now.logicalKey } ?? ($0.id == item.id) }
+        let previous = recent.first(where: matches)
+        recent.removeAll(where: matches)
         recent.insert(now, at: 0)
         if recent.count > 300 { recent.removeLast(recent.count - 300) }
         defaults.set(try? JSONEncoder().encode(recent), forKey: Self.key)
@@ -100,7 +203,7 @@ final class TickerReadDiffEngine {
         }
         if changes.isEmpty {
             if old.contentHash != now.contentHash { compare("Conteúdo", "Versão anterior", "Conteúdo atualizado") }
-            else if now.updatedAt > old.updatedAt {
+            else if now.id == old.id && now.updatedAt > old.updatedAt {
                 compare("Atualização", "Já lido", "Evento repetido")
             }
         }

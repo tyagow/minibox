@@ -86,6 +86,10 @@ private struct TickerSurfaceContent: View {
     @State private var viewName = ""
     @State private var dragFilter: MiniBoxSurfaceFilter?
     @State private var host = TickerHostWindowBox()
+    @State private var scrub = TickerTimeScrub()
+    private var hasHistory: Bool { items.contains { store.seal(for: $0)?.previousSnapshot != nil } }
+    private let warning = MiniBoxTheme.actionToken(for: .warning)
+    private let hint = "Segure Espaço · ver o que mudou"
     @FocusState private var commandFocused: Bool
 
     var body: some View {
@@ -94,11 +98,22 @@ private struct TickerSurfaceContent: View {
             let compact = depth == .whisper
             let narrow = proxy.size.width < metrics.space(500) + 95 * (metrics.text - 1)
             VStack(spacing: 0) {
-                header(compact: compact, narrow: narrow)
-                    .onChange(of: metrics, initial: true) { _, value in
-                        if floating && compact { controller.fitWhisper(value) }
-                    }
+                if compact && scrub.isTimeScrubbing {
+                    temporalBanner(compact: true)
+                } else {
+                    header(compact: compact, narrow: narrow)
+                        .onChange(of: metrics, initial: true) { _, value in
+                            if floating && compact { controller.fitWhisper(value) }
+                        }
+                }
                 if !compact {
+                    if scrub.isTimeScrubbing {
+                        temporalBanner(compact: false)
+                    } else if hasHistory {
+                        Text(hint).font(metrics.font(.micro)).foregroundStyle(palette.secondaryText)
+                            .lineLimit(1).padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(palette.subtleSurface, in: Capsule()).padding(.bottom, 4)
+                    }
                     if let item = controller.incomingDecision {
                         Button("Nova decisão · Abrir") {
                             if controller.commandOpen { controller.closeCommand() }
@@ -147,7 +162,14 @@ private struct TickerSurfaceContent: View {
         }
         .background(TickerHostWindowBinder(box: host))
         .onAppear {
+            scrub.start(host: host) { hasHistory }
             if controller.focusedDecision != nil { state.isUserEditing = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if (note.object as? NSWindow) === host.window { scrub.reset() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            scrub.reset()
         }
         .onReceive(NotificationCenter.default.publisher(for: MiniBoxUnifiedSurfaceBus.stopObserverVoiceNotification)) { note in
             if note.object == nil || (note.object as? NSWindow) === host.window {
@@ -158,12 +180,35 @@ private struct TickerSurfaceContent: View {
             }
         }
         .onDisappear {
+            scrub.stop()
             endPreview()
             if !floating && !state.detached { controller.endEditing() }
         }
         .environment(\.colorScheme, palette.preferredColorScheme ?? scheme)
         .buttonStyle(.plain)
         .font(metrics.font(12, weight: .medium))
+    }
+
+    private func temporalBanner(compact: Bool) -> some View {
+        let peak = items.compactMap { store.seal(for: $0)?.worstIntermediateSnapshot() }
+            .max { $0.severity < $1.severity }
+        return VStack(spacing: 2) {
+            HStack(spacing: 6) {
+                Text("⏪ Estado anterior · solte Espaço para voltar ao presente")
+                    .lineLimit(compact ? 1 : 2).minimumScaleFactor(0.75)
+                if let peak {
+                    Text("pior em 8h").fixedSize()
+                        .padding(.horizontal, 5).background(warning.borderColor, in: Capsule())
+                        .help(peak.payloadFingerprint.text)
+                }
+            }
+            if compact, let item = lead, let before = store.seal(for: item)?.previousSnapshot?.payloadFingerprint {
+                Text("\(before.status) · \(before.priority.displayName) · \(before.text)").lineLimit(1)
+            }
+        }
+        .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(warning.foregroundColor)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .frame(maxWidth: .infinity).background(warning.backgroundColor)
     }
 
     private func endPreview() {
@@ -328,7 +373,11 @@ private struct TickerSurfaceContent: View {
                          "\(item.source)\(item.hasPendingInteraction ? " precisa de você" : "") · \(headline)").font(metrics.font(.callout)).lineLimit(1)
                     if items.count > 1 { Text("+\(items.count - 1)").foregroundStyle(.secondary) }
                 }
-            }.help(headline)
+            }.help(hasHistory ? hint : headline)
+            if hasHistory {
+                Text(hint).font(metrics.font(.micro)).foregroundStyle(palette.secondaryText)
+                    .padding(.horizontal, 6).background(palette.subtleSurface, in: Capsule())
+            }
             if preview {
                 if let interaction = item.interaction, item.hasPendingInteraction, item.streamID == nil {
                     ForEach(interaction.actions.prefix(2)) { action in
@@ -611,7 +660,12 @@ private struct TickerSurfaceContent: View {
             }
             if let item = selected {
                 let draft = store.decisions.draft(for: item)
-                if draft.isSuperseded && item.hasPendingInteraction {
+                if scrub.isTimeScrubbing, let seal = store.seal(for: item), seal.previousSnapshot != nil {
+                    ScrollView {
+                        TickerTemporalCard(item: item, seal: seal, expanded: true)
+                            .padding(metrics.space(16)).textSelection(.enabled)
+                    }.frame(maxWidth: .infinity)
+                } else if draft.isSuperseded && item.hasPendingInteraction {
                     VStack {
                         Button("Card atualizado · Recarregar") { controller.open(item) }
                             .buttonStyle(.borderedProminent).padding(.top, metrics.space(10))
@@ -682,7 +736,14 @@ private struct TickerSurfaceContent: View {
                 }
                 if !collapsed || group.itemIDs.count == 1 {
                     ForEach(group.itemIDs, id: \.self) { id in
-                        if let item = byID[id] { row(item).id(id) }
+                        if let item = byID[id] {
+                            if scrub.isTimeScrubbing, let seal = store.seal(for: item), seal.previousSnapshot != nil {
+                                TickerTemporalCard(item: item, seal: seal, expanded: false)
+                                    .padding(metrics.space(11)).id(id)
+                            } else {
+                                row(item).id(id)
+                            }
+                        }
                     }
                 }
             }
@@ -891,5 +952,62 @@ private struct TickerSurfaceContent: View {
                     .font(metrics.font(.body).monospaced()).textSelection(.enabled)
             }
         }.padding(metrics.space(12)).background(.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: metrics.corner(12)))
+    }
+}
+
+// Historical evidence is read-only. Never put an old payload into a live decision or its AI cache.
+private struct TickerTemporalCard: View {
+    typealias Field = TickerReadDiffEngine.Field
+    @Environment(\.miniboxScale) private var metrics
+    let item: TickerItem
+    let seal: TickerReadDiffEngine.Seal
+    let expanded: Bool
+    private let warning = MiniBoxTheme.actionToken(for: .warning)
+
+    var body: some View {
+        if let old = seal.previousSnapshot?.payloadFingerprint {
+            let current = seal.currentSnapshot.payloadFingerprint
+            let changed = current.changes(from: old)
+            VStack(alignment: .leading, spacing: metrics.space(6)) {
+                Text(item.source).font(metrics.font(.caption)).foregroundStyle(.secondary)
+                field(.text, "Título", old.text, current.text, changed)
+                field(.status, "Estado", old.status, current.status, changed)
+                field(.priority, "Prioridade", old.priority.displayName, current.priority.displayName, changed)
+                field(.details, "Detalhes", old.details, current.details, changed)
+                if expanded || changed.contains(.fullContent) {
+                    field(.fullContent, "Conteúdo", old.fullContent, current.fullContent, changed)
+                }
+                field(.metrics, "Métricas", summary(old.metrics), summary(current.metrics), changed)
+                if let peak = seal.worstIntermediateSnapshot()?.payloadFingerprint {
+                    Text("pior em 8h · \(peak.priority.displayName) \(peak.status) · \(peak.text)")
+                        .font(metrics.font(.caption).bold()).foregroundStyle(warning.foregroundColor)
+                        .padding(5).background(warning.backgroundColor, in: RoundedRectangle(cornerRadius: 5))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(changed.isEmpty ? 0.55 : 1)
+        }
+    }
+
+    private func summary(_ cards: [TickerMetricCard]) -> String {
+        cards.map { card in
+            [card.label, card.value, card.delta, card.tone == .normal ? nil : card.tone.rawValue]
+                .compactMap { $0 }.joined(separator: " ")
+        }.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func field(_ field: Field, _ label: String, _ before: String?, _ after: String?, _ changed: Set<Field>) -> some View {
+        if changed.contains(field) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(label) · antes → agora").font(metrics.font(.micro).bold())
+                Text(verbatim: before.flatMap { $0.isEmpty ? nil : $0 } ?? "—").lineLimit(expanded ? nil : 2)
+                Text(verbatim: "→ " + (after.flatMap { $0.isEmpty ? nil : $0 } ?? "—")).lineLimit(expanded ? nil : 2)
+            }
+            .foregroundStyle(warning.foregroundColor).padding(6)
+            .background(warning.backgroundColor, in: RoundedRectangle(cornerRadius: 7))
+        } else if let before, !before.isEmpty {
+            Text(verbatim: before).lineLimit(expanded ? nil : 2)
+                .font(metrics.font(field == .text ? .headline : .callout))
+        }
     }
 }

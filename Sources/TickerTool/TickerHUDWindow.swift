@@ -851,6 +851,44 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 }
 
+// One monitor per visible surface, scoped to its host even when docked alongside Prism.
+@MainActor @Observable
+final class TickerTimeScrub {
+    private(set) var isTimeScrubbing = false
+    @ObservationIgnored private var monitor: Any?
+
+    static func allowsSpace(firstResponder: NSResponder?) -> Bool {
+        !(firstResponder is NSTextView || firstResponder is NSTextField || firstResponder is NSTextInputClient)
+            && (firstResponder as? NSControl)?.currentEditor() == nil
+    }
+
+    func start(host: TickerHostWindowBox, hasHistory: @escaping @MainActor () -> Bool) {
+        stop()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self, weak host] event in
+            guard let self, event.keyCode == 49, let window = host?.window,
+                  event.window === window, window.isKeyWindow else { return event }
+            let allowed = Self.allowsSpace(firstResponder: window.firstResponder)
+            if event.type == .keyUp || !allowed {
+                let consumed = self.isTimeScrubbing && allowed
+                self.reset()
+                return consumed ? nil : event
+            }
+            guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  !event.isARepeat || self.isTimeScrubbing, hasHistory() else { return event }
+            self.isTimeScrubbing = true
+            return nil
+        }
+    }
+
+    func reset() { isTimeScrubbing = false }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        reset()
+    }
+}
+
 // MARK: - Non-Activating Borderless Panels
 
 

@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import MiniBoxCore
 @preconcurrency import ScreenCaptureKit
 
 public struct CapturedDisplay {
@@ -8,6 +9,8 @@ public struct CapturedDisplay {
     public let displayID: CGDirectDisplayID
     public let image: CGImage
     public let scaleFactor: CGFloat
+    var windows: [(target: PrumoWindow, frame: CGRect)] = []
+    var includesMiniBox = false
 }
 
 public enum ScreenCaptureError: Error, LocalizedError {
@@ -29,7 +32,7 @@ public enum ScreenCaptureError: Error, LocalizedError {
 
 @MainActor
 public enum ScreenCaptureService {
-    public static func captureAllDisplays(showsCursor: Bool = false) async throws -> [CapturedDisplay] {
+    public static func captureAllDisplays(showsCursor: Bool = false, includeOwnAppWindows: Bool = false) async throws -> [CapturedDisplay] {
         // Query ScreenCaptureKit directly rather than gating on `CGPreflightScreenCaptureAccess()`,
         // which can remain stale after granting permission until app relaunch.
         let content: SCShareableContent
@@ -48,7 +51,17 @@ public enum ScreenCaptureService {
         }
 
         let currentPID = ProcessInfo.processInfo.processIdentifier
-        let ownWindows = content.windows.filter { $0.owningApplication?.processID == currentPID }
+        let ownWindows = includeOwnAppWindows ? [] : content.windows.filter { $0.owningApplication?.processID == currentPID }
+        // Freeze the front-to-back order before SnapShot puts its panels over the desktop.
+        let order = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        let windows = order.compactMap { entry -> SCWindow? in
+            guard let id = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let window = content.windows.first(where: { $0.windowID == id }),
+                  let app = window.owningApplication, window.windowLayer >= 0,
+                  includeOwnAppWindows || app.processID != currentPID else { return nil }
+            return window
+        }
 
         var results: [CapturedDisplay] = []
 
@@ -76,7 +89,14 @@ public enum ScreenCaptureService {
                     screen: screen,
                     displayID: displayID,
                     image: image,
-                    scaleFactor: scale
+                    scaleFactor: scale,
+                    windows: windows.compactMap { window in
+                        guard window.frame.intersects(scDisplay.frame), let app = window.owningApplication else { return nil }
+                        let target = PrumoWindow(windowID: window.windowID, bundleID: app.bundleIdentifier,
+                                                 title: window.title ?? "")
+                        return (target, window.frame.offsetBy(dx: -scDisplay.frame.minX, dy: -scDisplay.frame.minY))
+                    },
+                    includesMiniBox: includeOwnAppWindows
                 ))
             } catch {
                 throw ScreenCaptureError.captureFailed(error.localizedDescription)
@@ -88,6 +108,30 @@ public enum ScreenCaptureService {
         }
 
         return results
+    }
+
+    /// An isolated, shadow-free window keeps the watch pill and overlapping windows out of the evidence.
+    static func captureWindow(_ target: PrumoWindow, includeOwnAppWindows: Bool = false) async throws
+        -> (image: CGImage, scale: CGFloat)? {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let candidates = content.windows.filter { window in
+            guard let app = window.owningApplication, app.bundleIdentifier == target.bundleID,
+                  includeOwnAppWindows || app.processID != ProcessInfo.processInfo.processIdentifier else { return false }
+            return window.windowID == target.windowID || (!target.title.isEmpty && window.title == target.title)
+        }
+        guard let window = candidates.first(where: { $0.windowID == target.windowID })
+                ?? (candidates.count == 1 ? candidates.first : nil) else { return nil }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let scale = CGFloat(filter.pointPixelScale)
+        let config = SCStreamConfiguration()
+        config.ignoreShadowsSingleWindow = true
+        config.showsCursor = false
+        config.width = Int((window.frame.width * scale).rounded())
+        config.height = Int((window.frame.height * scale).rounded())
+        config.scalesToFit = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard image.width == config.width, image.height == config.height else { return nil }
+        return (image, scale)
     }
 
     @discardableResult

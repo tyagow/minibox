@@ -3,7 +3,7 @@ import Foundation
 import MiniBoxCore
 import Observation
 
-// MARK: - Live "Pulso IA" Human Synthesis & Noise Collapse
+// Compatibility for saved Pulse briefs. Live refinement belongs to TickerAILayerEngine.
 
 public struct TickerPulseGroup: Identifiable, Codable, Equatable, Sendable {
     public let id: String
@@ -99,12 +99,7 @@ public final class TickerAISynthesisStore {
     }
 
     public private(set) var currentBrief: TickerPulseBrief?
-    public private(set) var isSynthesizing: Bool = false
-    public private(set) var lastModelBadge: String = "Instant"
-
     private let defaults: UserDefaults
-    @ObservationIgnored
-    private var synthesisTask: Task<Void, Never>?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -130,234 +125,46 @@ public final class TickerAISynthesisStore {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    // MARK: - Instant 0ms Deterministic Human Synthesis & Noise Collapse
-
     public func deterministicBrief(for items: [TickerItem]) -> TickerPulseBrief {
-        let hash = Self.computeContentHash(for: items)
-
-        guard !items.isEmpty else {
-            return TickerPulseBrief(
-                headline: "Tudo tranquilo no radar.",
-                humanSummary: "Nenhuma decisão pendente ou alerta ativo no momento.",
-                recommendedAction: nil,
-                focusItemIDs: [],
-                groupedNoiseSummary: nil,
-                decisionGroups: [],
-                pendingDecisionCount: 0,
-                contentHash: hash,
-                isAIGenerated: false,
-                generatedAt: Date()
-            )
+        let pending = items.filter(\.hasPendingInteraction).sorted(by: Self.focusSort)
+        let alerts = items.filter { !$0.hasPendingInteraction && Self.isFocusSignal($0) }.sorted(by: Self.focusSort)
+        let focus = pending + alerts.prefix(max(0, 3 - pending.count))
+        let noise = items.count - focus.count
+        let headline: String
+        if !pending.isEmpty {
+            headline = pending.count == 1 ? "1 decisão pendente" : "\(pending.count) decisões pendentes"
+        } else {
+            headline = focus.isEmpty ? "Tudo tranquilo no radar." : "Alertas prioritários"
         }
-
-        // Separate ALL open pending interactive decisions FIRST — never drop a 4th or 5th decision into noise!
-        let pendingItems = items
-            .filter { $0.hasPendingInteraction }
-            .sorted(by: Self.focusSort)
-
-        let nonPendingFocusCandidates = items
-            .filter { !$0.hasPendingInteraction && Self.isFocusSignal($0) }
-            .sorted(by: Self.focusSort)
-
-        let extraAlertSlots = max(0, 3 - pendingItems.count)
-        let extraFocusAlerts = Array(nonPendingFocusCandidates.prefix(extraAlertSlots))
-
-        let focusItems = pendingItems + extraFocusAlerts
-        let focusIDs = focusItems.map(\.id)
-        let focusIDSet = Set(focusIDs)
-        let noiseItems = items.filter { !focusIDSet.contains($0.id) }
-
-        let pendingCount = pendingItems.count
-        let decisionGroups = Self.buildDecisionGroups(from: pendingItems)
-        let containedCount = noiseItems.filter { Self.isContainedOrResolved($0) }.count
-        let infoCount = noiseItems.count - containedCount
-
-        let headline: String = {
-            if pendingCount > 0 {
-                let decisionPart = pendingCount == 1
-                    ? "1 decisão pendente aguarda sua resposta"
-                    : "\(pendingCount) decisões pendentes aguardam sua resposta"
-                if noiseItems.isEmpty {
-                    return "\(decisionPart)."
-                }
-                if containedCount > 0 && infoCount == 0 {
-                    let word = containedCount == 1 ? "evento já contido" : "eventos já contidos"
-                    return "\(decisionPart); \(containedCount) \(word)."
-                }
-                let otherWord = noiseItems.count == 1 ? "outro item agrupado" : "outros itens agrupados"
-                return "\(decisionPart); \(noiseItems.count) \(otherWord)."
-            }
-
-            if !focusItems.isEmpty {
-                let alertPart = focusItems.count == 1
-                    ? "1 alerta prioritário pede sua atenção"
-                    : "\(focusItems.count) alertas prioritários pedem sua atenção"
-                if noiseItems.isEmpty {
-                    return "\(alertPart)."
-                }
-                if containedCount > 0 {
-                    let word = containedCount == 1 ? "evento já contido" : "eventos já contidos"
-                    return "\(alertPart); \(containedCount) \(word)."
-                }
-                return "\(alertPart); \(noiseItems.count) informativos agrupados."
-            }
-
-            if containedCount > 0 {
-                let word = containedCount == 1 ? "evento já contido" : "eventos já contidos"
-                return "Tudo sob controle — \(containedCount) \(word) sem ação necessária."
-            }
-            let word = items.count == 1 ? "atualização informativa" : "atualizações informativas"
-            return "Tudo tranquilo — \(items.count) \(word) no feed."
-        }()
-
-        let humanSummary: String = {
-            if let top = focusItems.first {
-                let topClean = Self.humanizeText(top.text)
-                let firstLine = "Foco principal (#\(top.channel)): \(topClean)."
-                if focusItems.count > 1 {
-                    let secondClean = Self.humanizeText(focusItems[1].text)
-                    return "\(firstLine)\nTambém em destaque: \(secondClean)."
-                }
-                if !noiseItems.isEmpty {
-                    let channels = Self.topChannelSummary(for: noiseItems)
-                    return "\(firstLine)\nOs demais \(noiseItems.count) registros (\(channels)) já estão contidos ou são apenas informativos."
-                }
-                return firstLine
-            }
-
-            let channels = Self.topChannelSummary(for: noiseItems)
-            return "Nenhuma ação exige sua intervenção agora.\nOs \(noiseItems.count) registros ativos (\(channels)) já foram contidos ou são informativos."
-        }()
-
-        let recommendedAction: String? = {
-            if let topPending = focusItems.first(where: \.hasPendingInteraction) {
-                let primaryLabel = topPending.interaction?.actions.first(where: { $0.style == .primary })?.label
-                    ?? topPending.interaction?.actions.first?.label
-                if let primaryLabel {
-                    return "Revise #\(topPending.channel) e responda \"\(primaryLabel)\" ou investigue com ⚡ Pi."
-                }
-                return "Revise a decisão pendente em #\(topPending.channel) ou abra no ⚡ Pi."
-            }
-            if let topFocus = focusItems.first {
-                return "Confira o alerta de #\(topFocus.channel) ou peça diagnóstico rápido no ⚡ Pi."
-            }
-            return nil
-        }()
-
-        let groupedNoiseSummary: String? = {
-            guard !noiseItems.isEmpty else { return nil }
-            if containedCount > 0 && infoCount > 0 {
-                return "\(noiseItems.count) alertas contidos ou informativos agrupados"
-            }
-            if containedCount > 0 {
-                return containedCount == 1
-                    ? "1 alerta já contido ou resolvido agrupado"
-                    : "\(containedCount) alertas já contidos ou resolvidos agrupados"
-            }
-            return noiseItems.count == 1
-                ? "1 atualização informativa agrupada"
-                : "\(noiseItems.count) atualizações informativas agrupadas"
-        }()
-
+        let summary = focus.prefix(2).map {
+            "#\($0.channel) · \(TickerAILayerEngine.humanizeHeadline($0.text).prefix(110))"
+        }.joined(separator: "\n")
         return TickerPulseBrief(
             headline: headline,
-            humanSummary: humanSummary,
-            recommendedAction: recommendedAction,
-            focusItemIDs: focusIDs,
-            groupedNoiseSummary: groupedNoiseSummary,
-            decisionGroups: decisionGroups,
-            pendingDecisionCount: pendingCount,
-            contentHash: hash,
-            isAIGenerated: false,
-            generatedAt: Date()
+            humanSummary: summary.isEmpty ? "Nenhuma ação pendente." : summary,
+            recommendedAction: focus.first.map { "Revise #\($0.channel)." },
+            focusItemIDs: focus.map(\.id),
+            groupedNoiseSummary: noise > 0 ? "\(noise) registros agrupados" : nil,
+            decisionGroups: Self.buildDecisionGroups(from: pending),
+            pendingDecisionCount: pending.count,
+            contentHash: Self.computeContentHash(for: items)
         )
     }
 
-    // MARK: - Live AI Pulse Refresh (Debounced, Zero-Waste Hash Guard)
-
     public func refreshIfNeeded(for items: [TickerItem], force: Bool = false) {
-        let hash = Self.computeContentHash(for: items)
-        if !force, currentBrief?.contentHash == hash {
-            return
-        }
-
-        synthesisTask?.cancel()
-        synthesisTask = nil
-
-        let fallback = deterministicBrief(for: items)
-        currentBrief = fallback
-        lastModelBadge = "Instant"
-
-        guard isEnabled, !items.isEmpty, !TickerInteractionRuntime.isRunningTests else {
-            isSynthesizing = false
-            return
-        }
-
-        let promptPayload = Self.buildUserPrompt(items: items, fallback: fallback)
-
-        synthesisTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .milliseconds(1200))
-            } catch {
-                return
-            }
-            guard let self, !Task.isCancelled else { return }
-            guard self.currentBrief?.contentHash == hash else { return }
-
-            self.isSynthesizing = true
-            defer { self.isSynthesizing = false }
-
-            let profile = MiniBoxAIProfile(
-                backend: .splashLocal,
-                model: "auto",
-                effort: .low,
-                timeoutSeconds: 18
-            )
-
-            do {
-                let result = try await MiniBoxAIRunner.shared.complete(
-                    profile: profile,
-                    systemPrompt: Self.synthesisSystemPrompt,
-                    userPrompt: promptPayload,
-                    temperature: 0.2,
-                    disableThinking: true,
-                    allowFallback: false
-                )
-                guard !Task.isCancelled, self.currentBrief?.contentHash == hash else { return }
-                if let parsed = Self.parseAISynthesisJSON(result.text, fallback: fallback) {
-                    self.currentBrief = parsed
-                    self.lastModelBadge = Self.shortModelBadge(from: result)
-                }
-            } catch {
-                // Keep instant deterministic brief gracefully when local/cloud AI is offline.
-            }
+        if force || currentBrief?.contentHash != Self.computeContentHash(for: items) {
+            currentBrief = deterministicBrief(for: items)
         }
     }
-
-    // MARK: - Pure Nonisolated JSON Parser (Testable & Think-Block Safe)
 
     public nonisolated static func parseAISynthesisJSON(
         _ raw: String,
         fallback: TickerPulseBrief
     ) -> TickerPulseBrief? {
-        var cleaned = MiniBoxAIRunner.stripThinkBlocks(raw)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
-
-        // Strip markdown code fences (```json ... ``` or ``` ... ```)
-        if cleaned.contains("```") {
-            let lines = cleaned.components(separatedBy: .newlines)
-            let filtered = lines.filter { line in
-                !line.trimmingCharacters(in: .whitespaces).hasPrefix("```")
-            }
-            cleaned = filtered.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        guard let jsonString = extractJSONObjectString(from: cleaned),
-              let data = jsonString.data(using: .utf8),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
-        }
+        let cleaned = MiniBoxAIRunner.stripThinkBlocks(raw)
+        guard let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start < end,
+              let dict = try? JSONSerialization.jsonObject(with: Data(cleaned[start...end].utf8)) as? [String: Any]
+        else { return nil }
 
         let parsedHeadline = nonEmpty(dict["headline"]) ?? nonEmpty(dict["manchete"])
         let parsedSummary = nonEmpty(dict["human_summary"])
@@ -393,8 +200,6 @@ public final class TickerAISynthesisStore {
             generatedAt: Date()
         )
     }
-
-    // MARK: - Private Classification & Prompt Helpers
 
     private nonisolated static func focusSort(_ lhs: TickerItem, _ rhs: TickerItem) -> Bool {
         if lhs.hasPendingInteraction != rhs.hasPendingInteraction {
@@ -551,110 +356,9 @@ public final class TickerAISynthesisStore {
         return false
     }
 
-    private nonisolated static func humanizeText(_ raw: String) -> String {
-        String(TickerAILayerEngine.humanizeHeadline(raw).prefix(110))
-    }
-
-    private nonisolated static func topChannelSummary(for items: [TickerItem]) -> String {
-        var counts: [String: Int] = [:]
-        for item in items {
-            counts[item.channel, default: 0] += 1
-        }
-        let top = counts.sorted { lhs, rhs in
-            if lhs.value != rhs.value { return lhs.value > rhs.value }
-            return lhs.key < rhs.key
-        }.prefix(2).map { "#\($0.key)" }
-        return top.isEmpty ? "geral" : top.joined(separator: ", ")
-    }
-
-    private nonisolated static let synthesisSystemPrompt: String = """
-    Você é o motor "Pulso IA" do MiniBox Ticker para Tiago.
-    Sua missão é transformar alertas técnicos e logs brutos em clareza humana calma e executiva em português (PT-BR).
-    REGRAS OBRIGATÓRIAS:
-    - NUNCA repita IDs brutos (ex: entity:ec7a05ff7a), hashes, nomes snake_case crus ou jargão robótico no texto humano.
-    - NUNCA descarte uma decisão pendente (2-WAY PENDENTE) para o resumo de ruído.
-    - Responda APENAS com um único objeto JSON válido, sem markdown e sem texto fora do JSON:
-    {
-      "headline": "1 frase calma e direta em PT-BR resumindo o estado atual (máx 95 caracteres)",
-      "human_summary": "2 linhas curtas em linguagem natural explicando o que realmente importa agora",
-      "recommended_action": "1 linha objetiva de recomendação para a decisão principal ou null se nada exigir ação",
-      "grouped_noise_summary": "1 frase curta resumindo os demais alertas contidos/informativos ou null se não houver",
-      "groups": [{"title": "Tópico curto", "item_ids": ["UUID-exato-da-decisao"]}]
-    }
-    """
-
-    private nonisolated static func buildUserPrompt(
-        items: [TickerItem],
-        fallback: TickerPulseBrief
-    ) -> String {
-        let focusSet = Set(fallback.focusItemIDs)
-        let summaryLines = items.prefix(16).enumerated().map { idx, item -> String in
-            let role = focusSet.contains(item.id) ? "FOCO" : "AGRUPADO"
-            let pending = item.hasPendingInteraction ? " [2-WAY PENDENTE id=\(item.id.uuidString)]" : ""
-            let status = item.incidentStatus.map { " status=\($0.rawValue)" } ?? ""
-            let detail = item.details.map { " | detalhe: \(String($0.prefix(140)))" } ?? ""
-            return "\(idx + 1). [\(role)]\(pending) #\(item.channel) (\(item.priority.rawValue)\(status)): \(item.text)\(detail)"
-        }.joined(separator: "\n")
-
-        return """
-        Total de itens ativos: \(items.count)
-        Decisões 2-way pendentes: \(fallback.pendingDecisionCount)
-        Itens em foco imediato: \(fallback.focusItemIDs.count)
-        Itens agrupados (contidos/informativos): \(max(0, items.count - fallback.focusItemIDs.count))
-
-        Feed atual:
-        \(summaryLines)
-        """
-    }
-
-    private nonisolated static func shortModelBadge(from result: MiniBoxAIChatResult) -> String {
-        let modelLower = result.modelUsed.lowercased()
-        if modelLower.contains("qwen") {
-            return "Qwen/IA"
-        }
-        if result.profileUsed.backend == .splashLocal {
-            return "Local/IA"
-        }
-        return "\(result.profileUsed.backend.shortName)/IA"
-    }
-
     private nonisolated static func nonEmpty(_ value: Any?) -> String? {
         guard let str = value as? String else { return nil }
         let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private nonisolated static func extractJSONObjectString(from text: String) -> String? {
-        guard let start = text.firstIndex(of: "{") else { return nil }
-        var depth = 0
-        var inString = false
-        var escaped = false
-
-        var idx = start
-        while idx < text.endIndex {
-            let ch = text[idx]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inString = false
-                }
-            } else {
-                if ch == "\"" {
-                    inString = true
-                } else if ch == "{" {
-                    depth += 1
-                } else if ch == "}" {
-                    depth -= 1
-                    if depth == 0 {
-                        return String(text[start...idx])
-                    }
-                }
-            }
-            idx = text.index(after: idx)
-        }
-        return nil
     }
 }

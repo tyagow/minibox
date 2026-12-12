@@ -151,7 +151,7 @@ public struct TickerHTTPResponse: Sendable {
             "Content-Type: \(contentType)",
             "Content-Length: \(body.count)",
             "Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers: Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version",
+            "Access-Control-Allow-Headers: Content-Type, Authorization, X-MiniBox-Session, Mcp-Session-Id, MCP-Protocol-Version",
             "MCP-Protocol-Version: 2025-03-26",
             "Connection: close"
         ]
@@ -553,8 +553,23 @@ public final class TickerMCPHandler {
             return .authorized(principal: principal, corsHeaders: corsHeaders)
         }
 
+        // A local session separates cooperating clients. It is never a Bearer credential.
+        let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any]
+        let params = body?["params"] as? [String: Any]
+        let args = params?["arguments"] as? [String: Any]
+        let supplied = request.headers["x-minibox-session"] ?? args?["session_id"] ?? body?["session_id"]
+            ?? args?["agent_id"] ?? body?["agent_id"]
+        var localID = "local"
+        if let supplied {
+            guard let token = (supplied as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  token.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil else {
+                return .early(.json(["error": "Invalid local session ID."], statusCode: 400,
+                                    statusText: "Bad Request", extraHeaders: corsHeaders))
+            }
+            localID += ":" + token
+        }
         let localPrincipal = TickerAuthenticatedPrincipal(
-            id: "local",
+            id: localID,
             displayName: "Local Agent",
             scope: .fullSuite,
             isLegacyToken: true
@@ -842,7 +857,7 @@ public final class TickerMCPHandler {
             guard !Self.hasRemoteIngress(request) else {
                 return .json(["error": "Local diagnostics only."], statusCode: 403, statusText: "Forbidden")
             }
-            let authenticated = principal.id != "local"
+            let authenticated = !principal.isLegacyToken || principal.id == "legacy"
             if request.method == "POST" && !authenticated {
                 return .json(["error": "Bearer authentication required."], statusCode: 401, statusText: "Unauthorized")
             }
@@ -1265,7 +1280,7 @@ public final class TickerMCPHandler {
                 arguments: arguments,
                 principal: principal,
                 defaultSource: principal.displayName,
-                defaultPriority: .breaking,
+                defaultPriority: .urgent,
                 synthesizeDefaultAskActionsIfEmpty: true
             )
             switch creation {
@@ -3590,7 +3605,21 @@ public final class TickerMCPHandler {
         ]
     ]
 
-    public static let toolDefinitions: [[String: Any]] = [
+    public static let toolDefinitions: [[String: Any]] = nativeDefinitions.map { definition in
+        guard (definition["name"] as? String)?.hasPrefix("ticker_") == true,
+              var schema = definition["inputSchema"] as? [String: Any] else { return definition }
+        var properties = schema["properties"] as? [String: Any] ?? [:]
+        let session = ["type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$",
+                       "description": "Optional local session. Reuse on every call, including polls and receipts."]
+        properties["session_id"] = session
+        properties["agent_id"] = session
+        schema["properties"] = properties
+        var result = definition
+        result["inputSchema"] = schema
+        return result
+    }
+
+    private static let nativeDefinitions: [[String: Any]] = [
         [
             "name": "minibox_agent_instructions",
             "description": TickerProtocolContract.Tool.instructions,
@@ -3845,7 +3874,7 @@ public final class TickerMCPHandler {
                     "priority": [
                         "type": "string",
                         "enum": ["normal", "urgent", "breaking"],
-                        "description": "Urgency level (default 'breaking' or template default)."
+                        "description": "Urgency level (default 'urgent' or template default)."
                     ],
                     "template": ["type": "string", "description": "Optional built-in or custom template ID."],
                     "blocks": ["type": "array", "items": widgetBlockSchema],

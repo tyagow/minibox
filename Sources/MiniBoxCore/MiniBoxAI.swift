@@ -2,6 +2,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
+import Network
 import Observation
 import UniformTypeIdentifiers
 
@@ -374,6 +375,155 @@ public final class MiniBoxAIFallbackStore {
     }
 }
 
+// MARK: - Private Endpoints (M5 Max Flash over Tailscale/LAN, with this Mac's Splash as fallback)
+
+/// Routing rules for inference servers on hardware the user owns. Only literal private addresses qualify:
+/// a DNS name can resolve anywhere, so it never counts as private.
+public enum MiniBoxPrivateEndpoint {
+    static let prismRoutingKey = "minibox.prism.routingTable"
+    /// Reasoning tokens count toward the limit, so a low limit can end an xhigh run before its answer starts.
+    static let deepMaxTokens = 16_384
+
+    public static func isPrivateHost(_ rawHost: String) -> Bool {
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        if host == "localhost" { return true }
+        var v4 = in_addr()
+        if inet_pton(AF_INET, host, &v4) == 1 {
+            let address = UInt32(bigEndian: v4.s_addr)
+            return address >> 24 == 127 || address >> 24 == 10
+                || address >> 20 == 0xAC1 // 172.16.0.0/12
+                || address >> 16 == 0xC0A8 // 192.168.0.0/16
+                || address >> 22 == 0x191 // 100.64.0.0/10 (Tailscale)
+        }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
+        let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+        return bytes[0] & 0xFE == 0xFC || (bytes.dropLast().allSatisfy { $0 == 0 } && bytes.last == 1)
+    }
+
+    static func isLoopbackHost(_ rawHost: String) -> Bool {
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        return host == "localhost" || host == "::1" || (host.hasPrefix("127.") && isPrivateHost(host))
+    }
+
+    public static func isPrivate(_ endpointURL: String) -> Bool {
+        guard let url = URL(string: endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil, let host = url.host else { return false }
+        return isPrivateHost(host)
+    }
+
+    static func isPrivate(_ profile: MiniBoxAIProfile) -> Bool {
+        profile.backend.usesHTTP && !profile.backend.requiresAPIKey && isPrivate(profile.resolvedEndpointURL)
+    }
+
+    /// True for an OpenAI-compatible server on another private machine, such as the M5 Max.
+    public static func isRemote(_ profile: MiniBoxAIProfile) -> Bool {
+        guard profile.backend == .openAICompatible, isPrivate(profile),
+              let host = URL(string: profile.resolvedEndpointURL)?.host else { return false }
+        return !isLoopbackHost(host)
+    }
+
+    /// The preferred Flash server: an explicit private endpoint, or the remote private server in Prism's routes.
+    /// Stored credentials stay attached to the exact endpoint they were saved for.
+    public static func preferredFlashProfile(
+        endpointOverride: String? = nil,
+        defaults: UserDefaults = .standard
+    ) -> MiniBoxAIProfile? {
+        let table = defaults.data(forKey: prismRoutingKey)
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let routes = ["summary", "digest", "audioBrief", "visual", "agent"].compactMap { key -> MiniBoxAIProfile? in
+            guard let route = table[key] as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: route) else { return nil }
+            return try? JSONDecoder().decode(MiniBoxAIProfile.self, from: data)
+        }.filter { $0.backend == .openAICompatible }
+
+        if let endpointOverride {
+            guard isPrivate(endpointOverride) else { return nil }
+            let profile = MiniBoxAIProfile(backend: .openAICompatible, endpointURL: endpointOverride)
+            return routes.first { $0.resolvedEndpointURL == profile.resolvedEndpointURL } ?? profile
+        }
+        let remote = routes.filter(isRemote)
+        return remote.first { $0.model.localizedCaseInsensitiveContains("flash") } ?? remote.first
+    }
+
+    /// This Mac's resident Splash model. It never inherits the remote server's credentials.
+    public static func localSplash(replacing profile: MiniBoxAIProfile) -> MiniBoxAIProfile {
+        MiniBoxAIProfile(backend: .splashLocal, model: "auto", effort: profile.effort, timeoutSeconds: profile.timeoutSeconds)
+    }
+
+    public static func fallbackMessage(from profile: MiniBoxAIProfile, to local: MiniBoxAIProfile) async -> String {
+        let url = URL(string: profile.resolvedEndpointURL)
+        let host = (url?.host ?? "HTTP") + (url?.port.map { ":\($0)" } ?? "")
+        let source = profile.model.localizedCaseInsensitiveContains("flash") ? "M5 Max" : host
+        var model = "Qwen4"
+        if MiniBoxSplashTier.allCases.contains(where: { $0.endpointURL == local.resolvedEndpointURL }),
+           await MiniBoxSplashTierManager.shared.preferredResidentEndpoint() == MiniBoxSplashTier.deep.endpointURL {
+            model = "Qwen3.8"
+        }
+        return "\(source) indisponível → usando M4 \(model) local"
+    }
+
+    /// Cloud candidate after both private servers failed. Respects the user's global fallback switch.
+    public static func cloudFallback(
+        replacing backend: MiniBoxAIBackend, explicit: MiniBoxAIProfile? = nil
+    ) -> MiniBoxAIProfile? {
+        guard explicit != nil || MiniBoxAIFallbackStore.activeFallbackProfile() != nil else { return nil }
+        let candidate = MiniBoxAIFallbackStore.resolveUsableFallback(excluding: backend, explicitFallback: explicit)
+        guard candidate?.backend == .splashLocal else { return candidate }
+        // Local Splash already failed, so let the store pick the next usable provider.
+        return MiniBoxAIFallbackStore.resolveUsableFallback(excluding: .splashLocal, explicitFallback: candidate)
+    }
+
+    /// A sleeping Mac or a closed Tailscale tunnel drops packets, so an HTTP request would wait for its whole timeout.
+    public static func isReachable(_ endpointURL: String, timeout: Duration = .seconds(3)) async -> Bool {
+        guard isPrivate(endpointURL), let url = URL(string: endpointURL), let host = url.host,
+              let rawPort = UInt16(exactly: url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)),
+              let port = NWEndpoint.Port(rawValue: rawPort) else { return false }
+        let connection = NWConnection(
+            host: NWEndpoint.Host(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))), port: port, using: .tcp
+        )
+        let (results, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: continuation.yield(true)
+            case .waiting, .failed, .cancelled: continuation.yield(false)
+            default: return
+            }
+            continuation.finish()
+        }
+        connection.start(queue: .global(qos: .userInitiated))
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            continuation.yield(false)
+            continuation.finish()
+        }
+        defer {
+            timer.cancel()
+            connection.cancel()
+        }
+        for await result in results { return result }
+        return false
+    }
+
+    public static func supportsReasoningControls(model: String) -> Bool {
+        ["qwen", "splash", "reasoning"].contains { model.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// `enable_thinking` and the token limit are Splash extensions, so public providers never receive them by default.
+    public static func applyThinking(
+        _ profile: MiniBoxAIProfile, explicit: Bool = false, to payload: inout [String: Any]
+    ) {
+        let trusted = isPrivate(profile)
+        if profile.effort == .off {
+            if trusted || explicit { payload["chat_template_kwargs"] = ["enable_thinking": false] }
+            return
+        }
+        payload["reasoning_effort"] = profile.effort.rawValue
+        if trusted, profile.effort == .xhigh { payload["max_tokens"] = deepMaxTokens }
+    }
+}
+
 // MARK: - Context Budget & Multimodal Vision Helpers
 
 public enum MiniBoxContextBudget {
@@ -479,12 +629,23 @@ public actor MiniBoxAIRunner {
 
     private var modelProbeCache: [String: CachedModel] = [:]
     private let modelProbeTTL: Duration = .seconds(60)
+    private var unreachableUntil: [String: ContinuousClock.Instant] = [:]
 
     public init() {}
 
     public func invalidateModelCache(for endpointURL: String) {
         let key = endpointURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         modelProbeCache.removeValue(forKey: key)
+    }
+
+    /// Remembers an offline private server for 30 seconds so queued requests do not each wait for a timeout.
+    private func privateServerIsReachable(_ base: String) async -> Bool {
+        if let until = unreachableUntil[base], ContinuousClock.now < until { return false }
+        let reachable = await MiniBoxPrivateEndpoint.isReachable(base)
+        if !Task.isCancelled {
+            unreachableUntil[base] = reachable ? nil : ContinuousClock.now + .seconds(30)
+        }
+        return reachable
     }
 
     public func probeModel(
@@ -539,7 +700,7 @@ public actor MiniBoxAIRunner {
         var req = URLRequest(url: url)
         req.timeoutInterval = 2.0
 
-        let session = Self.isLoopbackHost(url) ? Self.localNoRedirectSession : URLSession.shared
+        let session = Self.isPrivateHost(url) ? Self.localNoRedirectSession : URLSession.shared
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse,
               http.statusCode == 200,
@@ -586,19 +747,35 @@ public actor MiniBoxAIRunner {
     }
 
     /// Runs a raw `(systemPrompt, userPrompt)` completion through ANY configured provider with optional
-    /// automatic Local -> Cloud fallback when the primary provider is offline.
+    /// automatic fallback when the primary provider is offline. A remote private server falls back to this
+    /// Mac's Splash before any cloud provider.
+    ///
+    /// - Parameters:
+    ///   - reasoningEffort: Overrides the profile effort (`low`, `medium`, `high` or `xhigh`).
+    ///   - enableThinking: `false` turns reasoning off and takes precedence over `reasoningEffort`.
+    ///   - allowCloudFallback: `false` restricts both the primary and the fallback to private endpoints.
+    ///   - privateFallback: Private server to try first. It keeps its own effort.
     public func complete(
         profile: MiniBoxAIProfile,
         systemPrompt: String,
         userPrompt: String,
         temperature: Double = 0.3,
         disableThinking: Bool = false,
+        reasoningEffort: String? = nil,
+        enableThinking: Bool? = nil,
         allowFallback: Bool = true,
+        allowCloudFallback: Bool = true,
         explicitFallback: MiniBoxAIProfile? = nil,
+        privateFallback: MiniBoxAIProfile? = nil,
         acceptsSplashModel: (@Sendable (String) -> Bool)? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> MiniBoxAIChatResult {
+        if !allowCloudFallback {
+            for candidate in [profile, privateFallback].compactMap({ $0 }) where !MiniBoxPrivateEndpoint.isPrivate(candidate) {
+                throw MiniBoxAIRunnerError.serverUnreachable("\(candidate.backend.shortName) (somente servidores privados)")
+            }
+        }
         do {
             return try await executeOnce(
                 profile: profile,
@@ -606,20 +783,49 @@ public actor MiniBoxAIRunner {
                 userPrompt: userPrompt,
                 temperature: temperature,
                 disableThinking: disableThinking,
+                reasoningEffort: reasoningEffort,
+                enableThinking: enableThinking,
                 usedFallback: false,
                 fallbackReason: nil,
                 acceptsSplashModel: acceptsSplashModel,
                 onStatus: onStatus,
                 onPartial: onPartial
             )
-        } catch let error as MiniBoxAIRunnerError {
+        } catch {
             try Task.checkCancellation()
-            guard allowFallback, MiniBoxSplashTier.from(profile: profile) == nil,
-                  error.shouldTriggerFallback,
-                  let fallback = MiniBoxAIFallbackStore.resolveUsableFallback(
-                    excluding: profile.backend,
-                    explicitFallback: explicitFallback
-                  ) else {
+            let runnerError = error as? MiniBoxAIRunnerError
+            if case .cancelled? = runnerError { throw error }
+            let isOffline = runnerError?.shouldTriggerFallback == true
+            let local = privateFallback
+                ?? (MiniBoxPrivateEndpoint.isRemote(profile) ? MiniBoxPrivateEndpoint.localSplash(replacing: profile) : nil)
+            // Private-only callers have no other recovery, so any server failure moves them to this Mac.
+            if allowFallback, let local, isOffline || !allowCloudFallback {
+                let reason = await MiniBoxPrivateEndpoint.fallbackMessage(from: profile, to: local)
+                onStatus?(reason)
+                do {
+                    return try await executeOnce(
+                        profile: local,
+                        systemPrompt: systemPrompt,
+                        userPrompt: userPrompt,
+                        temperature: temperature,
+                        disableThinking: disableThinking,
+                        reasoningEffort: privateFallback == nil ? reasoningEffort : nil,
+                        enableThinking: privateFallback == nil ? enableThinking : nil,
+                        usedFallback: true,
+                        fallbackReason: reason,
+                        acceptsSplashModel: acceptsSplashModel,
+                        onStatus: onStatus,
+                        onPartial: onPartial
+                    )
+                } catch let localError {
+                    try Task.checkCancellation()
+                    guard allowCloudFallback else { throw localError }
+                }
+            }
+            guard allowFallback, allowCloudFallback, MiniBoxSplashTier.from(profile: profile) == nil, isOffline,
+                  let fallback = local == nil
+                    ? MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend, explicitFallback: explicitFallback)
+                    : MiniBoxPrivateEndpoint.cloudFallback(replacing: profile.backend, explicit: explicitFallback) else {
                 throw error
             }
 
@@ -645,6 +851,8 @@ public actor MiniBoxAIRunner {
         userPrompt: String,
         temperature: Double,
         disableThinking: Bool,
+        reasoningEffort: String? = nil,
+        enableThinking: Bool? = nil,
         usedFallback: Bool,
         fallbackReason: String?,
         acceptsSplashModel: (@Sendable (String) -> Bool)? = nil,
@@ -652,8 +860,19 @@ public actor MiniBoxAIRunner {
         onPartial: (@Sendable (String) -> Void)?
     ) async throws -> MiniBoxAIChatResult {
         var effective = profile
-        if disableThinking && effective.backend.isLocal {
+        let requestedEffort = reasoningEffort.flatMap(MiniBoxAIEffort.init(rawValue:))
+        if let requestedEffort {
+            effective.effort = requestedEffort
+        } else if enableThinking == true, effective.effort == .off {
+            effective.effort = .low
+        }
+        let remotePrivate = MiniBoxPrivateEndpoint.isRemote(profile)
+        if enableThinking == false || (disableThinking && (effective.backend.isLocal || remotePrivate)) {
             effective.effort = .off
+        }
+        if remotePrivate, await !privateServerIsReachable(effective.resolvedEndpointURL) {
+            try Task.checkCancellation()
+            throw MiniBoxAIRunnerError.serverUnreachable(effective.resolvedEndpointURL)
         }
 
         let splash = profile.backend == .splashLocal
@@ -674,6 +893,9 @@ public actor MiniBoxAIRunner {
                 effective.model = effective.backend.defaultModel
             }
         }
+        if !splash, MiniBoxPrivateEndpoint.isPrivate(effective), acceptsSplashModel?(effective.model) == false {
+            throw MiniBoxAIRunnerError.serverUnreachable("\(effective.resolvedEndpointURL) (modelo não aceito)")
+        }
 
         let startTime = ContinuousClock.now
         let (raw, ttftMs): (String, Int)
@@ -688,6 +910,7 @@ public actor MiniBoxAIRunner {
                 profile: effective,
                 messages: messages,
                 temperature: temperature,
+                explicitThinking: requestedEffort != nil || enableThinking != nil,
                 startTime: startTime,
                 onStatus: onStatus,
                 onPartial: onPartial
@@ -807,7 +1030,7 @@ public actor MiniBoxAIRunner {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
-            // Security: local loopback inference must never follow HTTP redirects off-device.
+            // Security: private inference must never follow HTTP redirects to another host.
             completionHandler(nil)
         }
     }
@@ -820,15 +1043,15 @@ public actor MiniBoxAIRunner {
         return URLSession(configuration: config, delegate: LocalNoRedirectDelegate(), delegateQueue: nil)
     }()
 
-    private static func isLoopbackHost(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+    private static func isPrivateHost(_ url: URL) -> Bool {
+        url.host.map(MiniBoxPrivateEndpoint.isPrivateHost) ?? false
     }
 
     private func runOpenAICompatibleStream(
         profile: MiniBoxAIProfile,
         messages: [[String: Any]],
         temperature: Double,
+        explicitThinking: Bool,
         startTime: ContinuousClock.Instant,
         onStatus: (@Sendable (String) -> Void)?,
         onPartial: (@Sendable (String) -> Void)?
@@ -858,6 +1081,10 @@ public actor MiniBoxAIRunner {
         let isReasoning = lower.hasPrefix("o1") || lower.hasPrefix("o3") || lower.hasPrefix("o4") || lower.hasPrefix("gpt-5")
         if profile.backend == .splashLocal {
             MiniBoxSplashTier.applyEffort(profile, to: &payload)
+        } else if profile.backend == .openAICompatible,
+                  explicitThinking || (MiniBoxPrivateEndpoint.isPrivate(profile)
+                    && MiniBoxPrivateEndpoint.supportsReasoningControls(model: resolvedModel)) {
+            MiniBoxPrivateEndpoint.applyThinking(profile, explicit: explicitThinking, to: &payload)
         } else if isReasoning && profile.effort != .off {
             payload["reasoning_effort"] = profile.effort == .xhigh ? "high" : profile.effort.rawValue
             payload.removeValue(forKey: "temperature")
@@ -878,7 +1105,7 @@ public actor MiniBoxAIRunner {
 
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
-        let session = (profile.backend.isLocal || Self.isLoopbackHost(url))
+        let session = (profile.backend.isLocal || Self.isPrivateHost(url))
             ? Self.localNoRedirectSession
             : URLSession.shared
         do {
@@ -986,7 +1213,7 @@ public actor MiniBoxAIRunner {
 
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
-        let session = (profile.backend.isLocal || Self.isLoopbackHost(url))
+        let session = (profile.backend.isLocal || Self.isPrivateHost(url))
             ? Self.localNoRedirectSession
             : URLSession.shared
         do {

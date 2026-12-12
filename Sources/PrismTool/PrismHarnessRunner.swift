@@ -713,9 +713,25 @@ public actor PrismHarnessRunner {
     private let modelProbeTTL: Duration = .seconds(60)
 
     private let remoteSession: URLSession
+    private let privateSession: URLSession
 
-    public init() { remoteSession = .shared }
-    init(remoteSession: URLSession) { self.remoteSession = remoteSession }
+    private let isReachable: @Sendable (String) async -> Bool
+    private let localSplash: @Sendable (PrismProfile) -> PrismProfile
+
+    public init() {
+        remoteSession = .shared
+        privateSession = MiniBoxAIRunner.localNoRedirectSession
+        isReachable = { await MiniBoxPrivateEndpoint.isReachable($0) }
+        localSplash = MiniBoxPrivateEndpoint.localSplash
+    }
+
+    init(remoteSession: URLSession, isReachable: @escaping @Sendable (String) async -> Bool = { _ in true },
+         localSplash: @escaping @Sendable (PrismProfile) -> PrismProfile = MiniBoxPrivateEndpoint.localSplash) {
+        self.remoteSession = remoteSession
+        privateSession = remoteSession
+        self.isReachable = isReachable
+        self.localSplash = localSplash
+    }
 
     public func invalidateModelCache(for endpointURL: String) {
         let key = endpointURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -772,6 +788,8 @@ public actor PrismHarnessRunner {
         return host + (url.port.map { ":\($0)" } ?? "")
     }
 
+    /// Recovers in order: warm-up retry, this Mac's Splash when the primary is a remote private server, then cloud.
+    /// `allowFallback: false` blocks the cloud. The step from one private machine to another stays available.
     private func withRecovery<T: Sendable>(
         profile: PrismProfile,
         allowFallback: Bool,
@@ -782,6 +800,7 @@ public actor PrismHarnessRunner {
         var current = profile
         var reason: String?
         var triedStart = false
+        var remoteFailure: PrismRunnerError?
         while true {
             try Task.checkCancellation()
             let failure: PrismRunnerError
@@ -816,25 +835,37 @@ public actor PrismHarnessRunner {
             }
 
             try Task.checkCancellation()
-            guard reason == nil else { throw failure }
+            if reason == nil, failure.shouldTriggerFallback, MiniBoxPrivateEndpoint.isRemote(profile) {
+                remoteFailure = failure
+                current = localSplash(profile)
+                let message = await MiniBoxPrivateEndpoint.fallbackMessage(from: profile, to: current)
+                onStatus?(message)
+                reason = message
+                continue
+            }
+            let localFailed = remoteFailure != nil && current.backend == .splashLocal
+            guard reason == nil || (localFailed && failure.shouldTriggerFallback) else { throw failure }
             let canFallback = allowFallback && failure.shouldTriggerFallback && MiniBoxSplashTier.from(profile: profile) == nil
                 && (profile.backend != .splashLocal || MiniBoxAIFallbackStore.activeFallbackProfile() != nil)
-            let fallback = canFallback ? MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend) : nil
+            let fallback = !canFallback ? nil : localFailed
+                ? MiniBoxPrivateEndpoint.cloudFallback(replacing: profile.backend)
+                : MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend)
             if profile.backend == .splashLocal, case .serverUnreachable = failure {
                 await onSplashUnavailable?(fallback?.badgeLabel)
                 try Task.checkCancellation()
             }
-            guard let fallback else { throw failure }
+            guard let fallback else { throw remoteFailure ?? failure }
             let cause: String
-            switch failure {
+            switch remoteFailure ?? failure {
             case .serverUnreachable(let detail): cause = detail
             case .httpError(let code, _): cause = "\(Self.host(profile.resolvedEndpointURL)) (HTTP \(code))"
             default: cause = failure.localizedDescription
             }
-            let message = "\(cause) → \(fallback.backend.shortName) · \(fallback.model)"
+            let message = "\(cause)\(localFailed ? " · M4 local indisponível" : "") → \(fallback.backend.shortName) · \(fallback.model)"
             onStatus?(message)
             reason = message
             current = fallback
+            remoteFailure = nil
         }
     }
 
@@ -1229,6 +1260,9 @@ public actor PrismHarnessRunner {
         _ profile: PrismProfile, onStatus: (@Sendable (String) -> Void)?
     ) async throws -> PrismProfile {
         var resolved = profile
+        if MiniBoxPrivateEndpoint.isRemote(profile), await !isReachable(profile.resolvedEndpointURL) {
+            throw ConnectionFailure(host: Self.host(profile.resolvedEndpointURL), error: URLError(.cannotConnectToHost))
+        }
         if profile.backend == .splashLocal {
             do {
                 return try await MiniBoxAIRunner.shared.resolvedSplashProfile(profile)
@@ -1312,7 +1346,8 @@ public actor PrismHarnessRunner {
         onStatus: (@Sendable (String) -> Void)?
     ) async throws -> URLSession.AsyncBytes {
         let loopback = ["127.0.0.1", "localhost", "::1", "[::1]"].contains(request.url?.host?.lowercased() ?? "")
-        let session = local || loopback ? MiniBoxAIRunner.localNoRedirectSession : remoteSession
+        let session = local || loopback ? MiniBoxAIRunner.localNoRedirectSession
+            : MiniBoxPrivateEndpoint.isPrivate(base) ? privateSession : remoteSession
         var retries = 0
         do {
             while true {
@@ -1382,9 +1417,9 @@ public actor PrismHarnessRunner {
         let isOpenAIReasoningModel = lowerModel.hasPrefix("o1") || lowerModel.hasPrefix("o3") || lowerModel.hasPrefix("o4") || lowerModel.hasPrefix("gpt-5")
         if profile.backend == .splashLocal {
             MiniBoxSplashTier.applyEffort(profile, to: &payload)
-        } else if profile.backend == .openAICompatible, profile.effort != .off,
-                  ["qwen", "splash", "reasoning"].contains(where: { lowerModel.contains($0) }) {
-            payload["reasoning_effort"] = profile.effort.rawValue
+        } else if profile.backend == .openAICompatible,
+                  MiniBoxPrivateEndpoint.supportsReasoningControls(model: resolvedModel) {
+            MiniBoxPrivateEndpoint.applyThinking(profile, to: &payload)
         } else if isOpenAIReasoningModel && profile.effort != .off {
             payload["reasoning_effort"] = profile.effort == .xhigh ? "high" : profile.effort.rawValue
             payload.removeValue(forKey: "temperature")

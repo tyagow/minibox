@@ -191,6 +191,29 @@ public final class PrismConfigStore {
         routing = PrismRoutingTable()
     }
 
+    /// Routes everyday work to a private Flash server at low effort and the agent tier at xhigh.
+    /// `PrismHarnessRunner` falls back to this Mac's Splash when that server is offline.
+    /// Returns `false` and keeps the current routes when the endpoint is not a private address.
+    @discardableResult
+    public func applyM5FlashAutoRouting(endpointURL: String, modelID: String) -> Bool {
+        let endpoint = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard MiniBoxPrivateEndpoint.isPrivate(endpoint) else { return false }
+        let model = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        var fast = PrismProfile(backend: .openAICompatible, model: model.isEmpty ? "auto" : model, effort: .low, endpointURL: endpoint)
+        // Keep credentials already saved for this exact server. Never copy them from another one.
+        if let saved = [routing.summary, routing.visual, routing.agent, routing.audioBrief, routing.digest].first(where: {
+            $0.backend == .openAICompatible && $0.resolvedEndpointURL == fast.resolvedEndpointURL
+        }) {
+            fast.apiKey = saved.apiKey
+            fast.apiKeyEnvVar = saved.apiKeyEnvVar
+        }
+        var deep = fast
+        deep.effort = .xhigh
+        deep.timeoutSeconds = 180
+        routing = PrismRoutingTable(summary: fast, visual: fast, agent: deep, audioBrief: fast, digest: fast)
+        return true
+    }
+
     private func save() {
         if let encoded = try? JSONEncoder().encode(routing) {
             defaults.set(encoded, forKey: Self.routingStorageKey)

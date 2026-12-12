@@ -3,6 +3,13 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [5.0.0] - 2026-12-12
+
+- **Prumo** — Measure WCAG contrast or element size from the pixels of a SnapShot selection. Prumo only accepts a rule that fails right now, so an agent cannot claim a fix for a problem that was never there. It then measures the window again by itself and reports when the rule passes.
+- **Desfazer o Tempo** — Hold Space in Ticker to see what each card said before its last change, including the worst state of the past 8 hours. History follows the same alert when it is posted again or MiniBox restarts. Local agents can send a session ID so each one receives only its own replies. Unused Ticker synthesis code is gone.
+- **M5 Max smart routing** — When Prism has a private Flash server configured, Ticker uses it too: without thinking for card summaries and at low effort for Co-Pilot questions. Prism can route everyday work at low effort and the agent tier at xhigh. If the server is offline, both use the local Splash model, and Prism tells you. Ticker evidence stays on your private servers and never goes to a cloud provider.
+- **Obsidian Style Guide** — Rule R18 (`UI-CONTRAST-001`) sets a minimum text contrast of 4.5:1, and the automated audit blocks white text on bright fills.
+
 ## [4.5.0] - 2026-12-12
 
 - **Prism Studio** — Open diagrams, SVG, HTML, tables and code beside the conversation. Resize the pane, browse artifacts, switch between preview and source, or copy a visual as PNG.
