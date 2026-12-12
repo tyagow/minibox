@@ -248,16 +248,6 @@ public enum PrismSessionFilter: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var compactLabel: String {
-        switch self {
-        case .all: return "Tudo"
-        case .chat: return "Conversa"
-        case .youtube: return "YT"
-        case .transcript: return "Transc."
-        case .screenshot: return "Imagem"
-        }
-    }
-
     public var symbolName: String {
         switch self {
         case .all: return "square.grid.2x2"
@@ -265,16 +255,6 @@ public enum PrismSessionFilter: String, CaseIterable, Identifiable, Sendable {
         case .youtube: return "play.rectangle.fill"
         case .transcript: return "doc.text.fill"
         case .screenshot: return "photo.fill"
-        }
-    }
-
-    public var tintColor: Color {
-        switch self {
-        case .all: return Color(red: 0.36, green: 0.44, blue: 0.96)
-        case .chat: return Color(red: 0.22, green: 0.78, blue: 0.56)
-        case .youtube: return Color(red: 0.92, green: 0.24, blue: 0.22)
-        case .transcript: return Color(red: 0.96, green: 0.62, blue: 0.12)
-        case .screenshot: return Color(red: 0.22, green: 0.68, blue: 0.96)
         }
     }
 }
@@ -427,16 +407,6 @@ public struct PrismSessionSummary: Identifiable, Codable, Equatable, Sendable {
         guard let audioFilePath, !audioFilePath.isEmpty else { return nil }
         let url = URL(fileURLWithPath: audioFilePath)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
-    }
-
-    public var shortAgeLabel: String {
-        let secs = max(0, Int(Date().timeIntervalSince(updatedAt)))
-        if secs < 60 { return "now" }
-        let mins = secs / 60
-        if mins < 60 { return "\(mins)m" }
-        let hrs = mins / 60
-        if hrs < 24 { return "\(hrs)h" }
-        return "\(hrs / 24)d"
     }
 }
 
@@ -658,7 +628,7 @@ public struct PrismSessionRecord: Identifiable, Codable, Equatable, Sendable {
                 return line
             }
         }
-        return hasImage ? "Vision Capture · \(sourceAppName)" : "Prism Note · \(sourceAppName)"
+        return hasImage ? "Imagem · \(sourceAppName)" : "Nota · \(sourceAppName)"
     }
 }
 
@@ -984,10 +954,10 @@ public final class PrismSessionStore {
         \(details)
         """
         let turn = PrismStoredTurn(
-            prompt: "Distill for Ticker Stream (#\(channel) · \(ttlMinutes)m)",
-            displayPrompt: "Ticker Stream · #\(channel)",
+            prompt: "Resumir para o Radar (#\(channel) · \(ttlMinutes) min)",
+            displayPrompt: "Mandado ao Radar · #\(channel)",
             markdown: formattedMarkdown,
-            metrics: "Ticker Stream · \(ttlMinutes)m",
+            metrics: "Radar · \(ttlMinutes) min",
             tier: .quickSummary
         )
         let memory = PrismItemMemory(summary: headline, notes: [])

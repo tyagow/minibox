@@ -97,7 +97,7 @@ private func redactSensitiveJSONContainers(_ value: String) -> String {
     return current
 }
 
-func redactLikelySecrets(_ value: String) -> String {
+public func redactLikelySecrets(_ value: String) -> String {
     guard let credentialPattern else { return "[REDACTED]" }
     let containerRedacted = redactSensitiveJSONContainers(value)
     return credentialPattern.stringByReplacingMatches(in: containerRedacted, range: NSRange(containerRedacted.startIndex..., in: containerRedacted),
@@ -172,7 +172,7 @@ struct TickerContextSource: Identifiable {
     }
 
     init(snippet: MiniBoxPrismSnippet) {
-        label = "Prism · \(snippet.title)"
+        label = "Chat · \(snippet.title)"
         evidence = snippet.preview
         id = .init(source: "prism", itemID: snippet.id, contentHash: MiniBoxContextVault.sha256Hex(label + "\n" + evidence))
     }
@@ -213,7 +213,7 @@ struct TickerConnectedContext {
             case "skill":
                 return vault.entries.lazy.compactMap(TickerContextSource.init(skill:)).first { $0.id == ref }
             case "prism":
-                return bus.prismSnippets.lazy.map(TickerContextSource.init(snippet:)).first { $0.id == ref }
+                return bus.prismSnippets().lazy.map(TickerContextSource.init(snippet:)).first { $0.id == ref }
             default: return nil
             }
         }

@@ -10,6 +10,8 @@ public enum TickerTheme {
     /// Refined Broadcast Slate-Sky accent for MiniBox sidebar & defaults.
     public static let accent = Color(red: 0.24, green: 0.62, blue: 0.88)
     public static let accentDeep = Color(red: 0.14, green: 0.46, blue: 0.72)
+    /// Radar is warm because AIs call the user. Chat is violet because the user calls the AI.
+    public static let radar = Color(red: 1, green: 0.54, blue: 0.39)
     public static let breaking = Color(red: 0.88, green: 0.31, blue: 0.25)
     public static let urgent = Color(red: 0.90, green: 0.60, blue: 0.18)
 }
@@ -197,16 +199,6 @@ public enum TickerPriority: String, CaseIterable, Identifiable, Codable, Sendabl
             return .normal
         }
     }
-}
-
-public enum TickerTab: String, CaseIterable, Identifiable, Sendable {
-    case board = "Board"
-    case design = "Design"
-    case feeds = "Feeds"
-    case agents = "AI Agents"
-    case mcp = "MCP"
-
-    public var id: String { rawValue }
 }
 
 // MARK: - Standing AI Agent Instructions & MCP Activity
@@ -478,17 +470,17 @@ public enum TickerInstructionPackBuilder {
         TickerMCPToolSummary(
             name: "ticker_post",
             ownerAppID: "ticker",
-            description: "Post or upsert a concise headline on the live desktop Ticker HUD (supports details, source, channel, priority, url, dedupe_key, ttl_minutes, pinned)."
+            description: "Post or update a concise headline on Veto Radar, where the user sees it live (supports details, source, channel, priority, url, dedupe_key, ttl_minutes, pinned)."
         ),
         TickerMCPToolSummary(
             name: "ticker_update",
             ownerAppID: "ticker",
-            description: "Update an existing Ticker HUD item in place by UUID or dedupe_key."
+            description: "Update a Veto Radar item in place by UUID or dedupe_key."
         ),
         TickerMCPToolSummary(
             name: "ticker_list",
             ownerAppID: "ticker",
-            description: "List active headlines on the Ticker board filtered by channel, source, or limit."
+            description: "List active Veto Radar items filtered by channel, source, or limit."
         ),
         TickerMCPToolSummary(
             name: "ticker_dismiss",
@@ -498,7 +490,7 @@ public enum TickerInstructionPackBuilder {
         TickerMCPToolSummary(
             name: "ticker_clear",
             ownerAppID: "ticker",
-            description: "Clear Ticker headlines (optionally keeping pinned items or scoping to a single channel)."
+            description: "Clear Veto Radar items (optionally keeping pinned items or scoping to a single channel)."
         ),
         TickerMCPToolSummary(
             name: "ticker_channels",
@@ -508,12 +500,12 @@ public enum TickerInstructionPackBuilder {
         TickerMCPToolSummary(
             name: "ticker_subscribe_feed",
             ownerAppID: "ticker",
-            description: "Subscribe to, list, or remove live RSS/Atom feeds polled onto the Ticker HUD."
+            description: "Subscribe to, list, or remove live RSS/Atom feeds shown on Veto Radar."
         ),
         TickerMCPToolSummary(
             name: "ticker_set_visible",
             ownerAppID: "ticker",
-            description: "Show or hide the live desktop Ticker HUD overlay."
+            description: "Show or hide the floating Veto Radar window."
         ),
         TickerMCPToolSummary(
             name: "ticker_status",
@@ -581,7 +573,7 @@ public enum TickerInstructionPackBuilder {
         snapshot: TickerInstructionPackSnapshot
     ) -> String {
         """
-        ## MiniBox Desktop Ticker & Agent Bridge
+        ## MiniBox Veto Radar
 
         MCP: \(snapshot.mcpEndpointURL)
         \(TickerProtocolContract.initializeInstructions)
@@ -1423,9 +1415,6 @@ public final class TickerConfigStore {
         }
     }
 
-    /// In-memory active tab in `TickerMainView` so Command Palette or deep actions can jump directly to `AI Agents`.
-    public var activeTab: TickerTab = .board
-
     /// In-memory ring buffer of the last 25 MCP / agent hub calls for live visibility in the AI Agents Studio.
     public private(set) var recentMCPActivity: [TickerMCPActivityEntry] = []
 
@@ -1802,6 +1791,35 @@ public final class TickerStore {
             return nil
         }
         return item
+    }
+
+    /// Starts a conversation on a message that asked nothing, or whose question is closed. Old buttons must not come back.
+    func openConversation(itemID: UUID) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return false }
+        let previous = items[index]
+        guard let owner = previous.interaction?.ownerPrincipalID ?? previous.authenticatedPrincipalID else { return false }
+        var state = previous.interaction ?? .init(provenance: previous.source, ownerPrincipalID: owner)
+        state.status = .pending
+        state.multiTurn = true
+        state.actions = []
+        state.input = nil
+        state.blocks.removeAll { $0.isInput }
+        state.response = nil
+        state.agentReceipt = nil
+        state.deliveredToAgentAt = nil
+        state.deliveredVia = nil
+        state.deliveryError = nil
+        state.expiresAt = nil
+        items[index].interaction = state
+        if save() { return true }
+        items[index] = previous
+        return false
+    }
+
+    func restore(_ item: TickerItem) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[index] = item
+        save()
     }
 
     /// Posts a new headline, or updates an existing item in place when `dedupeKey` matches!

@@ -34,7 +34,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             } catch {
                 self.isActive = false
                 ToastHUD.shared.show(
-                    title: "Capture Failed",
+                    title: "A captura falhou",
                     subtitle: error.localizedDescription,
                     symbolName: "exclamationmark.triangle.fill",
                     accent: .orange,
@@ -49,7 +49,8 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         if isActive {
             dismissAll()
         }
-        guard let screen = NSScreen.main ?? NSScreen.screens.first,
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens.first,
               let displayID = screen.displayID else {
             return
         }
@@ -156,6 +157,10 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
                 canvas.selectionRect = initialSelection
             }
             canvas.delegate = self
+            if isMouseScreen {
+                canvas.hasPointer = true
+                canvas.currentMousePoint = canvas.convert(panel.convertPoint(fromScreen: mouseLocation), from: nil)
+            }
             panel.contentView = canvas
 
             panels.append(panel)
@@ -167,17 +172,24 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             }
         }
 
-        NSApp.activate(ignoringOtherApps: true)
+        // The panel takes the keyboard without making MiniBox the active app. An active MiniBox sends the user to the
+        // desktop of its other windows, and the app below loses its place in front.
         if let targetPanel {
             targetPanel.makeKeyAndOrderFront(nil)
-            if let content = targetPanel.contentView {
-                targetPanel.makeFirstResponder(content)
-            }
+            targetPanel.makeFirstResponder(targetPanel.contentView)
         }
         NSCursor.crosshair.set()
     }
 
     // MARK: - CaptureCanvasDelegate
+
+    /// The keyboard follows the pointer to another monitor until one of them has a selection.
+    public func canvasDidReceivePointer(_ canvas: CaptureCanvasView) {
+        guard let window = canvas.window, !window.isKeyWindow, !canvases.contains(where: { $0.selectionRect != nil }) else { return }
+        window.makeKey()
+        window.makeFirstResponder(canvas)
+        NSCursor.crosshair.set()
+    }
 
     public func canvasDidActivateSelection(_ canvas: CaptureCanvasView) {
         for other in canvases where other !== canvas {
@@ -202,19 +214,19 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         if copied {
             let subtitle: String
             if saved != nil {
-                subtitle = "\(Int(pixelSize.width)) × \(Int(pixelSize.height)) px • Saved to Gallery"
+                subtitle = "\(Int(pixelSize.width)) × \(Int(pixelSize.height)) px · guardada na galeria"
             } else {
                 subtitle = "\(Int(pixelSize.width)) × \(Int(pixelSize.height)) px"
             }
             ToastHUD.shared.show(
-                title: "Copied to Clipboard",
+                title: "Captura copiada",
                 subtitle: subtitle,
                 symbolName: "doc.on.clipboard.fill",
                 accent: .green
             )
         } else {
             ToastHUD.shared.show(
-                title: "Clipboard Copy Failed",
+                title: "Não consegui copiar",
                 symbolName: "exclamationmark.triangle.fill",
                 accent: .orange
             )
@@ -225,14 +237,14 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         onCaptureCompleted?(image)
         dismissAll()
 
-        NSApp.activate(ignoringOtherApps: true)
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.png]
         savePanel.canCreateDirectories = true
         savePanel.directoryURL = defaultSaveDirectory
         savePanel.nameFieldStringValue = ScreenCaptureService.defaultFilename()
-        savePanel.title = "Save Annotated Screenshot"
+        savePanel.title = "Salvar a captura"
 
+        savePanel.showHere()
         if savePanel.runModal() == .OK, let url = savePanel.url {
             do {
                 try ScreenCaptureService.savePNG(image, to: url)
@@ -249,14 +261,14 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
                     ScreenCaptureService.copyToClipboard(image)
                 }
                 ToastHUD.shared.show(
-                    title: "Saved Screenshot",
+                    title: "Captura salva",
                     subtitle: url.lastPathComponent,
                     symbolName: "checkmark.circle.fill",
                     accent: .green
                 )
             } catch {
                 ToastHUD.shared.show(
-                    title: "Save Failed",
+                    title: "Não consegui salvar",
                     subtitle: error.localizedDescription,
                     symbolName: "exclamationmark.triangle.fill",
                     accent: .red,
@@ -272,8 +284,8 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         dismissAll()
         PinnedImageManager.shared.pin(image: image, initialScreenRect: screenRect)
         ToastHUD.shared.show(
-            title: saved == nil ? "Pinned" : "Pinned & Saved",
-            subtitle: "Drag to move • Hover for actions",
+            title: saved == nil ? "Fixada na tela" : "Fixada na tela e guardada",
+            subtitle: "Arraste para mover. Passe o mouse para ver as ações",
             symbolName: "pin.fill",
             accent: .orange
         )
@@ -310,7 +322,7 @@ enum SnapShotHandoff {
     static func askPrism(_ image: CGImage) {
         guard let pngData = AnnotationRenderer.pngData(from: image) else {
             ToastHUD.shared.show(
-                title: "Unable to Encode Screenshot",
+                title: "Não consegui preparar a captura",
                 symbolName: "exclamationmark.triangle.fill",
                 accent: MiniBoxTheme.signalAmber,
                 duration: 2.5
@@ -327,8 +339,8 @@ enum SnapShotHandoff {
         let handled = MiniBoxHandoff.shared.sendImageForAnalysis(payload)
         if !handled {
             ToastHUD.shared.show(
-                title: "Prism is not enabled",
-                subtitle: "Enable Prism in MiniBox to analyze screenshots",
+                title: "O Chat está desligado",
+                subtitle: "Ligue nos ajustes do MiniBox",
                 symbolName: "exclamationmark.triangle.fill",
                 accent: MiniBoxTheme.signalAmber,
                 duration: 2.5

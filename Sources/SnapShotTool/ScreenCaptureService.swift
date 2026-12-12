@@ -4,7 +4,8 @@ import Foundation
 import MiniBoxCore
 @preconcurrency import ScreenCaptureKit
 
-public struct CapturedDisplay {
+/// Made once and never changed. `NSScreen` is used only on the main actor.
+public struct CapturedDisplay: @unchecked Sendable {
     public let screen: NSScreen
     public let displayID: CGDirectDisplayID
     public let image: CGImage
@@ -19,11 +20,11 @@ public enum ScreenCaptureError: Error, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .permissionDenied:
-            return "Screen Recording permission is required to capture the screen."
+            return "Falta a permissão para gravar a tela."
         case .noDisplaysFound:
-            return "No active displays found to capture."
+            return "Nenhum monitor ligado."
         case .captureFailed(let message):
-            return "Screen capture failed: \(message)"
+            return "A captura falhou: \(message)"
         }
     }
 }
@@ -51,38 +52,30 @@ public enum ScreenCaptureService {
         let currentPID = ProcessInfo.processInfo.processIdentifier
         let ownWindows = content.windows.filter { $0.owningApplication?.processID == currentPID }
 
-        var results: [CapturedDisplay] = []
-
-        for screen in screens {
+        // All monitors at the same moment, so a moving window is not in two pictures.
+        let shots = screens.compactMap { screen -> Task<CapturedDisplay, any Error>? in
             guard let displayID = screen.displayID,
-                  let scDisplay = content.displays.first(where: { $0.displayID == displayID }) else {
-                continue
-            }
-
+                  let scDisplay = content.displays.first(where: { $0.displayID == displayID }) else { return nil }
+            let scale = screen.backingScaleFactor
             let filter = SCContentFilter(display: scDisplay, excludingWindows: ownWindows)
             let config = SCStreamConfiguration()
-            let scale = screen.backingScaleFactor
             config.width = Int((screen.frame.width * scale).rounded())
             config.height = Int((screen.frame.height * scale).rounded())
             config.showsCursor = showsCursor
             config.capturesAudio = false
             config.scalesToFit = false
-
-            do {
-                let image = try await SCScreenshotManager.captureImage(
-                    contentFilter: filter,
-                    configuration: config
-                )
-                results.append(CapturedDisplay(
-                    screen: screen,
-                    displayID: displayID,
-                    image: image,
-                    scaleFactor: scale
-                ))
-            } catch {
-                throw ScreenCaptureError.captureFailed(error.localizedDescription)
+            return Task { @MainActor in
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                return CapturedDisplay(screen: screen, displayID: displayID, image: image, scaleFactor: scale)
             }
         }
+        // A monitor that fails or sleeps must not cancel the others.
+        var results: [CapturedDisplay] = []
+        var failure: (any Error)?
+        for shot in shots {
+            do { results.append(try await shot.value) } catch { failure = error }
+        }
+        if results.isEmpty, let failure { throw ScreenCaptureError.captureFailed(failure.localizedDescription) }
 
         guard !results.isEmpty else {
             throw ScreenCaptureError.noDisplaysFound
@@ -116,7 +109,7 @@ public enum ScreenCaptureService {
 
     public static func savePNG(_ image: CGImage, to url: URL) throws {
         guard let data = AnnotationRenderer.pngData(from: image) else {
-            throw ScreenCaptureError.captureFailed("Could not encode PNG data.")
+            throw ScreenCaptureError.captureFailed("não consegui gerar o PNG.")
         }
         try data.write(to: url, options: .atomic)
     }

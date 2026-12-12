@@ -75,7 +75,7 @@ public final class MiniBoxCalmRadar {
         revision &+= 1
     }
 
-    /// Signals observers (such as `LauncherHubView`) that live counts changed.
+    /// Signals observers (such as the search) that live counts changed.
     public func notifyChanged() {
         revision &+= 1
     }

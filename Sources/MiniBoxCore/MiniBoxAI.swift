@@ -291,7 +291,7 @@ public struct MiniBoxAIProfile: Codable, Equatable, Hashable, Sendable, Identifi
     }
 
     /// "org/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF:IQ3_S" reads "Qwen3.8 Flash Next". Packaging details help nobody.
-    static func shortName(_ model: String) -> String {
+    public static func shortName(_ model: String) -> String {
         let file = model.split(separator: "/").last.map(String.init) ?? model
         guard file.localizedCaseInsensitiveContains("gguf") else { return file }
         let packaging: Set<String> = ["gguf", "gsq", "rco", "mtp", "abliterated", "uncensored", "instruct", "aggressive"]
@@ -424,7 +424,7 @@ public enum MiniBoxPrivateEndpoint {
         return isPrivateHost(host)
     }
 
-    static func isPrivate(_ profile: MiniBoxAIProfile) -> Bool {
+    public static func isPrivate(_ profile: MiniBoxAIProfile) -> Bool {
         profile.backend.usesHTTP && !profile.backend.requiresAPIKey && isPrivate(profile.resolvedEndpointURL)
     }
 

@@ -11,18 +11,15 @@ public final class PrismMiniApp: MiniApp {
     public static let audioToggleActionID = "prism.audiobrief.toggle"
     public static let reopenHistoryActionID = "prism.history"
     public static let toggleVisibilityActionID = "prism.toggle-visibility"
-    public static let quickChatActionID = "prism.quick-chat"
+    public static let anonymousActionID = "prism.anonymous"
+    public static let diagramActionID = "prism.diagram"
     public static let voiceChatActionID = "prism.voice-chat"
-    /// ⌥⇧Space — Prism Quick Chat (opens an empty, immediately focused AI chat & web research card from anywhere).
-    public static let quickChatHotkey = HotkeyDescriptor(
-        keyCode: UInt32(kVK_Space),
-        carbonModifiers: UInt32(optionKey | shiftKey)
-    )
-    /// ⌥⇧V — Direct Voice Chat with Prism (opens Quick Chat already listening to your microphone).
-    public static let voiceChatHotkey = HotkeyDescriptor(
-        keyCode: UInt32(kVK_ANSI_V),
-        carbonModifiers: UInt32(optionKey | shiftKey)
-    )
+    public static let selectionActionID = "prism.selection"
+
+    /// One family for the direct actions: ⌥⇧ and the first letter, all under the left hand.
+    private static func direct(_ key: Int) -> HotkeyDescriptor {
+        HotkeyDescriptor(keyCode: UInt32(key), carbonModifiers: UInt32(optionKey | shiftKey))
+    }
     /// ⌥⌘E — Toggle Prism window visibility (hide / show active Prism Card without losing the session).
     public static let toggleVisibilityHotkey = HotkeyDescriptor(
         keyCode: UInt32(kVK_ANSI_E),
@@ -32,7 +29,7 @@ public final class PrismMiniApp: MiniApp {
     public static let defaultTickerTTLMinutes = 45
 
     public let id = "prism"
-    public let name = "Prism"
+    public let name = "Chat"
     public let tagline = "Interactive AI studio: instant summary card, Vision, De-Slop, 30s neural Audio Briefs & per-item memory."
     public let symbolName = "diamond.fill"
     /// Prism's own signature accent (Electric Indigo) — expresses its own identity while converging on MiniBoxContainer.
@@ -42,14 +39,20 @@ public final class PrismMiniApp: MiniApp {
         keyCode: UInt32(kVK_ANSI_E),
         carbonModifiers: UInt32(cmdKey | shiftKey)
     )
-    /// Global shortcut ⌘⇧E opens the floating Prism Card directly instead of popping a duplicate standalone window.
+    /// ⌘⇧E opens an empty chat. It reads nothing: not the selection, not the clipboard.
     public let supportsStandaloneWindow = false
 
     public let audioConfig: AudioBriefConfigStore
     public let speechEngine: SpeechEngine
     public let audioHUDController: AudioBriefPlayerHUDController
 
-    private let cardController = PrismFloatingCardController()
+    let chat = ChatCoordinator()
+    private let floating: ChatFloatingWindow
+    /// The host sets this to open its main window on the Chat page. The floating window then offers "Levar para a janela principal".
+    public var onOpenMainWindow: (() -> Void)? {
+        get { floating.onOpenMainWindow }
+        set { floating.onOpenMainWindow = newValue }
+    }
     private var pendingAudioSessionID: UUID?
     private var audioRecordSessionMap: [UUID: UUID] = [:]
     private var launchToken: UInt64 = 0
@@ -62,6 +65,7 @@ public final class PrismMiniApp: MiniApp {
         audioConfig: AudioBriefConfigStore = .shared
     ) {
         self.audioConfig = audioConfig
+        floating = ChatFloatingWindow(chat: chat)
         let engine = SpeechEngine()
         self.speechEngine = engine
         self.audioHUDController = AudioBriefPlayerHUDController(
@@ -73,7 +77,7 @@ public final class PrismMiniApp: MiniApp {
         _ = PrismSessionStore.shared
         _ = PrismWorkspaceStore.shared
 
-        cardController.onTriggerAudioBrief = { [weak self] text, source, sessionID in
+        chat.speak = { [weak self] text, source, sessionID in
             self?.briefText(text, source: source, sessionID: sessionID)
         }
 
@@ -138,7 +142,7 @@ public final class PrismMiniApp: MiniApp {
             MiniBoxEntityAction(
                 id: "prism.open",
                 targetAppID: "prism",
-                title: "Ask Prism",
+                title: "Perguntar ao Chat",
                 symbolName: "diamond.fill",
                 acceptedKinds: [.text, .link]
             ) { [weak self] entity in
@@ -152,7 +156,7 @@ public final class PrismMiniApp: MiniApp {
             MiniBoxEntityAction(
                 id: "prism.vision",
                 targetAppID: "prism",
-                title: "Ask Prism Vision",
+                title: "Perguntar ao Chat sobre a imagem",
                 symbolName: "sparkles",
                 acceptedKinds: [.image]
             ) { [weak self] entity in
@@ -192,8 +196,8 @@ public final class PrismMiniApp: MiniApp {
             MiniBoxMCPTool(
                 name: "prism_open",
                 ownerAppID: "prism",
-                description: "Open a live floating Prism comprehension card on the user's screen with text or an AI report (optionally running an initial instruction like a diagram or De-Slop).",
-                inputSchemaJSON: #"{"type":"object","properties":{"text":{"type":"string","description":"Text or report to open in Prism."},"source":{"type":"string","description":"Origin agent or app label (default: AI Agent)."},"instruction":{"type":"string","description":"Optional instruction to run immediately on the text."}},"required":["text"]}"#
+                description: "Open a Veto Chat window on the user's screen with text or an AI report (optionally running an initial instruction like a diagram or De-Slop).",
+                inputSchemaJSON: #"{"type":"object","properties":{"text":{"type":"string","description":"Text or report to open in Veto Chat."},"source":{"type":"string","description":"Origin agent or app label (default: AI Agent)."},"instruction":{"type":"string","description":"Optional instruction to run immediately on the text."}},"required":["text"]}"#
             ) { [weak self] argsJSON in
                 let args = MiniBoxMCPRegistry.decodeArguments(argsJSON)
                 let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -207,13 +211,10 @@ public final class PrismMiniApp: MiniApp {
                         method: "MCP"
                     )
                     if NSApp != nil {
-                        self.cardController.present(
-                            ingested: ingested,
-                            initialInstruction: (instruction?.isEmpty == false ? instruction : nil)
-                        )
+                        self.floating.present(ingested: ingested, instruction: instruction?.isEmpty == false ? instruction : nil)
                     }
                 }
-                return ("Opened Prism Card (\(text.count) chars).", false)
+                return ("Opened in Veto Chat (\(text.count) chars).", false)
             }
         )
 
@@ -221,7 +222,7 @@ public final class PrismMiniApp: MiniApp {
             MiniBoxMCPTool(
                 name: "prism_latest",
                 ownerAppID: "prism",
-                description: "List the user's recent Prism comprehension sessions (titles, IDs, source apps, and saved per-item memories) so agents can build on what the user was just reading.",
+                description: "List the user's recent Veto Chat conversations (titles, IDs, source apps, and saved per-item memories) so agents can build on what the user was just reading.",
                 inputSchemaJSON: #"{"type":"object","properties":{"limit":{"type":"integer","description":"Maximum sessions to return (default 5, max 20)."},"query":{"type":"string","description":"Optional search filter."}}}"#
             ) { argsJSON in
                 let args = MiniBoxMCPRegistry.decodeArguments(argsJSON)
@@ -336,8 +337,8 @@ public final class PrismMiniApp: MiniApp {
                 results.append(
                     MiniBoxSearchResult(
                         id: "prism.quickchat.ask",
-                        title: "Perguntar ao Prism: \"\(preview)\"",
-                        subtitle: "Resposta rápida em um novo Quick Chat (Splash / L1)",
+                        title: "Perguntar ao Chat: “\(preview)”",
+                        subtitle: "Resposta rápida numa conversa nova",
                         category: .action,
                         symbolName: "bubble.left.and.text.bubble.right.fill",
                         accent: accent,
@@ -350,12 +351,12 @@ public final class PrismMiniApp: MiniApp {
                 results.append(
                     MiniBoxSearchResult(
                         id: "prism.quickchat.web",
-                        title: "Pesquisar na Web (Prism): \"\(preview)\"",
-                        subtitle: "Busca live na web + síntese rápida com links",
+                        title: "Buscar na web: “\(preview)”",
+                        subtitle: "Resposta curta com os links",
                         category: .action,
                         symbolName: "globe.americas.fill",
                         accent: Color(red: 0.20, green: 0.72, blue: 0.96),
-                        badge: "Web Live",
+                        badge: "Web",
                         score: 16
                     ) { [weak self] in
                         self?.openQuickChat(
@@ -386,7 +387,7 @@ public final class PrismMiniApp: MiniApp {
                 MiniBoxRadarSignal(
                     id: "prism.latest.\(sessionID.uuidString)",
                     appID: "prism",
-                    label: "Último Prism · \(relativeLabel)",
+                    label: "Última conversa · \(relativeLabel)",
                     detail: latest.title,
                     symbolName: "diamond.fill",
                     accent: accent,
@@ -410,24 +411,40 @@ public final class PrismMiniApp: MiniApp {
     public var additionalShortcuts: [MiniAppShortcutAction] {
         [
             MiniAppShortcutAction(
-                id: Self.quickChatActionID,
-                title: "Quick Chat AI (Prism)",
-                symbolName: "bubble.left.and.text.bubble.right.fill",
-                defaultHotkey: Self.quickChatHotkey
+                id: Self.anonymousActionID,
+                title: "Chat anônimo",
+                symbolName: "theatermasks.fill",
+                defaultHotkey: Self.direct(kVK_ANSI_A)
             ) { [weak self] in
-                self?.openQuickChat()
+                self?.openAnonymousChat()
+            },
+            MiniAppShortcutAction(
+                id: Self.diagramActionID,
+                title: "Diagrama do texto copiado",
+                symbolName: "point.3.connected.trianglepath.dotted",
+                defaultHotkey: Self.direct(kVK_ANSI_D)
+            ) { [weak self] in
+                self?.drawClipboard()
             },
             MiniAppShortcutAction(
                 id: Self.voiceChatActionID,
-                title: "Falar com Prism (Voz)",
+                title: "Falar sobre o texto copiado",
                 symbolName: "mic.fill",
-                defaultHotkey: Self.voiceChatHotkey
+                defaultHotkey: Self.direct(kVK_ANSI_V)
             ) { [weak self] in
-                self?.openQuickChatWithVoice()
+                self?.talkAboutClipboard()
+            },
+            MiniAppShortcutAction(
+                id: Self.selectionActionID,
+                title: "Explicar o texto selecionado",
+                symbolName: "text.viewfinder",
+                defaultHotkey: Self.direct(kVK_ANSI_E)
+            ) { [weak self] in
+                self?.analyzeSelectedText()
             },
             MiniAppShortcutAction(
                 id: Self.clipboardActionID,
-                title: "Analyze Clipboard with Prism",
+                title: "Explicar o texto copiado",
                 symbolName: "doc.on.clipboard",
                 defaultHotkey: HotkeyDescriptor(
                     keyCode: UInt32(kVK_ANSI_E),
@@ -438,7 +455,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.sendToTickerActionID,
-                title: "Distill Selection → Ticker Stream",
+                title: "Mandar a seleção para o Radar",
                 symbolName: "dot.radiowaves.left.and.right",
                 defaultHotkey: HotkeyDescriptor(
                     keyCode: UInt32(kVK_ANSI_T),
@@ -449,7 +466,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.audioBriefActionID,
-                title: "Audio Brief Selected Text",
+                title: "Ouvir o texto selecionado",
                 symbolName: "waveform",
                 defaultHotkey: HotkeyDescriptor(
                     keyCode: UInt32(kVK_ANSI_L),
@@ -460,7 +477,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.audioToggleActionID,
-                title: "Play / Pause Audio Brief",
+                title: "Pausar ou continuar o áudio",
                 symbolName: "playpause.fill",
                 defaultHotkey: nil
             ) { [weak self] in
@@ -468,7 +485,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.toggleVisibilityActionID,
-                title: "Toggle Prism Window Visibility",
+                title: "Mostrar ou esconder o Chat",
                 symbolName: "eye.slash",
                 defaultHotkey: Self.toggleVisibilityHotkey
             ) { [weak self] in
@@ -476,7 +493,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppShortcutAction(
                 id: Self.reopenHistoryActionID,
-                title: "Reopen Last Prism Session",
+                title: "Reabrir a última conversa",
                 symbolName: "clock.arrow.circlepath",
                 defaultHotkey: nil
             ) { [weak self] in
@@ -487,33 +504,28 @@ public final class PrismMiniApp: MiniApp {
 
     public var menuActions: [MiniAppMenuAction] {
         [
-            MiniAppMenuAction(
-                id: "prism.selection",
-                title: "Summarize Selected Text",
-                symbolName: "diamond.fill",
-                shortcutHint: "⌘⇧E"
-            ) { [weak self] in
+            MiniAppMenuAction(id: id, title: "Chat vazio", symbolName: "bubble.left.fill", shortcutHint: "⌘⇧E") { [weak self] in
+                self?.openQuickChat()
+            },
+            MiniAppMenuAction(id: Self.anonymousActionID, title: "Chat anônimo", symbolName: "theatermasks.fill",
+                              shortcutHint: "⌥⇧A") { [weak self] in
+                self?.openAnonymousChat()
+            },
+            MiniAppMenuAction(id: Self.diagramActionID, title: "Diagrama do texto copiado",
+                              symbolName: "point.3.connected.trianglepath.dotted", shortcutHint: "⌥⇧D") { [weak self] in
+                self?.drawClipboard()
+            },
+            MiniAppMenuAction(id: Self.voiceChatActionID, title: "Falar sobre o texto copiado", symbolName: "mic.fill",
+                              shortcutHint: "⌥⇧V") { [weak self] in
+                self?.talkAboutClipboard()
+            },
+            MiniAppMenuAction(id: Self.selectionActionID, title: "Explicar o texto selecionado", symbolName: "text.viewfinder",
+                              shortcutHint: "⌥⇧E") { [weak self] in
                 self?.analyzeSelectedText()
             },
             MiniAppMenuAction(
-                id: Self.quickChatActionID,
-                title: "Quick Chat AI (Ask / Research)",
-                symbolName: "bubble.left.and.text.bubble.right.fill",
-                shortcutHint: "⌥⇧Space"
-            ) { [weak self] in
-                self?.openQuickChat()
-            },
-            MiniAppMenuAction(
-                id: Self.voiceChatActionID,
-                title: "Falar com Prism (Voz)",
-                symbolName: "mic.fill",
-                shortcutHint: "⌥⇧V"
-            ) { [weak self] in
-                self?.openQuickChatWithVoice()
-            },
-            MiniAppMenuAction(
                 id: Self.sendToTickerActionID,
-                title: "Distill Selection → Ticker Stream",
+                title: "Mandar a seleção para o Radar",
                 symbolName: "dot.radiowaves.left.and.right",
                 shortcutHint: "⌃⇧T"
             ) { [weak self] in
@@ -521,7 +533,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.audioBriefActionID,
-                title: "Audio Brief Selected Text",
+                title: "Ouvir o texto selecionado",
                 symbolName: "waveform",
                 shortcutHint: "⌘⇧L"
             ) { [weak self] in
@@ -529,7 +541,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.clipboardActionID,
-                title: "Analyze Clipboard",
+                title: "Explicar o texto copiado",
                 symbolName: "doc.on.clipboard",
                 shortcutHint: "⌃⇧E"
             ) { [weak self] in
@@ -537,7 +549,7 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.toggleVisibilityActionID,
-                title: "Toggle Prism Window (Hide / Show)",
+                title: "Mostrar ou esconder o Chat",
                 symbolName: "eye.slash",
                 shortcutHint: "⌥⌘E"
             ) { [weak self] in
@@ -545,21 +557,21 @@ public final class PrismMiniApp: MiniApp {
             },
             MiniAppMenuAction(
                 id: Self.reopenHistoryActionID,
-                title: "Reopen Last Prism Session",
+                title: "Reabrir a última conversa",
                 symbolName: "clock.arrow.circlepath"
             ) { [weak self] in
                 _ = self?.reopenLastSession()
             },
             MiniAppMenuAction(
                 id: "prism.open-file",
-                title: "Open Transcript or File…",
+                title: "Abrir arquivo ou transcrição…",
                 symbolName: "doc.text.magnifyingglass"
             ) { [weak self] in
                 self?.openTranscriptOrFile()
             },
             MiniAppMenuAction(
                 id: Self.audioToggleActionID,
-                title: "Play / Pause Audio Brief",
+                title: "Pausar ou continuar o áudio",
                 symbolName: "playpause.fill"
             ) { [weak self] in
                 self?.toggleAudioPlayback()
@@ -568,17 +580,44 @@ public final class PrismMiniApp: MiniApp {
     }
 
     public func triggerPrimaryAction() {
-        analyzeSelectedText()
+        launchToken &+= 1
+        floating.newChat()
     }
 
     // MARK: - Prism Card Actions
 
-    /// Starts Ticker dictation when Ticker is enabled. Otherwise opens Prism Quick Chat in voice mode.
-    public func openQuickChatWithVoice() {
-        if MiniBoxHandoff.shared.onTriggerGlobalVoice?() == true {
+    /// Opens the conversation that is never saved. It reads nothing.
+    public func openAnonymousChat() {
+        launchToken &+= 1
+        floating.openAnonymous()
+    }
+
+    public static var hasCopiedText: Bool { SelectedTextIngestor.clipboardHasText }
+
+    /// Draws the copied text at once. With nothing copied, the chat opens in diagram mode and waits for words.
+    public func drawClipboard() {
+        guard let clip = captureClipboardTextOrFile() else {
+            openQuickChat(mode: .visual)
             return
         }
-        openQuickChat(startVoiceListening: true)
+        withTranscript(clip) { [weak self] in self?.floating.present(ingested: $0, command: .diagrama) }
+    }
+
+    /// Does one thing with a text the center read from the screen. It stays on the model that read it, never another one.
+    public func act(on text: String, from app: String, request: String, draws: Bool, with profile: PrismProfile) {
+        launchToken &+= 1
+        let source = IngestedText(text: text, sourceAppName: app, method: "Tela")
+        floating.present(ingested: source, request: request, draws: draws, profile: profile)
+    }
+
+    /// Opens the chat already listening, with the copied text as the subject. A second press sends what was said.
+    public func talkAboutClipboard() {
+        if floating.sendDictation() { return }
+        guard let clip = captureClipboardTextOrFile() else {
+            openQuickChat(startVoiceListening: true)
+            return
+        }
+        withTranscript(clip) { [weak self] in self?.floating.presentVoice(about: $0) }
     }
 
     /// Opens an empty, auto-focused Prism Quick Chat card (optionally running an initial prompt immediately
@@ -599,19 +638,19 @@ public final class PrismMiniApp: MiniApp {
         // Security (P1): never switch an auto-running prompt to Pi Full Power with shell and file tools.
         let shouldPreferPi = preferPiFullPower
             || (!isAutoRunningPrompt && resolvedWorkspace != nil && PrismWorkspaceStore.shared.autoActivatePiOnFolderAttach)
-        cardController.presentQuickChat(
-            initialPrompt: initialPrompt,
+        floating.presentQuickChat(
+            prompt: initialPrompt,
             mode: mode,
             displayPrompt: displayPrompt,
             workspacePath: resolvedWorkspace,
-            sessionTitle: sessionTitle,
+            title: sessionTitle,
             preferPiFullPower: shouldPreferPi,
             autoRun: autoRun,
             startVoiceListening: startVoiceListening
         )
     }
 
-    /// `⌘⇧E`: opens the selected text. Without a selection it opens an empty chat and never sends the clipboard.
+    /// Opens the selected text. Without a selection it opens an empty chat and never sends the clipboard.
     /// Presses during a capture are ignored.
     public func analyzeSelectedText() {
         guard selectionCapture == nil else { return }
@@ -624,7 +663,7 @@ public final class PrismMiniApp: MiniApp {
                 return
             }
             self.launchToken &+= 1
-            self.cardController.newChat()
+            self.floating.newChat()
             if !AXIsProcessTrusted() {
                 ToastHUD.shared.show(
                     title: "Sem acesso ao texto selecionado",
@@ -654,8 +693,8 @@ public final class PrismMiniApp: MiniApp {
     public func distillSelectionToTickerStream() {
         guard MiniBoxHandoff.shared.canBroadcastToTicker else {
             ToastHUD.shared.show(
-                title: "Ticker Is Not Enabled",
-                subtitle: "Enable Ticker in MiniBox Settings to stream distilled headlines",
+                title: "O Radar está desligado",
+                subtitle: "Ligue nos ajustes do MiniBox",
                 symbolName: "dot.radiowaves.left.and.right",
                 accent: MiniBoxTheme.signalAmber
             )
@@ -683,7 +722,7 @@ public final class PrismMiniApp: MiniApp {
 
             let ttl = Self.configuredTickerTTLMinutes()
             ToastHUD.shared.show(
-                title: "Distilling for Ticker…",
+                title: "Resumindo para o Radar…",
                 subtitle: "Will stream for \(Self.formatTTL(ttl)) without opening a window",
                 symbolName: "dot.radiowaves.left.and.right",
                 accent: self.accentColor,
@@ -716,7 +755,7 @@ public final class PrismMiniApp: MiniApp {
                 details: distilled.details,
                 urlString: sourceURLString,
                 sourceAppID: "prism",
-                sourceName: "Prism · \(ingested.sourceAppName)",
+                sourceName: "Chat · \(ingested.sourceAppName)",
                 channel: distilled.channel,
                 priority: distilled.priority,
                 ttlMinutes: ttl
@@ -737,8 +776,8 @@ public final class PrismMiniApp: MiniApp {
 
             if delivered {
                 ToastHUD.shared.show(
-                    title: "Live on Ticker (\(Self.formatTTL(ttl)))",
-                    subtitle: "\(distilled.headline) · saved to Prism",
+                    title: "Está no Radar por \(Self.formatTTL(ttl))",
+                    subtitle: "\(distilled.headline) · guardado no Chat",
                     symbolName: "dot.radiowaves.left.and.right",
                     accent: MiniBoxTheme.signalGreen,
                     duration: 3.5
@@ -768,14 +807,14 @@ public final class PrismMiniApp: MiniApp {
 
     public func openTranscriptOrFile() {
         let panel = NSOpenPanel()
-        panel.title = "Open Transcript or Document in Prism"
-        panel.prompt = "Analyze in Prism"
+        panel.title = "Abrir documento no Chat"
+        panel.prompt = "Abrir"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = PrismDocumentLoader.allowedContentTypes
 
-        NSApp?.activate(ignoringOtherApps: true)
+        panel.showHere()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         openDocumentURL(url)
     }
@@ -792,7 +831,7 @@ public final class PrismMiniApp: MiniApp {
                 )
                 return
             }
-            cardController.present(ingested: ingested)
+            floating.present(ingested: ingested)
         } catch {
             ToastHUD.shared.show(
                 title: "Could Not Read File",
@@ -813,10 +852,12 @@ public final class PrismMiniApp: MiniApp {
         return SelectedTextIngestor.captureClipboardText()
     }
 
-    private func presentSmartIngested(
-        _ ingested: IngestedText,
-        initialInstruction: String? = nil
-    ) {
+    private func presentSmartIngested(_ ingested: IngestedText) {
+        withTranscript(ingested) { [weak self] in self?.floating.present(ingested: $0) }
+    }
+
+    /// A video link becomes its transcript first. A newer request cancels the older one.
+    private func withTranscript(_ ingested: IngestedText, then open: @escaping @MainActor (IngestedText) -> Void) {
         launchToken &+= 1
         let requestToken = launchToken
         if let videoID = PrismYouTubeTranscriptFetcher.extractVideoID(from: ingested.text) {
@@ -838,7 +879,7 @@ public final class PrismMiniApp: MiniApp {
                         sourceAppName: sourceLabel,
                         method: "YouTube Transcript"
                     )
-                    self.cardController.present(ingested: resolved, initialInstruction: initialInstruction)
+                    open(resolved)
                 } catch {
                     guard self.launchToken == requestToken else { return }
                     ToastHUD.shared.show(
@@ -848,38 +889,27 @@ public final class PrismMiniApp: MiniApp {
                         accent: MiniBoxTheme.signalAmber,
                         duration: 4.5
                     )
-                    self.cardController.present(ingested: ingested, initialInstruction: initialInstruction)
+                    open(ingested)
                 }
             }
             return
         }
-        cardController.present(ingested: ingested, initialInstruction: initialInstruction)
+        open(ingested)
     }
 
-    // MARK: - Saved Sessions & Ticker Drawer
+    // MARK: - Saved Sessions
 
     public func openSavedSession(id: UUID) {
         launchToken &+= 1
-        cardController.presentSavedSession(id: id)
-    }
-
-    public func revealTickerDrawer() {
-        if cardController.hasOpenCard { cardController.showWindow() }
-        else { openQuickChat() }
+        guard !floating.presentSaved(id) else { return }
+        ToastHUD.shared.show(title: "Não achei esta conversa", subtitle: "Ela pode ter sido apagada", symbolName: "bubble.left",
+                             accent: MiniBoxTheme.signalAmber)
     }
 
     /// ⌥⌘E: Hide / show the active Prism Card without closing or cancelling the session.
     /// If no Prism window is currently open, seamlessly reopens the most recent saved session.
     public func toggleWindowVisibility() {
-        // 1. If the Prism Card is already visible on screen, hide it cleanly.
-        if cardController.isVisible {
-            cardController.hideWindow()
-            return
-        }
-        // 2. Otherwise show the hidden Prism Card, or reopen last session, or open a fresh Quick Chat.
-        if cardController.toggleVisibility() {
-            return
-        }
+        if floating.toggleVisibility() { return }
         if !reopenLastSession() {
             openQuickChat()
         }
@@ -888,11 +918,11 @@ public final class PrismMiniApp: MiniApp {
     @discardableResult
     public func reopenLastSession() -> Bool {
         launchToken &+= 1
-        if cardController.reopenLastSession() {
+        if floating.reopenLast() {
             return true
         }
         ToastHUD.shared.show(
-            title: "No Saved Prism Sessions",
+            title: "Nenhuma conversa ainda",
             subtitle: "Select text and press ⌘⇧E to create your first session",
             symbolName: "clock.arrow.circlepath",
             accent: MiniBoxTheme.signalAmber
@@ -918,7 +948,7 @@ public final class PrismMiniApp: MiniApp {
         lastHandledImage = ingested
         lastHandledImageInstruction = payload.initialInstruction
         if NSApp != nil {
-            cardController.present(ingested: ingested, initialInstruction: payload.initialInstruction)
+            floating.present(ingested: ingested, instruction: payload.initialInstruction)
         }
     }
 
@@ -928,16 +958,16 @@ public final class PrismMiniApp: MiniApp {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.pendingAudioSessionID = nil
-            if let selected = await AudioBriefTextIngestor.captureSelectedText() {
-                self.audioHUDController.startBriefing(input: selected, directRead: false)
-            } else if let clip = AudioBriefTextIngestor.captureClipboardText() {
+            if let selected = await SelectedTextIngestor.captureSelectedText() {
+                self.audioHUDController.startBriefing(input: .init(selected), directRead: false)
+            } else if let clip = SelectedTextIngestor.captureClipboardText() {
                 ToastHUD.shared.show(
                     title: "Briefing Clipboard Text",
                     subtitle: "No selection detected — grant Accessibility for direct selection",
                     symbolName: "waveform",
                     accent: AudioBriefTheme.accent
                 )
-                self.audioHUDController.startBriefing(input: clip, directRead: false)
+                self.audioHUDController.startBriefing(input: .init(clip), directRead: false)
             } else {
                 ToastHUD.shared.show(
                     title: "No Text Selected",
@@ -947,20 +977,6 @@ public final class PrismMiniApp: MiniApp {
                 )
             }
         }
-    }
-
-    public func briefClipboard() {
-        guard let clip = AudioBriefTextIngestor.captureClipboardText() else {
-            ToastHUD.shared.show(
-                title: "Clipboard Has No Text",
-                subtitle: "Copy text first, then trigger Audio Brief",
-                symbolName: "doc.on.clipboard",
-                accent: MiniBoxTheme.signalAmber
-            )
-            return
-        }
-        pendingAudioSessionID = nil
-        audioHUDController.startBriefing(input: clip, directRead: false)
     }
 
     public func briefText(
@@ -975,73 +991,26 @@ public final class PrismMiniApp: MiniApp {
         let input = AudioBriefInput(
             text: trimmed,
             sourceAppName: source,
-            captureMethod: sessionID != nil ? "Prism Session" : "Direct"
+            captureMethod: sessionID != nil ? "Conversa" : "Direct"
         )
         audioHUDController.startBriefing(input: input, directRead: directRead)
-    }
-
-    public func playAudioRecord(_ record: AudioBriefRecord) {
-        audioHUDController.playRecord(record)
-    }
-
-    public func copyAudioFile(for record: AudioBriefRecord) {
-        audioHUDController.copyAudioFile(for: record)
     }
 
     public func toggleAudioPlayback() {
         audioHUDController.togglePlayPause()
     }
 
-    public func stopAudioPlayback() {
-        audioHUDController.stopPlayback()
-    }
-
     // MARK: - Views
 
     public func makeMainView() -> AnyView? {
         AnyView(
-            PrismMainView(
-                audioConfig: audioConfig,
-                speechEngine: speechEngine,
-                onLaunchWithText: { [weak self] text in
-                    self?.presentCard(for: text)
-                },
-                onLaunchFromClipboard: { [weak self] in
-                    self?.analyzeClipboard()
-                },
-                onOpenSession: { [weak self] id in
-                    self?.openSavedSession(id: id)
-                },
-                onAudioBriefText: { [weak self] text, source, sessionID in
-                    self?.briefText(text, source: source, sessionID: sessionID)
-                },
-                onPlayAudioRecord: { [weak self] record in
-                    self?.playAudioRecord(record)
-                },
-                onCopyAudioRecord: { [weak self] record in
-                    self?.copyAudioFile(for: record)
-                },
-                onToggleAudioPlayback: { [weak self] in
-                    self?.toggleAudioPlayback()
-                },
-                onStopAudioPlayback: { [weak self] in
-                    self?.stopAudioPlayback()
-                }
-            )
-        )
-    }
-
-    public func makeSettingsView() -> AnyView? {
-        AnyView(
-            PrismSettingsView(
-                audioConfig: audioConfig,
-                speechEngine: speechEngine
-            )
+            ChatHome(chat: chat) { [weak self] in self?.floating.moveToFloating() }
         )
     }
 }
 
-extension PrismMiniApp: MiniBoxPrismSnippetProvider {
+extension PrismMiniApp {
+    /// Notes that an answer in Radar may quote.
     public var contextSnippets: [MiniBoxPrismSnippet] {
         PrismSessionStore.shared.sortedIndex.prefix(20).compactMap { session in
             guard !session.preview.isEmpty else { return nil }

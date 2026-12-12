@@ -1,0 +1,205 @@
+import CoreGraphics
+import Foundation
+import MiniBoxCore
+
+/// The ways to read the same messages. Each one answers one question. The bar exists only in the floating window.
+public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, Sendable {
+    case bar, list, columns, focus, recap, paths, filter
+
+    static let maxBarHeight: CGFloat = 68
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .bar: "Barra"
+        case .list: "Lista"
+        case .columns: "Colunas"
+        case .focus: "Foco"
+        case .recap: "Novidades"
+        case .paths: "Caminhos"
+        case .filter: "Filtro"
+        }
+    }
+
+    public var question: String {
+        switch self {
+        case .bar: "Quem espera por mim?"
+        case .list: "O que precisa de mim?"
+        case .columns: "Quem disse o quê?"
+        case .focus: "Qual é a próxima decisão?"
+        case .recap: "O que mudou agora há pouco?"
+        case .paths: "O que cada opção muda?"
+        case .filter: "O que eu não li?"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .bar: "rectangle.compress.vertical"
+        case .list: "list.bullet"
+        case .columns: "rectangle.split.3x1"
+        case .focus: "viewfinder"
+        case .recap: "clock.arrow.circlepath"
+        case .paths: "arrow.triangle.branch"
+        case .filter: "line.3.horizontal.decrease"
+        }
+    }
+
+    /// The first size of the floating window in this view, before the user chooses one.
+    var firstSize: CGSize {
+        switch self {
+        case .bar: CGSize(width: 920, height: 56)
+        case .list, .focus: CGSize(width: 480, height: 580)
+        case .columns: CGSize(width: 820, height: 560)
+        case .recap, .filter: CGSize(width: 600, height: 560)
+        case .paths: CGSize(width: 680, height: 580)
+        }
+    }
+
+    /// Agents may still send the names of the older view modes.
+    init?(agentName: String) {
+        switch agentName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "bar", "barra", "strip", "pill", "calm_pill": self = .bar
+        case "list", "lista", "inbox", "inbox_stack", "stack", "split": self = .list
+        case "columns", "colunas", "board": self = .columns
+        case "focus", "foco": self = .focus
+        case "recap", "novidades", "history": self = .recap
+        case "paths", "caminhos": self = .paths
+        case "filter", "filtro": self = .filter
+        default: return nil
+        }
+    }
+}
+
+/// Where a Radar is. Each place remembers its own view and options.
+public enum TickerRadarPlace: String, Sendable { case floating, main }
+
+enum TickerRadarGrouping: String, CaseIterable, Codable, Sendable {
+    case need, agent, channel
+
+    var title: String {
+        switch self {
+        case .need: "Urgência"
+        case .agent: "IA"
+        case .channel: "Assunto"
+        }
+    }
+}
+
+/// What a row shows besides its sentence.
+enum TickerRadarDetail: String, CaseIterable, Codable, Sendable {
+    case summary, missing, origin, answers
+
+    var title: String {
+        switch self {
+        case .summary: "Resumo da sua IA"
+        case .missing: "O que falta saber"
+        case .origin: "Quem mandou e quando"
+        case .answers: "Responder sem abrir"
+        }
+    }
+}
+
+struct TickerRadarLayout: Codable, Equatable {
+    var view = TickerHUDPresentation.list
+    var listGrouping = TickerRadarGrouping.need
+    var columnGrouping = TickerRadarGrouping.agent
+    var details = Set(TickerRadarDetail.allCases)
+    var recapMinutes = 60
+    /// The size the user gave to each view of the floating window.
+    var sizes: [String: CGSize] = [:]
+    /// A suggestion the user closed never comes back.
+    var closedHints: Set<String> = []
+
+    static func key(_ place: TickerRadarPlace) -> String { "minibox.ticker.radar." + place.rawValue }
+
+    static func load(_ place: TickerRadarPlace, from defaults: UserDefaults) -> Self {
+        guard let data = defaults.data(forKey: key(place)), let saved = try? JSONDecoder().decode(Self.self, from: data) else { return .init() }
+        return saved
+    }
+
+    func save(_ place: TickerRadarPlace, to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key(place)) }
+    }
+}
+
+/// One heading and its messages, for the list and for the columns.
+struct TickerRadarGroup: Identifiable, Equatable {
+    let id: String
+    let title: String
+    var items: [TickerItem]
+
+    /// Keeps the order it receives, which already puts what needs the user first.
+    static func make(_ items: [TickerItem], by grouping: TickerRadarGrouping, place: (TickerItem) -> TickerPlacement) -> [Self] {
+        var groups: [Self] = []
+        for item in items {
+            let (id, title): (String, String) = switch grouping {
+            case .agent: (item.source, item.source)
+            case .channel: (item.channel, "#" + item.channel)
+            case .need: switch place(item) {
+                case .needsYou: ("0", "Precisa de você")
+                case .goodToKnow: ("1", "Vale saber")
+                case .filtered: ("2", "Filtradas")
+                }
+            }
+            if let index = groups.firstIndex(where: { $0.id == id }) { groups[index].items.append(item) }
+            else { groups.append(.init(id: id, title: title, items: [item])) }
+        }
+        return groups
+    }
+}
+
+/// The last minutes as one lane per AI.
+struct TickerRecap: Equatable {
+    let start: Date
+    let end: Date
+    let lanes: [TickerRadarGroup]
+    let counts: [TickerPlacement: Int]
+
+    init(_ items: [TickerItem], minutes: Int, now: Date = .now, place: (TickerItem) -> TickerPlacement) {
+        start = now.addingTimeInterval(-Double(minutes) * 60)
+        end = now
+        let recent = items.filter { [start] in $0.updatedAt >= start && $0.updatedAt <= now }.sorted { $0.updatedAt > $1.updatedAt }
+        lanes = TickerRadarGroup.make(recent, by: .agent, place: place)
+        counts = Dictionary(grouping: recent, by: place).mapValues(\.count)
+    }
+
+    var total: Int { counts.values.reduce(0, +) }
+
+    /// Messages that fall on the same spot of a lane.
+    struct Mark: Identifiable {
+        var items: [TickerItem]
+        let position: Double
+        var id: UUID { items[0].id }
+    }
+
+    /// 0 at the start of the period, 1 now. A burst becomes one larger mark instead of hiding behind one dot.
+    func marks(_ lane: TickerRadarGroup, place: (TickerItem) -> TickerPlacement) -> [Mark] {
+        var marks: [Mark] = []
+        for item in lane.items {
+            let position = min(1, max(0, item.updatedAt.timeIntervalSince(start) / max(1, end.timeIntervalSince(start))))
+            if let last = marks.last, last.position - position < 0.045 { marks[marks.count - 1].items.append(item) }
+            else { marks.append(.init(items: [item], position: position)) }
+        }
+        for index in marks.indices { marks[index].items.sort { place($0).rawValue < place($1).rawValue } }
+        return marks
+    }
+}
+
+/// One suggestion at a time. The app never changes the view by itself.
+struct TickerRadarHint: Equatable {
+    let id: String
+    let text: String
+    let view: TickerHUDPresentation
+
+    static func pick(layout: TickerRadarLayout, waitingAgents: Int, waiting: Int, filteredUrgent: Int) -> Self? {
+        let rules: [(Bool, Self)] = [
+            (waitingAgents >= 3, .init(id: "columns", text: "\(waitingAgents) IAs esperam você. Ver lado a lado?", view: .columns)),
+            (waiting >= 4, .init(id: "focus", text: "\(waiting) decisões na fila. Ver uma por vez?", view: .focus)),
+            (filteredUrgent >= 5, .init(id: "filter", text: "\(filteredUrgent) “urgentes” foram cortadas. Conferir?", view: .filter))
+        ]
+        guard layout.view == .list else { return nil }
+        return rules.first { $0.0 && !layout.closedHints.contains($0.1.id) }?.1
+    }
+}

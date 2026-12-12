@@ -1,29 +1,7 @@
 import Foundation
 import MiniBoxCore
 
-/// The two Ticker window states. The window height decides which one is on screen.
-public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Sendable {
-    case bar, inbox
-
-    static let maxBarHeight: CGFloat = 68
-
-    public var id: String { rawValue }
-    public var title: String { self == .bar ? "Barra" : "Inbox" }
-    public var symbolName: String { self == .bar ? "rectangle.compress.vertical" : "rectangle.stack" }
-
-    init(height: CGFloat) { self = height <= Self.maxBarHeight ? .bar : .inbox }
-
-    /// Agents may still send the names of the older view modes.
-    init?(agentName: String) {
-        switch agentName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "bar", "barra", "strip", "pill", "calm_pill": self = .bar
-        case "inbox", "inbox_stack", "stack", "split", "focus", "board": self = .inbox
-        default: return nil
-        }
-    }
-}
-
-/// One explicit change to the Ticker window, typed, spoken or sent by an agent.
+/// One explicit change to the Radar window, typed, spoken or sent by an agent.
 public struct TickerHUDCommand: Equatable, Sendable {
     public var presentation: TickerHUDPresentation?
     public var isVisible: Bool?
@@ -41,8 +19,8 @@ public struct TickerHUDCommand: Equatable, Sendable {
 
     public var summary: String {
         var parts: [String] = []
-        if let presentation { parts.append("Modo: \(presentation.title)") }
-        if let isVisible { parts.append(isVisible ? "Ticker visível" : "Ticker oculto") }
+        if let presentation { parts.append("Vista: \(presentation.title)") }
+        if let isVisible { parts.append(isVisible ? "Radar visível" : "Radar escondido") }
         if let focusFilter { parts.append("Filtro: \(focusFilter.displayName)") }
         if let dndEnabled { parts.append(dndEnabled ? "Não perturbe: ativo" : "Não perturbe: desativado") }
         if !muteChannels.isEmpty { parts.append("Silenciar: " + muteChannels.map { "#" + $0 }.joined(separator: ", ")) }
@@ -64,14 +42,19 @@ public struct TickerHUDCommand: Equatable, Sendable {
         case "barra", "modo barra", "abre a barra", "strip", "strip mode", "modo strip", "bar",
              "pilula", "modo pilula", "abre a pilula", "pill", "pill mode", "calm pill", "modo calmo":
             command.presentation = .bar
-        case "inbox", "modo inbox", "abre o inbox", "abre inbox", "abrir inbox", "open inbox", "open the inbox",
-             "inbox mode", "spatial inbox", "split", "modo split", "abre o split", "abre split", "split mode",
-             "open split", "split view", "modo foco", "focus mode":
-            command.presentation = .inbox
-        case "esconde o ticker", "esconde ticker", "esconder ticker", "oculta o ticker", "oculta ticker",
-             "ocultar ticker", "hide ticker", "hide the ticker":
+        case "inbox", "modo inbox", "abre o inbox", "abre inbox", "abrir inbox", "open inbox", "open the inbox", "inbox mode",
+             "lista", "modo lista", "list", "list view":
+            command.presentation = .list
+        case "colunas", "modo colunas", "lado a lado", "columns", "split", "modo split", "split view": command.presentation = .columns
+        case "foco", "modo foco", "uma por vez", "focus", "focus mode": command.presentation = .focus
+        case "novidades", "o que mudou", "what changed": command.presentation = .recap
+        case "caminhos", "mostra os caminhos", "paths": command.presentation = .paths
+        case "filtro", "o que foi cortado", "what was filtered": command.presentation = .filter
+        case "esconde o radar", "esconde radar", "esconder radar", "esconde o ticker", "esconde ticker", "esconder ticker",
+             "oculta o ticker", "oculta ticker", "ocultar ticker", "hide radar", "hide ticker", "hide the ticker":
             command.isVisible = false
-        case "mostra o ticker", "mostra ticker", "mostrar ticker", "show ticker", "show the ticker":
+        case "mostra o radar", "mostra radar", "mostrar radar", "mostra o ticker", "mostra ticker", "mostrar ticker",
+             "show radar", "show ticker", "show the ticker":
             command.isVisible = true
         case "dnd", "modo dnd", "ativa dnd", "ativar dnd", "liga dnd", "ligar dnd", "nao perturbe", "modo silencioso",
              "silencia tudo", "silenciar tudo", "enable dnd", "turn on dnd", "do not disturb", "quiet mode", "mute all":

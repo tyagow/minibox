@@ -3,17 +3,17 @@ import SwiftUI
 
 /// Category badge for results shown in the unified MiniBox Command Palette (`⌘K` / `⌘⇧K`).
 public enum MiniBoxSearchCategory: String, CaseIterable, Identifiable, Sendable {
-    case action = "Actions"
-    case prism = "Prism"
-    case screenshot = "Screenshots"
-    case ticker = "Ticker"
+    case action = "Ações"
+    case prism = "Chat"
+    case screenshot = "Capturas"
+    case ticker = "Radar"
 
     public var id: String { rawValue }
 
     public var symbolName: String {
         switch self {
         case .action: return "bolt.fill"
-        case .prism: return "diamond.fill"
+        case .prism: return "bubble.left.fill"
         case .screenshot: return "camera.viewfinder"
         case .ticker: return "dot.radiowaves.left.and.right"
         }
@@ -96,26 +96,23 @@ public final class MiniBoxCommandSearch {
         return Array(all.prefix(limit))
     }
 
-    /// Simple case-insensitive substring scorer (higher = better match; nil = no match when query non-empty).
+    /// Higher is better, nil is no match. Accents and capital letters do not count.
     public static func matchScore(query: String, title: String, subtitle: String = "", extra: String = "") -> Int? {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty { return 50 }
-        let t = title.lowercased()
-        if t == q { return 100 }
-        if t.hasPrefix(q) { return 90 }
-        if t.contains(q) { return 80 }
-        let s = subtitle.lowercased()
-        if s.contains(q) { return 65 }
-        let e = extra.lowercased()
-        if e.contains(q) { return 55 }
-        // Multi-word AND match across combined text
-        let tokens = q.split(separator: " ").map(String.init)
-        if tokens.count > 1 {
-            let combined = "\(t) \(s) \(e)"
-            if tokens.allSatisfy({ combined.contains($0) }) {
-                return 60
-            }
-        }
-        return nil
+        let query = folded(query)
+        if query.isEmpty { return 50 }
+        let title = folded(title), subtitle = folded(subtitle), extra = folded(extra)
+        if title == query { return 100 }
+        if title.hasPrefix(query) { return 90 }
+        if title.contains(query) { return 80 }
+        if subtitle.contains(query) { return 65 }
+        if extra.contains(query) { return 55 }
+        let words = query.split(separator: " ")
+        guard words.count > 1 else { return nil }
+        let all = "\(title) \(subtitle) \(extra)"
+        return words.allSatisfy { all.contains($0) } ? 60 : nil
+    }
+
+    public nonisolated static func folded(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

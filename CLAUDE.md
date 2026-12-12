@@ -57,7 +57,7 @@ Sources/
 ├── MiniBoxCore/      # Shared SDK: MiniApp protocol, MiniBoxContainer & MiniAppTabBar, MiniBoxAI (12 providers + automatic Local→Cloud fallback), MiniBoxAIKeyVault, MiniBoxHandoff & MiniAppEntityShareMenu, MiniBoxMCPRegistry, MiniBoxCommandSearch, MiniBoxUpdater (GitHub Releases auto-update + SHA-256 verification + atomic swap/relaunch), MiniAppRegistry, HotkeyManager, ToastHUD, Permissions, ContractValidator
 ├── SnapShotTool/     # Mini-app #1: Flameshot-style capture + annotations + auto-save gallery + Ask Prism (⌘I) + MCP snapshot_latest
 ├── PrismTool/        # Mini-app #2: Interactive AI Studio (⌘⇧E card, ⌃⇧E clipboard, ⌘⇧L 30s neural Audio Brief + MP3 export, Vision, De-Slop, Auto-Visual + Mermaid self-heal, scalable History + Per-Item Memory + System Context loader, Benchmark Lab, MCP prism_open/prism_latest/audiobrief_speak)
-├── TickerTool/       # Mini-app #3: Agent decisions & alerts in one window with 2 states, Barra and Inbox (⌘⇧T) + RSS/Atom feeds + private HTTPS streams + AI Agents Instructions Studio + Unified MiniBox MCP Hub (`127.0.0.1:4789/mcp`)
+├── TickerTool/       # Mini-app #3: Agent decisions & alerts in one window with 2 states, Barra and Inbox (⌥⇧⌘T) + RSS/Atom feeds + private HTTPS streams + AI Agents Instructions Studio + Unified MiniBox MCP Hub (`127.0.0.1:4789/mcp`)
 ├── <YourName>Tool/   # Every community/AI mini-app lives in its own isolated module here
 ├── MiniBoxCatalog/   # Single testable registration point for ALL mini-apps
 └── MiniBoxApp/       # Host shell: top Menu Bar item, native sidebar Hub (⌘⇧M), Unified Command Palette (⌘K / ⌘⇧K), Settings (AI Providers & Fallback, Shortcuts)
@@ -112,7 +112,7 @@ When asked to add a new mini-app or feature to MiniBox, execute these steps in e
 2. Choose the UI pattern for the mini-app:
    - **Windowed tool** (most tools: JSON formatter, color picker, regex tester, notes, timer): return `AnyView(YourMainView())` from `makeMainView()` — MiniBox automatically hosts it in a standalone window!
    - **Overlay / instant action tool** (like `SnapShot`): implement `triggerPrimaryAction()` and return `nil` from `makeMainView()`.
-   - **Optional settings tab**: return `AnyView(YourSettingsView())` from `makeSettingsView()`.
+   - **A setting** is a `SettingEntry` in `Sources/MiniBoxApp/Settings/`, never a screen of the mini-app. Add one only when the choice has no control beside its use.
 
 ### Step 2 — Scaffold
 ```bash

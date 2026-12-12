@@ -39,7 +39,7 @@ struct PrismVisualAndScrollTests {
         flowchart LR
         """, tier: .quickSummary)
         let items = PrismChatArtifact.extract([first, next])
-        #expect(items.map(\.badge) == ["Mermaid", "SVG", "Tabela", "Código", "HTML"])
+        #expect(items.map(\.badge) == ["Diagrama", "SVG", "Tabela", "Código", "Página"])
         #expect(items.map(\.id.turn) == [first.id, first.id, next.id, next.id, next.id])
         #expect(items.map(\.id.index) == [1, 2, 0, 1, 2])
         #expect(items[3].source == "  let a = 1")
@@ -68,6 +68,18 @@ struct PrismVisualAndScrollTests {
         #expect(turn.toStoredTurn().markdown == "Fim")
         #expect(PrismStreamText.decodeSpeed(["timings": ["predicted_per_second": 172.5]]) == 172.5)
         #expect(PrismStreamText.decodeSpeed(["stream_tokens_per_second": 81.0]) == 81)
+    }
+
+    @Test("The user's own server is local, has a short name and is found by it")
+    func ownServerInModelList() {
+        typealias Search = PrismModelSwitcherSearch
+        var row = Search.Row(backend: .openAICompatible, model: .init(id: "SC117/Qwen3.8-Flash-Next-GSQ-RCO-abliterated-GGUF:IQ3_S"))
+        #expect(row.category == .cloud)
+        row.isOwnServer = true
+        #expect(row.category == .local)
+        #expect(row.name == "Qwen3.8 Flash Next")
+        #expect(Search.filter([row], query: "m5").count == 1)
+        #expect(Search.filter([row], query: "flash", category: .local).count == 1)
     }
 
     @Test func modelSwitcherRanksTiersHarnessesAndModels() {

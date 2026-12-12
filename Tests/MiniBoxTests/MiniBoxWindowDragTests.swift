@@ -5,10 +5,9 @@ import Testing
 
 @MainActor
 struct MiniBoxWindowDragTests {
-    @Test func installationIsIdempotentAndWindowOwned() {
+    @Test func installationDoesNotKeepTheWindow() {
         _ = NSApplication.shared
         weak var released: NSPanel?
-        weak var tracker: NSGestureRecognizer?
         autoreleasepool {
             let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 120),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -16,15 +15,13 @@ struct MiniBoxWindowDragTests {
             panel.isReleasedWhenClosed = false
             panel.isMovable = false
             MiniBoxWindowDragInstaller.install(on: panel)
-            tracker = panel.contentView?.gestureRecognizers.last
             MiniBoxWindowDragInstaller.install(on: panel)
             #expect(panel.isMovable)
             #expect(panel.styleMask.contains(.nonactivatingPanel))
-            #expect(tracker != nil && tracker === panel.contentView?.gestureRecognizers.last)
+            #expect(MiniBoxWindowDrag.shared.hasPolicy(panel))
             panel.close()
         }
         #expect(released == nil)
-        #expect(tracker == nil)
     }
 
     @Test func controlsAndResizeEdgesRemainNative() {

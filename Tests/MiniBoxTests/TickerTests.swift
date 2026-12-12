@@ -28,7 +28,7 @@ struct TickerTests {
         #expect(violations.isEmpty, "Violations: \(violations)")
 
         #expect(app.id == "ticker")
-        #expect(app.name == "Ticker")
+        #expect(app.name == "Radar")
         #expect(app.symbolName == "dot.radiowaves.left.and.right")
         #expect(app.category == .productivity)
         #expect(app.supportsStandaloneWindow == false)
@@ -38,7 +38,6 @@ struct TickerTests {
         ))
         #expect(app.additionalShortcuts.contains(where: { $0.id == TickerMiniApp.quickPostActionID }))
         #expect(app.makeMainView() != nil)
-        #expect(app.makeSettingsView() != nil)
     }
 
     @Test("TickerStore persists items, orders pinned/breaking first, and prunes expired entries")
@@ -822,7 +821,7 @@ struct TickerTests {
         ) { _ in ("ok", false) }
 
         let claudeMD = TickerInstructionPackBuilder.claudeMarkdownSnippet(config: config, extraMCPTools: [extraTool])
-        #expect(claudeMD.contains("## MiniBox Desktop Ticker & Agent Bridge"))
+        #expect(claudeMD.contains("## MiniBox Veto Radar"))
         #expect(claudeMD.contains("Deploys, PR reviews, AI launches"))
         #expect(claudeMD.contains("Dismiss alerts once resolved."))
         #expect(claudeMD.contains("minibox_agent_instructions"))
@@ -1011,8 +1010,10 @@ struct TickerTests {
 
         let actionMatches = MiniBoxCommandSearch.shared.search(query: "AI Agents Studio")
         let studioAction = try #require(actionMatches.first(where: { $0.id == "ticker.action.open-agents-studio" }))
+        var opened = false
+        app.onOpenConnections = { opened = true }
         studioAction.perform()
-        #expect(app.config.activeTab == .agents)
+        #expect(opened)
     }
 
     @MainActor

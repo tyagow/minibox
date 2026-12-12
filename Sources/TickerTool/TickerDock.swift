@@ -1,0 +1,341 @@
+import AppKit
+import MiniBoxCore
+import SwiftUI
+
+/// The bottom of an open message: one line of status, one field, and the sender's buttons.
+/// Return always does something: the private AI answers, or the words go to the sender. Only a button decides.
+struct TickerDock: View {
+    @Environment(\.miniboxScale) private var metrics
+    let controller: TickerHUDController
+    let palette: TickerHUDPalette
+    let item: TickerItem
+    @Bindable var draft: TickerDecisionSession.Draft
+    @State private var host = TickerHostWindowBox()
+    @State private var copied = false
+    @FocusState private var focused: TickerDecisionSession.Draft.Field?
+
+    private var store: TickerStore { controller.store }
+    private var voice: TickerVoiceInputController { controller.decisionVoice }
+    private var isOpen: Bool { item.hasPendingInteraction && item.streamID == nil }
+    private var text: String { draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// The open question stays frozen, but receipts advance in place.
+    private var live: TickerItem {
+        guard !item.hasPendingInteraction, let current = store.items.first(where: { $0.id == item.id }),
+              current.interaction?.response?.id == item.interaction?.response?.id else { return item }
+        return current
+    }
+    private var actions: [TickerCardAction] { isOpen ? item.interaction?.actions ?? [] : [] }
+    /// The sender asked for words, so Return is the answer.
+    private var replyAction: TickerCardAction? { TickerDecisionSession.Draft.replyAction(in: actions) }
+    private var prepared: TickerCardAction? { actions.first { $0.id == draft.preparedActionID } }
+
+    var body: some View {
+        if controller.sentID == item.id { sent.transition(.scale(scale: 0.9).combined(with: .opacity)) } else { dock }
+    }
+
+    @State private var checks = 0
+    private var sent: some View {
+        HStack(spacing: metrics.space(9)) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(20), weight: .semibold))
+                .foregroundStyle(MiniBoxTheme.signalGreen).symbolEffect(.bounce, value: checks)
+            Text("Enviado para \(item.source)").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
+        }
+        .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(44))
+        .onAppear { checks += 1 }
+    }
+
+    private var dock: some View {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            status
+            if let prepared { confirmation(prepared) }
+            else if draft.inputText.isEmpty { suggestions }
+            else { TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item)) }
+            field
+            if let error = voice.state.errorMessage ?? draft.commitFeedback {
+                Text(error).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.signalAmber).fixedSize(horizontal: false, vertical: true)
+            }
+            if isOpen, prepared == nil { buttons }
+        }
+        .foregroundStyle(palette.primaryText)
+        .background(TickerHostWindowBinder(box: host))
+        .modifier(TickerDraftFocus(draft: draft, focused: $focused, owns: { $0 == .note }))
+        .onChange(of: draft.inputText) { draft.commitFeedback = nil }
+    }
+
+    // MARK: - Status
+
+    private var status: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { time in
+            let state = live.interaction
+            if let line = TickerReceiptLine.evaluate(for: state, sender: item.source, isListening: isListening(state), now: time.date) {
+                HStack(spacing: metrics.space(7)) {
+                    Circle().fill(line.tone.color).frame(width: 7, height: 7)
+                    Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                    if line.tone == .waiting, let state, let response = state.response {
+                        Button(copied ? "Copiado" : "Copiar para a IA") { copy(response, of: state) }
+                            .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
+                    }
+                }.font(metrics.font(.callout))
+            }
+        }
+    }
+
+    private func isListening(_ state: TickerInteractionState?) -> Bool {
+        guard let state else { return false }
+        let broker = TickerResponseBroker.shared
+        return broker.hasLiveListener(for: state)
+            || broker.hasActiveListeners(for: state.interactionID, ownerPrincipalID: state.ownerPrincipalID)
+    }
+
+    private func copy(_ response: TickerUserResponse, of state: TickerInteractionState) {
+        var words = "[MiniBox 2-Way Reply] interaction_id=\(state.interactionID) response_id=\(response.id.uuidString) action=\(response.actionID) note=\(response.inputText ?? "")"
+        let fields = response.toDictionary().filter { ["form_values", "selected_choices", "checked_ids"].contains($0.key) }
+        if !response.formValues.isEmpty || !response.selectedChoices.isEmpty || !response.checkedIDs.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys) {
+            words += "\n" + String(decoding: data, as: UTF8.self)
+        }
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(words, forType: .string)
+    }
+
+    // MARK: - One tap instead of typing
+
+    @ViewBuilder private var suggestions: some View {
+        if isOpen, replyAction == nil, controller.conversation(item).isEmpty, !controller.engine.thinking.contains(item.id) {
+            let lacks = controller.lacksContext(item)
+            TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
+                if lacks, item.canReachSender {
+                    TickerPill(title: "Pedir o que falta") { controller.askForContext(item) }
+                        .help("Manda para \(item.source): “\(controller.contextRequest(item))”")
+                }
+                ForEach(["O que muda para mim?", "E se eu não fizer nada?"], id: \.self) { question in
+                    TickerPill(title: question) { controller.talk(question, about: item) }
+                }
+            }
+        }
+    }
+
+    // MARK: - The field
+
+    private var placeholder: String {
+        if voice.state.isListening { return "Ouvindo…" }
+        if let id = draft.pendingInputActionID, let action = actions.first(where: { $0.id == id }) { return "Escreva e tecle Enter: “\(action.label)”" }
+        if prepared != nil { return "Recado junto (opcional)…" }
+        if replyAction != nil {
+            let own = item.interaction?.input?.placeholder ?? ""
+            return own.isEmpty ? "Responda para \(item.source)…" : own
+        }
+        return item.canReachSender ? "Pergunte ou peça algo…" : "Pergunte à sua IA…"
+    }
+
+    private var field: some View {
+        let listening = voice.state.isListening
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(13), style: .continuous)
+        let border: Color = listening ? MiniBoxTheme.vermilion : draft.pendingInputActionID != nil ? MiniBoxTheme.signalAmber
+            : focused == .note ? .mint.opacity(0.6) : .white.opacity(0.14)
+        return HStack(alignment: .bottom, spacing: metrics.space(6)) {
+            TextField(placeholder, text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
+                .textFieldStyle(.plain).font(metrics.font(.body)).lineLimit(1...5)
+                .focused($focused, equals: .note).onSubmit(submit)
+                .frame(minHeight: metrics.controlHeight(28))
+            round(listening ? "stop.fill" : "mic.fill", listening ? "Parar e mandar" : "Falar", isOn: listening, color: MiniBoxTheme.vermilion) {
+                controller.dictate(about: item)
+            }
+            round("arrow.up", "Mandar (Enter)", isOn: !text.isEmpty, color: .mint, action: submit).disabled(text.isEmpty && !listening)
+        }
+        .padding(.leading, metrics.space(13)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
+        .background(.white.opacity(0.06), in: shape)
+        .overlay(shape.strokeBorder(border, lineWidth: 1))
+        .contentShape(shape).onTapGesture { focused = .note }
+    }
+
+    private func round(_ symbol: String, _ help: String, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
+                .foregroundStyle(isOn ? .black : palette.secondaryText)
+                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
+                .background(isOn ? color : .white.opacity(0.08), in: Circle()).contentShape(Circle())
+        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
+
+    private func submit() {
+        if voice.state.isListening { voice.stopListening(commitFinal: true); return }
+        guard !text.isEmpty else { return }
+        if prepared != nil {
+            draft.commitFeedback = "Clique em Enviar para confirmar."
+        } else if let action = draft.keyboardAction(in: actions, command: false) {
+            send(action)
+        } else {
+            controller.talk(draft.inputText, about: item)
+        }
+    }
+
+    // MARK: - Decisions
+
+    private func confirmation(_ action: TickerCardAction) -> some View {
+        TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
+            Text("Enviar “\(action.label)” para \(item.source)?").font(metrics.font(.body).weight(.semibold))
+                .frame(minHeight: metrics.controlHeight(28))
+            TickerPill(title: "Enviar", isPrimary: true) { send(action) }
+            TickerPill(title: "Não") { draft.discard() }
+        }
+    }
+
+    private var buttons: some View {
+        // The field and its arrow already are the "reply" button.
+        let shown = actions.filter { $0.id != replyAction?.id || $0.id == draft.pendingInputActionID }
+        return TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
+            ForEach(shown) { action in
+                let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : .primaryMint)
+                let isPlain = action.style == .secondary
+                Button { send(action) } label: {
+                    HStack(spacing: metrics.space(6)) {
+                        if let symbol = action.symbol ?? (action.requiresInput && !hasInput ? "pencil" : nil) { Image(systemName: symbol) }
+                        Text(action.label).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(metrics.font(13, weight: .semibold))
+                    .foregroundStyle(isPlain ? palette.primaryText : token.foregroundColor)
+                    .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(34))
+                    .background(isPlain ? .white.opacity(0.1) : token.backgroundColor, in: Capsule()).contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(text.isEmpty ? action.label : "“\(action.label)”, junto com o que você escreveu")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            Button("") { if let action = draft.keyboardAction(in: actions, command: true) { send(action) } else { submit() } }
+                .keyboardShortcut(.return, modifiers: .command).opacity(0).accessibilityHidden(true)
+        }
+    }
+
+    private var hasInput: Bool {
+        !text.isEmpty || draft.formValues.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private func send(_ action: TickerCardAction) {
+        guard !draft.isSuperseded, !voice.state.isListening, voice.state != .requestingPermission else { return }
+        if action.requiresInput, !hasInput {
+            draft.pendingInputActionID = action.id
+            host.window?.makeKeyAndOrderFront(nil)
+            focused = .note
+            return
+        }
+        guard let result = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) else { return }
+        switch result {
+        case .committed, .alreadyResponded: controller.didRespond(to: item.id)
+        case .conflict(let existing): draft.commitFeedback = "Já respondido com “\(existing.actionLabel)”."
+        case .closed(.expired): draft.commitFeedback = "Esta pergunta expirou."
+        case .closed, .invalidAction, .notFound: draft.commitFeedback = "Esta pergunta já foi encerrada."
+        case .persistenceFailed(let reason): draft.commitFeedback = "Não consegui salvar: \(reason)"
+        }
+    }
+}
+
+/// Keeps the cursor and the selection of a draft when its window, its place or its size changes.
+struct TickerDraftFocus: ViewModifier {
+    let draft: TickerDecisionSession.Draft
+    var focused: FocusState<TickerDecisionSession.Draft.Field?>.Binding
+    let owns: (TickerDecisionSession.Draft.Field) -> Bool
+    @State private var host = TickerHostWindowBox()
+
+    func body(content: Content) -> some View {
+        content
+            .background(TickerHostWindowBinder(box: host))
+            .onChange(of: draft.isSuperseded) { _, stale in if stale { focused.wrappedValue = nil } }
+            .onChange(of: focused.wrappedValue) { _, field in if let field { draft.focusedField = field } }
+            .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+                guard let field = focused.wrappedValue, let editor = note.object as? NSTextView,
+                      let window = host.window, editor.window === window, window.firstResponder === editor else { return }
+                draft.focusedField = field
+                draft.selection = editor.selectedRange()
+            }
+            .task { await restore() }
+    }
+
+    private func restore() async {
+        guard let field = draft.focusedField, owns(field) else { return }
+        let range = draft.selection
+        // Wait for the destination hosting view to be attached before claiming its field editor.
+        for _ in 0..<12 {
+            guard !Task.isCancelled else { return }
+            if let window = host.window, window.isVisible {
+                window.makeKeyAndOrderFront(nil)
+                focused.wrappedValue = field
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        guard let range else { return }
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled, focused.wrappedValue == field else { return }
+            if let editor = host.window?.firstResponder as? NSTextView, NSMaxRange(range) <= editor.string.utf16.count {
+                editor.setSelectedRange(range)
+                editor.scrollRangeToVisible(range)
+                return
+            }
+        }
+    }
+}
+
+// MARK: - What the sender is doing, in one honest line
+
+struct TickerReceiptLine: Equatable {
+    enum Tone {
+        case live, waiting, done, failed, quiet
+        var color: Color {
+            switch self {
+            case .live, .done: MiniBoxTheme.signalGreen
+            case .waiting: MiniBoxTheme.signalAmber
+            case .failed: TickerTheme.breaking
+            case .quiet: .white.opacity(0.35)
+            }
+        }
+    }
+    let tone: Tone
+    let text: String
+
+    /// Transport proves that the agent read the words. Only the agent itself can say that it is working or done.
+    static func evaluate(for state: TickerInteractionState?, sender: String, isListening: Bool, now: Date = Date()) -> Self? {
+        guard let state else { return nil }
+        let detail = (state.agentReceipt?.detail).flatMap { $0.isEmpty ? nil : ": " + $0 } ?? ""
+        switch state.effectiveStatus {
+        case .pending, .viewed:
+            let until = state.expiresAt.map { " · expira " + left(until: $0, now: now) } ?? ""
+            return isListening ? .init(tone: .live, text: "\(sender) espera sua resposta agora" + until)
+                : .init(tone: .quiet, text: "\(sender) recebe sua resposta quando voltar" + until)
+        case .expired: return .init(tone: .quiet, text: "Esta pergunta expirou. Você ainda pode escrever para \(sender)")
+        case .cancelled: return .init(tone: .quiet, text: "\(sender) encerrou esta pergunta")
+        case .responded: break
+        }
+        let isQuestion = state.response?.asksForContext == true
+        switch state.agentReceipt?.phase {
+        case .completed: return .init(tone: .done, text: isQuestion ? "\(sender) respondeu" : "Concluído" + detail)
+        case .failed: return .init(tone: .failed, text: "Falhou" + detail)
+        case .received where state.agentReceipt?.declaredByAgent == true:
+            return .init(tone: .live, text: "\(sender) está trabalhando nisso · " + ago(state.agentReceipt?.updatedAt, now) + detail)
+        default:
+            if let read = state.deliveredToAgentAt ?? (state.agentReceipt != nil ? state.agentReceipt?.updatedAt : nil) {
+                return .init(tone: now.timeIntervalSince(read) < 120 ? .live : .waiting,
+                             text: "\(sender) leu \(ago(read, now)). " + (isQuestion ? "Esperando a resposta" : "Ainda não confirmou"))
+            }
+            if isListening { return .init(tone: .live, text: "Entregando para \(sender)…") }
+            let error = state.deliveryError.map { " (\($0))" } ?? ""
+            return .init(tone: .waiting, text: "Salvo. \(sender) não está ouvindo agora e recebe quando voltar" + error)
+        }
+    }
+
+    private static func ago(_ date: Date?, _ now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date ?? now)))
+        if seconds < 5 { return "agora" }
+        if seconds < 60 { return "há \(seconds) s" }
+        return seconds < 3600 ? "há \(seconds / 60) min" : "há \(seconds / 3600) h"
+    }
+
+    private static func left(until date: Date, now: Date) -> String {
+        let seconds = max(0, Int(date.timeIntervalSince(now)))
+        if seconds < 60 { return "em \(seconds) s" }
+        return seconds < 3600 ? "em \(seconds / 60) min" : "em \(seconds / 3600) h"
+    }
+}

@@ -416,7 +416,7 @@ struct TickerVisualEvidence: View {
             TickerVisualChartView(series: series, accent: accent, height: 112, style: style)
         }
         if let diagram = visual.diagramMermaid, !diagram.isEmpty {
-            TickerFlowDiagram(source: diagram, accent: accent)
+            TickerDiagram(source: diagram, accent: accent)
         }
     }
 
@@ -451,92 +451,18 @@ struct TickerVisualEvidence: View {
 
 }
 
-/// Strictly local Mermaid subset. Reject the whole diagram if any statement cannot be drawn.
-struct TickerFlowGraph {
-    let direction: String
-    let paths: [[String]]
-
-    init?(_ source: String) {
-        guard source.utf8.count <= 4096 else { return nil }
-        let lines = source.split { $0 == ";" || $0.isNewline }
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard let header = lines.first?.wholeMatch(of: /(?:graph|flowchart)\s+(LR|RL|TD|TB|BT)/),
-              (2...17).contains(lines.count) else { return nil }
-        direction = String(header.1)
-        var labels = [String: String]()
-        var chains = [[String]]()
-        var total = 0
-        for line in lines.dropFirst() {
-            let nodes = line.components(separatedBy: "-->")
-            total += nodes.count
-            guard nodes.count >= 2, total <= 32 else { return nil }
-            var chain = [String]()
-            for node in nodes {
-                guard let match = node.trimmingCharacters(in: .whitespaces)
-                    .wholeMatch(of: /([A-Za-z0-9_][A-Za-z0-9_-]{0,39})(?:\[([^\[\]]{1,80})\]|\(([^()]{1,80})\)|\{([^{}]{1,80})\})?/)
-                else { return nil }
-                let id = String(match.1)
-                if let value = match.2 ?? match.3 ?? match.4 {
-                    let label = String(value).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
-                    guard !label.isEmpty, labels[id] == nil || labels[id] == label else { return nil }
-                    labels[id] = label
-                }
-                chain.append(id)
-            }
-            chains.append(chain)
-        }
-        paths = chains.map { $0.map { labels[$0] ?? $0 } }
-    }
-}
-
-private struct TickerFlowDiagram: View {
+/// The same native drawing as in Chat. Text that is not a complete diagram stays text.
+struct TickerDiagram: View {
+    @Environment(\.miniboxScale) private var metrics
     let source: String
     let accent: Color
-    @State private var showSource = false
-    @Environment(\.miniboxScale) private var metrics
 
     var body: some View {
-        let graph = TickerFlowGraph(source)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Fluxo", systemImage: "point.3.connected.trianglepath.dotted")
-                Spacer()
-                if graph != nil {
-                    Button(showSource ? "Ver fluxo" : "Ver fonte") { showSource.toggle() }
-                }
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(source, forType: .string)
-                } label: { Image(systemName: "doc.on.doc") }.help("Copiar Mermaid")
-            }
-            .font(metrics.font(.caption).weight(.semibold))
-            if let graph, !showSource {
-                let horizontal = ["LR", "RL"].contains(graph.direction)
-                let reverse = ["RL", "BT"].contains(graph.direction)
-                let layout = horizontal ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 5))
-                ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(graph.paths.indices, id: \.self) { index in
-                            let nodes = graph.paths[index]
-                            layout {
-                                ForEach(nodes.indices, id: \.self) { i in
-                                    if i > 0 {
-                                        Image(systemName: horizontal ? (reverse ? "arrow.left" : "arrow.right")
-                                              : (reverse ? "arrow.up" : "arrow.down")).foregroundStyle(accent)
-                                    }
-                                    Text(nodes[reverse ? nodes.count - 1 - i : i])
-                                        .font(metrics.font(.caption).weight(.medium))
-                                        .fixedSize()
-                                        .padding(8).background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Text(source).font(metrics.font(.mono)).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }.padding(10).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        if source.utf8.count <= 8192, let diagram = MiniBoxDiagram(mermaid: source) {
+            MiniBoxDiagramView(diagram, source: source, accent: accent)
+        } else {
+            Text(source).font(metrics.font(.mono)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .padding(metrics.space(10)).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        }
     }
 }

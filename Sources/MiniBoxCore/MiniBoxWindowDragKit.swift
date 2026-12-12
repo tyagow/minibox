@@ -47,154 +47,151 @@ public enum MiniBoxWindowDragInstaller {
     public static func install(on window: NSWindow, policy: MiniBoxWindowDragPolicy = .default) {
         window.isMovable = true
         window.isMovableByWindowBackground = false
-        guard let content = window.contentView else { return }
-        let tracker = DragTracker.attached(to: window) ?? DragTracker(target: nil, action: nil)
-        tracker.policy = policy
-        tracker.delaysPrimaryMouseButtonEvents = false
-        if tracker.view == nil { content.addGestureRecognizer(tracker) }
+        MiniBoxWindowDrag.shared.policies.setObject(PolicyBox(policy), forKey: window)
+        MiniBoxWindowDrag.shared.start()
     }
 }
 
-/// Only remembers the original event. Immediately failing leaves gesture arbitration to SwiftUI
-/// (including plain SwiftUI buttons that AppKit hit-tests as the hosting view itself).
-/// The content view owns the tracker. There are no application-wide monitors to tear down.
-private final class DragTracker: NSGestureRecognizer {
-    var policy = MiniBoxWindowDragPolicy.default
-    private var down: NSEvent?
-
-    static func attached(to window: NSWindow) -> DragTracker? {
-        window.contentView?.gestureRecognizers.first { $0 is DragTracker } as? DragTracker
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        down = event.clickCount == 1 ? event : nil
-        state = .failed
-    }
-
-    func begin(in window: NSWindow) {
-        guard let down, down.window === window else { return }
-        self.down = nil
-        // SwiftUI can replay a cancelled button's gesture to its parent on mouseUp.
-        guard NSApp.currentEvent?.type != .leftMouseUp else { return }
-        let point = down.locationInWindow
-        guard let content = window.contentView else { return }
-        let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
-        guard policy.allowsDrag(hit: hit, at: point, in: window) else { return }
-        let grip = NSCursor.current == .openHand
-        if grip { NSCursor.closedHand.push() }
-        policy.onBegin?()
-        window.performDrag(with: down)
-
-        // WindowServer returns immediately and may consume mouseUp. Only clients with
-        // end-of-drag work need a release check. Movement itself is entirely native.
-        let onEnd = policy.onEnd
-        guard grip || onEnd != nil else { return }
-        Task { @MainActor [weak window] in
-            while NSEvent.pressedMouseButtons & 1 != 0, window?.isVisible == true {
-                try? await Task.sleep(for: .milliseconds(32))
-            }
-            if grip { NSCursor.pop() }
-            if let window { onEnd?(window) }
-        }
-    }
+private final class PolicyBox {
+    let policy: MiniBoxWindowDragPolicy
+    init(_ policy: MiniBoxWindowDragPolicy) { self.policy = policy }
 }
 
+/// Moves a window from its header, also when the press starts on a button. SwiftUI gives a press on a button only to that
+/// button, so the movement is read here, before SwiftUI: 4 points of travel make it a move, and the button forgets the press.
 @MainActor
-private final class DragAnchor {
-    weak var view: NSView?
+public final class MiniBoxWindowDrag {
+    public static let shared = MiniBoxWindowDrag()
+    /// Tests move their own pointer.
+    public var pointer: () -> NSPoint = { NSEvent.mouseLocation }
+    fileprivate let policies = NSMapTable<NSWindow, PolicyBox>.weakToStrongObjects()
 
-    func begin() {
-        guard let window = view?.window else { return }
-        DragTracker.attached(to: window)?.begin(in: window)
+    private struct Press {
+        weak var window: NSWindow?
+        let event: NSEvent
+        let pointer: NSPoint
+        let origin: NSPoint
+        var isMoving = false
+    }
+    private var press: Press?
+    private var monitor: Any?
+
+    func hasPolicy(_ window: NSWindow) -> Bool { policies.object(forKey: window) != nil }
+
+    fileprivate func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in
+            MainActor.assumeIsolated { self.handle(event) } ? nil : event
+        }
+    }
+
+    /// Returns true when the event belongs to the movement and nobody else may see it.
+    private func handle(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown:
+            press = nil
+            guard event.clickCount == 1, let window = event.window, policies.object(forKey: window) != nil,
+                  allows(event.locationInWindow, in: window) else { return false }
+            press = Press(window: window, event: event, pointer: pointer(), origin: window.frame.origin)
+            return false
+        case .leftMouseDragged:
+            guard var press, let window = press.window else { return false }
+            let now = pointer(), x = now.x - press.pointer.x, y = now.y - press.pointer.y
+            if !press.isMoving {
+                guard hypot(x, y) >= 4 else { return false }
+                press.isMoving = true
+                self.press = press
+                forgetPress(press.event, in: window)
+                policies.object(forKey: window)?.policy.onBegin?()
+                guard window is NSPanel else {
+                    // A normal window moves by the system, with its tiling and its spaces.
+                    self.press = nil
+                    window.performDrag(with: press.event)
+                    return true
+                }
+                NSCursor.closedHand.push()
+            }
+            window.setFrameOrigin(NSPoint(x: press.origin.x + x, y: press.origin.y + y))
+            return true
+        default:
+            guard let press else { return false }
+            self.press = nil
+            guard press.isMoving, let window = press.window else { return false }
+            NSCursor.pop()
+            policies.object(forKey: window)?.policy.onEnd?(window)
+            return true
+        }
+    }
+
+    /// The button under the press sees the release far away, so it does nothing.
+    private func forgetPress(_ event: NSEvent, in window: NSWindow) {
+        guard let release = NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: -10_000, y: -10_000), modifierFlags: [], timestamp: event.timestamp,
+            windowNumber: window.windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 0
+        ) else { return }
+        window.sendEvent(release)
+    }
+
+    private func allows(_ point: NSPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView, isHandle(point, in: content) else { return false }
+        let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        return policies.object(forKey: window)?.policy.allowsDrag(hit: hit, at: point, in: window) ?? false
+    }
+
+    private func isHandle(_ point: NSPoint, in view: NSView) -> Bool {
+        guard !view.isHiddenOrHasHiddenAncestor else { return false }
+        if let region = view as? RegionView, region.contains(point) { return true }
+        return view.subviews.contains { isHandle(point, in: $0) }
     }
 }
 
-public struct MiniBoxWindowDragRegion: NSViewRepresentable {
-    fileprivate var anchor: DragAnchor?
-    public init() {}
-    fileprivate init(anchor: DragAnchor) { self.anchor = anchor }
+/// Marks the part of a window that moves it.
+private final class RegionView: NSView {
+    var headerHeight: CGFloat?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    public func makeNSView(context: Context) -> NSView {
-        let view = RegionView()
-        anchor?.view = view
-        return view
+    func contains(_ point: NSPoint) -> Bool {
+        let point = convert(point, from: nil)
+        guard bounds.contains(point) else { return false }
+        return headerHeight.map { (isFlipped ? point.y : bounds.height - point.y) <= $0 } ?? true
     }
+}
 
-    public func updateNSView(_ nsView: NSView, context: Context) {
-        anchor?.view = nsView
-    }
-
-    private final class RegionView: NSView {
-        private var down: NSEvent?
-        override var mouseDownCanMoveWindow: Bool { true }
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-        override func mouseDown(with event: NSEvent) {
-            down = event.clickCount == 1 ? event : nil
-            super.mouseDown(with: event)
-        }
-
-        override func mouseDragged(with event: NSEvent) {
-            guard let down, let window, down.window === window,
-                  hypot(event.locationInWindow.x - down.locationInWindow.x,
-                        event.locationInWindow.y - down.locationInWindow.y) >= 3.5 else { return }
-            self.down = nil
-            if let tracker = DragTracker.attached(to: window) {
-                tracker.begin(in: window)
-            } else if MiniBoxWindowDragPolicy.default.allowsDrag(hit: self, at: down.locationInWindow, in: window) {
-                window.performDrag(with: down)
-            }
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            down = nil
-            super.mouseUp(with: event)
-        }
-    }
+private struct DragRegion: NSViewRepresentable {
+    let headerHeight: CGFloat?
+    func makeNSView(context: Context) -> RegionView { RegionView() }
+    func updateNSView(_ view: RegionView, context: Context) { view.headerHeight = headerHeight }
 }
 
 private struct WindowDragHandle: ViewModifier {
-    @State private var anchor = DragAnchor()
+    @State private var window = WindowBox()
     let headerHeight: CGFloat?
     let zoomOnDoubleClick: Bool
 
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .background(MiniBoxWindowDragRegion(anchor: anchor))
-            .gesture(DragGesture(minimumDistance: 3.5).onChanged { value in
-                if let headerHeight, value.startLocation.y > headerHeight { return }
-                anchor.begin()
-            })
-            .gesture(TapGesture(count: 2).onEnded { anchor.view?.window?.zoom(nil) },
+            .background(DragRegion(headerHeight: headerHeight))
+            .background { if zoomOnDoubleClick { WindowReader(box: window) } }
+            .gesture(TapGesture(count: 2).onEnded { window.window?.zoom(nil) },
                      including: zoomOnDoubleClick ? .all : .subviews)
     }
+}
+
+@MainActor private final class WindowBox { weak var view: NSView?; var window: NSWindow? { view?.window } }
+
+private struct WindowReader: NSViewRepresentable {
+    let box: WindowBox
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        box.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { box.view = view }
 }
 
 public extension View {
     func miniBoxWindowDragHandle(headerHeight: CGFloat? = nil, zoomOnDoubleClick: Bool = false) -> some View {
         modifier(WindowDragHandle(headerHeight: headerHeight, zoomOnDoubleClick: zoomOnDoubleClick))
-    }
-}
-
-public struct MiniBoxWindowDragGrip: View {
-    public init() {}
-
-    public var body: some View {
-        VStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { _ in
-                HStack(spacing: 2) {
-                    Circle().frame(width: 2, height: 2)
-                    Circle().frame(width: 2, height: 2)
-                }
-            }
-        }
-        .foregroundStyle(.secondary)
-        .frame(width: 15, height: 30)
-        .miniBoxWindowDragHandle()
-        .onHover { inside in
-            if inside { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
-        }
-        .help("Drag window")
     }
 }

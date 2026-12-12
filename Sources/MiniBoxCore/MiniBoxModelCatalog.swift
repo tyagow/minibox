@@ -292,7 +292,7 @@ public final class MiniBoxModelCatalog {
             ]
         case .openAICompatible:
             return [
-                MiniBoxModelOption(id: "auto", displayName: "Auto (Server Default)"),
+                MiniBoxModelOption(id: "auto", displayName: "Automático (padrão do servidor)"),
                 MiniBoxModelOption(id: "gpt-5.2-mini", displayName: "GPT-5.2 Mini"),
                 MiniBoxModelOption(id: "gpt-4.1-mini", displayName: "GPT-4.1 Mini")
             ]

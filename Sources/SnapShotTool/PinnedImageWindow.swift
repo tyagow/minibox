@@ -48,7 +48,7 @@ public final class PinnedImageManager {
                     do {
                         try ScreenCaptureService.savePNG(image, to: url)
                     } catch {
-                        ToastHUD.shared.show(title: "Save Failed", subtitle: error.localizedDescription)
+                        ToastHUD.shared.show(title: "Não consegui salvar", subtitle: error.localizedDescription)
                     }
                 }
             },
@@ -104,10 +104,10 @@ private struct PinnedImageView: View {
                 HStack(spacing: 5) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 5) {
-                            action("sparkles", "Ask Prism") { SnapShotHandoff.askPrism(image) }
-                            action("dot.radiowaves.left.and.right", "Enviar pro Ticker", sendToTicker)
-                            action("doc.on.doc.fill", "Copy to Clipboard", copy)
-                            action("square.and.arrow.down", "Save PNG", onSave)
+                            action("sparkles", "Perguntar ao Chat") { SnapShotHandoff.askPrism(image) }
+                            action("dot.radiowaves.left.and.right", "Mandar ao Radar", sendToTicker)
+                            action("doc.on.doc.fill", "Copiar", copy)
+                            action("square.and.arrow.down", "Salvar PNG", onSave)
                         }
                         .fixedSize()
                         Menu { actions } label: {
@@ -117,7 +117,7 @@ private struct PinnedImageView: View {
                         .menuIndicator(.hidden)
                         .frame(width: 24)
                     }
-                    action("xmark", "Close Pin", onClose)
+                    action("xmark", "Fechar", onClose)
                 }
                 .padding(8)
                 .transition(.opacity)
@@ -132,16 +132,16 @@ private struct PinnedImageView: View {
         .contextMenu {
             actions
             Divider()
-            Button("Close", action: onClose)
+            Button("Fechar", action: onClose)
         }
         .sheet(item: $draft) { SnapShotTickerPreview(draft: $0) }
     }
 
     @ViewBuilder private var actions: some View {
-        Button("Ask Prism") { SnapShotHandoff.askPrism(image) }
-        Button("Enviar pro Ticker", action: sendToTicker)
-        Button("Copy to Clipboard", action: copy)
-        Button("Save PNG…", action: onSave)
+        Button("Perguntar ao Chat") { SnapShotHandoff.askPrism(image) }
+        Button("Mandar ao Radar", action: sendToTicker)
+        Button("Copiar", action: copy)
+        Button("Salvar PNG…", action: onSave)
     }
 
     private func sendToTicker() {
@@ -151,7 +151,7 @@ private struct PinnedImageView: View {
     private func copy() {
         let copied = ScreenCaptureService.copyToClipboard(image)
         ToastHUD.shared.show(
-            title: copied ? "Copied Pinned Capture" : "Clipboard Copy Failed",
+            title: copied ? "Captura copiada" : "Não consegui copiar",
             subtitle: "\(image.width) × \(image.height) px"
         )
     }

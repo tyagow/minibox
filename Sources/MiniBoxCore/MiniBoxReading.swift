@@ -50,7 +50,8 @@ public struct MiniBoxReading: Codable, Equatable, Sendable {
 
     "frase": o que importa para ele, em português do Brasil simples, até 16 palavras, com o fato concreto e sem elogio, sigla ou código.
     "motivo": por que deu este veredito, até 8 palavras.
-    "falta": só quando ele precisa decidir algo: até 3 itens que a mensagem não traz (ex.: "impacto", "como desfazer"). Senão, lista vazia.
+    "falta": só quando ele precisa decidir algo: até 3 fatos que só quem enviou pode dar e que a mensagem não traz (ex.: "impacto", "como desfazer"). Nunca inclua a decisão, a preferência ou a confirmação dele. Senão, lista vazia.
+    Se ele fez uma pergunta na conversa, a "frase" é a resposta para ela.
     "fatos": até 4 dados decisivos, cada um {"nome","valor"}, com o valor copiado igual ao texto original.
     "trecho": a frase original, copiada letra por letra, que prova a sua frase.
 
@@ -73,15 +74,22 @@ public struct MiniBoxReading: Codable, Equatable, Sendable {
             return !needle.isEmpty && original.contains(needle)
         }
         let facts = (answer["fatos"] as? [[String: Any]] ?? []).prefix(4).compactMap { item -> Fact? in
-            let name = clean(text(item["nome"] ?? item["name"]), limit: 32)
+            let name = clean(text(item["nome"] ?? item["name"]).replacingOccurrences(of: "_", with: " "), limit: 32)
             let value = clean(text(item["valor"] ?? item["value"]), limit: 80)
             return !name.isEmpty && exists(value) ? Fact(name: name, value: value) : nil
         }
         let excerpt = clean(text(answer["trecho"]), limit: 400)
         let quote = exists(excerpt) ? excerpt : nil
-        return .init(verdict: verdict, sentence: sentence, reason: clean(text(answer["motivo"]), limit: 80),
-                     missing: (answer["falta"] as? [Any] ?? []).prefix(3).map { clean(text($0), limit: 60) }.filter { !$0.isEmpty },
+        let missing = (answer["falta"] as? [Any] ?? []).map { clean(text($0), limit: 60) }.filter { !$0.isEmpty && !isHisOwn($0) }
+        return .init(verdict: verdict, sentence: sentence, reason: clean(text(answer["motivo"]), limit: 80), missing: Array(missing.prefix(3)),
                      facts: facts, quote: quote, isPartial: isPartial)
+    }
+
+    /// A small model sometimes lists the user's own decision as a missing fact. Only he can give that, so nobody must ask for it.
+    static func isHisOwn(_ gap: String) -> Bool {
+        let plain = gap.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        return ["decisao", "preferencia", "aprovacao", "autorizacao", "confirmacao de que", "validacao de que", "se ele ", "se voce ", "que ele ",
+                "do usuario", "o usuario", "tiago"].contains(where: plain.contains)
     }
 
     private static func text(_ value: Any?) -> String {

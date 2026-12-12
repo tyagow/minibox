@@ -19,7 +19,7 @@ struct AudioBriefTests {
         #expect(violations.isEmpty, "Violations: \(violations)")
 
         #expect(app.id == "prism")
-        #expect(app.name == "Prism")
+        #expect(app.name == "Chat")
         #expect(app.symbolName == "diamond.fill")
         #expect(app.category == .text)
         #expect(app.tagline.count <= 160)
@@ -58,7 +58,6 @@ struct AudioBriefTests {
         #expect(historyShortcut.defaultHotkey == nil)
 
         #expect(app.makeMainView() != nil)
-        #expect(app.makeSettingsView() != nil)
     }
 
     @Test("AudioBriefSanitizer strips think blocks, markdown formatting, code, headers, and URLs cleanly")

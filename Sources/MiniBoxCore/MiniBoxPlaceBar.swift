@@ -1,0 +1,154 @@
+import SwiftUI
+
+public extension MiniBoxTheme {
+    /// The dark surfaces of the main window, from the back to the front, and the ink on them.
+    enum Obsidian {
+        public static let canvas = Color(red: 11 / 255, green: 13 / 255, blue: 18 / 255)
+        public static let card = Color(red: 19 / 255, green: 22 / 255, blue: 30 / 255)
+        public static let inset = Color(red: 26 / 255, green: 30 / 255, blue: 40 / 255)
+        public static let ink = Color(red: 237 / 255, green: 241 / 255, blue: 247 / 255)
+        public static let muted = Color(red: 182 / 255, green: 190 / 255, blue: 203 / 255)
+        public static let faint = Color(red: 154 / 255, green: 163 / 255, blue: 178 / 255)
+        public static let line = Color.white.opacity(0.10)
+        /// Text on a bright fill.
+        public static let darkInk = Color(red: 7 / 255, green: 16 / 255, blue: 19 / 255)
+    }
+}
+
+/// The one bar above a place of the main window: its name, one line about it, and its tools. All of it moves the window.
+/// When the bar is too narrow the line leaves first, then the names of the buttons.
+public struct MiniBoxPlaceBar<Tools: View>: View {
+    public static var height: CGFloat { 52 }
+
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let symbol: String
+    let name: String
+    let phrase: String
+    let color: Color
+    let isCalling: Bool
+    let onBack: (() -> Void)?
+    let tools: Tools
+
+    public init(symbol: String, name: String, phrase: String, color: Color, isCalling: Bool = false,
+                onBack: (() -> Void)? = nil, @ViewBuilder tools: () -> Tools) {
+        self.symbol = symbol
+        self.name = name
+        self.phrase = phrase
+        self.color = color
+        self.isCalling = isCalling
+        self.onBack = onBack
+        self.tools = tools()
+    }
+
+    public var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(showsPhrase: true)
+            row(showsPhrase: false)
+            row(showsPhrase: false).environment(\.miniboxBarIsTight, true)
+        }
+        .padding(.horizontal, metrics.space(16))
+        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(Self.height))
+        .background(LinearGradient(colors: [color.opacity(0.14), .clear], startPoint: .leading, endPoint: .center))
+        .background(MiniBoxTheme.Obsidian.canvas)
+        .overlay(alignment: .bottom) { Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1) }
+        .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func row(showsPhrase: Bool) -> some View {
+        HStack(spacing: metrics.space(10)) {
+            if let onBack { MiniBoxBarButton("Voltar", symbol: "chevron.backward", isIconOnly: true, action: onBack) }
+            Image(systemName: symbol).font(.system(size: metrics.icon(17), weight: .semibold)).foregroundStyle(color)
+                .symbolEffect(.pulse, isActive: isCalling && !reduceMotion).accessibilityHidden(true)
+            Text(name).font(metrics.font(16, weight: .bold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
+                .accessibilityAddTraits(.isHeader)
+            if showsPhrase {
+                Text(phrase).font(metrics.font(.body)).foregroundStyle(MiniBoxTheme.Obsidian.muted).fixedSize()
+                    .contentTransition(.numericText())
+            }
+            Spacer(minLength: metrics.space(8))
+            tools.fixedSize()
+            MiniBoxScaleButton()
+        }
+    }
+}
+
+private struct BarIsTight: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// The bar has no room for the names of its buttons.
+    var miniboxBarIsTight: Bool {
+        get { self[BarIsTight.self] }
+        set { self[BarIsTight.self] = newValue }
+    }
+}
+
+/// A named tool of a bar. It shows its name beside the icon while the bar has room for it.
+public struct MiniBoxBarButton: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.miniboxBarIsTight) private var isTight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+    @State private var bounces = 0
+    let title: String
+    let symbol: String
+    let keycap: String
+    let help: String
+    let color: Color
+    let isOn: Bool
+    let isPrimary: Bool
+    let isIconOnly: Bool
+    let action: () -> Void
+
+    public init(_ title: String, symbol: String, keycap: String = "", help: String = "", color: Color = MiniBoxTheme.Obsidian.ink,
+                isOn: Bool = false, isPrimary: Bool = false, isIconOnly: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.keycap = keycap
+        self.help = help
+        self.color = color
+        self.isOn = isOn
+        self.isPrimary = isPrimary
+        self.isIconOnly = isIconOnly
+        self.action = action
+    }
+
+    private var showsTitle: Bool { !isIconOnly && !isTight }
+    private var ink: Color { isPrimary ? MiniBoxTheme.Obsidian.darkInk : isOn ? color : MiniBoxTheme.Obsidian.ink }
+    private var fill: Color {
+        if isPrimary { return color.opacity(isHovering ? 1 : 0.9) }
+        if isOn { return color.opacity(isHovering ? 0.26 : 0.18) }
+        return .white.opacity(isHovering ? 0.14 : 0.07)
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            HStack(spacing: metrics.space(7)) {
+                Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
+                    .symbolEffect(.bounce, value: bounces)
+                if showsTitle {
+                    Text(title).font(metrics.font(12.5, weight: .semibold))
+                    if !keycap.isEmpty { Text(keycap).font(metrics.font(11, weight: .medium)).opacity(0.72) }
+                }
+            }
+            .foregroundStyle(ink).lineLimit(1)
+            .padding(.horizontal, showsTitle ? metrics.space(12) : 0)
+            .frame(minWidth: side, minHeight: side)
+            .background(fill, in: shape)
+            .overlay(shape.strokeBorder(isOn ? color.opacity(0.45) : .white.opacity(isPrimary ? 0 : 0.10)))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .help(([help.isEmpty ? title : help, keycap].filter { !$0.isEmpty }).joined(separator: " · "))
+        .accessibilityLabel(title).accessibilityAddTraits(isOn ? .isSelected : [])
+        .animation(.easeOut(duration: 0.14), value: isHovering)
+        .onHover { inside in
+            isHovering = inside
+            if inside, !reduceMotion { bounces += 1 }
+        }
+    }
+
+    private var side: CGFloat { metrics.controlHeight(32) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous) }
+}

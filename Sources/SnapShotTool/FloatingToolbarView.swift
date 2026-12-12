@@ -63,7 +63,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "arrow.uturn.backward",
-                        tooltip: "Undo (⌘Z)",
+                        tooltip: "Desfazer (⌘Z)",
                         disabled: !state.canUndo
                     ) {
                         state.onUndo?()
@@ -71,7 +71,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "arrow.uturn.forward",
-                        tooltip: "Redo (⌘⇧Z)",
+                        tooltip: "Refazer (⌘⇧Z)",
                         disabled: !state.canRedo
                     ) {
                         state.onRedo?()
@@ -79,7 +79,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "trash",
-                        tooltip: "Clear All Annotations",
+                        tooltip: "Apagar todos os desenhos",
                         disabled: state.annotationCount == 0
                     ) {
                         state.onClear?()
@@ -89,21 +89,21 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "pin.fill",
-                        tooltip: "Pin to Screen (⌘P)"
+                        tooltip: "Fixar na tela (⌘P)"
                     ) {
                         state.onPin?()
                     }
 
                     HUDActionButton(
                         symbol: "square.and.arrow.down",
-                        tooltip: "Save PNG (⌘S)"
+                        tooltip: "Salvar PNG (⌘S)"
                     ) {
                         state.onSave?()
                     }
 
                     HUDActionButton(
                         symbol: "sparkles",
-                        tooltip: "Ask Prism (⌘I)",
+                        tooltip: "Perguntar ao Chat (⌘I)",
                         tint: Color(red: 0.64, green: 0.58, blue: 1.0)
                     ) {
                         state.onAskPrism?()
@@ -111,14 +111,14 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "dot.radiowaves.left.and.right",
-                        tooltip: "Enviar pro Ticker",
+                        tooltip: "Mandar ao Radar",
                         tint: .mint
                     ) {
                         state.onSendToTicker?()
                     }
 
                     MiniAppActionButton(
-                        "Copy",
+                        "Copiar",
                         symbolName: "doc.on.doc.fill",
                         variant: .primary,
                         size: .compact,
@@ -126,11 +126,11 @@ struct FloatingToolbarView: View {
                     ) {
                         state.onCopy?()
                     }
-                    .help("Copy to Clipboard (⌘C or Enter)")
+                    .help("Copiar (⌘C ou Enter)")
 
                     HUDActionButton(
                         symbol: "xmark",
-                        tooltip: "Cancel (Esc)",
+                        tooltip: "Sair (Esc)",
                         tint: MiniBoxTheme.signalRed
                     ) {
                         state.onCancel?()
@@ -182,8 +182,8 @@ struct FloatingToolbarView: View {
 
                 if !compact {
                     Spacer(minLength: 6)
-                    hudShortcutHint("↵", label: "Copy")
-                    hudShortcutHint("⌘I", label: "Prism")
+                    hudShortcutHint("↵", label: "Copiar")
+                    hudShortcutHint("⌘I", label: "Chat")
                 }
             }
             .padding(.horizontal, 4)
@@ -372,7 +372,7 @@ private struct HUDStrokePresetButton: View {
                 isHovering = hovering
             }
         }
-        .help("Stroke width \(width.formatted()) pt ([ / ] or scroll)")
+        .help("Espessura \(width.formatted()) pt ([ e ] ou rolagem)")
     }
 }
 
@@ -416,7 +416,7 @@ private struct HUDFillToggleButton: View {
                 isHovering = hovering
             }
         }
-        .help("Toggle filled shape (or hold Option)")
+        .help("Forma cheia (ou segure Option)")
     }
 }
 
@@ -436,7 +436,7 @@ struct SnapShotTickerPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Enviar pro Ticker", systemImage: "dot.radiowaves.left.and.right")
+            Label("Mandar ao Radar", systemImage: "dot.radiowaves.left.and.right")
                 .font(.headline)
             if reading {
                 ProgressView("Lendo no dispositivo… Você já pode digitar.").controlSize(.small)
@@ -454,7 +454,7 @@ struct SnapShotTickerPreview: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
             HStack {
                 if unavailable {
-                    Text("Ative o Ticker para enviar.").foregroundStyle(.secondary)
+                    Text("O Radar está desligado. Ligue nos ajustes.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Cancelar") { dismiss() }

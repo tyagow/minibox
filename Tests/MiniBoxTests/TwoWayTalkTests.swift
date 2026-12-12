@@ -1,0 +1,200 @@
+import Foundation
+import MiniBoxCore
+import Testing
+@testable import TickerTool
+
+/// The user, the private AI and the sender talk about one message.
+@MainActor @Suite("Two-way conversation", .serialized)
+struct TwoWayTalkTests {
+    private typealias JSON = [String: Any]
+    private let yes = TickerCardAction(id: "approve", label: "Apagar", style: .destructive)
+    private let no = TickerCardAction(id: "wait", label: "Esperar")
+
+    /// One board, one Radar and one agent called Codex. `answer` is what the private AI says.
+    @MainActor private final class World {
+        let store: TickerStore
+        let hud: TickerHUDController
+        let handler: TickerMCPHandler
+        let codex: TickerAuthenticatedPrincipal
+        private let headers: [String: String]
+
+        init(_ suite: String, reading: String? = nil, answer: String?) throws {
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            store = TickerStore(storageURL: FileManager.default.temporaryDirectory.appendingPathComponent(suite).appendingPathComponent("board.json"))
+            let config = TickerConfigStore(defaults: defaults)
+            config.requireAuthToken = true
+            config.autoShowOnIncoming = false
+            let principals = TickerPrincipalStore(defaults: defaults, secretStore: TickerInMemoryPrincipalSecretStore(), responseBroker: .shared)
+            let made = principals.createPrincipal(name: "Codex", scope: .tickerOnly)
+            codex = .init(id: made.record.id, displayName: "Codex", scope: .tickerOnly, isLegacyToken: false)
+            headers = ["Authorization": "Bearer \(made.rawToken)", "Content-Type": "application/json"]
+            handler = TickerMCPHandler(store: store, config: config, broker: .shared, principalStore: principals)
+            let reader = TickerReader { _, _ in reading }
+            handler.reader = reader
+            hud = TickerHUDController(store: store, config: config, defaults: defaults, reader: reader)
+            hud.engine = TickerAILayerEngine { _, _ in answer }
+        }
+
+        func call(_ tool: String, _ arguments: JSON) async throws -> JSON {
+            let body: JSON = ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": tool, "arguments": arguments]]
+            let response = await handler.handleAsync(.init(method: "POST", path: "/mcp", headers: headers, body: try JSONSerialization.data(withJSONObject: body)))
+            response.onTransportDelivered?()
+            let root = try #require(try JSONSerialization.jsonObject(with: response.body) as? JSON)
+            let content = try #require((root["result"] as? JSON)?["content"] as? [JSON])
+            return try #require(try JSONSerialization.jsonObject(with: Data((content[0]["text"] as? String ?? "").utf8)) as? JSON)
+        }
+
+        func item(_ id: UUID) throws -> TickerItem { try #require(store.items.first { $0.id == id }) }
+        func ask(_ text: String, _ actions: [TickerCardAction]) throws -> TickerItem {
+            try post(text, .init(provenance: "Codex", ownerPrincipalID: codex.id, actions: actions))
+        }
+        func post(_ text: String, _ interaction: TickerInteractionState? = nil) throws -> TickerItem {
+            try #require(store.postWithOutcome(text: text, fullContent: "A tabela não recebe gravação há 94 dias.", source: "Codex",
+                                               interaction: interaction, principal: codex)).item
+        }
+    }
+
+    private func world(reading: String? = nil, answer: String? = nil, _ run: @MainActor (World) async throws -> Void) async throws {
+        let suite = "minibox.test.talk.\(UUID())"
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent(suite))
+        }
+        try await run(World(suite, reading: reading, answer: answer))
+    }
+
+    @Test func theFirstWordDecidesWhereALineGoes() {
+        let item = TickerItem(text: "Apagar?", interaction: .init(ownerPrincipalID: "codex", actions: [yes, no]))
+        #expect(TickerTalkRoute.parse("PROVA: restaurar do backup\nRESPONDER:\nSim, dá.", item: item, sources: "Dá para voltar: restaurar do backup.") == .answer("Sim, dá."))
+        #expect(TickerTalkRoute.parse("Sim, dá.", item: item, sources: "Dá para voltar: restaurar do backup.") == .sender, "No proof, no answer")
+        #expect(TickerTalkRoute.parse("PROVA: banco principal\nRESPONDER: no banco principal", item: item, sources: "A tabela tem 18 linhas.") == .sender)
+        #expect(TickerTalkRoute.parse("PROVA: A tabela mudou\nRESPONDER: As fontes não informam para onde.", item: item, sources: "A tabela mudou.") == .sender)
+        #expect(TickerTalkRoute.parse("PERGUNTAR: quem usa", item: item, sources: "Dá para voltar: restaurar do backup.") == .sender)
+        #expect(TickerTalkRoute.parse("ESCOLHER <approve>", item: item, sources: "Dá para voltar: restaurar do backup.") == .choose("approve"))
+        #expect(TickerTalkRoute.parse("ESCOLHER inventada", item: item, sources: "Dá para voltar: restaurar do backup.") == .sender)
+        #expect(TickerTalkRoute.parse(nil, item: item, sources: "Dá para voltar: restaurar do backup.") == .sender)
+        let feed = TickerItem(text: "Notícia")
+        #expect(TickerTalkRoute.parse("PERGUNTAR", item: feed, sources: "Dá para voltar: restaurar do backup.") == .answer(TickerTalkRoute.unknown))
+        #expect(TickerTalkRoute.parse(nil, item: feed, sources: "Dá para voltar: restaurar do backup.") == .answer(TickerTalkRoute.silent))
+    }
+
+    @Test("What the message says is answered here and nobody else hears the question")
+    func answeredHere() async throws {
+        try await world(answer: "PROVA: não recebe gravação há 94 dias\nRESPONDER: Sim, em 20 minutos.") { w in
+            let item = try w.ask("Apagar a tabela?", [yes, no])
+            w.hud.open(item)
+            w.store.decisions.draft(for: item).inputText = "dá para voltar atrás?"
+            await w.hud.talk("dá para voltar atrás?", about: item)?.value
+            #expect(w.hud.conversation(item).map(\.speaker) == [.user, .privateAI])
+            #expect(w.hud.conversation(item).allSatisfy { !$0.isShared })
+            #expect(try w.item(item.id).hasPendingInteraction)
+            #expect(w.store.decisions.draft(for: item).inputText.isEmpty)
+        }
+    }
+
+    @Test("A clear choice waits for one click and never leaves alone")
+    func choice() async throws {
+        try await world(answer: "ESCOLHER approve") { w in
+            let item = try w.ask("Apagar a tabela?", [yes, no])
+            w.hud.open(item)
+            await w.hud.talk("pode apagar", about: item)?.value
+            #expect(w.store.decisions.draft(for: item).preparedActionID == "approve")
+            #expect(try w.item(item.id).interaction?.response == nil)
+        }
+    }
+
+    @Test("A question goes out in his words, the answer comes back, and late receipts still count")
+    func roundTrip() async throws {
+        try await world(answer: "PERGUNTAR") { w in
+            let item = try w.ask("Apagar a tabela?", [yes, no])
+            w.hud.open(item)
+            await w.hud.talk("quem usa essa tabela?", about: item)?.value
+            let state = try #require(try w.item(item.id).interaction)
+            let question = try #require(state.response)
+            #expect(question.inputText == "quem usa essa tabela?" && question.asksForContext)
+            let asked = try w.item(item.id)
+            #expect(w.hud.state.selectedItemID == item.id && w.hud.conversation(asked).map(\.text) == ["quem usa essa tabela?"])
+
+            let got = try await w.call("ticker_get_response", ["interaction_id": state.interactionID])
+            #expect((got["response"] as? JSON)?["input_text"] as? String == "quem usa essa tabela?")
+            #expect((got["next"] as? JSON)?["tool"] as? String == "ticker_reply")
+            #expect(try w.item(item.id).interaction?.deliveredToAgentAt != nil)
+
+            let id = question.id.uuidString
+            _ = try await w.call("ticker_reply", ["interaction_id": state.interactionID, "response_id": id, "message": "Ninguém desde setembro."])
+            let current = try w.item(item.id)
+            #expect(current.hasPendingInteraction && current.interaction?.actions.map(\.id) == ["approve", "wait"])
+            #expect(w.hud.conversation(current).map(\.speaker) == [.user, .sender])
+            #expect(w.hud.engine.cleanLayer1Title(for: current, followsThread: false) == "Apagar a tabela?")
+
+            // The receipt comes after the reply, and a second thought comes with the same ID.
+            let late = try await w.call("ticker_update", ["id": item.id.uuidString, "response_id": id, "agent_receipt_phase": "received"])
+            #expect(late["ok"] as? Bool == true && (late["next"] as? JSON)?["tool"] as? String == "ticker_get_response")
+            _ = try await w.call("ticker_reply", ["interaction_id": state.interactionID, "response_id": id, "message": "Conferi nos registros também."])
+            #expect(try w.item(item.id).interaction?.threadMessages.count == 3)
+        }
+    }
+
+    @Test("He can write first on a plain update, and the agent hears it on its next call")
+    func speakFirst() async throws {
+        try await world(answer: "PERGUNTAR") { w in
+            let item = try w.post("Migração terminada")
+            w.hud.open(item)
+            await w.hud.talk("refaz no outro banco também", about: item)?.value
+            #expect(try w.item(item.id).interaction?.response?.inputText == "refaz no outro banco também")
+            let beat = try await w.call("ticker_heartbeat", [:])
+            let waiting = try #require((beat["pending_human_replies"] as? [JSON])?.first)
+            #expect(waiting["input_text"] as? String == "refaz no outro banco também")
+            let inbox = try await w.call("ticker_inbox", [:])
+            var reply = try #require((inbox["next"] as? JSON)?["arguments"] as? JSON)
+            reply["message"] = "Feito nos dois."
+            reply["resolve"] = true
+            var heard: [UUID] = []
+            w.store.onItemPosted = { posted, _ in heard.append(posted.id) }
+            _ = try await w.call("ticker_reply", reply)
+            let done = try w.item(item.id)
+            #expect(heard == [item.id] && !done.hasPendingInteraction && !done.isRead && w.hud.reader.placement(done) == .goodToKnow)
+
+            // The conversation is never over for him.
+            #expect(w.hud.askSender("e o terceiro?", about: done))
+            #expect(try w.item(item.id).interaction?.threadMessages.map(\.text) == ["refaz no outro banco também", "Feito nos dois.", "e o terceiro?"])
+        }
+    }
+
+    @Test("Words added before the agent reads the answer travel with it. Old buttons do not come back later")
+    func afterTheAnswer() async throws {
+        try await world { w in
+            let item = try w.ask("Apagar a tabela?", [yes, no])
+            let id = try #require(item.interaction?.interactionID)
+            guard case .committed(let answer) = TickerResponseBroker.shared.commitResponse(interactionID: id, actionID: "approve", store: w.store) else {
+                Issue.record("Expected an answer"); return
+            }
+            #expect(w.hud.askSender("faz uma cópia antes", about: item))
+            let both = try #require(try w.item(item.id).interaction?.response)
+            #expect(both.id == answer.id && both.actionID == "approve" && both.inputText == "faz uma cópia antes")
+            let inbox = try await w.call("ticker_inbox", [:])
+            #expect((inbox["responses"] as? [JSON])?.compactMap { $0["note"] as? String } == ["faz uma cópia antes"])
+            _ = try await w.call("ticker_update", ["id": item.id.uuidString, "response_id": answer.id.uuidString, "agent_receipt_phase": "completed"])
+
+            #expect(w.hud.askSender("quanto liberou?", about: item))
+            let state = try #require(try w.item(item.id).interaction)
+            #expect(state.response?.asksForContext == true && state.actions.isEmpty)
+        }
+    }
+
+    @Test("While the agent waits, the private AI asks it once for what is missing")
+    func privateAIAsks() async throws {
+        let reading = #"{"veredito":"precisa","frase":"Quer apagar a tabela","falta":["como desfazer","confirmação de que ele quer apagar"]}"#
+        try await world(reading: reading) { w in
+            let item = try w.ask("Apagar a tabela?", [yes, no])
+            _ = await w.hud.reader.waitForReading(item, seconds: 5)
+            let id = try #require(item.interaction?.interactionID)
+            let first = try await w.call("ticker_get_response", ["interaction_id": id, "wait_ms": 1])
+            #expect(first["missing_for_human"] as? [String] == ["como desfazer"])
+            #expect((first["next"] as? JSON)?["tool"] as? String == "ticker_update")
+            #expect(w.hud.reader.hasAsked(item))
+            let second = try await w.call("ticker_get_response", ["interaction_id": id, "wait_ms": 1])
+            #expect(second["missing_for_human"] == nil)
+        }
+    }
+}

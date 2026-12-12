@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 public protocol CaptureCanvasDelegate: AnyObject {
     func canvasDidActivateSelection(_ canvas: CaptureCanvasView)
+    func canvasDidReceivePointer(_ canvas: CaptureCanvasView)
     func canvas(_ canvas: CaptureCanvasView, didRequestCopy image: CGImage, pixelSize: CGSize)
     func canvas(_ canvas: CaptureCanvasView, didRequestSave image: CGImage)
     func canvas(_ canvas: CaptureCanvasView, didRequestPin image: CGImage, screenRect: NSRect)
@@ -44,9 +45,13 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var liveAnnotation: Annotation?
     private var selectedAnnotationID: UUID?
     private var dragMode: DragMode = .none
-    private var currentMousePoint: CGPoint = .zero
+    var currentMousePoint: CGPoint = .zero
     private var hoveredHandle: SelectionHandle?
     private var trackingArea: NSTrackingArea?
+    /// Guides and instructions belong to the monitor with the pointer, not to all of them.
+    var hasPointer = false {
+        didSet { if hasPointer != oldValue, selectionRect == nil { needsDisplay = true } }
+    }
 
     // Inline text editing
     private var activeTextField: NSTextField?
@@ -217,7 +222,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -276,7 +281,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             ctx.restoreGState()
 
             drawSelectionChrome(sel, in: ctx)
-        } else {
+        } else if hasPointer {
             drawPreSelectionCrosshair(in: ctx)
         }
     }
@@ -297,7 +302,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.restoreGState()
 
         // Compact instruction pill near top-center
-        let text = "Drag to select region  •  ⌘A Full Screen  •  Esc Cancel"
+        let text = "Arraste para escolher  •  ⌘A tela inteira  •  Esc sai"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
             .foregroundColor: NSColor.white
@@ -397,7 +402,13 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         return super.hitTest(point)
     }
 
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    public override func mouseEntered(with event: NSEvent) { hasPointer = true }
+    public override func mouseExited(with event: NSEvent) { hasPointer = false }
+
     public override func mouseMoved(with event: NSEvent) {
+        delegate?.canvasDidReceivePointer(self)
         currentMousePoint = convert(event.locationInWindow, from: nil)
         let newHovered: SelectionHandle?
         if let sel = selectionRect?.standardized {
@@ -681,7 +692,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         field.backgroundColor = NSColor.black.withAlphaComponent(0.55)
         field.textColor = toolbarState.activeColor.nsColor
         field.font = NSFont.systemFont(ofSize: fontSize, weight: .bold)
-        field.placeholderString = "Type note, press Enter..."
+        field.placeholderString = "Escreva e aperte Enter"
         field.focusRingType = .none
         field.wantsLayer = true
         field.layer?.cornerRadius = 6

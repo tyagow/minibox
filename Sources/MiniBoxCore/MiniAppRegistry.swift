@@ -6,7 +6,6 @@ import Observation
 @Observable
 public final class MiniAppRegistry {
     public static let openHubActionID = "minibox.open-hub"
-    public static let selectToolNotification = Notification.Name("minibox.registry.selectTool")
     public static let defaultOpenHubHotkey = HotkeyDescriptor(
         keyCode: UInt32(kVK_ANSI_M),
         carbonModifiers: UInt32(cmdKey | shiftKey)
@@ -97,10 +96,6 @@ public final class MiniAppRegistry {
 
     public func setHotkey(_ hotkey: HotkeyDescriptor?, for actionID: String) {
         if let hotkey {
-            // Never allow global hotkeys to hijack reserved window-local shortcuts (e.g. ⌘T in Prism).
-            if Self.isReservedLocalShortcut(hotkey) {
-                return
-            }
             customHotkeys[actionID] = hotkey
             clearedHotkeyIDs.remove(actionID)
         } else {
@@ -139,24 +134,8 @@ public final class MiniAppRegistry {
         hotkeyActiveByID[actionID] ?? false
     }
 
-    /// Window-local shortcuts reserved by MiniBox surfaces (never registered globally via Carbon,
-    /// but checked by `conflictingActionTitle` so global hotkeys do not collide with them).
-    private static let reservedLocalShortcuts: [(title: String, descriptor: HotkeyDescriptor)] = [
-        ("Alternar Ticker no Prism", HotkeyDescriptor(keyCode: 17, carbonModifiers: UInt32(cmdKey))), // ⌘T
-        ("Alternar Prism no Ticker", HotkeyDescriptor(keyCode: 42, carbonModifiers: UInt32(cmdKey))) // ⌘\
-    ]
-
-    public static func isReservedLocalShortcut(_ hotkey: HotkeyDescriptor) -> Bool {
-        reservedLocalShortcuts.contains(where: { $0.descriptor == hotkey })
-    }
-
     /// Returns the human-readable title of another enabled MiniBox action currently using `hotkey`, if any.
     public func conflictingActionTitle(for hotkey: HotkeyDescriptor, excluding actionID: String) -> String? {
-        for reserved in Self.reservedLocalShortcuts {
-            if reserved.descriptor == hotkey {
-                return reserved.title
-            }
-        }
         for sys in systemShortcuts where sys.id != actionID {
             if self.hotkey(for: sys) == hotkey {
                 return sys.title
@@ -268,7 +247,7 @@ public final class MiniAppRegistry {
 
     private func syncSystemShortcut(_ action: MiniAppShortcutAction) {
         guard let hotkeyManager else { return }
-        guard let descriptor = hotkey(for: action), !Self.isReservedLocalShortcut(descriptor) else {
+        guard let descriptor = hotkey(for: action) else {
             hotkeyManager.unregister(id: action.id)
             hotkeyActiveByID[action.id] = false
             return
@@ -289,7 +268,7 @@ public final class MiniAppRegistry {
 
     private func syncPrimaryHotkey(for app: any MiniApp) {
         guard let hotkeyManager else { return }
-        guard isEnabled(app.id), let descriptor = hotkey(for: app), !Self.isReservedLocalShortcut(descriptor) else {
+        guard isEnabled(app.id), let descriptor = hotkey(for: app) else {
             hotkeyManager.unregister(id: app.id)
             hotkeyActiveByID[app.id] = false
             return
@@ -303,7 +282,7 @@ public final class MiniAppRegistry {
 
     private func syncSecondaryHotkey(_ action: MiniAppShortcutAction, ownerApp: any MiniApp) {
         guard let hotkeyManager else { return }
-        guard isEnabled(ownerApp.id), let descriptor = hotkey(for: action), !Self.isReservedLocalShortcut(descriptor) else {
+        guard isEnabled(ownerApp.id), let descriptor = hotkey(for: action) else {
             hotkeyManager.unregister(id: action.id)
             hotkeyActiveByID[action.id] = false
             return

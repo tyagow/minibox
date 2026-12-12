@@ -1,0 +1,479 @@
+import Observation
+import SwiftUI
+
+/// One thing the center can start. Each also has its own global shortcut, so the center teaches the shortcuts.
+public struct MiniBoxCenterAction: Identifiable, Sendable {
+    public let id: String
+    let title: String
+    let detail: String
+    /// The one letter that starts it while the center has the keyboard.
+    public let key: Character
+    let symbol: String
+    let color: Color
+    let shortcut: String
+    let badge: Int
+    /// A place that is kept for an idea the private AI still writes.
+    var isWaiting = false
+    let perform: @MainActor @Sendable () -> Void
+
+    static func waiting(_ index: Int) -> Self {
+        var place = Self(id: "idea.\(index + 1)", title: "", detail: "", key: "\0", symbol: "sparkle", color: .mint) {}
+        place.isWaiting = true
+        return place
+    }
+
+    public init(id: String, title: String, detail: String, key: Character, symbol: String, color: Color,
+                shortcut: String = "", badge: Int = 0, perform: @escaping @MainActor @Sendable () -> Void) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.key = key
+        self.symbol = symbol
+        self.color = color
+        self.shortcut = shortcut
+        self.badge = badge
+        self.perform = perform
+    }
+}
+
+/// Where the actions rest, for one place of the dot. All points are screen points, with y going up.
+/// The form follows the free space: a ring in the open, a row at the top or bottom, a curved column at a side, a fan in a corner.
+struct MiniBoxCenterLayout: Equatable {
+    enum Form { case ring, row, column, fan }
+    enum NameSide { case left, right, above, below }
+    struct Slot: Equatable {
+        let point: CGPoint
+        let name: NameSide
+    }
+
+    let form: Form
+    let dot: CGPoint
+    let area: CGRect
+    let scale: CGFloat
+    let slots: [Slot]
+
+    static func dotSide(_ scale: CGFloat) -> CGFloat { 52 * scale }
+    static func inset(_ scale: CGFloat) -> CGFloat { 21 * scale }
+    static let nameLength: CGFloat = 240
+    private static let restingName: CGFloat = 190
+
+    var radius: CGFloat { 20 * scale }
+
+    /// `lead` actions come first. A ring keeps them together at its top.
+    init(count: Int, lead: Int = 1, dot: CGPoint, area: CGRect, scale: CGFloat) {
+        self.dot = dot
+        self.area = area
+        self.scale = scale
+        let pitch = 50 * scale, middle = CGFloat(count - 1) / 2, edge = 26 * scale
+        // Toward the larger free side.
+        let inX: CGFloat = dot.x < area.midX ? 1 : -1, inY: CGFloat = dot.y < area.midY ? 1 : -1
+        let ring = max(82, CGFloat(count) * 10.5) * scale
+        let roomX = min(dot.x - area.minX, area.maxX - dot.x), roomY = min(dot.y - area.minY, area.maxY - dot.y)
+        let isOpenX = roomX >= ring + (28 + Self.restingName) * scale, isOpenY = roomY >= ring + 74 * scale
+        let halfColumn = middle * pitch + edge
+        /// Moves a line of actions back inside the screen.
+        func shift(_ from: CGFloat, _ to: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            from < low ? low - from : to > high ? high - to : 0
+        }
+        func bend(_ offset: CGFloat) -> CGFloat { cos(offset / max(1, middle + 0.5) * .pi / 2) }
+
+        if isOpenX, isOpenY {
+            form = .ring
+            slots = (0..<count).map { index in
+                let angle = CGFloat.pi / 2 - (CGFloat(index) - CGFloat(max(1, lead) - 1) / 2) / CGFloat(count) * 2 * .pi
+                let x = cos(angle), y = sin(angle)
+                let name: NameSide = abs(x) < 0.3 ? (y > 0 ? .above : .below) : x > 0 ? .right : .left
+                return Slot(point: CGPoint(x: dot.x + x * ring, y: dot.y + y * ring), name: name)
+            }
+        } else if isOpenX {
+            form = .row
+            let step = 84 * scale, half = middle * step + step / 2
+            let move = shift(dot.x - half, dot.x + half, area.minX, area.maxX)
+            slots = (0..<count).map { index in
+                let offset = CGFloat(index) - middle
+                return Slot(point: CGPoint(x: dot.x + offset * step + move, y: dot.y + inY * (52 + 24 * bend(offset)) * scale),
+                            name: inY > 0 ? .above : .below)
+            }
+        } else if roomY >= halfColumn * 0.6 {
+            form = .column
+            let move = shift(dot.y - halfColumn, dot.y + halfColumn, area.minY, area.maxY)
+            slots = (0..<count).map { index in
+                let offset = CGFloat(index) - middle
+                return Slot(point: CGPoint(x: dot.x + inX * (58 + 46 * bend(offset)) * scale, y: dot.y - offset * pitch + move),
+                            name: inX > 0 ? .right : .left)
+            }
+        } else {
+            form = .fan
+            slots = (0..<count).map { index in
+                let turn = CGFloat(index) / CGFloat(max(1, count - 1)) * .pi / 2
+                return Slot(point: CGPoint(x: dot.x + inX * (56 + 74 * cos(turn)) * scale, y: dot.y + inY * CGFloat(index) * pitch),
+                            name: inX > 0 ? .right : .left)
+            }
+        }
+    }
+
+    /// How far the pointer is from an action: the path from the dot, the icon, and its name all count.
+    func distance(_ index: Int, to point: CGPoint) -> CGFloat {
+        let slot = slots[index], length = Self.nameLength * 0.8 * scale
+        let end: CGPoint = switch slot.name {
+        case .left: CGPoint(x: slot.point.x - length, y: slot.point.y)
+        case .right: CGPoint(x: slot.point.x + length, y: slot.point.y)
+        case .above: CGPoint(x: slot.point.x, y: slot.point.y + 50 * scale)
+        case .below: CGPoint(x: slot.point.x, y: slot.point.y - 50 * scale)
+        }
+        return min(Self.gap(point, dot, slot.point), Self.gap(point, slot.point, end))
+    }
+
+    func action(at point: CGPoint, now: Int? = nil) -> Int? {
+        guard hypot(point.x - dot.x, point.y - dot.y) > 24 * scale else { return nil }
+        let gaps = slots.indices.map { distance($0, to: point) }
+        guard let best = gaps.indices.min(by: { gaps[$0] < gaps[$1] }), gaps[best] < 34 * scale else { return nil }
+        // Between two actions the current one stays, so a trembling hand does not flicker.
+        if let now, gaps.indices.contains(now), gaps[now] < gaps[best] + 5 * scale { return now }
+        return best
+    }
+
+    func isNear(_ point: CGPoint) -> Bool {
+        hypot(point.x - dot.x, point.y - dot.y) < 70 * scale || slots.indices.contains { distance($0, to: point) < 62 * scale }
+    }
+
+    private static func gap(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let x = b.x - a.x, y = b.y - a.y, length = x * x + y * y
+        let t = length == 0 ? 0 : min(1, max(0, ((p.x - a.x) * x + (p.y - a.y) * y) / length))
+        return hypot(p.x - a.x - t * x, p.y - a.y - t * y)
+    }
+}
+
+/// Every icon is a small weight on a spring. A new form, a moved dot or a moved pointer only changes where it is pulled,
+/// so nothing ever jumps: the movement continues from where each icon is, at the speed it has.
+struct MiniBoxCenterMotion {
+    struct Drop: Equatable {
+        var point: CGPoint
+        var velocity = CGVector.zero
+        /// 0 inside the dot, 1 at rest, more under the pointer.
+        var size: CGFloat = 0
+        var sizeVelocity: CGFloat = 0
+        var name: CGFloat = 0
+    }
+
+    private(set) var drops: [Drop] = []
+    private var age = 0.0
+
+    mutating func start(_ count: Int, at dot: CGPoint) {
+        drops = Array(repeating: Drop(point: dot), count: count)
+        age = 0
+    }
+
+    /// Moves everything by `time`. Returns false when all is at rest.
+    mutating func step(_ time: Double, _ layout: MiniBoxCenterLayout, hot: Int?, pointer: CGPoint?, isOpen: Bool, showsNames: Bool,
+                       gone: Set<Int> = [], waiting: Set<Int> = [], isCalm: Bool = false) -> Bool {
+        let time = min(time, 1.0 / 20), parts = 4
+        age += time
+        var moves = false
+        for index in drops.indices where layout.slots.indices.contains(index) {
+            let waits = isOpen && age < Double(index) * 0.018
+            let lives = isOpen && !waits && !gone.contains(index)
+            let goal = lives ? rest(index, layout, hot: isCalm ? nil : hot, pointer: pointer) : layout.dot
+            let size = !lives ? 0 : waiting.contains(index) ? 0.55 : 1 + (isCalm ? 0 : lift(index, layout, hot: hot, pointer: pointer))
+            var drop = drops[index]
+            if isCalm {
+                drop = Drop(point: goal, size: size, name: drop.name)
+            } else {
+                let speed = CGFloat(2 * Double.pi / (isOpen ? 0.42 : 0.24)), damping: CGFloat = isOpen ? 0.74 : 1
+                let dt = CGFloat(time) / CGFloat(parts)
+                for _ in 0..<parts {
+                    drop.velocity.dx += (speed * speed * (goal.x - drop.point.x) - 2 * damping * speed * drop.velocity.dx) * dt
+                    drop.velocity.dy += (speed * speed * (goal.y - drop.point.y) - 2 * damping * speed * drop.velocity.dy) * dt
+                    drop.sizeVelocity += (speed * speed * (size - drop.size) - 2 * damping * speed * drop.sizeVelocity) * dt
+                    drop.point.x += drop.velocity.dx * dt
+                    drop.point.y += drop.velocity.dy * dt
+                    drop.size += drop.sizeVelocity * dt
+                }
+            }
+            let named = lives && showsNames && !waiting.contains(index) && drop.size > 0.7
+            drop.name = min(1, max(0, drop.name + CGFloat(time / (named ? 0.2 : -0.1))))
+            let isAtRest = hypot(goal.x - drop.point.x, goal.y - drop.point.y) < 0.08 && hypot(drop.velocity.dx, drop.velocity.dy) < 1
+                && abs(size - drop.size) < 0.002 && drop.name == (named ? 1 : 0)
+            if isAtRest { drop = Drop(point: goal, size: size, name: drop.name) }
+            if !isAtRest || waits { moves = true }
+            drops[index] = drop
+        }
+        return moves
+    }
+
+    /// The icon under the pointer leans to it. Its neighbours make room.
+    private func rest(_ index: Int, _ layout: MiniBoxCenterLayout, hot: Int?, pointer: CGPoint?) -> CGPoint {
+        let home = layout.slots[index].point
+        guard let hot, layout.slots.indices.contains(hot) else { return home }
+        let center = layout.slots[hot].point, s = layout.scale
+        if index == hot {
+            guard let pointer else { return home }
+            let x = pointer.x - home.x, y = pointer.y - home.y, far = max(1, hypot(x, y) / (40 * s))
+            return CGPoint(x: home.x + x / far * 0.2, y: home.y + y / far * 0.2)
+        }
+        let x = home.x - center.x, y = home.y - center.y, length = max(1, hypot(x, y))
+        let near = pointer == nil ? 1 : max(0, 1 - layout.distance(hot, to: pointer ?? center) / (40 * s))
+        let push = 11 * s * exp(-(length - 50 * s) / (60 * s)) * near
+        return CGPoint(x: home.x + x / length * push, y: home.y + y / length * push)
+    }
+
+    private func lift(_ index: Int, _ layout: MiniBoxCenterLayout, hot: Int?, pointer: CGPoint?) -> CGFloat {
+        guard hot != nil else { return 0 }
+        guard let pointer else { return index == hot ? 0.26 : 0 }
+        let gap = layout.distance(index, to: pointer) / (30 * layout.scale)
+        return 0.26 * exp(-gap * gap / 2)
+    }
+}
+
+@MainActor @Observable
+final class MiniBoxCenterModel {
+    var actions: [MiniBoxCenterAction] = []
+    var layout: MiniBoxCenterLayout?
+    var drops: [MiniBoxCenterMotion.Drop] = []
+    var isOpen = false
+    var hot: Int?
+    var badge = 0
+    /// The name of the app the center reads, when it opened at the pointer and not at the dot.
+    var subject: String?
+    /// Kept places that stayed empty.
+    var gone: Set<Int> = []
+    var waiting: Set<Int> { Set(actions.indices.filter { actions[$0].isWaiting }).subtracting(gone) }
+    func canPick(_ index: Int?) -> Int? { index.flatMap { actions.indices.contains($0) && !actions[$0].isWaiting ? $0 : nil } }
+    @ObservationIgnored var onPress: () -> Void = {}
+    @ObservationIgnored var onPick: (Int) -> Void = { _ in }
+}
+
+private enum Ink {
+    static let body = Color(red: 0.072, green: 0.078, blue: 0.104)
+    static let lifted = Color(red: 0.15, green: 0.16, blue: 0.205)
+    static let radar = Color(red: 1, green: 0.54, blue: 0.39)
+    static let chat = Color(red: 0.73, green: 0.67, blue: 1)
+}
+
+// MARK: - Dot
+
+/// Quiet until it is needed. With people or AIs waiting, its core turns warm and shows how many.
+struct MiniBoxCenterDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let model: MiniBoxCenterModel
+    let scale: CGFloat
+
+    var body: some View {
+        let waiting = model.badge > 0
+        let side = (waiting ? 27 : 22) * scale
+        Button(action: model.onPress) {
+            ZStack {
+                Circle().fill(Ink.body)
+                Circle().strokeBorder(ring(waiting), lineWidth: 1.2 * scale)
+                if waiting {
+                    Text(model.badge > 99 ? "99" : "\(model.badge)")
+                        .font(.system(size: 12.5 * scale, weight: .bold, design: .rounded)).foregroundStyle(Ink.radar)
+                        .contentTransition(.numericText())
+                } else {
+                    Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 7.5 * scale, height: 7.5 * scale)
+                }
+            }
+            .frame(width: side, height: side)
+            .scaleEffect(isActive ? 1.22 : 1)
+            .shadow(color: .black.opacity(0.45), radius: 5 * scale, y: 2 * scale)
+            .opacity(isActive || waiting ? 1 : 0.72)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: isActive)
+        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.7), value: model.badge)
+        .accessibilityLabel("Central do MiniBox")
+        .accessibilityValue(waiting ? "\(model.badge) esperando você" : "")
+    }
+
+    private var isActive: Bool { model.isOpen && model.subject == nil }
+
+    private func ring(_ waiting: Bool) -> AnyShapeStyle {
+        waiting ? AnyShapeStyle(Ink.radar.opacity(0.8)) : AnyShapeStyle(.white.opacity(isActive ? 0.5 : 0.24))
+    }
+}
+
+// MARK: - Bloom
+
+/// The actions leave the dot as drops of the same liquid and take the form that fits the place. It fills the screen area.
+struct MiniBoxCenterBloom: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let model: MiniBoxCenterModel
+
+    var body: some View {
+        if let layout = model.layout, model.drops.count == model.actions.count, layout.slots.count == model.actions.count {
+            let points = model.drops.map { local($0.point, layout) }
+            ZStack(alignment: .topLeading) {
+                liquid(layout, points)
+                if let subject = model.subject { hub(subject, layout) }
+                if let hot = model.hot, points.indices.contains(hot), model.isOpen {
+                    thread(layout, to: points[hot], color: model.actions[hot].color)
+                }
+                ForEach(Array(model.actions.enumerated()), id: \.offset) { index, action in
+                    row(action, index, layout, at: points[index])
+                }
+            }
+            .frame(width: layout.area.width, height: layout.area.height)
+        }
+    }
+
+    private func local(_ point: CGPoint, _ layout: MiniBoxCenterLayout) -> CGPoint {
+        CGPoint(x: point.x - layout.area.minX, y: layout.area.maxY - point.y)
+    }
+
+    /// The middle of a center that opened at the pointer: what it reads, and that it still thinks.
+    private func hub(_ subject: String, _ layout: MiniBoxCenterLayout) -> some View {
+        let size = model.drops.first?.size ?? 0, center = local(layout.dot, layout)
+        return ZStack {
+            Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 8 * layout.scale, height: 8 * layout.scale)
+            if !model.waiting.isEmpty, !reduceMotion {
+                Image(systemName: "circle.dotted").font(.system(size: 22 * layout.scale, weight: .medium)).foregroundStyle(.mint)
+                    .symbolEffect(.variableColor.iterative.reversing)
+            }
+            if layout.form == .ring, !subject.isEmpty {
+                Text(subject).font(.system(size: 10.5 * layout.scale, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(.white).padding(.horizontal, 7 * layout.scale).padding(.vertical, 2.5 * layout.scale)
+                    .background(Ink.body.opacity(0.94), in: Capsule())
+                    .frame(maxWidth: 104 * layout.scale).offset(y: 30 * layout.scale)
+            }
+        }
+        .opacity(min(1, max(0, size * 1.8))).position(center)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func liquid(_ layout: MiniBoxCenterLayout, _ points: [CGPoint]) -> some View {
+        let dot = local(layout.dot, layout)
+        let sizes = model.drops.map { max(0, min(1, $0.size)) * layout.radius }
+        // Only the part of the screen with drops is drawn.
+        let box = points.reduce(CGRect(origin: dot, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+            .insetBy(dx: -64 * layout.scale, dy: -64 * layout.scale)
+        return Canvas { context, _ in
+            context.addFilter(.alphaThreshold(min: 0.5, color: Ink.body))
+            context.addFilter(.blur(radius: 7 * layout.scale))
+            context.drawLayer { layer in
+                for (center, radius) in zip([dot] + points, [15 * layout.scale] + sizes) where radius > 0.5 {
+                    let circle = CGRect(x: center.x - box.minX - radius, y: center.y - box.minY - radius, width: radius * 2, height: radius * 2)
+                    layer.fill(Path(ellipseIn: circle), with: .color(.white))
+                }
+            }
+        }
+        .frame(width: box.width, height: box.height)
+        .shadow(color: .black.opacity(0.5), radius: 9 * layout.scale, y: 4 * layout.scale)
+        .position(x: box.midX, y: box.midY)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    /// A line of light from the dot to the action under the pointer.
+    private func thread(_ layout: MiniBoxCenterLayout, to end: CGPoint, color: Color) -> some View {
+        let start = local(layout.dot, layout)
+        let isSideways = layout.form == .column || layout.form == .fan
+        let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        return Path { path in
+            path.move(to: start)
+            path.addCurve(to: end, control1: isSideways ? CGPoint(x: middle.x, y: start.y) : CGPoint(x: start.x, y: middle.y),
+                          control2: isSideways ? CGPoint(x: middle.x, y: end.y) : CGPoint(x: end.x, y: middle.y))
+        }
+        .stroke(color.opacity(0.9), style: StrokeStyle(lineWidth: 2 * layout.scale, lineCap: .round))
+        .shadow(color: color.opacity(0.8), radius: 5 * layout.scale)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func row(_ action: MiniBoxCenterAction, _ index: Int, _ layout: MiniBoxCenterLayout, at point: CGPoint) -> some View {
+        let drop = model.drops[index]
+        let isHot = model.hot == index
+        let side = layout.slots[index].name
+        let quick: Animation? = reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.8)
+        // The name starts near its icon and slides out.
+        let gap = (layout.radius * max(1, drop.size) + 8 * layout.scale) - (1 - drop.name) * 12 * layout.scale
+        let isOtherHot = model.hot != nil && !isHot
+        Button { model.onPick(index) } label: {
+            bubble(action, isHot, layout).frame(width: layout.radius * 2, height: layout.radius * 2)
+                .animation(quick, value: isHot)
+                .scaleEffect(max(0.01, drop.size))
+        }
+        .buttonStyle(.plain)
+        .position(point)
+        .zIndex(isHot ? 2 : 0)
+        .accessibilityLabel(action.isWaiting ? "Pensando" : action.title).accessibilityHint(action.detail)
+        .accessibilityHidden(model.gone.contains(index))
+        Color.clear.frame(width: 0, height: 0)
+            .overlay(alignment: side.alignment) {
+                label(action, isHot, layout, isStacked: layout.form == .row)
+                    .animation(quick, value: isHot)
+                    .opacity(isOtherHot && side.isVertical && layout.form == .row ? 0.35 : 1)
+                    .animation(quick, value: isOtherHot)
+            }
+            .position(x: point.x + side.x * gap, y: point.y + side.y * gap)
+            .opacity(drop.name)
+            .zIndex(isHot ? 3 : 1)
+            .accessibilityHidden(true)
+    }
+
+    private func bubble(_ action: MiniBoxCenterAction, _ isHot: Bool, _ layout: MiniBoxCenterLayout) -> some View {
+        ZStack {
+            Circle().fill(isHot ? action.color : Ink.lifted)
+            Circle().strokeBorder(action.color.opacity(isHot ? 1 : 0.42), lineWidth: 1.1 * layout.scale)
+            Image(systemName: action.symbol).font(.system(size: 15 * layout.scale, weight: .semibold))
+                .foregroundStyle(isHot ? Ink.body : action.color)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: isHot)
+                .symbolEffect(.pulse, isActive: action.isWaiting && !reduceMotion)
+        }
+        .shadow(color: isHot ? action.color.opacity(0.55) : .clear, radius: 12 * layout.scale)
+        .overlay(alignment: .topTrailing) {
+            if action.badge > 0 {
+                Text("\(action.badge)").font(.system(size: 10.5 * layout.scale, weight: .bold, design: .rounded))
+                    .foregroundStyle(Ink.body).padding(.horizontal, 4.5 * layout.scale)
+                    .frame(minWidth: 17 * layout.scale, minHeight: 17 * layout.scale)
+                    .background(isHot ? Color.white : action.color, in: Capsule())
+                    .offset(x: 5 * layout.scale, y: -4 * layout.scale)
+            }
+        }
+    }
+
+    /// In a row the names sit in two short lines. The one under the pointer opens and says what it does.
+    private func label(_ action: MiniBoxCenterAction, _ isHot: Bool, _ layout: MiniBoxCenterLayout, isStacked: Bool) -> some View {
+        HStack(spacing: 9 * layout.scale) {
+            VStack(alignment: isStacked && !isHot ? .center : .leading, spacing: 1 * layout.scale) {
+                Text(isStacked && !isHot ? action.title.replacingFirstSpace : action.title)
+                    .font(.system(size: (isStacked && !isHot ? 12 : 13) * layout.scale, weight: .semibold)).foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                if isHot {
+                    Text(action.detail).font(.system(size: 11 * layout.scale)).foregroundStyle(.white.opacity(0.76))
+                }
+            }
+            if !action.shortcut.isEmpty, isHot || !isStacked {
+                Text(action.shortcut).font(.system(size: 11 * layout.scale, weight: .medium, design: .rounded))
+                    .foregroundStyle(isHot ? action.color : .white.opacity(0.62))
+            }
+        }
+        .fixedSize()
+        .padding(.horizontal, (isStacked && !isHot ? 8 : 11) * layout.scale).padding(.vertical, 5.5 * layout.scale)
+        .background(isHot ? Ink.lifted : Ink.body.opacity(0.94), in: RoundedRectangle(cornerRadius: 12 * layout.scale, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12 * layout.scale, style: .continuous)
+            .strokeBorder(isHot ? action.color.opacity(0.6) : .white.opacity(0.1)))
+        .shadow(color: .black.opacity(0.35), radius: 6 * layout.scale, y: 2 * layout.scale)
+    }
+}
+
+private extension String {
+    var replacingFirstSpace: String {
+        guard let space = firstIndex(of: " ") else { return self }
+        return String(self[..<space]) + "\n" + self[index(after: space)...]
+    }
+}
+
+private extension MiniBoxCenterLayout.NameSide {
+    /// The name grows away from its icon.
+    var alignment: Alignment {
+        switch self { case .left: .trailing; case .right: .leading; case .above: .bottom; case .below: .top }
+    }
+    var x: CGFloat { self == .left ? -1 : self == .right ? 1 : 0 }
+    /// Down is positive in a view.
+    var y: CGFloat { self == .above ? -1 : self == .below ? 1 : 0 }
+    var isVertical: Bool { self == .above || self == .below }
+}

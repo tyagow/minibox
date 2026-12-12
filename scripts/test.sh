@@ -81,6 +81,14 @@ if [[ -n "$FILTER" ]]; then
   EXTRA_FLAGS+=(--filter "$FILTER")
 fi
 
+# Each test has its own preference domain with a UUID in its name, and macOS keeps the empty file. Remove only those.
+sweep() {
+  local prefs="$HOME/Library/Preferences" uuid='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
+  find -E "$prefs" -maxdepth 1 -type f -regex "$prefs/(com\.tiago\.)?minibox[^/]*${uuid}[^/]*\.plist" -delete 2>/dev/null || true
+  find -E "${TMPDIR:-/tmp}" -maxdepth 1 -regex ".*/minibox\.(test|preview)\.[^/]*${uuid}" -exec rm -rf {} + 2>/dev/null || true
+}
+trap sweep EXIT
+
 if [[ ${#EXTRA_FLAGS[@]} -gt 0 ]]; then
   swift test "${EXTRA_FLAGS[@]}"
 else

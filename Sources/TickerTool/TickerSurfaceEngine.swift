@@ -192,7 +192,7 @@ internal final class TickerSurfaceResizeNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
         onBegin?()
-        startMouse = NSEvent.mouseLocation
+        startMouse = MiniBoxWindowDrag.shared.pointer()
         startFrame = window.frame
         let screen = window.screen
             ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
@@ -209,7 +209,7 @@ internal final class TickerSurfaceResizeNSView: NSView {
               let startMouse,
               let startFrame,
               let visible = activeVisibleFrame else { return }
-        let current = NSEvent.mouseLocation
+        let current = MiniBoxWindowDrag.shared.pointer()
         let delta = CGSize(width: current.x - startMouse.x, height: current.y - startMouse.y)
         let nextFrame = TickerSurfaceGeometry.resizedFrame(
             from: startFrame,

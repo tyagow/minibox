@@ -118,7 +118,7 @@ struct MiniBoxSmartFlashRoutingTests {
         let m5 = try await MockInferenceServer(answer: Self.reading)
         let m4 = try await MockInferenceServer()
         let item = TickerItem(text: "Deploy pronto", fullContent: "password=hunter2-super-secret")
-        let answer = await TickerReader.answer(MiniBoxReading.instructions, await TickerReader.evidence(item).text, output: .json,
+        let answer = await TickerReader.answer(MiniBoxReading.instructions, await TickerReader.evidence(item).text,
                                                route: .init(preferred: flash(m5.baseURL), local: splash(m4.baseURL)))
         #expect(MiniBoxReading.parse(answer ?? "", source: "Deploy pronto")?.sentence == "Deploy pronto")
         #expect(m5.chats.count == 1 && m4.requests.isEmpty)
@@ -129,36 +129,15 @@ struct MiniBoxSmartFlashRoutingTests {
         #expect(sent.contains("[REDACTED]") && leaked == false)
     }
 
-    @Test("Co-Pilot questions reach the M5 with low reasoning effort")
-    func coPilotUsesLowEffort() async throws {
-        let m5 = try await MockInferenceServer(answer: "Pode seguir [0].")
-        let m4 = try await MockInferenceServer()
-        let answer = await TickerAILayerEngine.runLocalCoPilotAnswer(
-            item: TickerItem(text: "Deploy pronto"), context: "", priorTurns: [],
-            route: .init(preferred: flash(m5.baseURL, effort: .xhigh), local: splash(m4.baseURL))
-        )
-        #expect(answer == "Pode seguir [0].")
-        #expect(m5.chats.first?.body["reasoning_effort"] as? String == "low")
-        #expect(m5.chats.first?.body["chat_template_kwargs"] == nil)
-        #expect(m4.requests.isEmpty)
-    }
-
-    @Test("Readings and Co-Pilot answers fall back to this Mac when the M5 refuses or fails", arguments: [true, false])
+    @Test("Readings fall back to this Mac when the M5 refuses or fails", arguments: [true, false])
     func tickerFallsBackToLocal(refused: Bool) async throws {
         let failing = try await MockInferenceServer(status: 404)
         let json = try await MockInferenceServer(answer: Self.reading)
-        let chat = try await MockInferenceServer(answer: "Resposta local")
         let m5 = flash(refused ? Self.refusedURL : failing.baseURL)
-        let item = TickerItem(text: "Deploy pronto")
-
-        let reading = await TickerReader.answer("s", "u", output: .json, route: .init(preferred: m5, local: splash(json.baseURL)))
-        let answer = await TickerAILayerEngine.runLocalCoPilotAnswer(
-            item: item, context: "", priorTurns: [], route: .init(preferred: m5, local: splash(chat.baseURL))
-        )
+        let reading = await TickerReader.answer("s", "u", route: .init(preferred: m5, local: splash(json.baseURL)))
         #expect(reading == Self.reading)
-        #expect(answer == "Resposta local")
         #expect(thinkingDisabled(json.chats.first) && json.chats.first?.body["model"] as? String == "Qwen4-35B")
-        #expect(chat.chats.count == 1 && failing.chats.count == (refused ? 0 : 2))
+        #expect(json.chats.count == 1 && failing.chats.count == (refused ? 0 : 1))
     }
 
     @Test("Ticker keeps using local Splash when no private Flash server is configured")

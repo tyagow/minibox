@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import MiniBoxCore
-import SnapShotTool
+@testable import SnapShotTool
 import SwiftUI
 import Testing
 
@@ -260,7 +260,7 @@ struct MiniBoxTests {
         let reloaded = try #require(storage.loadCGImage(for: first))
         #expect(reloaded.width == 120)
         #expect(reloaded.height == 80)
-        #expect(storage.loadThumbnail(for: first) != nil)
+        #expect(SnapShotStorage.thumbnail(at: first.url, maxPixelSize: 480) != nil)
     }
 
     @Test("SnapShotStorage.filterItems handles empty queries and matches filename or dimensions case-insensitively")
@@ -286,38 +286,13 @@ struct MiniBoxTests {
         #expect(SnapShotStorage.filterItems(items, query: "no-such-match").isEmpty)
     }
 
-    @Test("SnapShotStorage.resolvedSelection retains visible selection, falls back, and returns nil when empty")
-    func storageResolvedSelectionPureHelper() throws {
-        let a = Self.makeScreenshot(url: URL(fileURLWithPath: "/tmp/a.png"), filename: "a.png", width: 100, height: 100)
-        let b = Self.makeScreenshot(url: URL(fileURLWithPath: "/tmp/b.png"), filename: "b.png", width: 200, height: 200)
-
-        // No current selection falls back to the first visible item
-        #expect(SnapShotStorage.resolvedSelection(current: nil, in: [a, b])?.id == a.id)
-
-        // A still-visible selection is retained even when it is not first
-        #expect(SnapShotStorage.resolvedSelection(current: b, in: [a, b])?.id == b.id)
-
-        // Filtered-out selection falls back to the first visible item
-        #expect(SnapShotStorage.resolvedSelection(current: b, in: [a])?.id == a.id)
-
-        // Deleted / empty visible list resolves to nil
-        #expect(SnapShotStorage.resolvedSelection(current: b, in: []) == nil)
-        #expect(SnapShotStorage.resolvedSelection(current: nil, in: []) == nil)
-    }
-
-    @Test("SnapShotStorage.loadThumbnail decodes a synthetic PNG at inspector resolution")
+    @Test("SnapShotStorage.thumbnail decodes a synthetic PNG at inspector resolution")
     @MainActor
     func storageLoadThumbnailAtInspectorResolution() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("minibox-thumb-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let suiteName = "com.tiago.minibox.thumb.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let storage = SnapShotStorage(defaults: defaults, customFolder: tempDir)
 
         // Write a synthetic 2400x1600 PNG to disk
         let cs = CGColorSpaceCreateDeviceRGB()
@@ -339,18 +314,7 @@ struct MiniBoxTests {
         CGImageDestinationAddImage(dest, img, nil)
         #expect(CGImageDestinationFinalize(dest))
 
-        let item = SavedScreenshot(
-            id: pngURL.path,
-            url: pngURL,
-            filename: "synthetic.png",
-            createdAt: Date(),
-            pixelWidth: 2400,
-            pixelHeight: 1600,
-            fileSizeBytes: 0
-        )
-
-        let thumb = try #require(storage.loadThumbnail(for: item, maxPixelSize: 1200))
-        let cgThumb = try #require(thumb.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let cgThumb = try #require(SnapShotStorage.thumbnail(at: pngURL, maxPixelSize: 1200))
         #expect(cgThumb.width > 0 && cgThumb.width <= 1200)
         #expect(cgThumb.height > 0 && cgThumb.height <= 1200)
     }

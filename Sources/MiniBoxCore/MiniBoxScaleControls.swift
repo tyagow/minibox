@@ -241,17 +241,14 @@ public struct MiniBoxScaleButton: View {
 
 public struct MiniBoxSplitDivider: View {
     let state: MiniBoxSurfaceState
-    let split: MiniBoxSurfaceState.Split
     let available: CGFloat
     let minimum: CGFloat
     let otherMinimum: CGFloat
     @State private var start: CGFloat?
     @State private var hovering = false
 
-    public init(state: MiniBoxSurfaceState, split: MiniBoxSurfaceState.Split, available: CGFloat,
-                minimum: CGFloat, otherMinimum: CGFloat) {
+    public init(state: MiniBoxSurfaceState, available: CGFloat, minimum: CGFloat, otherMinimum: CGFloat) {
         self.state = state
-        self.split = split
         self.available = available
         self.minimum = minimum
         self.otherMinimum = otherMinimum
@@ -272,14 +269,14 @@ public struct MiniBoxSplitDivider: View {
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { drag in
                     guard available > 0 else { return }
-                    let initial = start ?? state.paneWidth(split, available: available, minimum: minimum, otherMinimum: otherMinimum)
+                    let initial = start ?? state.listWidth(available: available, minimum: minimum, otherMinimum: otherMinimum)
                     start = initial
-                    let next = initial + drag.translation.width * (split == .rail ? -1 : 1)
-                    state.setRatio(min(available - otherMinimum, max(minimum, next)) / available, for: split, persist: false)
+                    let next = initial + drag.translation.width
+                    state.setListRatio(min(available - otherMinimum, max(minimum, next)) / available, persist: false)
                 }
                 .onEnded { _ in
                     start = nil
-                    state.setRatio(state.ratio(split), for: split)
+                    state.setListRatio(state.listRatio)
                 })
             .help("Arraste para ajustar a largura")
     }

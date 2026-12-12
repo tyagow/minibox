@@ -204,7 +204,7 @@ public enum PrismYouTubeTranscriptFetcher {
     }
 
     /// Fetches title, metadata, and timestamped transcript for a YouTube video (disk cache first, then native HTTP, then `yt-dlp` fallback if installed).
-    public static func fetchTranscript(for videoID: String) async throws -> PrismYouTubeTranscript {
+    public static func fetchTranscript(for videoID: String, isSaved: Bool = true) async throws -> PrismYouTubeTranscript {
         guard isValidVideoID(videoID) else { throw PrismYouTubeError.invalidURL }
 
         if let cached = await PrismYouTubeTranscriptCache.shared.transcript(for: videoID) {
@@ -221,7 +221,7 @@ public enum PrismYouTubeTranscriptFetcher {
                 throw nativeError
             }
         }
-        await PrismYouTubeTranscriptCache.shared.store(fetched)
+        if isSaved { await PrismYouTubeTranscriptCache.shared.store(fetched) }
         return fetched
     }
 
@@ -962,7 +962,7 @@ public enum PrismTickerDistiller {
         ).text
 
         let system = """
-        Distill the user's selected text into a crisp desktop Ticker HUD item in the SAME language as the input.
+        Distill the user's selected text into a crisp Veto Radar item in the SAME language as the input.
         Return ONLY valid JSON (no markdown fences, no commentary):
         {
           "headline": "Single razor-sharp 1-line headline <= 115 characters capturing the core fact/action",
