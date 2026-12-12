@@ -1,5 +1,6 @@
 import AppKit
 import MiniBoxCore
+import PrismTool
 import SnapShotTool
 import SwiftUI
 import TickerTool
@@ -11,6 +12,8 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
     private let commandPalette = CommandPaletteController()
     private let settingsNavigation = SettingsNavigationModel()
     private var statusItem: NSStatusItem?
+    private weak var tickerToggleItem: NSMenuItem?
+    private var pendingCount = 0
     private var hubWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var changelogWindow: NSWindow?
@@ -198,6 +201,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         }
         registerShellCommandSearchProviders()
         setupStatusItem()
+        Task { await MiniBoxSplashTierState.shared.refresh() }
 
         MiniBoxUpdater.shared.onStateDidChange = { [weak self] in
             self?.refreshStatusItemAppearance()
@@ -234,11 +238,22 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         item.isVisible = true
         item.autosaveName = "com.tiago.minibox.statusitem"
         self.statusItem = item
-        refreshStatusItemAppearance()
+        observePendingDecisions()
 
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+    }
+
+    private func observePendingDecisions() {
+        pendingCount = withObservationTracking {
+            guard registry.isEnabled("ticker"), let ticker = registry.app(withID: "ticker") as? TickerMiniApp else { return 0 }
+            return ticker.feedSnapshot.pending
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observePendingDecisions() }
+        }
+        tickerToggleItem?.badge = pendingCount > 0 ? NSMenuItemBadge(count: pendingCount) : nil
+        refreshStatusItemAppearance()
     }
 
     func refreshStatusItemAppearance() {
@@ -263,6 +278,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             button.title = showTitle ? " MiniBox" : ""
             button.toolTip = "MiniBox \(MiniBoxUpdater.shared.currentVersion.displayTag) — Click for SnapShot, Prism, Digest & Ticker"
         }
+        if showTitle && pendingCount > 0 { button.title += " · \(pendingCount)" }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -319,108 +335,127 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
 
         menu.addItem(.separator())
 
-        for app in registry.enabledApps {
-            let hotkey = registry.hotkey(for: app)
-            let sectionTitle = hotkey.map { "\(app.name)  (\($0.displayString))" } ?? app.name
-            let titleItem = NSMenuItem(title: sectionTitle, action: nil, keyEquivalent: "")
-            titleItem.isEnabled = false
-            menu.addItem(titleItem)
+        @discardableResult
+        func addAction(_ title: String, _ symbol: String? = nil, shortcut: HotkeyDescriptor? = nil,
+                       to destination: NSMenu, perform: @escaping @MainActor () -> Void) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: #selector(handleDynamicMenuAction(_:)),
+                                  keyEquivalent: shortcut?.keyEquivalent ?? "")
+            if let shortcut { item.keyEquivalentModifierMask = shortcut.modifierFlags }
+            item.target = self
+            item.tag = nextTag
+            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            menuActionMap[nextTag] = perform
+            nextTag += 1
+            destination.addItem(item)
+            return item
+        }
 
-            let actions = app.menuActions
-            if actions.isEmpty {
-                let launchItem = NSMenuItem(
-                    title: "Open \(app.name)",
-                    action: #selector(handleDynamicMenuAction(_:)),
-                    keyEquivalent: ""
-                )
-                launchItem.target = self
-                launchItem.tag = nextTag
-                launchItem.image = NSImage(systemSymbolName: app.symbolName, accessibilityDescription: nil)
-                let appID = app.id
-                menuActionMap[nextTag] = { [weak self] in self?.registry.launch(appID) }
-                nextTag += 1
-                menu.addItem(launchItem)
-            } else {
-                for (index, action) in actions.enumerated() {
-                    let matchedShortcut: HotkeyDescriptor?
-                    if index == 0 {
-                        matchedShortcut = hotkey
-                    } else if let extra = app.additionalShortcuts.first(where: { $0.id == action.id }) {
-                        matchedShortcut = registry.hotkey(for: extra)
-                    } else {
-                        matchedShortcut = nil
-                    }
-
-                    let menuItem = NSMenuItem(
-                        title: action.title,
-                        action: #selector(handleDynamicMenuAction(_:)),
-                        keyEquivalent: matchedShortcut?.keyEquivalent ?? ""
-                    )
-                    if let matchedShortcut {
-                        menuItem.keyEquivalentModifierMask = matchedShortcut.modifierFlags
-                    }
-                    menuItem.target = self
-                    menuItem.tag = nextTag
-                    menuItem.image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil)
-                    menuActionMap[nextTag] = action.perform
-                    nextTag += 1
-                    menu.addItem(menuItem)
-                }
-            }
-
-            // Recent screenshots submenu for SnapShot directly in the top bar
-            if app.id == "snapshot" {
-                SnapShotStorage.shared.reload()
-                let recent = Array(SnapShotStorage.shared.items.prefix(8))
-                if !recent.isEmpty {
-                    let recentMenuItem = NSMenuItem(title: "Recent Screenshots", action: nil, keyEquivalent: "")
-                    recentMenuItem.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
-                    let submenu = NSMenu(title: "Recent Screenshots")
-                    for shot in recent {
-                        let sub = NSMenuItem(
-                            title: "\(shot.filename) (\(shot.dimensionsLabel))",
-                            action: #selector(handleDynamicMenuAction(_:)),
-                            keyEquivalent: ""
-                        )
-                        sub.target = self
-                        sub.tag = nextTag
-                        menuActionMap[nextTag] = {
-                            if let cg = SnapShotStorage.shared.loadCGImage(for: shot) {
-                                ScreenCaptureService.copyToClipboard(cg)
-                                ToastHUD.shared.show(
-                                    title: "Copied to Clipboard",
-                                    subtitle: shot.filename,
-                                    symbolName: "doc.on.clipboard.fill",
-                                    accent: .green
-                                )
-                            }
-                        }
-                        nextTag += 1
-                        submenu.addItem(sub)
-                    }
-                    recentMenuItem.submenu = submenu
-                    menu.addItem(recentMenuItem)
-                }
-            }
-
+        if registry.isEnabled("ticker"), let ticker = registry.app(withID: "ticker") as? TickerMiniApp {
+            let hud = ticker.hudController
+            menu.addItem(.sectionHeader(title: "Ticker HUD"))
+            let toggle = addAction(hud.isVisible ? "Ocultar Ticker" : "Mostrar Ticker", ticker.symbolName,
+                                   shortcut: registry.hotkey(for: ticker), to: menu) { hud.toggleHUD() }
+            let pending = ticker.feedSnapshot.pending
+            toggle.badge = pending > 0 ? NSMenuItemBadge(count: pending) : nil
+            tickerToggleItem = toggle
+            addAction("Pílula", "capsule", to: menu) { hud.applySurfacePreset(.pill) }
+            addAction("Barra", "rectangle.compress.vertical", to: menu) { hud.applySurfacePreset(.strip) }
+            addAction("Inbox", "rectangle.stack", to: menu) { hud.applySurfacePreset(.inbox) }
+            addAction("Split", "rectangle.split.2x1", to: menu) { hud.applySurfacePreset(.split) }
+            addAction(hud.isMaximized ? "Restaurar" : "Maximizar",
+                      hud.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                      to: menu) { hud.toggleMaximize() }
             menu.addItem(.separator())
         }
 
-        let paletteShortcut = registry.hotkey(
-            forActionID: MiniBoxCommandSearch.openPaletteActionID,
-            defaultHotkey: .cmdShiftK
-        )
-        let paletteItem = NSMenuItem(
-            title: "Command Palette…",
-            action: #selector(toggleCommandPalette),
-            keyEquivalent: paletteShortcut?.keyEquivalent ?? ""
-        )
-        if let paletteShortcut {
-            paletteItem.keyEquivalentModifierMask = paletteShortcut.modifierFlags
+        let splash = MiniBoxSplashTierState.shared
+        var tierItems: [MiniBoxSplashTier: NSMenuItem] = [:]
+        if !splash.installedTiers.isEmpty {
+            menu.addItem(.sectionHeader(title: "IA local · Splash 48 GB"))
+            for tier in MiniBoxSplashTier.allCases where splash.installedTiers.contains(tier) {
+                let label = tier == .fast ? "⚡ Fast · Qwen4" : "🧠 Deep · Qwen3.8"
+                let item = addAction(splash.switchingTo == tier ? "\(label) · Ativando…" : label, to: menu) {
+                    Task { await AppRegistration.switchSplashTier(tier) }
+                }
+                tierItems[tier] = item
+                item.state = splash.activeTier == tier ? .on : .off
+                if splash.switchingTo != nil { item.action = nil }
+            }
+            menu.addItem(.separator())
         }
-        paletteItem.target = self
-        paletteItem.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        menu.addItem(paletteItem)
+        // Inference can change the resident model independently of a manual switch.
+        Task { [tierItems] in
+            await splash.refresh()
+            for (tier, item) in tierItems {
+                item.state = splash.activeTier == tier ? .on : .off
+            }
+        }
+
+        menu.addItem(.sectionHeader(title: "Ferramentas rápidas"))
+        let more = NSMenu(title: "Mais ações")
+        for app in registry.enabledApps {
+            let actions = app.menuActions
+            if app.id != "ticker" {
+                let appID = app.id
+                addAction(app.name, app.symbolName, shortcut: registry.hotkey(for: app), to: menu) { [weak self] in
+                    if let primary = actions.first { primary.perform() } else { self?.registry.launch(appID) }
+                }
+            }
+            var hasSection = false
+            for action in actions.dropFirst() {
+                let extra = app.additionalShortcuts.first { $0.id == action.id }
+                let shortcut = extra.flatMap { registry.hotkey(for: $0) }
+                switch action.id {
+                case PrismMiniApp.spatialStageActionID:
+                    addAction("Orbit", action.symbolName, shortcut: shortcut, to: menu, perform: action.perform)
+                case PrismMiniApp.audioBriefActionID:
+                    addAction("AudioBrief", action.symbolName, shortcut: shortcut, to: menu, perform: action.perform)
+                default:
+                    if !hasSection {
+                        more.addItem(.sectionHeader(title: app.name))
+                        hasSection = true
+                    }
+                    addAction(action.title, action.symbolName, shortcut: shortcut, to: more, perform: action.perform)
+                }
+            }
+        }
+        let paletteShortcut = registry.hotkey(forActionID: MiniBoxCommandSearch.openPaletteActionID, defaultHotkey: .cmdShiftK)
+        addAction("Command Palette…", "magnifyingglass", shortcut: paletteShortcut, to: menu) { [weak self] in
+            self?.toggleCommandPalette()
+        }
+        if !more.items.isEmpty {
+            let item = NSMenuItem(title: more.title, action: nil, keyEquivalent: "")
+            item.submenu = more
+            menu.addItem(item)
+        }
+
+        // Recent screenshots submenu for SnapShot directly in the top bar
+        if registry.isEnabled("snapshot") {
+            SnapShotStorage.shared.reload()
+            let recent = Array(SnapShotStorage.shared.items.prefix(8))
+            if !recent.isEmpty {
+                let recentMenuItem = NSMenuItem(title: "Recent Screenshots", action: nil, keyEquivalent: "")
+                recentMenuItem.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
+                let submenu = NSMenu(title: "Recent Screenshots")
+                for shot in recent {
+                    addAction("\(shot.filename) (\(shot.dimensionsLabel))", to: submenu) {
+                        if let cg = SnapShotStorage.shared.loadCGImage(for: shot) {
+                            ScreenCaptureService.copyToClipboard(cg)
+                            ToastHUD.shared.show(
+                                title: "Copied to Clipboard",
+                                subtitle: shot.filename,
+                                symbolName: "doc.on.clipboard.fill",
+                                accent: .green
+                            )
+                        }
+                    }
+                }
+                recentMenuItem.submenu = submenu
+                menu.addItem(recentMenuItem)
+            }
+        }
+
+        menu.addItem(.separator())
 
         let hubShortcut = registry.hotkey(
             forActionID: MiniAppRegistry.openHubActionID,

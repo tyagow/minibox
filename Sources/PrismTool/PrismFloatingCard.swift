@@ -140,6 +140,7 @@ public final class PrismCardSession {
     public var workspacePath: String? = nil
     public var commandText: String = ""
     public var turns: [PrismConversationTurn] = []
+    fileprivate var splashRecovery: String?
     public var activeVisualArtifact: PrismVisualArtifact?
     public var activeVisualTurnID: UUID?
     public var showVisualTab: Bool = false
@@ -425,6 +426,7 @@ public final class PrismCardSession {
         let sanitized = profile?.sanitizedForSessionStorage()
         guard profileOverride != sanitized else { return }
         profileOverride = sanitized
+        splashRecovery = nil
         persistToStore()
     }
 
@@ -436,9 +438,14 @@ public final class PrismCardSession {
                                 endpointURL: tier.endpointURL, timeoutSeconds: effectiveProfile.timeoutSeconds)
         setProfileOverride(next)
         Task {
-            if !(await state.switchTo(tier)), profileOverride == next {
+            let ready = await state.switchTo(tier)
+            guard profileOverride == next else { return }
+            if ready {
+                splashRecovery = nil
+                PrismModelSwitcherSearch.remember(next)
+            } else {
                 setProfileOverride(previous)
-                ToastHUD.shared.show(title: state.statusMessage ?? "Splash indisponível", symbolName: "exclamationmark.triangle")
+                splashRecovery = state.statusMessage ?? "Splash indisponível"
             }
         }
     }
@@ -558,6 +565,7 @@ public final class PrismCardSession {
             tier: effectiveTier
         )
         let turnID = newTurn.id
+        splashRecovery = nil
         turns.append(newTurn)
         showVisualTab = false
 
@@ -633,6 +641,12 @@ public final class PrismCardSession {
                     workspacePath: activeWorkspacePath,
                     calmMode: shouldUseCalmMode,
                     allowFallback: allowProviderFallback,
+                    onSplashUnavailable: { [weak strongSelf] fallback in
+                        guard let strongSelf, strongSelf.turns.last?.id == turnID,
+                              strongSelf.isRunning, !Task.isCancelled else { return }
+                        strongSelf.splashRecovery = fallback.map { "Splash offline · Fallback → \($0)" }
+                            ?? "Splash offline · Nenhum servidor local disponível"
+                    },
                     onStatus: { [weak strongSelf] status in
                         Task { @MainActor in
                             strongSelf?.updateTurn(id: turnID) { $0.status = status }
@@ -2032,6 +2046,8 @@ private struct PrismFloatingCardView: View {
     private let splash = MiniBoxSplashTierState.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var showModelSwitcherPopover: Bool { hostState.showModelSwitcherPopover }
+    @State private var headerWidth: CGFloat = 0
+    @State private var compactComposer = false
     @State private var showShortcutsPopover: Bool = false
     @State private var scratchInputText: String = ""
     @State private var hoverHint: PrismHoverHint?
@@ -2205,6 +2221,7 @@ private struct PrismFloatingCardView: View {
                 Spacer()
             } else {
                 ScrollView(.horizontal, showsIndicators: false) { titleBar }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = $0 }
                 headerOverflowMenu
             }
             MiniBoxScaleButton(tickerOnly ? .ticker : .prism)
@@ -2228,7 +2245,7 @@ private struct PrismFloatingCardView: View {
         .buttonStyle(.plain)
         .font(.system(size: 13, weight: .medium))
         .padding(.leading, 88).padding(.trailing, 12)
-        .frame(height: max(44, metrics.controlHeight(38)))
+        .frame(height: max(44, ceil(metrics.controlHeight(38))))
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
@@ -2249,8 +2266,8 @@ private struct PrismFloatingCardView: View {
                     .ignoresSafeArea()
                     .transition(.opacity)
                     PrismModelCommandOverlay(hostState: hostState)
-                        .frame(width: max(0, min(540, proxy.size.width - 32)),
-                               height: max(0, min(560, proxy.size.height - 40)))
+                        .frame(width: max(0, min(metrics.space(540), proxy.size.width - 32)),
+                               height: max(0, min(metrics.space(560), proxy.size.height - 40)))
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
                 }
             }
@@ -2271,6 +2288,7 @@ private struct PrismFloatingCardView: View {
         VStack(spacing: 0) {
             workspaceHeader
             Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
+            if !tickerOnly { splashBanner }
 
             HStack(spacing: 0) {
                 if hostState.showHistorySidebar {
@@ -2636,7 +2654,8 @@ private struct PrismFloatingCardView: View {
         let isRequestingVoice = voiceController.state == .requestingPermission
         let canStageNow = canOpenSpatialStage() && (session.hasOriginalSourceText || session.ingested.hasImage || !session.latestMarkdown.isEmpty)
 
-        return HStack(spacing: metrics.space(6)) {
+        let narrow = headerWidth < metrics.space(350)
+        return HStack(spacing: metrics.space(narrow ? 3 : 6)) {
             // Left Visual Controls: Histórico + Back/Forward + Novo Chat
             headerActionPill(
                 id: "header.history",
@@ -2723,13 +2742,13 @@ private struct PrismFloatingCardView: View {
                 }
             }
 
-            if isPureQuickChat && !session.turns.isEmpty && session.title != "Quick Chat" {
+            if !narrow && isPureQuickChat && !session.turns.isEmpty && session.title != "Quick Chat" {
                 Text(session.title)
                     .font(metrics.font(12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.84))
                     .lineLimit(1)
                     .frame(maxWidth: 210)
-            } else if bus.bridge == nil {
+            } else if !narrow && bus.bridge == nil {
                 Label("Prism", systemImage: "diamond.fill")
                     .font(metrics.font(12, weight: .semibold))
             }
@@ -2754,11 +2773,15 @@ private struct PrismFloatingCardView: View {
                                         .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
                                 )
                         }
-                        Text(sourcePillLabel)
-                            .font(metrics.font(10.5, weight: .medium, design: .monospaced))
-                            .lineLimit(1)
-                        Image(systemName: session.showSourcePreview ? "chevron.up" : "chevron.down")
-                            .font(.system(size: metrics.icon(8), weight: .bold))
+                        if narrow {
+                            Image(systemName: "doc.text").accessibilityLabel(sourcePillLabel)
+                        } else {
+                            Text(sourcePillLabel)
+                                .font(metrics.font(10.5, weight: .medium, design: .monospaced))
+                                .lineLimit(1)
+                            Image(systemName: session.showSourcePreview ? "chevron.up" : "chevron.down")
+                                .font(.system(size: metrics.icon(8), weight: .bold))
+                        }
                     }
                     .foregroundStyle(.white.opacity(0.82))
                     .padding(.horizontal, metrics.space(8))
@@ -2928,7 +2951,7 @@ private struct PrismFloatingCardView: View {
                 PrismItemMemoryPopover(session: session)
             }
         }
-        .padding(.trailing, metrics.space(12))
+        .padding(.trailing, narrow ? 0 : metrics.space(12))
         .frame(minHeight: metrics.controlHeight(38))
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
@@ -2945,6 +2968,7 @@ private struct PrismFloatingCardView: View {
         placement: PrismHoverPlacement = .topTrailing,
         action: @escaping () -> Void
     ) -> some View {
+        let showTitle = headerWidth >= metrics.space(550) && metrics.text < 1.6
         let isHovered = hoveredControlID == id && !disabled
         let fill: Color = {
             if isActive { return accent.opacity(isHovered ? 0.34 : 0.22) }
@@ -2971,15 +2995,15 @@ private struct PrismFloatingCardView: View {
                 Image(systemName: symbol)
                     .font(.system(size: metrics.icon(10.5), weight: .semibold))
                     .foregroundStyle(iconColor)
-                if let title, !title.isEmpty, metrics.text < 1.6 || id == "header.newchat" {
+                if let title, !title.isEmpty, showTitle {
                     Text(title)
                         .font(metrics.font(10.5, weight: .semibold))
                         .foregroundStyle(textColor)
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, title == nil || (metrics.text >= 1.6 && id != "header.newchat") ? 0 : metrics.space(8.5))
-            .frame(minWidth: metrics.controlHeight(26))
+            .padding(.horizontal, title == nil || !showTitle ? 0 : metrics.space(8.5))
+            .frame(minWidth: headerWidth < metrics.space(350) ? 26 : metrics.controlHeight(26))
             .frame(minHeight: metrics.controlHeight(26))
             .background(
                 RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
@@ -2992,6 +3016,7 @@ private struct PrismFloatingCardView: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .accessibilityLabel(tooltipTitle)
         .onHover { hovering in
             setHover(
                 hovering,
@@ -4386,7 +4411,7 @@ private struct PrismFloatingCardView: View {
                 Image(systemName: isAttached ? (isFullPower ? "folder.fill.badge.gearshape" : "folder.fill") : "folder")
                     .font(.system(size: metrics.icon(9.5), weight: .semibold))
                     .foregroundStyle(isAttached ? pillAccent : .white.opacity(isHovered || showWorkspacePopover ? 0.85 : 0.56))
-                if let folderName {
+                if !compactComposer, let folderName {
                     Text(folderName)
                         .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.94))
@@ -4400,7 +4425,7 @@ private struct PrismFloatingCardView: View {
                         .font(metrics.font(9, weight: .bold))
                         .foregroundStyle(pillAccent)
                         .lineLimit(1)
-                } else {
+                } else if !compactComposer {
                     Text("Pasta")
                         .font(metrics.font(9.5, weight: .semibold))
                         .foregroundStyle(isHovered || showWorkspacePopover ? .white : .white.opacity(0.72))
@@ -4462,6 +4487,54 @@ private struct PrismFloatingCardView: View {
         }
     }
 
+    @ViewBuilder
+    private var splashBanner: some View {
+        if let tier = splash.switchingTo, let start = splash.switchStartedAt,
+           session.effectiveProfile.backend == .splashLocal {
+            HStack(spacing: metrics.space(9)) {
+                ProgressView().controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Trocando Splash para \(tier.tierName) · ~15s (48 GB mutex)")
+                        .font(metrics.font(12, weight: .semibold))
+                    TimelineView(.periodic(from: start, by: 1)) { clock in
+                        Text("\(splash.statusMessage ?? "Aguarde") · \(max(0, Int(clock.date.timeIntervalSince(start))))s")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .font(metrics.font(.caption))
+            .padding(metrics.space(9))
+            .frame(maxWidth: .infinity)
+            .background(prismAccent.opacity(0.12))
+        } else if let message = session.splashRecovery {
+            VStack(spacing: metrics.space(6)) {
+                Text(message).foregroundStyle(MiniBoxTheme.signalAmber)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.space(8)) { splashActions }.fixedSize()
+                    VStack(spacing: metrics.space(5)) { splashActions }
+                }
+            }
+            .font(metrics.font(11, weight: .medium))
+            .buttonStyle(.bordered)
+            .padding(metrics.space(8))
+            .frame(maxWidth: .infinity)
+            .background(MiniBoxTheme.signalAmber.opacity(0.08))
+            .task { await splash.refresh() }
+        }
+    }
+
+    @ViewBuilder
+    private var splashActions: some View {
+        ForEach(MiniBoxSplashTier.allCases) { tier in
+            Button(tier == .fast ? "Iniciar Qwen4 Fast" : "Iniciar Qwen3.8 Deep") {
+                session.switchSplash(to: tier)
+            }
+            .disabled(!splash.installedTiers.contains(tier) || splash.switchingTo != nil)
+            .help(splash.installedTiers.contains(tier) ? tier.summary : "Controle local não instalado")
+        }
+        Button("Trocar Modelo ⌘M") { hostState.showModelSwitcherPopover = true }
+    }
+
     private var modelSwitcherPillButton: some View {
         let activeProfile = session.effectiveProfile
         let isCustom = session.profileOverride != nil
@@ -4469,10 +4542,11 @@ private struct PrismFloatingCardView: View {
         let local = activeProfile.backend == .splashLocal
         let managed = local && MiniBoxSplashTier.allCases.contains { $0.endpointURL == activeProfile.resolvedEndpointURL }
         let pinned = MiniBoxSplashTier.from(profile: activeProfile)
-        let changing = local && (splash.switchingTo != nil || session.turns.last?.status.hasPrefix("Trocando Splash") == true)
+        let changing = local && splash.switchingTo != nil
         let resident = managed && activeProfile.model == "auto" ? splash.activeTier : nil
         let isActive = splash.activeTier != nil && (pinned ?? resident) == splash.activeTier
         let badge = resident.map { "\($0.shortBadge) · \(activeProfile.effort.label)" } ?? activeProfile.badgeLabel
+        let shortBadge = (pinned ?? resident)?.tierName ?? activeProfile.backend.shortName
         return Button {
             hostState.showModelSwitcherPopover.toggle()
         } label: {
@@ -4485,7 +4559,7 @@ private struct PrismFloatingCardView: View {
                             (isCustom ? prismAccent : MiniBoxTheme.signalGreen.opacity(0.85)))
                         .frame(width: 5.5, height: 5.5)
                 }
-                Text(changing ? "Trocando (~15s)…" : badge)
+                Text(changing ? "Trocando (~15s)…" : (compactComposer ? shortBadge : badge))
                     .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(isCustom || isHovered || showModelSwitcherPopover ? .white : .white.opacity(0.76))
                     .lineLimit(1)
@@ -4721,6 +4795,7 @@ private struct PrismFloatingCardView: View {
                             }
                         }
                     }.fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: Bool.self) { [metrics] in $0.size.width < metrics.space(360) } action: { compactComposer = $0 }
 
                     if !session.isRunning {
                         Button {
@@ -5656,6 +5731,29 @@ private struct PrismItemMemoryPopover: View {
 // MARK: - Model command palette (⌘M)
 
 enum PrismModelSwitcherSearch {
+    static let recentKey = "minibox.prism.recentModels"
+
+    // Persist identifiers only. Always use the live catalog for credentials and availability.
+    static func remember(_ profile: PrismProfile, defaults: UserDefaults = .standard) {
+        let id = "\(profile.backend.rawValue):\(profile.model)"
+        let previous = defaults.stringArray(forKey: recentKey) ?? []
+        defaults.set([id] + previous.filter { $0 != id }.prefix(2), forKey: recentKey)
+    }
+
+    static func prioritize(_ rows: [Row], recent: [String], active: PrismProfile) -> [Row] {
+        let current = "\(active.backend.rawValue):\(MiniBoxSplashTier.from(profile: active)?.defaultModelID ?? active.model)"
+        var remaining = rows
+        var first: [Row] = []
+        // Return switches back to the previous model instead of reselecting the active one.
+        for id in recent.filter({ $0 != current }) + recent.filter({ $0 == current }) {
+            guard let index = remaining.firstIndex(where: { $0.id == id }) else { continue }
+            var row = remaining.remove(at: index)
+            row.isRecent = true
+            first.append(row)
+        }
+        return first + remaining
+    }
+
     enum Category: String, CaseIterable {
         case all = "Todos", local = "Local", cli = "CLI / MCP", cloud = "Cloud"
     }
@@ -5665,6 +5763,7 @@ enum PrismModelSwitcherSearch {
         let model: MiniBoxModelOption
         var tier: MiniBoxSplashTier?
         var missingKey = false
+        var isRecent = false
 
         var id: String { "\(backend.rawValue):\(model.id)" }
         var category: Category { backend.isLocal ? .local : backend.usesHTTP ? .cloud : .cli }
@@ -5761,7 +5860,10 @@ private struct PrismModelCommandOverlay: View {
                 rows.append(Search.Row(backend: backend, model: model, missingKey: missing))
             }
         }
-        return Search.filter(rows, query: query, category: category)
+        let filtered = Search.filter(rows, query: query, category: category)
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return filtered }
+        return Search.prioritize(filtered, recent: UserDefaults.standard.stringArray(forKey: Search.recentKey) ?? [],
+                                 active: active)
     }
 
     var body: some View {
@@ -5864,11 +5966,15 @@ private struct PrismModelCommandOverlay: View {
             ScrollView {
                 LazyVStack(spacing: metrics.space(3)) {
                     let term = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let recent = rows.filter(\.isRecent)
+                    if !recent.isEmpty {
+                        recentStrip(recent, selected: selected).id("recent-models")
+                    }
                     if (category == .all || category == .local), !splash.installedTiers.isEmpty,
                        rows.contains(where: { $0.tier != nil }) || term == "fast" || term == "deep" {
-                        splashStrip(selected: selected).id("splash-tiers")
+                        splashStrip(selected: recent.contains { $0.id == selected } ? nil : selected).id("splash-tiers")
                     }
-                    ForEach(rows.filter { $0.tier == nil }) { row in
+                    ForEach(rows.filter { $0.tier == nil && !$0.isRecent }) { row in
                         modelRow(row, selected: row.id == selected)
                     }
                     if rows.isEmpty {
@@ -5878,12 +5984,39 @@ private struct PrismModelCommandOverlay: View {
                 .padding(.horizontal, metrics.space(10)).padding(.bottom, metrics.space(8))
             }
             .onChange(of: selected) { _, id in
-                if let id {
-                    let tier = rows.contains { $0.id == id && $0.tier != nil }
-                    scroll.scrollTo(tier ? "splash-tiers" : id, anchor: tier ? .top : nil)
+                if let row = rows.first(where: { $0.id == id }) {
+                    if row.isRecent { scroll.scrollTo("recent-models", anchor: .top) }
+                    else if row.tier != nil { scroll.scrollTo("splash-tiers", anchor: .top) }
+                    else { scroll.scrollTo(row.id) }
                 }
             }
         }
+    }
+
+    private func recentStrip(_ rows: [Search.Row], selected: String?) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(4)) {
+            Text("Recentes").font(metrics.font(.caption)).foregroundStyle(.secondary)
+            HStack(spacing: metrics.space(6)) {
+                ForEach(rows) { row in
+                    let label = row.tier.map { $0 == .fast ? "Qwen4 Fast" : "Qwen3.8 Deep" }
+                        ?? "\(row.backend.shortName) · \(row.model.displayName)"
+                    Button { apply(row) } label: {
+                        HStack(spacing: metrics.space(4)) {
+                            Text(label).lineLimit(1).truncationMode(.middle)
+                            if row.id == selected { Image(systemName: "return") }
+                        }
+                        .font(metrics.font(11, weight: .semibold))
+                        .padding(.horizontal, metrics.space(6))
+                        .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(30))
+                        .background(row.id == selected ? prismAccent.opacity(0.4) : .white.opacity(0.08), in: Capsule())
+                    }
+                    .disabled(!canSelect(row))
+                    .help(label)
+                    .accessibilityAddTraits(row.id == selected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.bottom, metrics.space(6))
     }
 
     private func splashStrip(selected: String?) -> some View {
@@ -5919,8 +6052,7 @@ private struct PrismModelCommandOverlay: View {
                     .help(installed ? tier.summary : "Não instalado")
                 }
             }
-            Text(splash.switchingTo != nil ? "Trocando… · 48 GB · um modelo por vez" :
-                 splash.statusMessage ?? "Splash · 48 GB · um modelo por vez")
+            Text(splash.statusMessage ?? "Splash · 48 GB · um modelo por vez")
                 .font(metrics.font(.caption)).foregroundStyle(.secondary)
         }
         .padding(.bottom, metrics.space(5))
@@ -5996,6 +6128,7 @@ private struct PrismModelCommandOverlay: View {
             next.endpointURL = next.backend.defaultEndpointURL
         }
         session.setProfileOverride(next)
+        Search.remember(next)
     }
 
     private func edit(_ profile: PrismProfile) {
@@ -6574,6 +6707,9 @@ struct PrismShortcutsHelperPopover: View {
         ShortcutRow(id: "l.new", keys: ["⌘N"], label: "Novo Quick Chat"),
         ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar histórico"),
         ShortcutRow(id: "l.esc", keys: ["Esc"], label: "Limpar / Fechar"),
+        ShortcutRow(id: "l.visual", keys: ["V"], label: "Resposta / Visual (Orbit)"),
+        ShortcutRow(id: "l.compare", keys: ["C"], label: "Fixar / desafixar visual (Orbit)"),
+        ShortcutRow(id: "l.reset", keys: ["R"], label: "Realinhar cartões (Orbit)"),
         ShortcutRow(id: "l.space", keys: ["Space"], label: "Ouvir (Stage)"),
         ShortcutRow(id: "l.layouts", keys: ["1–4"], label: "Layouts (Stage)"),
         ShortcutRow(id: "l.focus", keys: ["Tab", "⌘C"], label: "Focar / Copiar")

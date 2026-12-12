@@ -29,6 +29,24 @@ struct PrismStageAndScrollTests {
         #expect(Search.filter(rows, query: "qwen", category: .cli).isEmpty)
     }
 
+    @Test func recentModelsKeepThreeDistinctIDsAndReturnToPrevious() throws {
+        typealias Search = PrismModelSwitcherSearch
+        let suite = "minibox.prism.tests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let rows: [Search.Row] = [.init(tier: .fast), .init(tier: .deep),
+                                  .init(backend: .codexCLI, model: .init(id: "gpt-6-luna"))]
+        let active = PrismProfile(backend: .splashLocal, model: rows[0].model.id)
+        Search.remember(.init(backend: .piCLI), defaults: defaults)
+        for row in rows + [rows[0]] {
+            Search.remember(.init(backend: row.backend, model: row.model.id), defaults: defaults)
+        }
+        let ids = try #require(defaults.stringArray(forKey: Search.recentKey))
+        #expect(ids == [rows[0].id, rows[2].id, rows[1].id])
+        let choices = Search.prioritize(rows, recent: ids, active: active)
+        #expect(choices.map(\.id) == [rows[2].id, rows[1].id, rows[0].id])
+    }
+
     @Test func stickyFollowSeparatesReaderIntentFromDocumentGrowth() {
         var follow = PrismScrollFollow()
         follow.observe(distance: 180)

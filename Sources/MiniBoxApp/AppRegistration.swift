@@ -24,6 +24,12 @@ enum AppRegistration {
                                                                    appContext: MiniBoxAppContextStore.shared.currentSnapshot)
                 guard hud.canApplyCommand(generation), registry?.isEnabled("ticker") == true else { return }
                 switch route {
+                case let .applyPreset(preset):
+                    hud.applySurfacePreset(preset)
+                case .maximizeHUD:
+                    if !hud.isMaximized { hud.toggleMaximize() }
+                case let .switchSplashTier(tier):
+                    await switchSplashTier(tier)
                 case let .applyHUDControl(plan, _):
                     hud.applyCommand(plan)
                 case let .confirmCardReply(id, _, _, _, actionID, _, _, note):
@@ -45,5 +51,18 @@ enum AppRegistration {
             )
         }
         MiniBoxContextVault.shared.refresh(workspaces: PrismWorkspaceStore.shared.savedProjects.map(\.path))
+    }
+
+    static func switchSplashTier(_ tier: MiniBoxSplashTier) async {
+        // The shared state awaits the manager's ensureTier and keeps Prism in sync.
+        let splash = MiniBoxSplashTierState.shared
+        guard splash.switchingTo == nil else { return }
+        ToastHUD.shared.show(title: "Ativando \(tier.displayName)…", symbolName: "cpu")
+        if await splash.switchTo(tier) {
+            ToastHUD.shared.show(title: "\(tier.displayName) ativo")
+        } else {
+            ToastHUD.shared.show(title: splash.statusMessage ?? "Splash indisponível",
+                                 symbolName: "exclamationmark.triangle", accent: .orange)
+        }
     }
 }

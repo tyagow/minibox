@@ -4,19 +4,43 @@ set -euo pipefail
 CERT_NAME="${MINIBOX_SIGN_IDENTITY:-MiniBox Local Dev}"
 KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 
+has_admin_trust() {
+  security dump-trust-settings -d 2>/dev/null | awk -v cert="$CERT_NAME" '
+    /^Cert [0-9]+: / {
+      sub(/^Cert [0-9]+: /, "")
+      selected = ($0 == cert || $0 == "\"" cert "\"")
+      signing = 1
+    }
+    selected && /Trust Setting [0-9]+:/ { signing = 1 }
+    selected && /Policy OID/ { signing = /Code Signing|codeSign/ }
+    selected && signing && /Result Type.*TrustRoot/ { trusted = 1 }
+    END { exit !trusted }
+  '
+}
+
 trust_certificate() {
-  local cert_pem="$1"
-  if security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | grep -Fq "\"${CERT_NAME}\""; then
-    echo "✅ '$CERT_NAME' is already trusted for Code Signing."
+  local cert_pem="$1" answer
+  if has_admin_trust; then
+    echo "✅ '$CERT_NAME' has admin trust for Code Signing."
     return 0
   fi
-  echo "==> Marking '$CERT_NAME' as trusted for Code Signing so macOS TCC keeps permissions across rebuilds..."
-  if sudo -n true 2>/dev/null; then
-    sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert_pem"
-  else
-    security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$cert_pem"
+  echo "⚠️  '$CERT_NAME' lacks admin trust for Code Signing." >&2
+  echo "    User trust alone may leave the system TCC service (tccd) unable to recognize rebuilds." >&2
+  if [[ -t 0 ]] && read -r -p "Trust '$CERT_NAME' system-wide for Code Signing with sudo? [y/N] " answer &&
+      [[ "$answer" == [yY] ]]; then
+    if sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert_pem" &&
+        has_admin_trust; then
+      echo "✅ Verified admin trust for '$CERT_NAME'."
+      return 0
+    fi
+    echo "Could not verify admin trust." >&2
   fi
-  security find-identity -v -p codesigning "$KEYCHAIN" | grep -F "$CERT_NAME" || true
+  # The EXIT trap removes the original PEM. Export a fresh public certificate on retry.
+  echo "To finish setup, run this command in Terminal:" >&2
+  printf '%s\n' '(cert_pem="$(mktemp)" || exit 1' >&2
+  printf 'trap '\''rm -f "$cert_pem"'\'' EXIT\nsecurity find-certificate -c %q -p %q > "$cert_pem" &&\n' "$CERT_NAME" "$KEYCHAIN" >&2
+  echo 'sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert_pem")' >&2
+  return 1
 }
 
 TMP_DIR="$(mktemp -d)"

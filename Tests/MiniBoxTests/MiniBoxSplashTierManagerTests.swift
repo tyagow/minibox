@@ -121,6 +121,22 @@ struct MiniBoxSplashTierManagerTests {
         #expect(await servers.calls == Array(roundTrip.prefix(2)))
     }
 
+    @MainActor @Test func cancelledWarmupClearsInlineProgress() async {
+        let servers = Servers(.fast, neverReady: true)
+        let state = MiniBoxSplashTierState(manager: servers.manager())
+        let pending = Task { await state.switchTo(.deep) }
+        var polls = servers.polling.stream.makeAsyncIterator()
+        _ = await polls.next()
+        #expect(state.switchingTo == .deep)
+        #expect(state.switchStartedAt != nil)
+        #expect(state.statusMessage != nil)
+        pending.cancel()
+        #expect(await pending.value == false)
+        #expect(state.switchingTo == nil)
+        #expect(state.switchStartedAt == nil)
+        #expect(await servers.calls == Array(roundTrip.prefix(2)))
+    }
+
     @Test func failedStopNeverStartsPeer() async {
         let servers = Servers(.fast, stopFails: true)
         do {

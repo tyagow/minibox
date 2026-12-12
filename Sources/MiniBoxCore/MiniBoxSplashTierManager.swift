@@ -10,6 +10,7 @@ public enum MiniBoxSplashTier: String, CaseIterable, Codable, Sendable, Identifi
     public var endpointURL: String { "http://127.0.0.1:\(port)/v1" }
     public var readyURL: URL { URL(string: "http://127.0.0.1:\(port)/ready")! }
     public var displayName: String { self == .fast ? "Qwen4-35B-A3B" : "Qwen3.8-27B" }
+    public var tierName: String { self == .fast ? "Fast" : "Deep" }
     public var shortBadge: String { self == .fast ? "⚡ Fast · 35B-A3B" : "🧠 Deep · 27B" }
     public var defaultModelID: String {
         self == .fast
@@ -298,8 +299,10 @@ public actor MiniBoxSplashTierManager {
         worker = Task {
             do {
                 try await switchExclusively(to: target)
+                if self === Self.shared { await MiniBoxSplashTierState.shared.finished(target, ready: true) }
                 finish(target, error: nil)
             } catch {
+                if self === Self.shared { await MiniBoxSplashTierState.shared.finished(target, ready: false) }
                 finish(target, error: MiniBoxAIRunnerError.serverUnreachable(target.endpointURL))
             }
         }
@@ -328,16 +331,19 @@ public actor MiniBoxSplashTierManager {
         if await ready(target.readyURL) { return }
         let failure = MiniBoxAIRunnerError.serverUnreachable(target.endpointURL)
         guard let executable = control(target) else { throw failure }
-        func report(_ message: String) {
+        // Publish phases from the exclusive worker, including swaps triggered by inference.
+        func report(_ phase: String) async {
+            let message = "\(phase) · Splash \(target.tierName) (~15s)"
             for waiter in queue where waiter.target == target { waiter.status?(message) }
+            if self === Self.shared { await MiniBoxSplashTierState.shared.progress(target, phase: phase) }
         }
         if activeInferences > 0 {
-            report("Aguardando a resposta local para trocar o Splash…")
+            await report("Aguardando a resposta local")
             while activeInferences > 0 { try await Task.sleep(for: .milliseconds(50)) }
         }
         try Task.checkCancellation()
-        let message = "Trocando Splash → \(target.displayName) (~15s)…"
-        report(message)
+        await report("Liberando memória")
+        try Task.checkCancellation()
         func isPeerUp() async -> Bool {
             if await ready(target.peer.readyURL) { return true }
             return await peerAlive(target.peer.readyURL)
@@ -355,12 +361,14 @@ public actor MiniBoxSplashTierManager {
             throw failure
         }
         try Task.checkCancellation()
+        await report("Iniciando o servidor")
+        try Task.checkCancellation()
         guard try await run(executable, ["start"]) == 0 else { throw failure }
+        await report("Aquecendo o modelo")
         let deadline = ContinuousClock.now + .seconds(45)
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             if await ready(target.readyURL) { return }
-            report(message)
             try await Task.sleep(for: pollInterval)
         }
         throw failure
@@ -373,6 +381,7 @@ public final class MiniBoxSplashTierState {
     public private(set) var activeTier: MiniBoxSplashTier?
     public private(set) var switchingTo: MiniBoxSplashTier?
     public private(set) var statusMessage: String?
+    public private(set) var switchStartedAt: Date?
     public private(set) var installedTiers: Set<MiniBoxSplashTier> = []
     private let manager: MiniBoxSplashTierManager
 
@@ -392,21 +401,31 @@ public final class MiniBoxSplashTierState {
         activeTier = MiniBoxSplashTier.allCases.first { $0.endpointURL == endpoint }
     }
 
+    fileprivate func progress(_ tier: MiniBoxSplashTier, phase: String) {
+        if switchingTo != tier { switchStartedAt = Date() }
+        switchingTo = tier
+        statusMessage = phase
+    }
+
+    fileprivate func finished(_ tier: MiniBoxSplashTier, ready: Bool) {
+        if ready { activeTier = tier }
+        guard switchingTo == tier else { return }
+        switchingTo = nil
+        switchStartedAt = nil
+        statusMessage = ready ? nil : "Não foi possível ativar \(tier.displayName)."
+    }
+
     @discardableResult
     public func switchTo(_ tier: MiniBoxSplashTier) async -> Bool {
         guard switchingTo == nil else { return false }
-        switchingTo = tier
-        statusMessage = "Trocando (~15s)…"
-        defer { switchingTo = nil }
+        progress(tier, phase: "Verificando o servidor")
         do {
             try await manager.ensureTier(tier)
-            activeTier = tier
-            statusMessage = nil
+            if self !== Self.shared { finished(tier, ready: true) }
             return true
         } catch {
-            let endpoint = await manager.preferredResidentEndpoint()
-            activeTier = MiniBoxSplashTier.allCases.first { $0.endpointURL == endpoint }
-            statusMessage = "Não foi possível ativar \(tier.displayName)."
+            finished(tier, ready: false)
+            await refresh()
             return false
         }
     }

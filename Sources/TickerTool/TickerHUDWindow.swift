@@ -206,6 +206,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     @ObservationIgnored var deferredProfile: (() -> Void)?
     private var frameBeforeGesture: NSRect?
     private var frameBeforeTemporaryExpand: NSRect?
+    private var temporaryFrame: NSRect?
     private var frameBeforeMaximize: NSRect?
     public var isMaximized: Bool { frameBeforeMaximize != nil }
     private var savedFrame: NSRect?
@@ -262,6 +263,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     public func selectViewMode(_ mode: TickerHUDViewMode, userInitiated: Bool = true) {
         frameBeforeTemporaryExpand = nil
+        temporaryFrame = nil
+        frameBeforeMaximize = nil
         modeStore.viewMode = mode
         explicitPill = userInitiated && mode == .calmPill
         if mode != .calmPill { lastVisibleHUDMode = mode }
@@ -291,27 +294,25 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func toggleMaximize() {
+        let target: NSRect
         if let restored = frameBeforeMaximize {
             frameBeforeMaximize = nil
-            let clampedFrame = clamped(restored)
-            saveFrame(clampedFrame)
-            presentFloating(clampedFrame, animate: true)
-            return
+            target = clamped(restored)
+            modeStore.temporaryMode = temporaryFrame.map { $0.width >= 640 ? .focus : .inboxStack }
+        } else {
+            frameBeforeMaximize = currentFrame
+            target = clamped(visibleFrame.insetBy(dx: 28, dy: 28))
+            modeStore.temporaryMode = .focus
         }
-        let current = hudPanel?.frame ?? appliedRule?.frame ?? savedFrame ?? defaultFrame()
-        frameBeforeMaximize = current
-        frameBeforeTemporaryExpand = nil
-        let target = visibleFrame.insetBy(dx: 28, dy: 28)
-        modeStore.viewMode = .focus
-        lastVisibleHUDMode = .focus
         rememberLayout()
-        presentFloating(clamped(target), animate: true)
+        presentFloating(target, animate: true)
     }
 
     public func applySurfacePreset(_ preset: TickerSurfacePreset, userInitiated: Bool = true) {
         guard userInitiated || !bus.isPrismTickerVisible else { return }
         let frame = presetFrame(preset)
         frameBeforeTemporaryExpand = nil
+        temporaryFrame = nil
         frameBeforeMaximize = nil
         modeStore.viewMode = preset.mode
         explicitPill = preset == .pill && userInitiated
@@ -400,6 +401,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             panel.contentView = nil
             panel.close()
         }
+        frameBeforeMaximize = nil
+        modeStore.temporaryMode = nil
         restoreTemporaryFrame()
         bus.restoreDockedModeIfNeeded()
         if preservingEditing {
@@ -484,17 +487,43 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     private var currentFrame: NSRect {
         if let panel = hudPanel { return panel.frame }
-        if frameBeforeTemporaryExpand != nil { return presetFrame(.inbox) }
+        if isMaximized { return clamped(visibleFrame.insetBy(dx: 28, dy: 28)) }
+        if let temporaryFrame { return temporaryFrame }
         return appliedRule?.frame ?? savedFrame ?? defaultFrame()
+    }
+
+    static func decisionFrame(in visible: NSRect, itemCount: Int, textScale: CGFloat) -> NSRect {
+        let split = visible.width >= 1200 && (itemCount > 1 || textScale > 1.15)
+        let boost = min(1.38, 1 + max(0, textScale - 1) * 0.85)
+        let width = split ? min(visible.width - 64, 1024 * boost) : min(632, 560 * boost)
+        let height = min(visible.height - 48, (split ? 720 : 680) * boost)
+        let frame = NSRect(x: visible.midX - width / 2, y: visible.maxY - height - (visible.height - height) * 0.35,
+                           width: width, height: height)
+        return TickerSurfaceGeometry.clampFrame(frame, spec: spec, in: visible)
     }
 
     func expandTemporarily(waking: Bool = false) {
         guard waking || config.isHUDVisible else { return }
-        var frame = currentFrame
-        if frameBeforeTemporaryExpand == nil && (frame.height < 220 || (waking && (frame.width < 460 || frame.height < 540))) {
+        let original = currentFrame
+        var frame = original
+        let needsRoom = frame.height < 220 || (waking && (frame.width < 460 || frame.height < 540))
+        // A second arrival can widen a temporary Inbox, but never move a user's edited or repositioned panel.
+        let temporaryInbox = frame == temporaryFrame && frame.width < 640
+        if waking, !isMaximized, !hasUnsavedUserDraft, (needsRoom || !isVisible || temporaryInbox),
+           NSApp != nil, let visible = activeScreen()?.visibleFrame, visible.width >= 1100 {
+            let target = Self.decisionFrame(in: visible, itemCount: visibleItems.count,
+                                            textScale: config.displayScale.metrics(.ticker).text)
+            if needsRoom || !isVisible || target.width > frame.width {
+                frameBeforeTemporaryExpand = frameBeforeTemporaryExpand ?? frame
+                frame = target
+            }
+        } else if needsRoom && frameBeforeTemporaryExpand == nil {
             frameBeforeTemporaryExpand = frame
             frame = presetFrame(.inbox)
-            modeStore.temporaryMode = .inboxStack
+        }
+        if frame != original {
+            temporaryFrame = frame
+            modeStore.temporaryMode = frame.width >= 640 ? .focus : .inboxStack
             rememberLayout()
         }
         if waking {
@@ -507,6 +536,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     func restoreTemporaryFrame() {
         guard let frame = frameBeforeTemporaryExpand else { return }
         frameBeforeTemporaryExpand = nil
+        temporaryFrame = nil
+        frameBeforeMaximize = nil
         modeStore.temporaryMode = nil
         rememberLayout()
         hudPanel?.setFrame(frame, display: true)
@@ -523,7 +554,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     func finishGesture(_ frame: NSRect) {
         guard let previous = frameBeforeGesture else { return }
         frameBeforeGesture = nil
-        if previous.size != frame.size { frameBeforeMaximize = nil }
+        if previous.size != frame.size && isMaximized {
+            frameBeforeMaximize = nil
+            modeStore.temporaryMode = temporaryFrame == nil ? nil : (frame.width >= 640 ? .focus : .inboxStack)
+            rememberLayout()
+        }
         // Native moves may deliberately straddle two displays. Only constrain custom resizes.
         let final = previous.size == frame.size ? frame : clamped(frame)
         guard previous != final else { return }
@@ -811,7 +846,7 @@ struct TickerHUDPalette {
     var cardBackdropTint: Color {
         switch theme {
         case .obsidianGlass:
-            return Color(red: 0.08, green: 0.09, blue: 0.115).opacity(0.96)
+            return Color(red: 12 / 255, green: 14 / 255, blue: 19 / 255).opacity(0.97)
         case .frostedLight:
             return Color(red: 0.975, green: 0.98, blue: 0.99).opacity(0.96)
         case .adaptiveSystem:
@@ -858,7 +893,7 @@ struct TickerHUDPalette {
 
     var divider: Color {
         switch theme {
-        case .obsidianGlass: return Color.white.opacity(0.11)
+        case .obsidianGlass: return Color.white.opacity(0.10)
         case .frostedLight: return Color.black.opacity(0.09)
         case .adaptiveSystem: return Color.primary.opacity(0.11)
         case .notchRibbon: return Color.white.opacity(0.09)
@@ -898,7 +933,7 @@ struct TickerHUDPalette {
 
     var subtleSurface: Color {
         switch theme {
-        case .obsidianGlass: return Color.white.opacity(0.065)
+        case .obsidianGlass: return Color.white.opacity(0.045)
         case .frostedLight: return Color.black.opacity(0.055)
         case .adaptiveSystem: return Color.primary.opacity(0.06)
         case .notchRibbon: return Color.white.opacity(0.06)

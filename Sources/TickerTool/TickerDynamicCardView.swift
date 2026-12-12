@@ -4,23 +4,6 @@ import Foundation
 import MiniBoxCore
 import SwiftUI
 
-/// Keep the reply dock intrinsic for short forms and independently scroll longer ones.
-struct TickerFittingScroll<Content: View>: View {
-    let limit: CGFloat
-    @ViewBuilder let content: () -> Content
-    @State private var height: CGFloat?
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8, content: content)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height = $0 }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(limit, height ?? limit))
-    }
-}
-
 // MARK: - Declarative Dynamic Widget Card View
 
 @MainActor
@@ -38,6 +21,7 @@ public struct TickerDynamicCardView: View {
     enum Section { case all, evidence, response }
     var section: Section = .all
     var embedded = false
+    var fieldsOnly = false
     @Bindable private var draft: TickerDecisionSession.Draft
     @State private var showSaveTemplatePopover = false
     @State private var templateNameDraft = ""
@@ -99,7 +83,7 @@ public struct TickerDynamicCardView: View {
         if let spec = interaction.input {
             return spec
         }
-        if draft.stagedObserverNote != nil || interaction.actions.contains(where: \.requiresInput) {
+        if section == .response || draft.stagedObserverNote != nil || interaction.actions.contains(where: \.requiresInput) {
             return TickerCardInputSpec(
                 placeholder: "Digite sua nota ou ajuste aqui…",
                 multiline: true,
@@ -127,23 +111,23 @@ public struct TickerDynamicCardView: View {
     }
 
     public var body: some View {
-        if section == .evidence, let interaction = liveItem.interaction {
-            VStack(alignment: .leading, spacing: metrics.space(9)) {
-                evidence(interaction, status: interaction.effectiveStatus, archetype: .classify(for: liveItem))
-            }
-            .onAppear {
-                withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: true)) { livePulseOn = true }
-            }
-        } else if let interaction = liveItem.interaction {
+        if let interaction = liveItem.interaction {
             let status = interaction.effectiveStatus
             let archetype = TickerDecisionArchetype.classify(for: liveItem)
             let shape = RoundedRectangle(cornerRadius: metrics.corner(compact ? 10 : 12), style: .continuous)
 
-            VStack(alignment: .leading, spacing: section == .response ? 8 : metrics.space(compact ? 10 : 12)) {
-                if section != .response {
+            VStack(alignment: .leading, spacing: metrics.space(section == .response || compact ? 10 : 12)) {
+                if section != .response && !fieldsOnly {
                     evidence(interaction, status: status, archetype: archetype)
                 }
-                response(interaction, status: status, archetype: archetype)
+                if section == .evidence {
+                    ForEach(interaction.blocks.filter(Self.isInteractiveInputBlock)) { field in
+                        widgetBlockView(field, isInteractive: status.isOpen && !store.returns.isWaiting(liveItem),
+                                        accent: archetype.accentColor)
+                    }
+                } else {
+                    response(interaction, status: status, archetype: archetype)
+                }
             }
             .disabled(draft.isSuperseded && status.isOpen)
             .onChange(of: draft.isSuperseded) { _, stale in
@@ -152,10 +136,12 @@ public struct TickerDynamicCardView: View {
                     voiceController.stopListening(commitFinal: false)
                 }
             }
-            .padding(section == .response ? 10 : metrics.space(compact ? 12 : 15))
-            .background(shape.fill(style.surface))
+            .padding(embedded ? 0 : metrics.space(compact ? 12 : 15))
+            .background(shape.fill(embedded ? .clear : style.surface))
             .background(TickerHostWindowBinder(box: windowBox))
-            .overlay(shape.strokeBorder(borderColor(for: status, archetype: archetype), lineWidth: status.isOpen ? 0.95 : 0.75))
+            .overlay {
+                if !embedded { shape.strokeBorder(borderColor(for: status, archetype: archetype), lineWidth: 0.75) }
+            }
             .animation(.easeOut(duration: 0.2), value: status)
             .onAppear {
                 if !embedded { installHotkeyMonitor() }
@@ -165,7 +151,7 @@ public struct TickerDynamicCardView: View {
                 }
             }
             .onChange(of: draft.stagedObserverNote) { _, note in
-                guard note != nil else { return }
+                guard section != .evidence, note != nil else { return }
                 highlightInputRequired = false
                 focused = .note
                 onHeightChanged?()
@@ -182,6 +168,7 @@ public struct TickerDynamicCardView: View {
             }
             .task {
                 guard embedded, let field = draft.focusedField else { return }
+                if (section == .evidence && field == .note) || (section == .response && field != .note) { return }
                 let range = draft.selection
                 // Wait for the destination hosting view to be attached before claiming its field editor.
                 for _ in 0..<12 {
@@ -232,7 +219,7 @@ public struct TickerDynamicCardView: View {
                 if voiceController.state.isListening || voiceController.state == .requestingPermission {
                     voiceController.stopListening(commitFinal: false)
                 }
-                TickerHUDRuntimeState.shared.isVoiceListening = false
+                if section != .evidence { TickerHUDRuntimeState.shared.isVoiceListening = false }
             }
         }
     }
@@ -287,10 +274,6 @@ public struct TickerDynamicCardView: View {
                         RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                             .fill(style.surface)
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                            .strokeBorder(style.hairline, lineWidth: 0.65)
-                    )
                 }
                 .buttonStyle(.plain)
 
@@ -319,19 +302,7 @@ public struct TickerDynamicCardView: View {
             } else {
                 let preparing = draft.preparedActionID != nil
                 let spec = preparing ? nil : effectiveInputSpec(for: interaction)
-                if section == .response {
-                    let fields = interaction.blocks.filter(Self.isInteractiveInputBlock)
-                    if !fields.isEmpty || spec != nil {
-                        TickerFittingScroll(limit: metrics.controlHeight(94)) {
-                            ForEach(fields) { block in
-                                widgetBlockView(block, isInteractive: true, accent: archetype.accentColor)
-                            }
-                            if let spec { quickNoteField(spec, interaction: interaction) }
-                        }
-                    }
-                } else if let spec {
-                    quickNoteField(spec, interaction: interaction)
-                }
+                if let spec { quickNoteField(spec, interaction: interaction) }
                 if preparing {
                     preparedReply(interaction)
                 } else if !interaction.actions.isEmpty {
@@ -347,6 +318,7 @@ public struct TickerDynamicCardView: View {
                 }
                 if voiceController.state.isListening {
                     Text(voiceController.liveTranscript).font(metrics.font(.callout)).foregroundStyle(.orange)
+                        .lineLimit(embedded ? 2 : nil)
                 }
             }
 
@@ -365,10 +337,6 @@ public struct TickerDynamicCardView: View {
                 .background(
                     RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                         .fill(TickerTheme.urgent.opacity(0.11))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                        .strokeBorder(TickerTheme.urgent.opacity(0.32), lineWidth: 0.75)
                 )
             }
         } else if status == .responded, let response = interaction.response {
@@ -402,7 +370,6 @@ public struct TickerDynamicCardView: View {
                     .padding(.horizontal, metrics.space(8))
                     .padding(.vertical, metrics.space(3.5))
                     .background(Capsule().fill(archetype.accentColor.opacity(0.14)))
-                    .overlay(Capsule().strokeBorder(archetype.accentColor.opacity(0.34), lineWidth: 0.7))
                 }
 
                 if status.isOpen {
@@ -432,7 +399,6 @@ public struct TickerDynamicCardView: View {
                         .padding(.horizontal, metrics.space(6.5))
                         .padding(.vertical, metrics.space(2))
                         .background(Capsule().fill(style.surface))
-                        .overlay(Capsule().strokeBorder(style.hairline, lineWidth: 0.6))
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -460,7 +426,6 @@ public struct TickerDynamicCardView: View {
                         .padding(.horizontal, metrics.space(7.5))
                         .padding(.vertical, metrics.space(3))
                         .background(Capsule().fill(isCompactBlocks ? TickerTheme.accent.opacity(0.14) : style.surface))
-                        .overlay(Capsule().strokeBorder(isCompactBlocks ? TickerTheme.accent.opacity(0.35) : style.hairline, lineWidth: 0.65))
                     }
                     .buttonStyle(.plain)
                     .help(isCompactBlocks ? "Expandir todos os blocos do card" : "Recolher blocos extras e mostrar só o essencial")
@@ -483,7 +448,6 @@ public struct TickerDynamicCardView: View {
                         .padding(.horizontal, metrics.space(7))
                         .padding(.vertical, metrics.space(3))
                         .background(Capsule().fill(style.surface))
-                        .overlay(Capsule().strokeBorder(style.hairline, lineWidth: 0.65))
                     }
                     .buttonStyle(.plain)
                     .help("Salvar estrutura deste card como template reutilizável")
@@ -560,19 +524,7 @@ public struct TickerDynamicCardView: View {
                 .foregroundStyle(isHighlighted ? dotColor : style.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, metrics.space(8.5))
         .padding(.vertical, metrics.space(3.5))
-        .background(
-            Capsule().fill(
-                isHighlighted ? dotColor.opacity(0.13) : style.surface
-            )
-        )
-        .overlay(
-            Capsule().strokeBorder(
-                isHighlighted ? dotColor.opacity(0.35) : style.hairline,
-                lineWidth: 0.7
-            )
-        )
         .help(tooltip)
     }
 
@@ -648,10 +600,6 @@ public struct TickerDynamicCardView: View {
             RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
                 .fill(Color.black.opacity(0.14))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
-        )
     }
 
     private func inlineFullContentBanner(_ fullContent: String, accent: Color) -> some View {
@@ -698,7 +646,6 @@ public struct TickerDynamicCardView: View {
                     .padding(.horizontal, metrics.space(7))
                     .padding(.vertical, metrics.space(3))
                     .background(Capsule().fill(Color.white.opacity(0.07)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                 }
                 .buttonStyle(.plain)
                 .help("Copiar evidência completa")
@@ -729,7 +676,6 @@ public struct TickerDynamicCardView: View {
         }
         .background(shape.fill(style.surface))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(showFullContentInline ? accent.opacity(0.32) : Color.white.opacity(0.11), lineWidth: 0.75))
     }
 
     private func threadHistoryView(messages: [TickerThreadMessage], accent: Color) -> some View {
@@ -782,10 +728,6 @@ public struct TickerDynamicCardView: View {
                             RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
                                 .fill(isHuman ? accent.opacity(0.13) : Color.black.opacity(0.18))
                         )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-                                .strokeBorder(isHuman ? accent.opacity(0.32) : Color.white.opacity(0.11), lineWidth: 0.75)
-                        )
                         if !isHuman {
                             Spacer(minLength: 28)
                         }
@@ -830,7 +772,6 @@ public struct TickerDynamicCardView: View {
         .padding(.horizontal, metrics.space(8.5))
         .padding(.vertical, metrics.space(3.5))
         .background(Capsule().fill(accent.opacity(0.13)))
-        .overlay(Capsule().strokeBorder(accent.opacity(0.32), lineWidth: 0.7))
     }
 
     private func saveTemplatePopoverContent(interaction: TickerInteractionState) -> some View {
@@ -1011,7 +952,6 @@ public struct TickerDynamicCardView: View {
         .padding(.horizontal, metrics.space(12))
         .padding(.vertical, metrics.space(10))
         .background(shape.fill(tone.color.opacity(0.085)))
-        .overlay(shape.strokeBorder(tone.color.opacity(0.28), lineWidth: 0.8))
     }
 
     private func keyValueBlock(title: String?, rows: [TickerKeyValueRow], accent: Color) -> some View {
@@ -1056,8 +996,7 @@ public struct TickerDynamicCardView: View {
         .padding(.horizontal, metrics.space(11))
         .padding(.vertical, metrics.space(9))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(Color.black.opacity(0.14)))
-        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
+        .background(shape.fill(style.surface))
     }
 
     private func keyValueLabel(_ label: String) -> some View {
@@ -1083,7 +1022,6 @@ public struct TickerDynamicCardView: View {
                     .padding(.horizontal, metrics.space(6))
                     .padding(.vertical, metrics.space(1.5))
                     .background(Capsule().fill(accent.opacity(0.14)))
-                    .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.6))
             }
         }
     }
@@ -1159,7 +1097,6 @@ public struct TickerDynamicCardView: View {
                     .padding(.horizontal, metrics.space(7.5))
                     .padding(.vertical, metrics.space(2.5))
                     .background(Capsule().fill(Color.white.opacity(0.08)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
             }
@@ -1171,7 +1108,7 @@ public struct TickerDynamicCardView: View {
                 .fill(Color.white.opacity(0.08))
                 .frame(height: 0.75)
 
-            ScrollView([.horizontal, .vertical], showsIndicators: true) {
+            ScrollView(embedded ? .horizontal : [.horizontal, .vertical], showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                         diffLineView(line, lineNumber: index + 1)
@@ -1180,11 +1117,11 @@ public struct TickerDynamicCardView: View {
                 .padding(.vertical, metrics.space(6))
                 .frame(minWidth: 260, alignment: .leading)
             }
-            .frame(maxHeight: compact ? 140 : 220)
+            .defaultScrollAnchor(.topLeading)
+            .frame(maxHeight: embedded ? nil : (compact ? 140 : 220))
         }
         .background(shape.fill(Color(red: 0.065, green: 0.072, blue: 0.092)))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8))
     }
 
     private func diffLineView(_ line: String, lineNumber: Int) -> some View {
@@ -1279,7 +1216,6 @@ public struct TickerDynamicCardView: View {
         .padding(.horizontal, metrics.space(11))
         .padding(.vertical, metrics.space(9))
         .background(shape.fill(style.surface))
-        .overlay(shape.strokeBorder(style.hairline, lineWidth: 0.75))
     }
 
     private func checklistBlock(
@@ -1295,7 +1231,6 @@ public struct TickerDynamicCardView: View {
         let completionLabel = "\(selectedSet.count)/\(items.count) marcados"
         let pillForeground: Color = allChecked ? MiniBoxTheme.signalGreen : style.secondaryText
         let pillFill: Color = allChecked ? MiniBoxTheme.signalGreen.opacity(0.14) : Color.white.opacity(0.06)
-        let pillBorder: Color = allChecked ? MiniBoxTheme.signalGreen.opacity(0.32) : Color.white.opacity(0.11)
 
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
             HStack(spacing: metrics.space(6)) {
@@ -1311,7 +1246,6 @@ public struct TickerDynamicCardView: View {
                     .padding(.horizontal, metrics.space(7))
                     .padding(.vertical, metrics.space(2))
                     .background(Capsule().fill(pillFill))
-                    .overlay(Capsule().strokeBorder(pillBorder, lineWidth: 0.65))
             }
 
             VStack(alignment: .leading, spacing: metrics.space(5)) {
@@ -1343,8 +1277,7 @@ public struct TickerDynamicCardView: View {
                         }
                         .padding(.horizontal, metrics.space(8.5))
                         .padding(.vertical, metrics.space(6))
-                        .background(rowShape.fill(isChecked ? MiniBoxTheme.signalGreen.opacity(0.08) : Color.white.opacity(0.03)))
-                        .overlay(rowShape.strokeBorder(isChecked ? MiniBoxTheme.signalGreen.opacity(0.24) : Color.white.opacity(0.08), lineWidth: 0.65))
+                        .background(rowShape.fill(isChecked ? MiniBoxTheme.signalGreen.opacity(0.065) : .clear))
                         .contentShape(rowShape)
                     }
                     .buttonStyle(.plain)
@@ -1354,8 +1287,7 @@ public struct TickerDynamicCardView: View {
         }
         .padding(.horizontal, metrics.space(11))
         .padding(.vertical, metrics.space(9))
-        .background(shape.fill(Color.black.opacity(0.14)))
-        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
+        .background(shape.fill(style.surface))
     }
 
     private func choiceGroupBlock(
@@ -1442,7 +1374,7 @@ public struct TickerDynamicCardView: View {
                         )
                         .overlay(
                             pillShape.strokeBorder(
-                                isSelected ? accent.opacity(0.62) : Color.white.opacity(0.11),
+                                isSelected ? accent.opacity(0.62) : .clear,
                                 lineWidth: isSelected ? 1.15 : 0.75
                             )
                         )
@@ -1455,8 +1387,7 @@ public struct TickerDynamicCardView: View {
         }
         .padding(.horizontal, metrics.space(11))
         .padding(.vertical, metrics.space(9))
-        .background(shape.fill(Color.black.opacity(0.14)))
-        .overlay(shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
+        .background(shape.fill(style.surface))
     }
 
     private func choiceIconName(multiSelect: Bool, isSelected: Bool) -> String {
@@ -1537,7 +1468,7 @@ public struct TickerDynamicCardView: View {
                         .font(metrics.font(.headline)).foregroundStyle(.mint)
                 }.menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
                 TextField("Mensagem…", text: $draft.inputText, axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(2...8).focused($focused, equals: .note)
+                    .textFieldStyle(.plain).lineLimit(embedded ? 2...3 : 2...8).focused($focused, equals: .note)
                     .padding(metrics.space(9)).background(style.surface, in: RoundedRectangle(cornerRadius: metrics.corner(8)))
                 TickerCardActionFlowLayout {
                     Button {
@@ -1553,7 +1484,6 @@ public struct TickerDynamicCardView: View {
             }
             .padding(metrics.space(10))
             .background(.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: metrics.corner(10)))
-            .overlay(RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous).strokeBorder(.mint.opacity(0.28), lineWidth: 0.75))
         }
     }
 
@@ -1570,13 +1500,13 @@ public struct TickerDynamicCardView: View {
             : (highlightInputRequired
                 ? TickerTheme.urgent
                 : (isQuickNoteFocused ? TickerTheme.accent.opacity(0.75) : style.hairline))
-        let borderWidth: CGFloat = (isListening || highlightInputRequired) ? 1.5 : (isQuickNoteFocused ? 1.2 : 0.85)
+        let borderWidth: CGFloat = (isListening || highlightInputRequired) ? 1.5 : (isQuickNoteFocused ? 1.2 : 0.75)
         let bgFill: Color = isListening
             ? MiniBoxTheme.vermilion.opacity(0.07)
             : (highlightInputRequired ? TickerTheme.urgent.opacity(0.08) : style.surface)
 
         return VStack(alignment: .leading, spacing: metrics.space(5)) {
-            if let pendingAction, highlightInputRequired {
+            if let pendingAction, highlightInputRequired, !embedded {
                 HStack(spacing: metrics.space(5)) {
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.system(size: metrics.icon(10.5), weight: .semibold))
@@ -1587,7 +1517,7 @@ public struct TickerDynamicCardView: View {
                 .foregroundStyle(TickerTheme.urgent)
             }
 
-            HStack(alignment: spec.multiline ? .bottom : .center, spacing: metrics.space(6)) {
+            HStack(alignment: .center, spacing: metrics.space(6)) {
                 if spec.multiline {
                     TextField(
                         isListening ? "Ouvindo (\(voiceController.language.shortLabel))…" : spec.placeholder,
@@ -1598,7 +1528,7 @@ public struct TickerDynamicCardView: View {
                     .font(metrics.font(13))
                     .foregroundStyle(style.primaryText)
                     .focused($focused, equals: .note)
-                    .lineLimit(embedded ? 1...4 : 2...6)
+                    .lineLimit(embedded ? 1...3 : 2...6)
                 } else {
                     TextField(
                         isListening ? "Ouvindo (\(voiceController.language.shortLabel))…" : spec.placeholder,
@@ -1725,8 +1655,8 @@ public struct TickerDynamicCardView: View {
                         }
                     }
                     .foregroundStyle(actionForeground(for: action.style, disabled: false))
-                    .padding(.horizontal, metrics.space(embedded ? 10 : 14))
-                    .frame(minHeight: metrics.controlHeight(embedded ? 29 : 34))
+                    .padding(.horizontal, metrics.space(embedded ? 13 : 14))
+                    .frame(minHeight: metrics.controlHeight(34))
                     .background(
                         RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous)
                             .fill(actionBackground(for: action.style, disabled: needsNoteFirst))
@@ -1753,7 +1683,7 @@ public struct TickerDynamicCardView: View {
                 secondaryActions(interaction)
                     .labelStyle(.iconOnly).font(metrics.font(.body))
                     .foregroundStyle(style.secondaryText)
-                    .frame(minWidth: 28, minHeight: metrics.controlHeight(29))
+                    .frame(minWidth: 28, minHeight: metrics.controlHeight(34))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1762,7 +1692,7 @@ public struct TickerDynamicCardView: View {
     private func actionForeground(for actionStyle: TickerActionStyle, disabled: Bool) -> Color {
         switch actionStyle {
         case .primary:
-            return .white
+            return embedded ? .black : .white
         case .secondary:
             return style.primaryText
         case .destructive:
@@ -1773,15 +1703,17 @@ public struct TickerDynamicCardView: View {
     private func actionBackground(for actionStyle: TickerActionStyle, disabled: Bool) -> Color {
         switch actionStyle {
         case .primary:
+            if embedded { return .mint.opacity(disabled ? 0.8 : 1) }
             return disabled ? MiniBoxTheme.vermilion.opacity(0.45) : MiniBoxTheme.vermilion
         case .secondary:
-            return style.surface
+            return embedded ? Color.primary.opacity(0.09) : style.surface
         case .destructive:
             return TickerTheme.breaking.opacity(0.12)
         }
     }
 
     private func actionBorder(for actionStyle: TickerActionStyle, disabled: Bool) -> Color {
+        if embedded { return .clear }
         switch actionStyle {
         case .primary:
             return Color.white.opacity(0.18)

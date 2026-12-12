@@ -78,6 +78,7 @@ final class PrismStageModel {
     var composeMetrics: String?
     var plan: PrismStagePlan?
     var selectedCardIDs: Set<String> = []
+    var hoveredCardID: String?
     var pinnedVisualID: UUID?
 
     enum CardAction: String {
@@ -1178,7 +1179,12 @@ struct PrismStageInsightRow: View {
                 .frame(width: 2.5)
                 .padding(.vertical, 12)
         }
-        .onHover { hovering = $0 }
+        .onHover {
+            hovering = $0
+            if $0 { model.hoveredCardID = card.id }
+            else if model.hoveredCardID == card.id { model.hoveredCardID = nil }
+        }
+        .onDisappear { if model.hoveredCardID == card.id { model.hoveredCardID = nil } }
         .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
@@ -1903,13 +1909,19 @@ struct PrismStageAssistantDrawer: View {
                         .frame(width: 22, height: 22)
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help("Fixar para comparar")
+                .help("Fixar para comparar (C)")
                 .accessibilityLabel("Fixar para comparar")
                 PrismStageIconButton(symbol: "arrow.up.forward.square", size: 22, help: model.isPortuguese ? "Abrir no Prism" : "Open in Prism") {
                     model.actions?.expandToFullCard(showVisual: true, turnID: turn.id)
                 }
             }
 
+            if model.layoutMode == .orbit, !turn.isRunning, turn.error == nil, !turn.markdown.isEmpty {
+                PrismStageIconButton(symbol: "dot.radiowaves.left.and.right", size: 22, help: "Enviar pro Ticker") {
+                    model.actions?.broadcastAnswerToTicker(turn)
+                }
+                .accessibilityLabel("Enviar pro Ticker")
+            }
             PrismStageIconButton(symbol: "doc.on.doc", size: 22, disabled: turn.markdown.isEmpty, help: "Copy answer") {
                 model.actions?.copyToClipboard(turn.deSlopReport?.formattedMarkdown ?? turn.markdown, label: "Answer copied")
             }

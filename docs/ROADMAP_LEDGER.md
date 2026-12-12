@@ -12,9 +12,15 @@
 
 ---
 
-## Release ledger · 2026-12-11
+## Release ledger · 2026-12-11 – 2026-12-12
 
-### `v4.2.0` — Flagship Four-Track Polish & AI-Native Workflows
+### `v4.3.0` — Flagship Obsidian Redesign, Zero-Password Local Secrets, Command-Center Menu Bar & Splash Recovery
+- [x] **W1 (Zero-Password Reinstalls):** `MiniBoxProtectedSecretStore` (`0700`/`0600` atomic symlink-safe store) with seamless one-time Keychain migration for self-signed builds + `setup-signing.sh` System Trust (`-d`) verification.
+- [x] **W2 (Flagship Ticker Visual Redesign):** Obsidian tonal layering, clean queue rows, pinned frosted bottom **Action Dock** verified pixel-identical across scrolling at 1.0× and 1.44×/XL, `⌘⇧F` / header double-click Maximize, smarter Split auto-wake.
+- [x] **W3 (Command-Center Menu Bar & Voice Intents):** 1-click Ticker presets, Maximize, live pending badge, and async Splash Fast/Deep toggle in Menu Bar + PT-BR/EN voice/text intents wired in `AppRegistration`.
+- [x] **W4 (Splash Recovery, `⌘M` Recents & Orbit Ergonomics):** Live Splash swap progress & 1-click start recovery, persisted last-3 Recent models in `⌘M`, Orbit `V`/`C`/`R`/`Space` shortcuts, and 1-click **Enviar pro Ticker**.
+
+### `v4.2.0` — Shipped · `7257be2`
 - [x] **Track A (Hub & Navigation):** Command Palette 2.0 (uncapped results, stable ID selection, contextual preview), actionable Calm Radar + sidebar attention badges, Hover OS live simulator, separated Agent Connect diagnostics, adaptive Settings at 1.44× / XL.
 - [x] **Track B (Ticker 2-Way OS):** 42pt slim header (+102pt vertical space), 1-click Maximize (`⤢`), scale-aware Inbox/Split sizes, intelligent dump clustering, interactive charts / copyable tables / local Mermaid flowcharts inside 2-Way cards, realistic Design Studio preview.
 - [x] **Track C (Prism, Orbit & AudioBrief):** Orbit multi-card reasoning (Compare / Find Relationships / Visualize Together), dual side-by-side visual canvases, per-block code copy & coalesced streaming, live AudioBrief HUD voice/speed switching.

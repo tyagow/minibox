@@ -691,6 +691,7 @@ public actor PrismHarnessRunner {
         workspacePath: String? = nil,
         calmMode: Bool = false,
         allowFallback: Bool = true,
+        onSplashUnavailable: (@MainActor @Sendable (_ fallbackLabel: String?) -> Void)? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
         onPartial: (@Sendable (String) -> Void)? = nil
     ) async throws -> PrismExecutionResult {
@@ -714,11 +715,15 @@ public actor PrismHarnessRunner {
             )
         } catch let error as PrismRunnerError {
             try Task.checkCancellation()
-            guard allowFallback, MiniBoxSplashTier.from(profile: profile) == nil,
-                  error.shouldTriggerFallback,
-                  let fallback = MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend) else {
-                throw error
+            // The resolver also auto-discovers cloud keys. Respect an explicit Splash opt-out first.
+            let canFallback = allowFallback && error.shouldTriggerFallback && MiniBoxSplashTier.from(profile: profile) == nil
+                && (profile.backend != .splashLocal || MiniBoxAIFallbackStore.activeFallbackProfile() != nil)
+            let fallback = canFallback ? MiniBoxAIFallbackStore.resolveUsableFallback(excluding: profile.backend) : nil
+            if profile.backend == .splashLocal, case .serverUnreachable = error {
+                await onSplashUnavailable?(fallback?.badgeLabel)
+                try Task.checkCancellation()
             }
+            guard let fallback else { throw error }
             let reason = "\(profile.backend.shortName) offline → \(fallback.backend.shortName)"
             onStatus?("\(profile.backend.shortName) offline — switching to \(fallback.backend.shortName)…")
             return try await runSingleAttempt(
@@ -809,6 +814,7 @@ public actor PrismHarnessRunner {
         defer { if splash { Task { await MiniBoxSplashTierManager.shared.endInference() } } }
         if splash {
             effectiveProfile = try await MiniBoxAIRunner.shared.resolvedSplashProfile(profile)
+            onStatus?("Conectando a \(effectiveProfile.badgeLabel)…")
         }
 
         // Keep system prompt stable across multi-turn chats on the same tier so prefix KV-cache stays hot.

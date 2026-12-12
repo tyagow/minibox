@@ -3,6 +3,13 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.3.0] - 2026-12-12
+
+- **Flagship Ticker HUD Visual Redesign & Pinned Action Dock** — Flattened nested borders into clean Obsidian tonal layers, simplified queue rows with vertical status indicators and collapsible clusters, pinned the reply composer + voice + primary/secondary actions in a frosted bottom **Action Dock** that stays visible while scrolling 200+ lines of evidence at 1.44× / XL, added `⌘⇧F` / header double-click Maximize, and smarter Split auto-wake geometry.
+- **Zero-Password Local Secret Store & System-Trust Signing** — Added symlink-safe, `0700`/`0600` atomic `MiniBoxProtectedSecretStore` with seamless one-time migration from legacy Keychain items for locally-signed builds (Apple Team ID builds continue using Keychain), and upgraded `scripts/setup-signing.sh` to verify macOS System Trust (`-d`) required by `tccd`.
+- **Command-Center Menu Bar & PT-BR/EN Voice Intents** — Added 1-click Ticker presets (`Pílula · Barra · Inbox · Split`), Maximize, pending badge, and async Splash Fast/Deep switching directly in the macOS Menu Bar, plus natural voice/text routing for presets, Maximize, and Splash tiers.
+- **Splash Recovery UX, Recent Models in `⌘M` & Orbit Ergonomics** — Added live Splash swap progress and 1-click recovery buttons (`Iniciar Qwen4 Fast` / `Iniciar Qwen3.8 Deep`), persisted the last 3 used models in a **Recentes** strip at the top of `⌘M`, added Orbit keyboard shortcuts (`V` visual toggle, `C` compare pin, `R` reset layout, `Space` speak/pause) and 1-click **Enviar pro Ticker** from Orbit answers.
+
 ## [4.2.0] - 2026-12-11
 
 - **Spacious Ticker HUD & Maximize (`⤢`)** — Collapsed the floating HUD header to a single 42pt bar (+102pt more vertical space for content at 1.44× / XL), added 1-click Maximize/Restore (`⤢`), scale-aware comfortable Inbox/Split opening sizes, intelligent agent/channel/entity clustering, interactive charts, copyable tables, local Mermaid flowcharts inside 2-Way cards, fixed `Enxuto → Bruto` and MCP server activation, and realistic Inbox/Split Design Studio preview.

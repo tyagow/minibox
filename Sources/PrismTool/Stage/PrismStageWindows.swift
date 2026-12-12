@@ -398,6 +398,7 @@ protocol PrismStageActions: AnyObject {
     func rebriefInCurrentLanguage()
     func realign()
     func broadcastToTicker()
+    func broadcastAnswerToTicker(_ turn: PrismConversationTurn)
     func expandToFullCard(showVisual: Bool, turnID: UUID?)
     func healMermaid(turnID: UUID, brokenSource: String, errorMessage: String)
     func hideStageWindow()
@@ -1233,7 +1234,7 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
               let model else { return event }
 
         let responderTextView = window.firstResponder as? NSTextView
-        let isEditingText = responderTextView?.isEditable == true
+        let isEditingText = responderTextView?.isEditable == true || window.firstResponder is NSTextField
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let chars = event.charactersIgnoringModifiers ?? ""
 
@@ -1299,6 +1300,26 @@ public final class PrismStageController: NSObject, NSWindowDelegate {
         if chars == "/" || event.keyCode == 36 {
             if !event.isARepeat { focusAssistantInput() }
             return nil
+        }
+        if model.layoutMode == .orbit {
+            switch chars.lowercased() {
+            case "v", "c":
+                guard let turn = model.activeAssistantTurn, turn.visualArtifact != nil, !turn.isRunning else { return event }
+                guard !event.isARepeat else { return nil }
+                if chars.lowercased() == "c" {
+                    model.pinnedVisualID = model.pinnedVisualID == turn.id ? nil : turn.id
+                    selectAssistantView(.visual)
+                } else {
+                    selectAssistantView(model.isAssistantExpanded && model.assistantView == .visual ? .answer : .visual)
+                }
+                setAssistantExpanded(true)
+                return nil
+            case "r":
+                guard !panels.values.contains(where: { $0.isDraggingCard || $0.inLiveResize }) else { return event }
+                if !event.isARepeat { realign() }
+                return nil
+            default: break
+            }
         }
         if chars == " " {
             // Let focused buttons/controls handle Space naturally.
@@ -1767,10 +1788,39 @@ extension PrismStageController: PrismStageActions {
         }
         sound.play(.cardSelect)
         applyLayout(animated: true, spring: true, respectUserMoves: false, loadSavedFrames: false)
+        model?.showCopied("Cartões realinhados")
     }
 
     func broadcastToTicker() {
         guard let model, let plan = model.plan else { return }
+        let entity = MiniBoxEntity.text(
+            plan.coreTakeaway,
+            title: plan.headline,
+            details: plan.tickerDetails,
+            sourceAppID: "prism",
+            sourceName: "Prism Stage · \(model.session.ingested.sourceAppName)"
+        )
+        broadcast(entity)
+    }
+
+    func broadcastAnswerToTicker(_ turn: PrismConversationTurn) {
+        guard let model, !turn.isRunning, turn.error == nil else { return }
+        var text = turn.deSlopReport?.tldr ?? turn.markdown
+        if let source = turn.visualArtifact?.rawSource {
+            text = text.replacingOccurrences(of: source, with: "")
+        }
+        let clean = AudioBriefSanitizer.cleanForSpeech(text)
+        guard !clean.isEmpty else {
+            ToastHUD.shared.show(title: "Sem texto para enviar", symbolName: "text.bubble")
+            return
+        }
+        let summary = PrismTickerDistiller.fallback(from: clean)
+        broadcast(.text(summary.details, title: summary.headline, sourceAppID: "prism",
+                        sourceName: "Prism Orbit · \(model.session.ingested.sourceAppName)",
+                        channel: summary.channel, ttlMinutes: PrismMiniApp.configuredTickerTTLMinutes()))
+    }
+
+    private func broadcast(_ entity: MiniBoxEntity) {
         guard MiniBoxHandoff.shared.canBroadcastToTicker else {
             ToastHUD.shared.show(
                 title: "Ticker Is Not Enabled",
@@ -1780,18 +1830,11 @@ extension PrismStageController: PrismStageActions {
             )
             return
         }
-        let entity = MiniBoxEntity.text(
-            plan.coreTakeaway,
-            title: plan.headline,
-            details: plan.tickerDetails,
-            sourceAppID: "prism",
-            sourceName: "Prism Stage · \(model.session.ingested.sourceAppName)"
-        )
         if MiniBoxHandoff.shared.broadcastToTicker(entity) {
             sound.play(.cardSelect)
             ToastHUD.shared.show(
                 title: "Broadcasted to Ticker",
-                subtitle: String(plan.headline.prefix(56)),
+                subtitle: entity.title.map { String($0.prefix(56)) },
                 symbolName: "dot.radiowaves.left.and.right",
                 accent: PrismStageModel.accent
             )
@@ -1874,6 +1917,13 @@ extension PrismStageController: PrismStageActions {
         if model.isStageSpeechActive {
             speechEngine.togglePlayPause()
             return
+        }
+        if model.layoutMode == .orbit, let plan = model.plan {
+            let focusedID = model.hoveredCardID ?? (model.selectedCardIDs.count == 1 ? model.selectedCardIDs.first : nil)
+            if let card = plan.cards.first(where: { $0.id == focusedID }) {
+                speakCard(card, role: .insights)
+                return
+            }
         }
         // Drawer open with a finished reply → read the reply; otherwise the spoken brief.
         if model.isAssistantExpanded, let turn = model.activeAssistantTurn, !turn.isRunning, !turn.markdown.isEmpty {

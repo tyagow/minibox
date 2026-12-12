@@ -1,7 +1,6 @@
 import Foundation
 import MiniBoxCore
 import Observation
-import Security
 
 // MARK: - Remote Stream Models & Security Policy
 
@@ -201,7 +200,7 @@ public enum TickerRemoteStreamSecurity {
     }
 }
 
-// MARK: - Keychain Token Store (Never persists Bearer tokens in plaintext JSON)
+// MARK: - Stream Token Store
 
 public protocol TickerTokenStoring: Sendable {
     func token(forStreamID id: UUID) -> String?
@@ -209,53 +208,22 @@ public protocol TickerTokenStoring: Sendable {
     func removeToken(forStreamID id: UUID)
 }
 
-public final class TickerKeychainTokenStore: TickerTokenStoring, @unchecked Sendable {
+public final class TickerKeychainTokenStore: TickerTokenStoring {
     public static let shared = TickerKeychainTokenStore()
-    private let service = "com.tiago.minibox.ticker.streams"
+    private let storage = TickerSecretStorage(service: "com.tiago.minibox.ticker.streams")
 
     public init() {}
 
     public func token(forStreamID id: UUID) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id.uuidString,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let value = String(data: data, encoding: .utf8),
-              !value.isEmpty else {
-            return nil
-        }
-        return value
+        storage.read(id.uuidString)
     }
 
     public func setToken(_ token: String, forStreamID id: UUID) {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        removeToken(forStreamID: id)
-        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return }
-
-        let attrs: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id.uuidString,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: data
-        ]
-        SecItemAdd(attrs as CFDictionary, nil)
+        storage.set(token, account: id.uuidString)
     }
 
     public func removeToken(forStreamID id: UUID) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id.uuidString
-        ]
-        SecItemDelete(query as CFDictionary)
+        storage.remove(id.uuidString)
     }
 }
 

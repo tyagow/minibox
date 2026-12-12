@@ -16,6 +16,9 @@ enum MiniBoxCapsuleRoute: Equatable {
         requiresInput: Bool,
         note: String
     )
+    case applyPreset(TickerSurfacePreset)
+    case maximizeHUD
+    case switchSplashTier(MiniBoxSplashTier)
     /// Route B: Explicit HUD / DND / filter control with instant inline Undo.
     case applyHUDControl(
         plan: TickerHUDLayoutPlan,
@@ -50,6 +53,28 @@ enum MiniBoxCapsuleIntentRouter {
         }
 
         let normalized = normalizeForMatch(trimmed)
+
+        // Match entire commands before card labels. Never switch models for a question or a draft.
+        switch normalized.trimmingCharacters(in: CharacterSet(charactersIn: ".! ")) {
+        case "pilula", "modo pilula", "abre a pilula", "pill", "pill mode", "calm pill":
+            return .applyPreset(.pill)
+        case "barra", "modo barra", "abre a barra", "strip", "strip mode", "modo strip", "bar":
+            return .applyPreset(.strip)
+        case "inbox", "modo inbox", "abre o inbox", "abre inbox", "abrir inbox",
+             "open inbox", "open the inbox", "inbox mode", "spatial inbox":
+            return .applyPreset(.inbox)
+        case "split", "modo split", "abre o split", "abre split", "split mode", "open split", "split view":
+            return .applyPreset(.split)
+        case "maximiza", "maximizar", "maximiza o ticker", "maximiza ticker", "maximizar o ticker",
+             "maximize", "maximize ticker", "maximize the ticker":
+            return .maximizeHUD
+        case "troca pro deep", "troca para o deep", "troca para deep", "modo deep", "switch to deep", "deep mode":
+            return .switchSplashTier(.deep)
+        case "troca pro fast", "troca para o fast", "troca para fast", "modo fast", "switch to fast", "fast mode":
+            return .switchSplashTier(.fast)
+        default:
+            break
+        }
 
         if let plan = TickerHUDAssistantEngine.sizingCommand(trimmed, current: TickerConfigStore.shared.readingScale) {
             return .applyHUDControl(plan: plan, summary: plan.summary)

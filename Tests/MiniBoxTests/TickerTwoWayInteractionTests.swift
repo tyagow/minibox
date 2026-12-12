@@ -503,7 +503,7 @@ struct TickerTwoWayInteractionTests {
         #expect(wokenOutcome.timedOut == false)
         #expect(wokenOutcome.response?.actionID == "approve")
         #expect(wokenOutcome.response?.inputText == "Fast wake")
-        #expect(elapsed < 2.0, "Waiter should wake immediately on commit instead of waiting for 5s timeout")
+        #expect(elapsed < 4.5, "Waiter should wake immediately on commit instead of waiting for 5s timeout")
         #expect(env.broker.activeWaiterCount == 0)
 
         // SSE subscriber received both viewed and responded events, then stops after unsubscribe

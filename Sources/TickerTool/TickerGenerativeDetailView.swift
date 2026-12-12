@@ -70,8 +70,24 @@ internal struct TickerGenerativeDetailView: View {
         let activeAccent = effectiveAccent
         let highlights = decisionHighlights
 
-        VStack(alignment: .leading, spacing: metrics.space(11)) {
-            // Top Generative Layer Bar: Context-Adaptive Archetype + Cache/AI status + Enxuto/Completo + Raw toggle
+        VStack(alignment: .leading, spacing: metrics.space(15)) {
+            if !bp.executiveSummary.isEmpty && bp.executiveSummary != bp.humanTitle && bp.executiveSummary != item.text {
+                Text(bp.executiveSummary)
+                    .font(metrics.font(.headline).weight(.regular))
+                    .foregroundStyle(style.primaryText.opacity(0.80))
+                    .lineSpacing(metrics.space(3))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if !bp.humanTakeaway.isEmpty && bp.humanTakeaway != bp.executiveSummary &&
+                (!item.hasPendingInteraction || bp.isAIRefined) {
+                Text(bp.humanTakeaway)
+                    .font(metrics.font(.callout).weight(.medium))
+                    .foregroundStyle(style.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !highlights.isEmpty { decisionHighlightsStrip(highlights) }
+
             TickerCardActionFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
                 HStack(spacing: metrics.space(4.5)) {
                     Image(systemName: archetype.symbolName)
@@ -81,10 +97,7 @@ internal struct TickerGenerativeDetailView: View {
                         .font(metrics.font(10, weight: .semibold))
                         .foregroundStyle(style.primaryText)
                 }
-                .padding(.horizontal, metrics.space(8.5))
                 .padding(.vertical, metrics.space(3.5))
-                .background(Capsule().fill(activeAccent.opacity(0.14)))
-                .overlay(Capsule().strokeBorder(activeAccent.opacity(0.34), lineWidth: 0.7))
 
                 if isRefining {
                     HStack(spacing: metrics.space(4)) {
@@ -125,8 +138,6 @@ internal struct TickerGenerativeDetailView: View {
                     .foregroundStyle(isCompactMode ? activeAccent : style.secondaryText)
                     .padding(.horizontal, metrics.space(8))
                     .padding(.vertical, metrics.space(3.5))
-                    .background(Capsule().fill(isCompactMode ? activeAccent.opacity(0.16) : style.surface))
-                    .overlay(Capsule().strokeBorder(isCompactMode ? activeAccent.opacity(0.38) : Color.white.opacity(0.11), lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
                 .help(isCompactMode ? "Expandir todas as seções e evidências" : "Reduzir para resumo mínimo de 1 frase")
@@ -139,13 +150,11 @@ internal struct TickerGenerativeDetailView: View {
                             onHeightChanged?()
                         }
                     } label: {
-                        Text(showRawDump ? "UI Dinâmica" : "Bruto")
-                            .font(metrics.font(9.5, weight: .medium, design: .monospaced))
+                        Text(showRawDump ? "Resumo" : "Original")
+                            .font(metrics.font(10.5, weight: .medium))
                             .foregroundStyle(showRawDump ? activeAccent : style.tertiaryText)
                             .padding(.horizontal, metrics.space(7))
                             .padding(.vertical, metrics.space(3.5))
-                            .background(Capsule().fill(style.surface))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                     }
                     .buttonStyle(.plain)
                     .help("Alternar entre visualização dinâmica e texto bruto original")
@@ -158,8 +167,6 @@ internal struct TickerGenerativeDetailView: View {
                         .font(.system(size: metrics.icon(9.5), weight: .semibold))
                         .foregroundStyle(style.tertiaryText)
                         .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
-                        .background(Circle().fill(style.surface))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                 }
                 .buttonStyle(.plain)
                 .help("Recompilar visão dinâmica com Qwen local")
@@ -167,84 +174,25 @@ internal struct TickerGenerativeDetailView: View {
 
             if showRawDump { rawDumpView }
 
-            // 2-Second Takeaway + Layer 1.5 Smart Decision Summary Strip
-            VStack(alignment: .leading, spacing: metrics.space(7)) {
-                if !bp.humanTakeaway.isEmpty && bp.humanTakeaway != bp.executiveSummary {
-                    HStack(spacing: metrics.space(6)) {
-                        Circle()
-                            .fill(activeAccent)
-                            .frame(width: 5.5, height: 5.5)
-                        Text(bp.humanTakeaway)
-                            .font(metrics.font(11, weight: .semibold))
-                            .foregroundStyle(activeAccent)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                Text(bp.executiveSummary)
-                    .font(metrics.font(12.5, weight: .medium))
-                    .foregroundStyle(style.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-
-                if !highlights.isEmpty {
-                    decisionHighlightsStrip(highlights)
-                }
-            }
-            .padding(metrics.space(11))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
-                    .fill(style.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75)
-            )
-
-            if item.interaction != nil {
-                let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(12)))
-                                        : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(12)))
-                layout {
-                    if !item.hasPendingInteraction || item.streamID != nil || (!isCompactMode && !showRawDump) {
-                        responseCard.frame(maxWidth: .infinity)
-                    }
-                    inlineCoPilotPanel(
-                        suggestedQuestions: bp.suggestedQuestions,
-                        isAIRefined: bp.isAIRefined,
-                        activeAccent: activeAccent
-                    ).frame(maxWidth: .infinity)
-                }
-            }
-
-            if !isCompactMode && !showRawDump {
-                // Structured Facts Grid (automatically extracted from dump/details)
-                if !bp.keyFacts.isEmpty {
-                    keyFactsGrid(bp.keyFacts)
-                }
-
-                // Collapsible Full Evidence Drawer (collapsed by default when clean takeaway/blocks exist)
-                if let fullContent = item.fullContent, !fullContent.isEmpty {
-                    collapsibleEvidenceDrawer(
-                        fullContent: fullContent,
-                        sections: bp.sections,
-                        activeAccent: activeAccent
-                    )
-                } else if !bp.sections.isEmpty {
-                    VStack(alignment: .leading, spacing: metrics.space(7)) {
-                        ForEach(bp.sections) { section in
-                            collapsibleSectionCard(section, activeAccent: activeAccent)
+            let layout = sideBySide && item.interaction != nil
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(18)))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(18)))
+            layout {
+                VStack(alignment: .leading, spacing: metrics.space(14)) {
+                    if item.interaction != nil { responseCard }
+                    if !isCompactMode && !showRawDump {
+                        if !bp.keyFacts.isEmpty { keyFactsGrid(bp.keyFacts) }
+                        if let content = item.fullContent, !content.isEmpty {
+                            collapsibleEvidenceDrawer(fullContent: content, sections: bp.sections, activeAccent: activeAccent)
+                        } else {
+                            ForEach(bp.sections) { section in
+                                collapsibleSectionCard(section, activeAccent: activeAccent)
+                            }
                         }
                     }
-                }
-            }
-
-            if item.interaction == nil {
-                inlineCoPilotPanel(
-                    suggestedQuestions: bp.suggestedQuestions,
-                    isAIRefined: bp.isAIRefined,
-                    activeAccent: activeAccent
-                )
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                inlineCoPilotPanel(suggestedQuestions: bp.suggestedQuestions, isAIRefined: bp.isAIRefined,
+                                   activeAccent: activeAccent).frame(maxWidth: .infinity)
             }
         }
         .task(id: TickerLocalObserverEngine.key(item, context: context)) {
@@ -299,9 +247,9 @@ internal struct TickerGenerativeDetailView: View {
                     Image(systemName: highlight.symbolName)
                         .font(.system(size: metrics.icon(9.5), weight: .semibold))
                         .foregroundStyle(toneColor)
-                    Text(highlight.label.uppercased())
-                        .font(metrics.font(8.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(style.tertiaryText)
+                    Text(highlight.label)
+                        .font(metrics.font(10.5, weight: .medium))
+                        .foregroundStyle(style.secondaryText)
                     Text(highlight.value)
                         .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
@@ -312,14 +260,7 @@ internal struct TickerGenerativeDetailView: View {
                 .padding(.vertical, metrics.space(4.5))
                 .background(
                     RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
-                        .fill(highlight.tone == .neutral ? Color.black.opacity(0.16) : highlight.tone.color.opacity(0.09))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
-                        .strokeBorder(
-                            highlight.tone == .neutral ? Color.white.opacity(0.11) : highlight.tone.color.opacity(0.28),
-                            lineWidth: 0.7
-                        )
+                        .fill(highlight.tone == .neutral ? style.surface : highlight.tone.color.opacity(0.09))
                 )
             }
         }
@@ -381,7 +322,6 @@ internal struct TickerGenerativeDetailView: View {
                     .padding(.horizontal, metrics.space(7.5))
                     .padding(.vertical, metrics.space(3))
                     .background(Capsule().fill(Color.white.opacity(0.07)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                 }
                 .buttonStyle(.plain)
                 .help("Copiar evidência completa")
@@ -407,22 +347,18 @@ internal struct TickerGenerativeDetailView: View {
                     }
                     .padding(metrics.space(9))
                 } else {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        Text(fullContent)
-                            .font(metrics.font(11.5, design: .monospaced))
-                            .foregroundStyle(style.primaryText.opacity(0.92))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                            .padding(metrics.space(10))
-                    }
-                    .frame(maxHeight: 260)
-                    .background(Color.black.opacity(0.20))
+                    Text(fullContent)
+                        .font(metrics.font(.mono))
+                        .foregroundStyle(style.primaryText.opacity(0.92))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(metrics.space(10))
                 }
             }
         }
         .background(shape.fill(style.surface))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(showEvidenceDrawer ? activeAccent.opacity(0.32) : Color.white.opacity(0.11), lineWidth: 0.75))
     }
 
     private func keyFactsGrid(_ facts: [TickerBlueprintFact]) -> some View {
@@ -450,10 +386,6 @@ internal struct TickerGenerativeDetailView: View {
                 .background(
                     RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
                         .fill(Color.black.opacity(0.14))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65)
                 )
             }
         }
@@ -517,10 +449,6 @@ internal struct TickerGenerativeDetailView: View {
             RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
                 .fill(Color.black.opacity(0.14))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65)
-        )
     }
 
     private var rawDumpView: some View {
@@ -556,14 +484,16 @@ internal struct TickerGenerativeDetailView: View {
         }
         .padding(metrics.space(10))
         .background(RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous).fill(style.surface))
-        .overlay(RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous).strokeBorder(style.hairline, lineWidth: 0.7))
     }
 
     private var responseCard: some View {
         var form = TickerDynamicCardView(item: item, style: style, store: store,
                                          onActionCommitted: onActionCommitted, onHeightChanged: onHeightChanged)
         form.embedded = true
-        if item.hasPendingInteraction && item.streamID == nil { form.section = .evidence }
+        if item.hasPendingInteraction && item.streamID == nil {
+            form.section = .evidence
+            form.fieldsOnly = isCompactMode || showRawDump
+        }
         form.onDeferred = onDeferred
         return form
     }
@@ -605,7 +535,6 @@ internal struct TickerGenerativeDetailView: View {
                         .padding(.horizontal, metrics.space(7))
                         .padding(.vertical, metrics.space(2.5))
                         .background(Capsule().fill(Color.white.opacity(0.06)))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                 }.buttonStyle(.plain).help("Abrir no Prism com o cartão e o contexto ativo, sem enviar")
             }
             Text(brief.intent).font(metrics.font(.body).weight(.medium)).textSelection(.enabled)
@@ -634,15 +563,12 @@ internal struct TickerGenerativeDetailView: View {
                             .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(activeAccent)
                             .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(6))
                             .background(activeAccent.opacity(0.13), in: Capsule())
-                            .overlay(Capsule().strokeBorder(activeAccent.opacity(0.36), lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
                     .help("Preenche o rascunho para sua revisão — nunca envia automaticamente")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(metrics.space(9))
-            .background(activeAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous).strokeBorder(activeAccent.opacity(0.24), lineWidth: 0.7))
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if !item.hasPendingInteraction { MiniBoxContextBar(draft: $draft.observerQuestion) }
 
@@ -667,10 +593,6 @@ internal struct TickerGenerativeDetailView: View {
                             .background(
                                 RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous)
                                     .fill(isHuman ? activeAccent.opacity(0.14) : Color.black.opacity(0.18))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous)
-                                    .strokeBorder(isHuman ? activeAccent.opacity(0.30) : Color.white.opacity(0.11), lineWidth: 0.65)
                             )
                             if !isHuman { Spacer(minLength: 20) }
                         }
@@ -705,7 +627,6 @@ internal struct TickerGenerativeDetailView: View {
                             .padding(.horizontal, metrics.space(8.5))
                             .padding(.vertical, metrics.space(4.5))
                             .background(Capsule().fill(Color.white.opacity(0.05)))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
                         }
                         .buttonStyle(.plain)
                         .disabled(isCoPilotBusy)
@@ -748,13 +669,11 @@ internal struct TickerGenerativeDetailView: View {
             .padding(.horizontal, metrics.space(10))
             .padding(.vertical, metrics.space(6.5))
             .background(RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous).fill(Color.black.opacity(0.22)))
-            .overlay(RoundedRectangle(cornerRadius: metrics.corner(8.5), style: .continuous).strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7))
         }
         .foregroundStyle(style.primaryText)
         .fixedSize(horizontal: false, vertical: true)
         .padding(metrics.space(11))
         .background(RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous).fill(style.surface.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous).strokeBorder(Color.white.opacity(0.11), lineWidth: 0.75))
     }
 
     private func submitCoPilotQuestion() {

@@ -45,6 +45,33 @@ struct TickerHUDPresetsAndWakeTests {
         }
     }
 
+    @Test func decisionWakeCentersOnTheActiveDisplayAndFitsXL() {
+        let screen = NSRect(x: -1440, y: 90, width: 1440, height: 850)
+        let inbox = TickerHUDController.decisionFrame(in: screen, itemCount: 1, textScale: 1)
+        let split = TickerHUDController.decisionFrame(in: screen, itemCount: 2, textScale: 1)
+        let xl = TickerHUDController.decisionFrame(in: screen, itemCount: 1, textScale: 1.44)
+        #expect(inbox.width > 460 && inbox.width < 640 && inbox.midX == screen.midX)
+        #expect(split.width >= 900 && split.midX == screen.midX)
+        #expect(xl.width > split.width && screen.contains(xl) && xl.midY >= screen.midY)
+    }
+
+    @Test func maximizeDuringWakePreservesRestingPill() throws {
+        try isolated { hud, defaults in
+            hud.applySurfacePreset(.pill)
+            let pill = try #require(hud.rule.frame)
+            hud.showHUDForIncomingDecision()
+            let decision = hud.activeDisplayFrame
+            hud.toggleMaximize()
+            #expect(hud.isMaximized && hud.rule.frame == pill)
+            hud.toggleMaximize()
+            #expect(!hud.isMaximized && hud.activeDisplayFrame == decision)
+            hud.toggleMaximize()
+            hud.closeDetail()
+            #expect(!hud.isMaximized && hud.activeDisplayFrame == pill && hud.modeStore.viewMode == .calmPill)
+            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == NSStringFromRect(pill))
+        }
+    }
+
     @Test func toggleRestoresExactPillFrame() throws {
         try isolated { hud, defaults in
             let bridge = Bridge()
@@ -116,8 +143,9 @@ struct TickerHUDPresetsAndWakeTests {
             bus.prismWindowVisible = false
             let incoming = try #require(hud.store.post(text: "Oculto", interaction: decision))
             #expect(hud.state.selectedItemID == incoming.id)
-            #expect(bus.detached && hud.config.isHUDVisible && hud.modeStore.viewMode == .inboxStack)
-            #expect(hud.activeDisplayFrame.size == CGSize(width: 460, height: 560))
+            #expect(bus.detached && hud.config.isHUDVisible)
+            #expect(hud.modeStore.viewMode == .focus || hud.modeStore.viewMode == .inboxStack)
+            #expect(hud.activeDisplayFrame.width >= 460 && hud.activeDisplayFrame.height >= 560)
             #expect(hud.rule.frame?.size == CGSize(width: 380, height: 54))
             hud.hideHUD()
             bus.dock(reveal: false)

@@ -3497,7 +3497,7 @@ public final class TickerResponseBroker {
     }
 }
 
-// MARK: - Scoped Agent Principals & Keychain-Backed Tokens
+// MARK: - Scoped Agent Principals & Tokens
 
 public enum TickerPrincipalScope: String, Codable, CaseIterable, Identifiable, Sendable {
     case tickerOnly = "ticker_only"
@@ -3597,53 +3597,89 @@ public protocol TickerPrincipalSecretStore: Sendable {
     func removeSecret(forPrincipalID id: String)
 }
 
-public final class TickerKeychainPrincipalSecretStore: TickerPrincipalSecretStore, @unchecked Sendable {
+struct TickerSecretStorage: Sendable {
+    let service: String
+    private let testStore = TickerInteractionRuntime.isRunningTests ? TickerInMemoryPrincipalSecretStore() : nil
+    private static let useKeychain = MiniBoxProtectedSecretStore.hasAppleTeamSignedRuntime()
+
+    init(service: String) {
+        self.service = service
+    }
+
+    func read(_ account: String) -> String? {
+        if let testStore { return testStore.secret(forPrincipalID: account) }
+        if Self.useKeychain { return try? readKeychain(account) }
+        return MiniBoxProtectedSecretStore.shared.readMigratingLegacyKeychain(
+            service: service, account: account,
+            legacyRead: { try readKeychain(account) },
+            legacyDelete: { SecItemDelete(query(account) as CFDictionary) }
+        )
+    }
+
+    func set(_ token: String, account: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return remove(account) }
+        if let testStore { return testStore.setSecret(trimmed, forPrincipalID: account) }
+        guard Self.useKeychain else {
+            try? MiniBoxProtectedSecretStore.shared.save(token: trimmed, service: service, account: account)
+            return
+        }
+        let value = [kSecValueData as String: Data(trimmed.utf8)]
+        var attrs = query(account)
+        if SecItemUpdate(attrs as CFDictionary, value as CFDictionary) == errSecItemNotFound {
+            attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            attrs[kSecValueData as String] = Data(trimmed.utf8)
+            SecItemAdd(attrs as CFDictionary, nil)
+        }
+    }
+
+    func remove(_ account: String) {
+        if let testStore { return testStore.removeSecret(forPrincipalID: account) }
+        if Self.useKeychain {
+            SecItemDelete(query(account) as CFDictionary)
+        } else {
+            MiniBoxProtectedSecretStore.shared.delete(service: service, account: account)
+        }
+    }
+
+    private func query(_ account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+    }
+
+    private func readKeychain(_ account: String) throws -> String? {
+        var attrs = query(account)
+        attrs[kSecReturnData as String] = true
+        attrs[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = SecItemCopyMatching(attrs as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        guard let data = result as? Data, let token = String(data: data, encoding: .utf8), !token.isEmpty
+        else { throw POSIXError(.EIO) }
+        return token
+    }
+}
+
+public final class TickerKeychainPrincipalSecretStore: TickerPrincipalSecretStore {
     public static let shared = TickerKeychainPrincipalSecretStore()
-    private let service = "com.tiago.minibox.ticker.principals"
+    private let storage = TickerSecretStorage(service: "com.tiago.minibox.ticker.principals")
 
     public init() {}
 
     public func secret(forPrincipalID id: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let value = String(data: data, encoding: .utf8),
-              !value.isEmpty else {
-            return nil
-        }
-        return value
+        storage.read(id)
     }
 
     public func setSecret(_ secret: String, forPrincipalID id: String) {
-        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        removeSecret(forPrincipalID: id)
-        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return }
-
-        let attrs: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: data
-        ]
-        SecItemAdd(attrs as CFDictionary, nil)
+        storage.set(secret, account: id)
     }
 
     public func removeSecret(forPrincipalID id: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id
-        ]
-        SecItemDelete(query as CFDictionary)
+        storage.remove(id)
     }
 }
 
