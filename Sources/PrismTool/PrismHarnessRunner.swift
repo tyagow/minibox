@@ -457,8 +457,7 @@ public enum PrismPromptBuilder {
               "needsYou": true or false,
               "statusLabel": "Short calm status (e.g. 'Precisa de você · sexta 16h' or 'Nada a fazer · só ciência')",
               "onlyThingThatMatters": "ONE crystal-clear, human sentence naming the single thing that truly matters right now (max 24 words).",
-              "whatYouCanIgnore": "1-2 calm sentences explicitly telling the user what they can ignore guilt-free because it is already resolved, noise, or background context.",
-              "ignoredPercent": integer between 20 and 95 estimating how much of the input is noise/background,
+              "whatYouCanIgnore": "1-2 calm sentences naming what the user can ignore because the input says it is resolved or is only background. Use an empty string if nothing can be ignored.",
               "suggestedReply": "Optional short ready-to-paste reply/approval if the text asks for a response, or null if none needed",
               "steps": [
                 { "label": "O que já está claro / What's settled", "sentence": "One calm sentence (max 22 words)", "detail": "One brief supporting line" },

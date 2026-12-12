@@ -302,7 +302,7 @@ struct PrismTests {
         #expect(latest?.text.contains("\"sessions\"") == true)
     }
 
-    @Test("PrismCalmBriefParser parses fenced JSON with think blocks and PrismCalmBrief.fromMarkdown synthesizes fallback")
+    @Test("PrismCalmBriefParser parses fenced JSON with think blocks and never invents a verdict")
     func calmBriefParsingAndFallback() throws {
         let raw = """
         <think>Distilling key signal</think>
@@ -327,15 +327,14 @@ struct PrismTests {
         #expect(brief.needsYou)
         #expect(brief.statusLabel == "Precisa de você · sexta 16h")
         #expect(brief.onlyThingThatMatters.contains("max_idle=64"))
-        #expect(brief.ignoredPercent == 78)
         #expect(brief.suggestedReply == "Aprovado max_idle=64")
         #expect(brief.steps.count == 3)
         #expect(brief.formattedMarkdown.contains("Pode ignorar"))
 
-        // Plain markdown fallback ensures 1-click mode switching works on legacy turns too
-        let fallback = try #require(PrismCalmBrief.fromMarkdown("**TL;DR:** Build green.\n- Latency dropped 40%\n- Ready to ship"))
-        #expect(fallback.onlyThingThatMatters.contains("Build green"))
-        #expect(fallback.steps.count == 3)
+        // The model left the verdict out: say "Resumo", not "nothing to do". Plain Markdown is not a brief.
+        let silent = try #require(PrismCalmBriefParser.parse(#"{"onlyThingThatMatters":"A versão 2.4 saiu."}"#))
+        #expect(silent.statusLabel == "Resumo" && silent.whatYouCanIgnore.isEmpty)
+        #expect(PrismCalmBriefParser.parse("**TL;DR:** Build green.") == nil)
 
         // Reading mode persistence
         let suiteName = "minibox.tests.readingmode.\(UUID().uuidString)"

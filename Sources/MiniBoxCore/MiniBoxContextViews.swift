@@ -6,13 +6,18 @@ public struct MiniBoxContextBar: View {
     private let vault = MiniBoxContextVault.shared
     @State private var picking = false
     @Binding private var draft: String
-    public init(draft: Binding<String>) { _draft = draft }
+    private let showsPicker: Bool
+    /// Without the picker, the bar shows only the blocks in use. Typing "@skill" still opens the library.
+    public init(draft: Binding<String>, showsPicker: Bool = true) {
+        _draft = draft
+        self.showsPicker = showsPicker
+    }
 
     public var body: some View {
         let active = vault.injection
         HStack(spacing: metrics.space(7)) {
             Button { picking.toggle() } label: {
-                Text("@skill  + Contexto").fontWeight(.semibold)
+                Text(showsPicker ? "@skill  + Contexto" : active.entries.isEmpty ? "" : "Contexto").fontWeight(.semibold)
             }
             .popover(isPresented: $picking) {
                 MiniBoxContextPanel(compact: true, inPopover: true)
@@ -32,7 +37,7 @@ public struct MiniBoxContextBar: View {
                     }
                 }
             }
-            .frame(height: metrics.controlHeight(29))
+            .frame(height: showsPicker || !active.entries.isEmpty ? metrics.controlHeight(29) : 0)
             if !active.text.isEmpty {
                 Text("\(active.truncated ? "⚠︎ " : "")\(active.utf8ByteCount)/12k B · ~\((active.utf8ByteCount + 3) / 4) tok")
                     .monospacedDigit().foregroundStyle(active.truncated ? Color.orange : Color.secondary)

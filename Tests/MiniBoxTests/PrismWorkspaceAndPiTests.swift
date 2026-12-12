@@ -384,7 +384,7 @@ struct PrismWorkspaceAndPiTests {
         #expect(!agentArgs.contains("--system-prompt"))
     }
 
-    @Test("PrismCardHostState stashes and restores unsent Quick Chat drafts across app switches and back/forward navigation")
+    @Test("PrismCardHostState stashes and restores unsent Quick Chat drafts across app switches ")
     @MainActor
     func hostStatePreservesUnsentDraftAcrossSessionSwitches() throws {
         let dirA = FileManager.default.temporaryDirectory
@@ -413,15 +413,14 @@ struct PrismWorkspaceAndPiTests {
         let host = PrismCardHostState(initialSession: sessionA)
         host.pushSession(sessionB)
         #expect(host.activeSession.sessionID == sessionB.sessionID)
-        #expect(host.canGoBack == true)
 
-        // Back navigation pops App A's stashed live session with unsent draft & workspace intact
+        // Opening it again pops App A's stashed live session with unsent draft & workspace intact
         let restoredA = try #require(host.popStashedDraftSession(id: sessionA.sessionID))
-        host.setActiveWithoutPushing(restoredA, cursor: 0)
+        host.pushSession(restoredA)
         #expect(host.activeSession.commandText == "Explain why migration 042 locks the table")
         #expect(host.activeSession.workspacePath == dirA.standardizedFileURL.path)
 
-        // And App B's unsent prompt was stashed cleanly for Forward navigation!
+        // And App B's unsent prompt was stashed cleanly too.
         let restoredB = try #require(host.popStashedDraftSession(id: sessionB.sessionID))
         #expect(restoredB.commandText == "Summarize this Chrome tab")
         #expect(restoredB.workspacePath == dirB.standardizedFileURL.path)

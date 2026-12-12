@@ -18,7 +18,7 @@ public enum PrismReadingMode: String, CaseIterable, Identifiable, Codable, Senda
     public var label: String {
         switch self {
         case .relief: return "Alívio"
-        case .stepByStep: return "1 por Vez"
+        case .stepByStep: return "1 por vez"
         case .classic: return "Completo"
         }
     }
@@ -33,12 +33,9 @@ public enum PrismReadingMode: String, CaseIterable, Identifiable, Codable, Senda
 
     public var description: String {
         switch self {
-        case .relief:
-            return "Shows only what matters now and explicitly tells you what you can ignore guilt-free."
-        case .stepByStep:
-            return "One calm thought at a time with generous breathing room — zero wall of text."
-        case .classic:
-            return "Standard scannable Markdown TL;DR and bullet points."
+        case .relief: return "Só o que importa e o que você pode ignorar."
+        case .stepByStep: return "Um pensamento por vez."
+        case .classic: return "O resumo inteiro, em tópicos."
         }
     }
 
@@ -79,7 +76,6 @@ public struct PrismCalmBrief: Codable, Equatable, Sendable {
     public let statusLabel: String
     public let onlyThingThatMatters: String
     public let whatYouCanIgnore: String
-    public let ignoredPercent: Int?
     public let suggestedReply: String?
     public let steps: [PrismCalmStep]
     public let detailsMarkdown: String?
@@ -89,7 +85,6 @@ public struct PrismCalmBrief: Codable, Equatable, Sendable {
         statusLabel: String,
         onlyThingThatMatters: String,
         whatYouCanIgnore: String,
-        ignoredPercent: Int? = nil,
         suggestedReply: String? = nil,
         steps: [PrismCalmStep],
         detailsMarkdown: String? = nil
@@ -98,7 +93,6 @@ public struct PrismCalmBrief: Codable, Equatable, Sendable {
         self.statusLabel = statusLabel
         self.onlyThingThatMatters = onlyThingThatMatters
         self.whatYouCanIgnore = whatYouCanIgnore
-        self.ignoredPercent = ignoredPercent
         self.suggestedReply = suggestedReply
         self.steps = steps
         self.detailsMarkdown = detailsMarkdown
@@ -111,9 +105,7 @@ public struct PrismCalmBrief: Codable, Equatable, Sendable {
             return """
             **\(statusLabel):** \(onlyThingThatMatters)
 
-            \(details)
-
-            > *Pode ignorar:* \(whatYouCanIgnore)
+            \(details)\(whatYouCanIgnore.isEmpty ? "" : "\n\n> *Pode ignorar:* \(whatYouCanIgnore)")
             """
         }
 
@@ -130,56 +122,6 @@ public struct PrismCalmBrief: Codable, Equatable, Sendable {
             lines.append("> *Pode ignorar:* \(whatYouCanIgnore)")
         }
         return lines.joined(separator: "\n")
-    }
-
-    /// Synthesizes a calm brief on the fly from plain Markdown (for older sessions or classic turns)
-    /// so switching to "Alívio" or "1 por Vez" ALWAYS works instantaneously.
-    public static func fromMarkdown(_ markdown: String) -> PrismCalmBrief? {
-        let cleaned = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
-
-        let rawLines = cleaned
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("```") }
-
-        guard !rawLines.isEmpty else { return nil }
-
-        func stripMD(_ s: String) -> String {
-            var out = s
-            out = out.replacingOccurrences(of: #"^(?:[-*•]+|\d+[.)]|#+|>+)\s*"#, with: "", options: .regularExpression)
-            out = out.replacingOccurrences(of: "**", with: "")
-            out = out.replacingOccurrences(of: "__", with: "")
-            out = out.replacingOccurrences(of: "`", with: "")
-            return out.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        let plainLines = rawLines.map(stripMD).filter { !$0.isEmpty }
-        guard let first = plainLines.first else { return nil }
-
-        let rest = Array(plainLines.dropFirst())
-        let stepLabels = ["Essencial", "Contexto", "Ponto de atenção", "Próximo passo"]
-        var builtSteps: [PrismCalmStep] = []
-        let sourceForSteps = ([first] + rest).prefix(4)
-        for (idx, line) in sourceForSteps.enumerated() {
-            let label = stepLabels[min(idx, stepLabels.count - 1)]
-            builtSteps.append(PrismCalmStep(label: label, sentence: line, detail: ""))
-        }
-
-        let ignoreNote = rest.isEmpty
-            ? "Não há itens extras pendentes além deste ponto."
-            : "O restante são detalhes de apoio que você só precisa abrir se quiser aprofundar."
-
-        return PrismCalmBrief(
-            needsYou: false,
-            statusLabel: "Resumo calmo",
-            onlyThingThatMatters: first,
-            whatYouCanIgnore: ignoreNote,
-            ignoredPercent: nil,
-            suggestedReply: nil,
-            steps: builtSteps,
-            detailsMarkdown: cleaned
-        )
     }
 }
 
@@ -201,8 +143,6 @@ public enum PrismCalmBriefParser {
         let only_thing_that_matters: String?
         let whatYouCanIgnore: String?
         let what_you_can_ignore: String?
-        let ignoredPercent: Int?
-        let ignored_percent: Int?
         let suggestedReply: String?
         let suggested_reply: String?
         let steps: [WireStep]?
@@ -222,19 +162,15 @@ public enum PrismCalmBriefParser {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !matters.isEmpty else { return nil }
 
-        let needs = wire.needsYou ?? wire.needs_you ?? false
+        // The model did not say. The screen must not claim that there is nothing to do.
+        let answered = wire.needsYou ?? wire.needs_you
+        let needs = answered ?? false
         let status = (wire.statusLabel ?? wire.status_label ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedStatus = status.isEmpty ? (needs ? "Precisa de você" : "Só ciência") : status
+        let resolvedStatus = status.isEmpty ? (answered.map { $0 ? "Precisa de você" : "Só para saber" } ?? "Resumo") : status
 
         let ignore = (wire.whatYouCanIgnore ?? wire.what_you_can_ignore ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedIgnore = ignore.isEmpty
-            ? "O restante do texto é contexto secundário — nada mais exige atenção agora."
-            : ignore
-
-        let rawPct = wire.ignoredPercent ?? wire.ignored_percent
-        let clampedPct = rawPct.map { min(98, max(5, $0)) }
 
         let replyRaw = (wire.suggestedReply ?? wire.suggested_reply ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -248,7 +184,7 @@ public enum PrismCalmBriefParser {
             return PrismCalmStep(label: l.isEmpty ? "Ponto" : l, sentence: s, detail: d)
         }
         if steps.isEmpty {
-            steps = [PrismCalmStep(label: resolvedStatus, sentence: matters, detail: resolvedIgnore)]
+            steps = [PrismCalmStep(label: resolvedStatus, sentence: matters, detail: ignore)]
         }
 
         let detailsRaw = (wire.detailsMarkdown ?? wire.details_markdown ?? "")
@@ -258,8 +194,7 @@ public enum PrismCalmBriefParser {
             needsYou: needs,
             statusLabel: resolvedStatus,
             onlyThingThatMatters: matters,
-            whatYouCanIgnore: resolvedIgnore,
-            ignoredPercent: clampedPct,
+            whatYouCanIgnore: ignore,
             suggestedReply: reply,
             steps: Array(steps.prefix(4)),
             detailsMarkdown: detailsRaw.isEmpty ? nil : detailsRaw
@@ -285,276 +220,69 @@ public enum PrismCalmBriefParser {
     }
 }
 
-// MARK: - Native Calm Views (Mode 2: 1 por Vez · Mode 3: Alívio)
+// MARK: - The two calm views: "Alívio" and "1 por vez"
 
-@MainActor
 struct PrismCalmBriefView: View {
+    @Environment(\.miniboxScale) private var metrics
     let brief: PrismCalmBrief
     let mode: PrismReadingMode
     let accent: Color
-
-    @State private var currentStepIndex: Int = 0
-    @State private var showFullContext: Bool = false
-    @State private var copiedReply: Bool = false
+    @State private var step = 0
+    @State private var showDetails = false
 
     var body: some View {
-        Group {
-            switch mode {
-            case .relief:
-                reliefView
-            case .stepByStep:
-                stepByStepView
-            case .classic:
-                EmptyView()
-            }
+        VStack(alignment: .leading, spacing: metrics.space(16)) {
+            if mode == .stepByStep && brief.steps.count > 1 { steps } else { relief }
         }
-        .onChange(of: brief) { _, _ in
-            currentStepIndex = 0
-            showFullContext = false
+        .buttonStyle(.plain)
+        .onChange(of: brief) { step = 0; showDetails = false }
+    }
+
+    @ViewBuilder private var relief: some View {
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
+            Text(brief.statusLabel).font(metrics.font(.caption).weight(.semibold))
+                .foregroundStyle(brief.needsYou ? MiniBoxTheme.signalAmber : .white.opacity(0.6))
+            Text(brief.onlyThingThatMatters).font(metrics.font(17, weight: .semibold)).lineSpacing(metrics.space(3))
+                .foregroundStyle(.white.opacity(0.96)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+        if !brief.whatYouCanIgnore.isEmpty {
+            Text("Pode ignorar: " + brief.whatYouCanIgnore).font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.6))
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+        if let reply = brief.suggestedReply {
+            HStack(alignment: .firstTextBaseline, spacing: metrics.space(10)) {
+                Text("“\(reply)”").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Button("Copiar resposta") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(reply, forType: .string)
+                    ToastHUD.shared.show(title: "Resposta copiada", symbolName: "doc.on.clipboard.fill", accent: MiniBoxTheme.signalGreen)
+                }.foregroundStyle(.mint)
+            }.font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.85))
+        }
+        Button { showDetails.toggle() } label: {
+            Label(showDetails ? "Fechar detalhes" : "Ver detalhes", systemImage: showDetails ? "chevron.down" : "chevron.right")
+        }.font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.65))
+        if showDetails {
+            SelectableMarkdownView(
+                markdown: brief.detailsMarkdown
+                    ?? brief.steps.map { "- **\($0.label):** \($0.sentence) \($0.detail)" }.joined(separator: "\n"),
+                accent: NSColor(accent))
         }
     }
 
-    // MARK: - Mode 3: Filtro de Alívio (What Matters · What You Can Ignore)
-
-    private var reliefView: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            // Quiet status line + discarded %
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(brief.needsYou ? accent : Color.white.opacity(0.35))
-                    .frame(width: 6.5, height: 6.5)
-
-                Text(brief.statusLabel)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(brief.needsYou ? 0.92 : 0.72))
-
-                Spacer()
-
-                if let pct = brief.ignoredPercent {
-                    Text("\(pct)% descartado")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.42))
-                }
-            }
-
-            // The ONLY thing that matters now
-            HStack(alignment: .top, spacing: 16) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color.white.opacity(0.88))
-                    .frame(width: 2)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("A ÚNICA COISA QUE IMPORTA AGORA")
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(.white.opacity(0.45))
-
-                    Text(brief.onlyThingThatMatters)
-                        .font(.system(size: 17, weight: .medium))
-                        .lineSpacing(5)
-                        .foregroundStyle(.white.opacity(0.96))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            // Explicit permission to let go of the rest
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Você pode ignorar o resto sem culpa.")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.84))
-                Text(brief.whatYouCanIgnore)
-                    .font(.system(size: 13))
-                    .lineSpacing(4)
-                    .foregroundStyle(.white.opacity(0.58))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.045))
-            )
-
-            // Quiet action row: optional 1-click reply copy + progressive disclosure for details
-            if brief.suggestedReply != nil || brief.detailsMarkdown != nil || brief.steps.count > 1 {
-                HStack(spacing: 14) {
-                    if let reply = brief.suggestedReply {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(reply, forType: .string)
-                            withAnimation(.easeOut(duration: 0.15)) {
-                                copiedReply = true
-                            }
-                            ToastHUD.shared.show(
-                                title: "Copied Suggested Reply",
-                                subtitle: String(reply.prefix(56)),
-                                symbolName: "doc.on.clipboard.fill",
-                                accent: MiniBoxTheme.signalGreen
-                            )
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(1600))
-                                copiedReply = false
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: copiedReply ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(copiedReply ? "Resposta copiada" : "Copiar: “\(String(reply.prefix(38)))\(reply.count > 38 ? "…" : "")”")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(Color(red: 0.08, green: 0.09, blue: 0.11))
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.92)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            showFullContext.toggle()
-                        }
-                    } label: {
-                        Text(showFullContext ? "Recolher contexto ‹" : "Ver contexto completo ›")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.56))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if showFullContext {
-                VStack(alignment: .leading, spacing: 8) {
-                    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-                    if let details = brief.detailsMarkdown, !details.isEmpty {
-                        SelectableMarkdownView(markdown: details, accent: NSColor(accent))
-                    } else {
-                        ForEach(brief.steps) { step in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(step.label)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.65))
-                                Text(step.detail.isEmpty ? step.sentence : "\(step.sentence) — \(step.detail)")
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(.white.opacity(0.76))
-                                    .textSelection(.enabled)
-                            }
-                        }
-                    }
-                }
-                .padding(.top, 2)
-                .transition(.opacity)
-            }
+    @ViewBuilder private var steps: some View {
+        let index = min(step, brief.steps.count - 1), current = brief.steps[index]
+        Text("\(index + 1) de \(brief.steps.count) · \(current.label)").font(metrics.font(.caption)).foregroundStyle(.white.opacity(0.6))
+        Text(current.sentence).font(metrics.font(19, weight: .medium)).lineSpacing(metrics.space(4))
+            .foregroundStyle(.white.opacity(0.96)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        if !current.detail.isEmpty {
+            Text(current.detail).font(metrics.font(.body)).foregroundStyle(.white.opacity(0.65))
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 8)
-    }
-
-    // MARK: - Mode 2: Um Pensamento por Vez (Breathing Stepper)
-
-    private var stepByStepView: some View {
-        let safeSteps = brief.steps.isEmpty
-            ? [PrismCalmStep(label: brief.statusLabel, sentence: brief.onlyThingThatMatters, detail: brief.whatYouCanIgnore)]
-            : brief.steps
-        let clamped = min(max(0, currentStepIndex), safeSteps.count - 1)
-        let step = safeSteps[clamped]
-
-        return VStack(alignment: .leading, spacing: 0) {
-            // Subtle progress counter
-            HStack {
-                Text(step.label)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.52))
-                Spacer()
-                Text("\(clamped + 1) de \(safeSteps.count)")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.40))
-            }
-            .padding(.bottom, 14)
-
-            // Generous centered breathing space for ONE thought at a time
-            VStack(alignment: .leading, spacing: 10) {
-                Text(step.sentence)
-                    .font(.system(size: 19, weight: .medium))
-                    .lineSpacing(5)
-                    .foregroundStyle(.white.opacity(0.96))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if !step.detail.isEmpty {
-                    Text(step.detail)
-                        .font(.system(size: 13.5))
-                        .lineSpacing(4.5)
-                        .foregroundStyle(.white.opacity(0.58))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
-            .id(clamped)
-            .transition(.opacity)
-
-            // Quiet stepper bar
-            Rectangle()
-                .fill(Color.white.opacity(0.08))
-                .frame(height: 1)
-                .padding(.top, 18)
-                .padding(.bottom, 14)
-
-            HStack {
-                HStack(spacing: 7) {
-                    ForEach(0..<safeSteps.count, id: \.self) { idx in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                currentStepIndex = idx
-                            }
-                        } label: {
-                            Capsule()
-                                .fill(idx == clamped ? Color.white.opacity(0.92) : Color.white.opacity(0.20))
-                                .frame(width: idx == clamped ? 22 : 6, height: 6)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Spacer()
-
-                HStack(spacing: 8) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            currentStepIndex = (clamped - 1 + safeSteps.count) % safeSteps.count
-                        }
-                    } label: {
-                        Text("Voltar")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.78))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.05)))
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            currentStepIndex = (clamped + 1) % safeSteps.count
-                        }
-                    } label: {
-                        Text(clamped == safeSteps.count - 1 ? "Recomeçar" : "Próximo →")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.94))
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.11)))
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(.vertical, 8)
+        HStack(spacing: metrics.space(16)) {
+            if index > 0 { Button("Voltar") { step = index - 1 }.foregroundStyle(.white.opacity(0.65)) }
+            Button(index == brief.steps.count - 1 ? "Recomeçar" : "Próximo") { step = (index + 1) % brief.steps.count }
+                .fontWeight(.semibold).foregroundStyle(.white.opacity(0.95))
+        }.font(metrics.font(.callout))
     }
 }

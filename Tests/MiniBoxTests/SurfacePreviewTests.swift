@@ -1,6 +1,7 @@
 import SwiftUI
 import Testing
 @testable import MiniBoxCore
+@testable import PrismTool
 @testable import TickerTool
 
 /// Draws the real windows to PNG files with invented data: `MINIBOX_PREVIEW_DIR=/tmp/x ./scripts/test.sh --filter SurfacePreview`.
@@ -93,6 +94,48 @@ struct SurfacePreviewTests {
             _ = hud.askForContext(bare)
             try await Self.write(surface, narrow, "ticker-\(name)-7-recibo")
             hud.closeDetail()
+        }
+    }
+
+    @Test func prism() async throws {
+        let chat = IngestedText(text: "", sourceAppName: "Quick Chat", method: "Quick Chat")
+        let empty = PrismCardSession(ingested: chat)
+        let talk = PrismCardSession(ingested: chat)
+        talk.title = "Onde hospedar o site"
+        talk.turns = [
+            PrismConversationTurn(prompt: "Qual hospedagem é melhor para um site pequeno?", markdown: "Use hospedagem estática. É grátis e não cai.",
+                                  metrics: "Qwen · 1ª palavra em 310 ms · 92 tok/s", isRunning: false, tier: .quickSummary),
+            PrismConversationTurn(prompt: "Compare duas opções em uma tabela", markdown: """
+            A **opção A** custa menos e basta para você.
+
+            | Critério | Opção A | Opção B |
+            | --- | --- | --- |
+            | Preço por mês | R$ 0 | R$ 25 |
+            | Tempo para publicar | 1 min | 5 min |
+
+            - Troque para a B só se precisar de banco de dados.
+            """, webSources: [.init(title: "Preços", url: "https://example.com/a"), .init(title: "Guia", url: "https://docs.example.org/b")],
+                                  metrics: PrismConversationTurn.fallbackPrefix + "M5 Max indisponível → usando M4 Qwen4 local", isRunning: false, tier: .quickSummary)
+        ]
+        let brief = PrismCalmBrief(needsYou: true, statusLabel: "Precisa de você · sexta 16h",
+                                   onlyThingThatMatters: "Aprovar o limite de 64 conexões para a memória parar de subir.",
+                                   whatYouCanIgnore: "a migração das 6h30, que já deu certo.", suggestedReply: "Aprovado, pode aplicar.",
+                                   steps: [.init(label: "Resolvido", sentence: "A migração terminou sem parar o sistema."),
+                                           .init(label: "Sua parte", sentence: "Aprovar o limite de 64 conexões até sexta.")])
+        let report = PrismCardSession(ingested: IngestedText(text: "Relatório longo da migração do banco.", sourceAppName: "Safari", method: "Teste"))
+        report.title = "Migração do banco"
+        report.turns = [PrismConversationTurn(prompt: nil, markdown: brief.formattedMarkdown, calmBrief: brief, isRunning: false, tier: .quickSummary)]
+        for (name, text, density) in [("125", 1.25, MiniBoxVisualDensity.balanced), ("144xl", 1.44, .xl)] {
+            let suite = "minibox.test.preview.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let scale = MiniBoxDisplayScale(defaults: defaults)
+            scale.set(readingScale: text, density: density, persist: false)
+            for (label, session) in [("1-vazio", empty), ("2-conversa", talk), ("3-resumo", report)] {
+                let view = PrismFloatingCardView(hostState: PrismCardHostState(initialSession: session)).environment(\.miniboxScale, scale.metrics)
+                try await Self.write(view, NSSize(width: 900, height: 700), "prism-\(name)-\(label)")
+                if label == "2-conversa" { try await Self.write(view, NSSize(width: 560, height: 700), "prism-\(name)-4-estreito") }
+            }
         }
     }
 }

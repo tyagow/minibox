@@ -240,21 +240,21 @@ public enum PrismSessionFilter: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .all: return "All"
-        case .chat: return "Chat"
+        case .all: return "Tudo"
+        case .chat: return "Conversa"
         case .youtube: return "YouTube"
-        case .transcript: return "Transcript"
-        case .screenshot: return "Screenshot"
+        case .transcript: return "Transcrição"
+        case .screenshot: return "Imagem"
         }
     }
 
     public var compactLabel: String {
         switch self {
-        case .all: return "All"
-        case .chat: return "Chat"
+        case .all: return "Tudo"
+        case .chat: return "Conversa"
         case .youtube: return "YT"
         case .transcript: return "Transc."
-        case .screenshot: return "Snap"
+        case .screenshot: return "Imagem"
         }
     }
 
