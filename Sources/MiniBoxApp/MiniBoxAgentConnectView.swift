@@ -91,7 +91,7 @@ struct MiniBoxAgentConnectView: View {
                 refresh()
             }
         } message: { target in
-            Text("Atualizar a entrada minibox em ~/\(target.mcpConfigPath ?? "") para http://127.0.0.1:\(config.mcpPort)/mcp? Os outros servidores serão preservados.\(requiresToken ? " O cliente precisa de MINIBOX_TOKEN no ambiente." : "")")
+            Text(verbatim: "Atualizar a entrada minibox em ~/\(target.mcpConfigPath ?? "") para http://127.0.0.1:\(config.mcpPort)/mcp? Os outros servidores serão preservados.\(requiresToken ? " O cliente precisa de MINIBOX_TOKEN no ambiente." : "")")
         }
         .onChange(of: prompt) { copied = false }
         .task(id: copied) {
@@ -126,7 +126,7 @@ struct MiniBoxAgentConnectView: View {
                     }
                     .buttonStyle(.bordered).disabled(pending.isEmpty)
                     Spacer()
-                    Text("Porta \(config.mcpPort)").font(MiniBoxTheme.fontMonoCaption)
+                    Text(verbatim: "Porta \(config.mcpPort)").font(MiniBoxTheme.fontMonoCaption)
                 }
                 if requiresToken {
                     Text("Defina MINIBOX_TOKEN no ambiente do cliente com o token Bearer do Ticker. As configurações copiadas usam essa variável.")

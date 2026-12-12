@@ -99,6 +99,7 @@ struct MiniBoxAgentSkillInstallerTests {
     func copiedInstruction() {
         let prompt = MiniBoxAgentSkillInstaller.quickTalkToMePrompt(serverPort: 5432)
         #expect(prompt.hasPrefix("A partir de agora, me responda pelo Ticker"))
+        #expect(prompt.contains("em toda esta conversa, até eu pedir para parar"))
         for route in ["minibox-2way", "http://127.0.0.1:5432/mcp", "http://127.0.0.1:5432/api/v1/skill.md"] {
             #expect(prompt.contains(route))
         }

@@ -24,7 +24,7 @@ One clean AI card with calm summaries, Vision, Audio Briefs & Memory:
 - **30s Neural Audio Brief (`⌘⇧L`)**: free Microsoft **Edge Neural** voices (`Thalita` PT-BR, `Andrew` EN), **OpenAI TTS**, or **macOS Offline**, auto-saved `.mp3` files + 1-click **Copy MP3**.
 - MCP tools: `prism_open`, `prism_latest`, `audiobrief_speak`.
 
-### 3. Ticker (`⌘⇧T`)
+### 3. Ticker (`⌥⇧⌘T`)
 Queue for agent decisions and alerts + **Unified MiniBox MCP Hub**:
 - One window with two states: **Barra** (compact) and **Inbox** (queue and detail). Drag it anywhere and resize it from any edge; the window height selects the state.
 - **Private filter**: every agent message is read by your own local model and marked as needs you, good to know or noise. Open decisions and failures are never hidden, and nothing goes to a cloud provider.
@@ -94,7 +94,7 @@ Sources/
 ├── MiniBoxCore/      # Pure shared SDK: MiniApp, MiniBoxContainer, MiniBoxAI + KeyVault + Fallback, MiniBoxHandoff, MiniBoxMCPRegistry, MiniBoxCommandSearch, MiniBoxUpdater, HotkeyManager, ToastHUD, Permissions
 ├── SnapShotTool/     # Mini-app #1: Flameshot-style capture, annotations, gallery, Ask Prism (⌘I)
 ├── PrismTool/        # Mini-app #2: AI Card, calm summaries, Vision, Auto-Visual, Audio Brief, History & Memory
-├── TickerTool/       # Mini-app #3: Agent decisions & alerts (⌘⇧T), RSS/Atom feeds, private streams, AI Agents Studio & Unified MCP Hub
+├── TickerTool/       # Mini-app #3: Agent decisions & alerts (⌥⇧⌘T), RSS/Atom feeds, private streams, AI Agents Studio & Unified MCP Hub
 ├── MiniBoxCatalog/   # Single testable registration catalog for all mini-apps
 └── MiniBoxApp/       # Host shell: Menu Bar, Hub (⌘⇧M), Command Palette (⌘⇧K), Settings & Auto-Update UI
 ```
