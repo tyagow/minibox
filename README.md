@@ -18,8 +18,8 @@ Flameshot-style frozen-screen capture & live annotations across displays (`Scree
 - Always-on auto-save to `~/Pictures/MiniBox/SnapShot/`, visual **SnapShot Gallery**, **Paste Last Screenshot (`⌃⇧V`)**, dynamic `Send To…` sharing, and MCP tool `snapshot_latest`.
 
 ### 2. Prism (`⌘⇧E` · `⌃⇧E` · `⌘⇧L`)
-Interactive AI Studio with Calm Reading Modes, Vision, Audio Briefs & Memory:
-- **Calm Reading Modes** (instant 1-click switcher, 0 ms, zero extra tokens): **Alívio** (*only what matters + explicit permission to ignore noise*), **1 por Vez** (*one calm thought at a time*), and **Completo** (*full Markdown*).
+One clean AI card with calm summaries, Vision, Audio Briefs & Memory:
+- **Calm summaries**: what needs you, what you can ignore and a reply ready to copy. Full Markdown is one click away.
 - **De-Slop, Vision (`⌘I` from SnapShot), Auto-Visual (Mermaid self-heal + HTML/SVG)**, multi-turn Q&A with auto-scroll toggle & `↓ Bottom`, 2-tier scalable History + Per-Item Memory + System Context loader, and Benchmark Lab.
 - **30s Neural Audio Brief (`⌘⇧L`)**: free Microsoft **Edge Neural** voices (`Thalita` PT-BR, `Andrew` EN), **OpenAI TTS**, or **macOS Offline**, auto-saved `.mp3` files + 1-click **Copy MP3**.
 - MCP tools: `prism_open`, `prism_latest`, `audiobrief_speak`.
@@ -27,6 +27,7 @@ Interactive AI Studio with Calm Reading Modes, Vision, Audio Briefs & Memory:
 ### 3. Ticker (`⌘⇧T`)
 Queue for agent decisions and alerts + **Unified MiniBox MCP Hub**:
 - One window with two states: **Barra** (compact) and **Inbox** (queue and detail). Drag it anywhere and resize it from any edge; the window height selects the state.
+- **Private filter**: every agent message is read by your own local model and marked as needs you, good to know or noise. Open decisions and failures are never hidden, and nothing goes to a cloud provider.
 - Two-way cards with receipts, charts, diagrams, archive and undo, RSS/Atom feeds, private HTTPS streams, and **AI Agents Instructions Studio** (1-click copyable `CLAUDE.md` / Universal Prompt / MCP packs).
 - Embedded Streamable HTTP MCP server (`http://127.0.0.1:4789/mcp`) serving all registered mini-app MCP tools + `GET /api/v1/instructions`.
 
@@ -92,7 +93,7 @@ git pull --rebase origin main
 Sources/
 ├── MiniBoxCore/      # Pure shared SDK: MiniApp, MiniBoxContainer, MiniBoxAI + KeyVault + Fallback, MiniBoxHandoff, MiniBoxMCPRegistry, MiniBoxCommandSearch, MiniBoxUpdater, HotkeyManager, ToastHUD, Permissions
 ├── SnapShotTool/     # Mini-app #1: Flameshot-style capture, annotations, gallery, Ask Prism (⌘I)
-├── PrismTool/        # Mini-app #2: Calm Reading Modes, AI Card, Vision, Auto-Visual, Audio Brief, History & Memory
+├── PrismTool/        # Mini-app #2: AI Card, calm summaries, Vision, Auto-Visual, Audio Brief, History & Memory
 ├── TickerTool/       # Mini-app #3: Agent decisions & alerts (⌘⇧T), RSS/Atom feeds, private streams, AI Agents Studio & Unified MCP Hub
 ├── MiniBoxCatalog/   # Single testable registration catalog for all mini-apps
 └── MiniBoxApp/       # Host shell: Menu Bar, Hub (⌘⇧M), Command Palette (⌘⇧K), Settings & Auto-Update UI

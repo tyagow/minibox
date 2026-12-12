@@ -5,9 +5,19 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-12
+
+MiniBox now reads what your AIs write and shows you only what matters.
+
+- **Private filter in Ticker** — Each agent message gets one reading: needs you, good to know, or noise. The reading gives the fact, the action, the deadline and a literal quote from the message. Noise becomes one line with the reason and “Trazer de volta”. Open decisions, failures and messages that could not be read are never filtered.
+- **Only your own models** — The filter runs on your private Splash server or on this Mac, never on a cloud provider. If neither answers, the original message appears as it was sent.
+- **The content decides, not the sender** — A message marked urgent no longer opens the window by itself.
+- **Missing information** — When a decision arrives without what you need, Ticker lists what is missing. One click on “Pedir o que falta” asks the agent.
+- **Honest receipts** — One line says where your answer is: saved, delivered to the agent, or done with the result. Ticker does not say “done” before the agent reports it.
+- **Safer decisions** — Clearing, expiring and replacing items no longer drops an open decision or an answer that the agent has not collected.
+- **Ticker with two states** — One window: **Barra** (compact) or **Inbox** (queue and detail). The window height selects the state. Removed floating widgets, the layout assistant, Pulso IA, “Aguardar…”, the five themes and the opacity slider.
+- **Clean Prism** — At most six controls on screen. Modes, folder, skills, memory, instructions and shortcuts are in the `…` menu. Copiar, Ouvir and Diagrama stay on the last answer. If your model does not answer, Prism says so. Removed starter cards, the scratch composer, the visual tab and back/forward.
 - **Three mini-apps** — MiniBox is now SnapShot, Prism and Ticker. Removed the 3D/Orbit Stage, Digest, Prumo, per-app profiles and the War Room tab. Files of the removed apps stay in `~/Library/Application Support/MiniBox/`.
-- **Ticker with two states** — One window: **Barra** (compact) or **Inbox** (queue and detail). The window height selects the state, and MiniBox keeps one position and size. Removed floating widgets, the layout assistant, Pulso IA and “Aguardar…”. Cards that were waiting are back in the queue.
-- **One dark surface** — The five Ticker themes and the opacity slider are replaced by one opaque Obsidian surface.
 - **One text size** — Text size and spacing are the same in the Hub, Prism and Ticker. Your current size is kept.
 - **Private streams** — Connect and manage private servers in Ticker → Feeds & Streams. Invite links open there.
 - **Agents** — `ticker_set_hud_layout` accepts `bar` and `inbox` (older mode names still work) and lists the arguments that had no effect. `digest_enqueue`, `digest_list` and `prism_stage_open` are gone.

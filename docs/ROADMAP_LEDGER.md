@@ -5,7 +5,8 @@
 ---
 
 ## North Star Vision
-**MiniBox = A Provider-Agnostic Human↔AI Mission Control OS on macOS.**
+**MiniBox = the AI on your side: it filters what other AIs write, in a mission control that adapts to you.**
+- **Measure:** of every 10 items put in front of the user, how many were used. Goal 7, with zero lost decisions.
 - Calm by default: three mini-apps (SnapShot, Prism, Ticker), one opaque Obsidian surface, one text scale.
 - **Provider-agnostic 2-way surface:** any AI (Claude Code, Codex, Pi/Qwen local, Gemini, remote laptops over Tailscale Serve, webhooks, scripts) talks to Tiago dynamically and receives decisions, voice/text replies, and closed-loop receipts.
 - **One window per job:** Prism is the chat; Ticker is one draggable window with two states, Barra and Inbox. No per-app profiles, no hover widget.
@@ -14,11 +15,17 @@
 
 ## Release ledger · 2026-12-11 – 2026-12-12
 
-### Unreleased — Release B1, radical simplification
-- [x] **Removed** — 3D/Orbit Stage, Digest, Prumo, per-app profiles, War Room, floating widgets, layout assistant, Pulso IA, wait-for-condition and the older Ticker themes. Entries below describe them as they shipped.
-- [x] **One of each** — One Ticker window frame, two states (Barra, Inbox), one opaque Obsidian surface, one text scale for all windows.
-- [x] **Kept** — Two-way protocol and receipts, charts, private streams (Ticker → Feeds & Streams), archive and undo, smart routing, SnapShot, Prism and AudioBrief.
-- [ ] **B2** — Visual calm pass on Prism and Ticker.
+### `v5.1.0` — Private filter, clean Ticker and clean Prism
+- [x] **Safety** — Open decisions and uncollected answers survive clear, expiry and replacement. Receipts state only what happened.
+- [x] **Filter** — One `TickerReading` per item (needs you, good to know, noise) with literal quotes, on private models only. Replaces the older summary and brief engines.
+- [x] **Ticker** — One window, two states (Barra, Inbox), one opaque Obsidian surface.
+- [x] **Prism** — At most six controls; everything else is in one menu.
+- [x] **Removed** — 3D/Orbit Stage, Digest, Prumo, per-app profiles, War Room, floating widgets, layout assistant, Pulso IA and the older Ticker themes. Entries below describe them as they shipped.
+
+### Next — `v5.2`
+- [ ] **Learns from use** — Adapt the filter from “Trazer de volta”, archive and answers, with every learned rule visible and removable.
+- [ ] **Rules by voice** — Say what to hide or show, and see the rule before it applies.
+- [ ] **Hub language** — Translate the remaining English labels in the Prism tab of the Hub.
 
 ### `v5.0.1` — Six P0 fixes
 - [x] **Connectivity** — Emit only `NSAllowsArbitraryLoads` and report an App Transport Security block as its own error.
