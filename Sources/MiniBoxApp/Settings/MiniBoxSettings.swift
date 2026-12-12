@@ -258,7 +258,7 @@ extension SettingsContext {
                          state: registry.isEnabled(app.id) ? .good("Ligado") : .off("Desligado. Some da janela e os atalhos param."),
                          controls: [.toggle(registry.isEnabled(app.id)) { [registry] in registry.setEnabled($0, for: app.id) }])
         }
-        return [
+        let server: [SettingEntry] = [
             .init(id: "server-port", pane: .advanced, group: group, title: "Porta", words: "mcp servidor 4789 endereço port",
                   state: .plain("Se mudar, atualize as IAs em Agentes."),
                   controls: [.field(.init(placeholder: "4789", value: String(config.mcpPort), button: "Usar", width: 70) { [self] in setPort($0) })]),
@@ -283,7 +283,9 @@ extension SettingsContext {
             .init(id: "server-contacts", pane: .advanced, group: group, title: "Últimos contatos", words: "registro log atividade chamadas mcp histórico",
                   state: contacts.first.map { .plain("O último foi \($0.timestamp.formatted(.relative(presentation: .named).locale(.ptBR)))") }
                       ?? .off("Nenhum desde que o MiniBox abriu."),
-                  controls: contacts.isEmpty ? [] : [.disclose(open: "Ver", close: "Fechar")]) { AnyView(ContactList(contacts: contacts)) },
+                  controls: contacts.isEmpty ? [] : [.disclose(open: "Ver", close: "Fechar")]) { AnyView(ContactList(contacts: contacts)) }
+        ]
+        let customAI: [SettingEntry] = [
             .init(id: "ai-server", pane: .advanced, group: "IA fora da lista", title: "Endereço de outro servidor", words: "openai compatible http endpoint custom ollama lm studio",
                   state: .plain("Depois de salvar, ele aparece em IA, no botão Trocar."),
                   controls: [.field(.init(placeholder: "https://", value: defaults.string(forKey: Self.customServerKey) ?? "", button: "Salvar", width: 230) { [self] in
@@ -296,7 +298,8 @@ extension SettingsContext {
                   controls: [.field(.init(placeholder: "meu-programa --responder", value: defaults.string(forKey: Self.customCommandKey) ?? "", button: "Salvar", width: 230) { [self] in
                       saveCustom($0, Self.customCommandKey) { _ in nil }
                   })])
-        ] + tools + [
+        ]
+        let tail: [SettingEntry] = [
             .init(id: "tool-links", pane: .advanced, group: "Ferramentas", title: "Comandos para outros programas",
                   words: "link automação raycast terminal alfred deep link atalhos siri", state: notes["tool-links"] ?? .plain("Abra o Radar, o Chat ou uma captura pelo Terminal ou pelo app Atalhos."),
                   controls: [.button("Copiar", symbol: "doc.on.doc") { [self] in copy(links, "tool-links", "Comandos copiados"); return nil }]),
@@ -304,6 +307,7 @@ extension SettingsContext {
                   state: .plain("Não apaga chaves, capturas, conversas nem conexões. Dá para desfazer."),
                   controls: [.button("Voltar ao padrão") { [self] in resetAll(); return nil }])
         ]
+        return server + customAI + tools + tail
     }
 
     private var links: String {

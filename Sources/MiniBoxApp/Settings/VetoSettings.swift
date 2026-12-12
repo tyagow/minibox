@@ -337,11 +337,12 @@ extension SettingsContext {
                 return nil
             }])
         }
-        return feeds + [
-            .init(id: "radar-follow", pane: .radar, group: group, title: "Seguir um site", words: "rss atom feed adicionar url notícia",
-                  state: .plain("Cole o endereço. O Radar lê a cada 15 minutos."),
-                  controls: [.field(.init(placeholder: "exemplo.com/feed", value: "", button: "Seguir") { [self] in follow($0) })])
-        ] + servers + [teamEntry(group)]
+        let followEntry = SettingEntry(
+            id: "radar-follow", pane: .radar, group: group, title: "Seguir um site", words: "rss atom feed adicionar url notícia",
+            state: .plain("Cole o endereço. O Radar lê a cada 15 minutos."),
+            controls: [.field(.init(placeholder: "exemplo.com/feed", value: "", button: "Seguir") { [self] in follow($0) })]
+        )
+        return feeds + [followEntry] + servers + [teamEntry(group)]
     }
 
     private func teamEntry(_ group: String) -> SettingEntry {
