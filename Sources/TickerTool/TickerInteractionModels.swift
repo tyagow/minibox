@@ -2468,32 +2468,30 @@ public final class TickerResponseBroker {
                     }
                 }
             } else if !TickerInteractionRuntime.isRunningTests {
-                Task.detached(priority: .utility) { [weak self, weak store] in
+                Task(priority: .utility) { @MainActor [weak self, weak store] in
                     let result = await Self.postCallbackWebhook(
                         url: safeCallbackURL,
                         body: payloadData,
                         interactionID: interactionID
                     )
-                    await MainActor.run {
-                        guard let self, let store else { return }
-                        switch result {
-                        case .success:
-                            self.markDeliveredToAgent(
-                                interactionID: interactionID,
-                                expectedResponseID: committedResponseID,
-                                via: "webhook",
-                                store: store
-                            )
-                        case .failure(let err):
-                            store.updateInteraction(interactionID: interactionID) { state in
-                                // Guard against cross-turn race: only apply failure to the exact response we tried to send.
-                                guard state.status == .responded,
-                                      state.response?.id == committedResponseID,
-                                      state.deliveredToAgentAt == nil else {
-                                    return
-                                }
-                                state.deliveryError = err.localizedDescription
+                    guard let self, let store else { return }
+                    switch result {
+                    case .success:
+                        self.markDeliveredToAgent(
+                            interactionID: interactionID,
+                            expectedResponseID: committedResponseID,
+                            via: "webhook",
+                            store: store
+                        )
+                    case .failure(let err):
+                        store.updateInteraction(interactionID: interactionID) { state in
+                            // Guard against cross-turn race: only apply failure to the exact response we tried to send.
+                            guard state.status == .responded,
+                                  state.response?.id == committedResponseID,
+                                  state.deliveredToAgentAt == nil else {
+                                return
                             }
+                            state.deliveryError = err.localizedDescription
                         }
                     }
                 }
