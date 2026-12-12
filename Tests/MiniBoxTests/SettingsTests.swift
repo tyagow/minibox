@@ -171,7 +171,10 @@ struct SettingsTests {
         let undo = SettingsUndo(offerTime: .milliseconds(30))
         undo.perform("x") {} revert: {}
         #expect(undo.offered != nil)
-        try await Task.sleep(for: .milliseconds(200))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while undo.offered != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(undo.offered == nil)
     }
 

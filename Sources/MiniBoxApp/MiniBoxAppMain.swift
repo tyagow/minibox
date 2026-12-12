@@ -1,6 +1,7 @@
 import AppKit
 import MiniBoxCatalog
 import MiniBoxCore
+import PrismTool
 import SnapShotTool
 import SwiftUI
 import TickerTool
@@ -9,12 +10,16 @@ import TickerTool
 @MainActor
 final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     private let registry = MiniAppRegistry()
-    private let settingsNavigation = SettingsNavigationModel()
     private let palette = CommandPaletteController()
     private lazy var center = MiniBoxCenterController { [registry] in MiniBoxCatalog.centerActions(in: registry) }
-    private lazy var navigation = MainNavigation(registry: registry, questions: { [registry] in
-        (registry.app(withID: "ticker") as? TickerMiniApp)?.store.pendingActionItems.count ?? 0
-    })
+    private lazy var settingsNavigation = SettingsNavigationModel(registry: registry, center: center)
+    private lazy var navigation = MainNavigation(
+        registry: registry,
+        questions: { [registry] in
+            (registry.app(withID: "ticker") as? TickerMiniApp)?.store.pendingActionItems.count ?? 0
+        },
+        problems: { [unowned self] in self.settingsNavigation.problemCount }
+    )
     private lazy var main = MainWindowController(navigation: navigation) { [unowned self] in mainView }
     private lazy var statusMenu = StatusMenuController(registry: registry, commands: commands)
     /// The news, and mini-apps of other people that have a view but no place in the rail.
@@ -45,8 +50,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private var mainView: AnyView {
         let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: commands.search) { [unowned self] in
-            MainSettingsPage(registry: registry, navigation: settingsNavigation, onDockPolicyChanged: applyDockPolicy,
-                             onMenuBarStyleChanged: { self.statusMenu.refreshIcon() }, onOpenChangelog: commands.news)
+            SettingsHome(navigation: settingsNavigation)
         }
         return AnyView(view.miniBoxDisplay())
     }
@@ -63,14 +67,17 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         commands.shortcuts.forEach(registry.registerSystemShortcut)
         AppRegistration.registerAll(into: registry)
         (registry.app(withID: "snapshot") as? SnapShotMiniApp)?.onOpenGallery = { [weak self] in self?.main.show(.snapshot) }
-        (registry.app(withID: "ticker") as? TickerMiniApp)?.onOpenConnections = { [weak self] in self?.showSettings(.agentSkills) }
+        (registry.app(withID: "prism") as? PrismMiniApp)?.onOpenMainWindow = { [weak self] in self?.main.show(.chat) }
+        (registry.app(withID: "ticker") as? TickerMiniApp)?.onOpenConnections = { [weak self] in self?.showSettings(.agents) }
+        settingsNavigation.context.openChat = { [weak self] in self?.main.show(.chat) }
         registry.registerURLHandler(host: "stream") { [weak self] url in
             guard let invite = TickerRemoteStreamInvite.parse(url.absoluteString) else { return false }
             TickerRemoteStreamManager.shared.pendingInvite = invite
-            self?.showSettings(.agentSkills)
+            self?.showSettings(.radar, entry: "radar-team")
             return true
         }
         AppSearch.register(registry: registry, navigation: navigation, commands: commands)
+        settingsNavigation.registerSearch { [weak self] in self?.main.show(.settings) }
 
         statusMenu.onCount = { [weak self] in self?.center.badge = $0 }
         statusMenu.start()
@@ -99,22 +106,20 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
     }
 
-    private func showSettings(_ pane: SettingsPane) {
-        settingsNavigation.selectedPane = pane
+    private func showSettings(_ pane: SettingsPane, entry: String? = nil, details: Bool = false) {
+        settingsNavigation.open(pane, entry: entry, details: details)
         main.show(.settings)
     }
 
     private func checkForUpdates() {
         Task {
             await MiniBoxUpdater.shared.checkForUpdates(userInitiated: true)
-            if MiniBoxUpdater.shared.state.availableRelease != nil { showSettings(.general) }
+            if MiniBoxUpdater.shared.state.availableRelease != nil { showSettings(.display, entry: "version") }
         }
     }
 
     private func showNews() {
-        showWindow("news", title: "Novidades", size: NSSize(width: 620, height: 520), view: AnyView(ChangelogSheetView { [weak self] in
-            self?.otherWindows["news"]?.close()
-        }))
+        showSettings(.display, entry: "version", details: true)
     }
 
     private func showWindow(_ id: String, title: String, size: NSSize, view: AnyView) {
@@ -130,7 +135,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
             return window
         }()
         otherWindows[id] = window
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.showHere()
     }
 }

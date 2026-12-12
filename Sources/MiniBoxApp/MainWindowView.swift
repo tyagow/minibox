@@ -29,10 +29,10 @@ struct MainWindowView<SettingsPage: View>: View {
 
     @ViewBuilder private func page(_ place: MainPlace) -> some View {
         switch place {
-        // These two have tools of their own in the bar, so they draw it.
+        // Radar, SnapShot and Settings draw their own single top bar.
         case .radar, .snapshot: content(place)
         case .chat: VStack(spacing: 0) { bar(place); content(place) }
-        case .settings: VStack(spacing: 0) { bar(place); settings().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        case .settings: settings().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

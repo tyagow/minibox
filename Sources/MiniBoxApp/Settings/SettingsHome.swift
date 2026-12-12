@@ -59,8 +59,8 @@ struct SettingsHome: View {
             searchField
         }
         .padding(.horizontal, scale.space(16))
-        .frame(height: 30 * scale.text + scale.space(18))
-        .miniBoxWindowDragHandle()
+        .frame(height: scale.controlHeight(MiniBoxPlaceBar<EmptyView>.height))
+        .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
     private func headline(_ entries: [SettingEntry], _ results: [SettingEntry]?) -> String {

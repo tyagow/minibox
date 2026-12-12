@@ -145,8 +145,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
                 return self.handle(event) ? nil : event
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        panel.showHere()
     }
 
     func dismiss() {

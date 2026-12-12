@@ -27,9 +27,7 @@ final class MainWindowController {
         self.window = window
         let frame = Self.recovered(window.frame, screens: NSScreen.screens.map(\.visibleFrame))
         if frame != window.frame { window.setFrame(frame, display: true) }
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.showHere()
     }
 
     private func makeWindow() -> NSWindow {
@@ -68,19 +66,5 @@ final class MainWindowController {
         size = NSSize(width: min(size.width, home.width), height: min(size.height, home.height))
         return NSRect(x: min(max(frame.minX, home.minX), home.maxX - size.width),
                       y: min(max(frame.maxY - size.height, home.minY), home.maxY - size.height), width: size.width, height: size.height)
-    }
-}
-
-/// The present settings screen inside the main window.
-struct MainSettingsPage: View {
-    let registry: MiniAppRegistry
-    let navigation: SettingsNavigationModel
-    let onDockPolicyChanged: (Bool) -> Void
-    let onMenuBarStyleChanged: () -> Void
-    let onOpenChangelog: () -> Void
-
-    var body: some View {
-        SettingsView(registry: registry, navigation: navigation, onDockPolicyChanged: onDockPolicyChanged,
-                     onMenuBarStyleChanged: onMenuBarStyleChanged, onOpenChangelog: onOpenChangelog)
     }
 }

@@ -233,11 +233,21 @@ struct SurfacePreviewTests {
             SnapShotPage(storage: storage, shortcut: "⌘⇧X", onCapture: {}, onCaptureScreen: {}, onAnnotate: { _ in }, canSeeScreen: { canSee },
                          selectedID: opened, openedID: opened)
         }
+        let chat = ChatCoordinator()
+        let sampleChat = ChatCoordinator.blank()
+        sampleChat.setExplicitTitle("Onde hospedar o site")
+        sampleChat.turns = [
+            PrismConversationTurn(prompt: "Qual hospedagem é melhor para um site pequeno?", markdown: "Use hospedagem estática. É grátis e não cai.",
+                                  metrics: "Qwen · 1ª palavra em 310 ms", isRunning: false, tier: .quickSummary)
+        ]
+        chat.show(sampleChat, in: chat.main)
+        let settingsDesk = SettingsDesk(denied: [.screen])
         let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
         registry.register(PreviewApp("ticker", TickerSurfaceView(controller: radar, floatingRadar: radar)))
-        registry.register(PreviewApp("prism", MiniBoxTheme.Obsidian.canvas))
+        registry.register(PreviewApp("prism", ChatHome(chat: chat, onFloat: {})))
         registry.register(PreviewApp("snapshot", captures(storage)))
-        let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { store.pendingActionItems.count }, problems: { 2 })
+        let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { store.pendingActionItems.count },
+                                        problems: { settingsDesk.navigation.problemCount })
 
         let sizes = [("janela", NSSize(width: 1240, height: 800)), ("minima", MainWindowController.minimum)]
         for (name, text, density) in [("100", 1.0, MiniBoxVisualDensity.balanced), ("125", 1.25, .balanced), ("144xl", 1.44, .xl)] {
@@ -247,7 +257,7 @@ struct SurfacePreviewTests {
                 for place in MainPlace.allCases {
                     navigation.open(place)
                     if place == .radar, label == "janela" { radar.open(full) } else { radar.closeDetail() }
-                    let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}) { Text("Ajustes") }
+                    let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}) { SettingsHome(navigation: settingsDesk.navigation) }
                     // The buttons of the window, which a borderless test window does not have.
                         .overlay(alignment: .topLeading) {
                             HStack(spacing: 8) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 12) } }

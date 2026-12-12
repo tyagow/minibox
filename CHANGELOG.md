@@ -23,6 +23,8 @@ Format follows a clean, anti-bloat release log (newest first).
 - **No more jump to another desktop** — A capture, the search or a MiniBox window no longer moves you to another desktop. Windows open on the desktop in use, also over an app in full screen, on every monitor. All monitors are captured at the same moment, and the keyboard follows the pointer between them.
 - **A complete Chat in the main window** — Conversations by day at the left, with search, pin and delete with undo. The answer is in the center. A diagram or a long answer opens beside it, in two widths.
 - **One conversation, two windows** — The main window and the floating one show the same conversation. One click moves it between them and the answer goes on. Opening another conversation no longer stops an answer.
+- **New main window, menu and search** — A slim rail for Radar, Chat, SnapShot, Buscar (`⌘K`) and Ajustes (`⌘,`), with live counts of open questions and settings to repair. One bar at the top, full drag support, recovered window frame across monitors, and a concise Portuguese menu bar.
+- **One Settings screen for everything** — Replaces three settings places and five reset buttons with nine panes, one search without accents, instant save with 5-second undo (`⌘Z`), one-click agent connection, and a single reset that keeps keys and notes.
 - **Quiet tests** — A test run opens no visible window, takes no focus, leaves the clipboard alone and removes its files.
 
 ## [5.1.1] - 2026-12-12

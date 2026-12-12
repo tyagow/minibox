@@ -173,7 +173,10 @@ final class ActionMenuItem: NSMenuItem {
         keyEquivalentModifierMask = modifiers
     }
 
-    @available(*, unavailable) required init(coder: NSCoder) { fatalError() }
+    @available(*, unavailable) required init(coder: NSCoder) {
+        perform = {}
+        super.init(coder: coder)
+    }
 
     @objc private func run() { perform() }
 }
