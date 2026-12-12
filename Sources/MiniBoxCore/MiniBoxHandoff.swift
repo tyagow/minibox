@@ -216,8 +216,6 @@ public final class MiniBoxHandoff {
     public var onBroadcastToTicker: (@MainActor (MiniBoxEntity) -> Void)?
     public var onRequestScreenCapture: (@MainActor () -> Void)?
     public var onOpenQuickChatWithContext: (@MainActor (String, String?, String?) -> Void)?
-    /// Intercepts global `⌥⇧V` voice trigger when Ticker is enabled; return `true` if handled.
-    public var onTriggerGlobalVoice: (@MainActor () -> Bool)?
 
     // Generic discoverable entity actions (any mini-app can register & discover!)
     public private(set) var entityActions: [MiniBoxEntityAction] = []

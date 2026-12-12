@@ -12,12 +12,6 @@ enum AppRegistration {
         guard NSApp != nil else { return }
         if let ticker = registry.app(withID: "ticker") as? TickerMiniApp,
            let prism = registry.app(withID: "prism") as? PrismMiniApp {
-            let hud = ticker.hudController
-            MiniBoxHandoff.shared.onTriggerGlobalVoice = { [weak registry, weak hud] in
-                guard registry?.isEnabled("ticker") == true, let hud else { return false }
-                hud.startVoice()
-                return true
-            }
             // Two Radars, the same rules. A command acts on the one that received it.
             for hud in [ticker.hudController, ticker.mainRadar] {
                 hud.routeCommand = { [weak hud, weak prism, weak registry] text, item, generation in

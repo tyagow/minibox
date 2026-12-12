@@ -1177,6 +1177,8 @@ final class PrismCardHostState {
     /// The dock icon under the pointer, or nil.
     var hoveredTool: String?
     var voiceStartTrigger: Int = 0
+    /// Set by the card while it is on screen. Returns true when it was listening and sent what was said.
+    var sendDictation: (() -> Bool)?
     /// Preserves live sessions that have unsent `commandText` drafts (including 0-turn Quick Chats
     /// not yet flushed to disk) when the user changes conversation.
     var stashedDraftSessions: [UUID: PrismCardSession] = [:]
@@ -1242,6 +1244,18 @@ final class PrismCardHostState {
     func dropDraft(_ id: UUID) {
         stashedDraftSessions.removeValue(forKey: id)
         stashedDraftOrder.removeAll(where: { $0 == id })
+    }
+}
+
+extension PrismCardSession {
+    func transform(_ command: PrismSlashCommand, text: String, prompt: String? = nil) {
+        let diagram = command == .diagrama
+        let instruction = diagram
+            ? "Mostre o conteúdo abaixo em um diagrama Mermaid claro, no mesmo idioma."
+            : "Organize as informações em uma tabela Markdown com cabeçalho, separador e critérios claros."
+        run(tier: diagram ? .visualCanvas : .quickSummary, instruction: instruction + "\n\n" + text,
+            displayPrompt: prompt ?? (diagram ? "Criar diagrama" : "Organizar em tabela"), includeVault: true,
+            executionProfile: resolvedExecutionProfile(for: chatMode.routingTier))
     }
 }
 
@@ -1348,6 +1362,26 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
 
         let newSession = PrismCardSession(ingested: ingested)
         presentSession(newSession, autoRunInstruction: initialInstruction, shouldAutoRun: true)
+    }
+
+    /// Opens the text and draws it, or makes a table of it, without one more click.
+    func present(ingested: IngestedText, command: PrismSlashCommand) {
+        let session = PrismCardSession(ingested: ingested)
+        if command == .diagrama { session.setChatMode(.visual) }
+        presentSession(session, autoRunInstruction: nil, shouldAutoRun: false)
+        session.transform(command, text: "Use o texto fornecido.")
+    }
+
+    /// Opens the text as the subject and starts to listen.
+    func presentVoice(about ingested: IngestedText) {
+        let session = PrismCardSession(ingested: ingested)
+        session.showSourcePreview = true
+        presentSession(session, autoRunInstruction: nil, shouldAutoRun: false)
+        hostState?.voiceStartTrigger &+= 1
+    }
+
+    func sendDictation() -> Bool {
+        isVisible && hostState?.sendDictation?() == true
     }
 
     public func presentSavedSession(id: UUID) {
@@ -1693,6 +1727,8 @@ public final class PrismFloatingCardController: NSObject, NSWindowDelegate {
         )
         if hostState?.activeSession !== session {
             presentSession(session, autoRunInstruction: nil, shouldAutoRun: false)
+        } else {
+            showWindow()
         }
         hostState?.commandFocusTrigger &+= 1
     }
@@ -2631,7 +2667,14 @@ struct PrismFloatingCardView: View {
         cardWithKeys
         .onAppear {
             hostState.handleChatKey = handleChatKey
+            hostState.sendDictation = {
+                guard voiceController.state.isListening else { return false }
+                submitCommand()
+                return true
+            }
             bindVoiceTranscriptHandler()
+            // The request came before this view was on screen.
+            if hostState.voiceStartTrigger > 0 { startVoiceDictation() }
             if isEmptyQuickChat {
                 scheduleCommandFocus()
             }
@@ -2639,6 +2682,7 @@ struct PrismFloatingCardView: View {
         .onChange(of: session.commandText) { slashIndex = 0; slashDismissed = false }
         .onDisappear {
             hostState.handleChatKey = nil
+            hostState.sendDictation = nil
             if voiceController.state.isListening || voiceController.state == .requestingPermission {
                 voiceController.stopListening(commitFinal: false)
             }
@@ -3414,13 +3458,7 @@ struct PrismFloatingCardView: View {
     }
 
     private func transform(_ command: PrismSlashCommand, text: String, prompt: String? = nil) {
-        let diagram = command == .diagrama
-        let instruction = diagram
-            ? "Mostre o conteúdo abaixo em um diagrama Mermaid claro, no mesmo idioma."
-            : "Organize as informações em uma tabela Markdown com cabeçalho, separador e critérios claros."
-        session.run(tier: diagram ? .visualCanvas : .quickSummary, instruction: instruction + "\n\n" + text,
-                    displayPrompt: prompt ?? (diagram ? "Criar diagrama" : "Organizar em tabela"), includeVault: true,
-                    executionProfile: session.resolvedExecutionProfile(for: session.chatMode.routingTier))
+        session.transform(command, text: text, prompt: prompt)
     }
 
     private func performSlash(_ command: PrismSlashCommand, argument: String) {
@@ -5174,8 +5212,12 @@ struct PrismShortcutsHelperPopover: View {
 
     private static var globalShortcuts: [ShortcutRow] {
         [
-            ShortcutRow(id: "g.chat", keys: [resolvedShortcutLabel(for: PrismMiniApp.quickChatActionID, fallback: "⌥⇧Space")], label: "Nova conversa"),
-            ShortcutRow(id: "g.prism", keys: [resolvedShortcutLabel(for: "prism", fallback: "⌘⇧E")], label: "Resumir seleção"),
+            ShortcutRow(id: "g.center", keys: [resolvedShortcutLabel(for: MiniBoxCenterController.openActionID, fallback: "⌥⇧Space")], label: "Central: todas as ações"),
+            ShortcutRow(id: "g.chat", keys: [resolvedShortcutLabel(for: "prism", fallback: "⌘⇧E")], label: "Chat vazio"),
+            ShortcutRow(id: "g.anonymous", keys: [resolvedShortcutLabel(for: PrismMiniApp.anonymousActionID, fallback: "⌥⇧A")], label: "Chat anônimo"),
+            ShortcutRow(id: "g.diagram", keys: [resolvedShortcutLabel(for: PrismMiniApp.diagramActionID, fallback: "⌥⇧D")], label: "Diagrama do texto copiado"),
+            ShortcutRow(id: "g.voice", keys: [resolvedShortcutLabel(for: PrismMiniApp.voiceChatActionID, fallback: "⌥⇧V")], label: "Falar sobre o texto copiado"),
+            ShortcutRow(id: "g.selection", keys: [resolvedShortcutLabel(for: PrismMiniApp.selectionActionID, fallback: "⌥⇧E")], label: "Explicar a seleção"),
             ShortcutRow(id: "g.hide", keys: [resolvedShortcutLabel(for: PrismMiniApp.toggleVisibilityActionID, fallback: "⌥⌘E")], label: "Esconder / Mostrar"),
             ShortcutRow(id: "g.audio", keys: [resolvedShortcutLabel(for: PrismMiniApp.audioBriefActionID, fallback: "⌘⇧L")], label: "Ouvir a seleção"),
             ShortcutRow(id: "g.ticker", keys: [resolvedShortcutLabel(for: PrismMiniApp.sendToTickerActionID, fallback: "⌃⇧T")], label: "Mandar pro Ticker"),
@@ -5184,8 +5226,6 @@ struct PrismShortcutsHelperPopover: View {
     }
 
     private static let localShortcuts: [ShortcutRow] = [
-        ShortcutRow(id: "l.prism", keys: ["⌘\\"], label: "Esconder / mostrar Prism"),
-        ShortcutRow(id: "l.ticker", keys: ["⌘T"], label: "Esconder / mostrar Ticker"),
         ShortcutRow(id: "l.modes", keys: ["⌘1–4"], label: "Rápido / Web / Diagrama / Profundo"),
         ShortcutRow(id: "l.folder", keys: ["⌘O"], label: "Pasta de trabalho"),
         ShortcutRow(id: "l.model", keys: ["⌘M"], label: "Trocar modelo"),

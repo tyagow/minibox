@@ -228,7 +228,7 @@ struct CalmRadarAndUndoTests {
     @MainActor
     @Test("HotkeyDescriptor maps Space to single-space keyEquivalent and displayString")
     func spaceHotkeyDescriptorFormatting() {
-        let hk = PrismMiniApp.quickChatHotkey
+        let hk = MiniBoxCenterController.defaultHotkey
         #expect(hk.displayString == "⌥⇧Space")
         #expect(hk.keyEquivalent == " ")
     }
@@ -390,21 +390,6 @@ struct CalmRadarAndUndoTests {
         #expect(!userPrompt.contains("SELECTED TEXT"))
     }
 
-    @MainActor
-    @Test("PrismMiniApp registers ⌥⇧Space Quick Chat shortcut and menu action cleanly")
-    func prismQuickChatShortcutRegistration() throws {
-        let app = PrismMiniApp()
-        let quickShortcut = try #require(
-            app.additionalShortcuts.first(where: { $0.id == PrismMiniApp.quickChatActionID })
-        )
-        #expect(quickShortcut.defaultHotkey == PrismMiniApp.quickChatHotkey)
-
-        let quickMenu = try #require(
-            app.menuActions.first(where: { $0.id == PrismMiniApp.quickChatActionID })
-        )
-        #expect(quickMenu.shortcutHint == "⌥⇧Space")
-    }
-
     @Test("HotkeyDescriptor formats ANSI punctuation and arrow keys cleanly without Key(N) fallback")
     func punctuationHotkeyFormatting() {
         let slash = HotkeyDescriptor(keyCode: 44, carbonModifiers: 2560)
@@ -438,8 +423,8 @@ struct CalmRadarAndUndoTests {
         )
         registry.register(PrismMiniApp())
 
-        #expect(registry.conflictingActionTitle(for: .cmdShiftK, excluding: PrismMiniApp.quickChatActionID) == "Command Palette")
-        #expect(registry.conflictingActionTitle(for: PrismMiniApp.quickChatHotkey, excluding: PrismMiniApp.quickChatActionID) == nil)
-        #expect(registry.conflictingActionTitle(for: PrismMiniApp.voiceChatHotkey, excluding: PrismMiniApp.quickChatActionID) == "Falar com Prism (Voz)")
+        #expect(registry.conflictingActionTitle(for: .cmdShiftK, excluding: "prism") == "Command Palette")
+        let voice = HotkeyDescriptor(keyCode: 9, carbonModifiers: 2560)
+        #expect(registry.conflictingActionTitle(for: voice, excluding: "prism") == "Falar sobre o texto copiado")
     }
 }

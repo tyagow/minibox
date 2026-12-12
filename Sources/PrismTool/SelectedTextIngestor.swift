@@ -61,10 +61,16 @@ public enum SelectedTextIngestor {
     }
 
     /// Checks the clipboard type only. The text is read after the user asks for it.
-    static var clipboardHasText: Bool { NSPasteboard.general.availableType(from: [.string]) != nil }
+    static var clipboardHasText: Bool {
+        let board = NSPasteboard.general
+        return board.availableType(from: [.string]) != nil && board.availableType(from: [concealed]) == nil
+    }
+
+    /// Password managers put this mark on what they copy. Such text never reaches a model.
+    private static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
     public static func captureClipboardText() -> IngestedText? {
-        guard let str = NSPasteboard.general.string(forType: .string),
+        guard clipboardHasText, let str = NSPasteboard.general.string(forType: .string),
               !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
@@ -96,7 +102,12 @@ public enum SelectedTextIngestor {
         guard AXIsProcessTrusted() else { return nil }
         let pasteboard = NSPasteboard.general
         let priorChangeCount = pasteboard.changeCount
-        let priorString = pasteboard.string(forType: .string)
+        // Every item and type, so a copied picture or file also survives.
+        let prior = (pasteboard.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { item.data(forType: type).map { _ = copy.setData($0, forType: type) } }
+            return copy
+        }
 
         // Small wait so trigger modifiers clear before synthetic Cmd+C
         try? await Task.sleep(for: .milliseconds(70))
@@ -108,10 +119,9 @@ public enum SelectedTextIngestor {
         }
         let captured = pasteboard.string(forType: .string)
 
-        // Restore prior text clipboard cleanly so user's clipboard isn't clobbered
-        if let priorString {
+        if !prior.isEmpty {
             pasteboard.clearContents()
-            pasteboard.setString(priorString, forType: .string)
+            pasteboard.writeObjects(prior)
         }
         return captured
     }

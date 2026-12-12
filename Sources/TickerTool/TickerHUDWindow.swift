@@ -179,6 +179,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         if isVisible { hideHUD() } else { showHUD(userInitiated: true) }
     }
 
+    /// Shows the items, not only the thin bar. It never hides a Radar that is already on screen.
+    public func openForReading() {
+        showHUD(userInitiated: true)
+        expandTemporarily()
+    }
+
     private var visibleFrame: NSRect {
         (NSApp == nil ? nil : activeScreen()?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
@@ -427,11 +433,6 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     func finishEditing() {
         state.isUserEditing = false
-    }
-
-    public func startVoice() {
-        if !isVisible { showHUD(userInitiated: true) }
-        toggleVoice()
     }
 
     public func presentQuickPost() {

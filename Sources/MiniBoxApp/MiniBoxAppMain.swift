@@ -1,4 +1,5 @@
 import AppKit
+import MiniBoxCatalog
 import MiniBoxCore
 import PrismTool
 import SnapShotTool
@@ -9,6 +10,7 @@ import TickerTool
 @MainActor
 final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let registry = MiniAppRegistry()
+    private lazy var center = MiniBoxCenterController { [registry] in MiniBoxCatalog.centerActions(in: registry) }
     private let commandPalette = CommandPaletteController()
     private let settingsNavigation = SettingsNavigationModel()
     private var statusItem: NSStatusItem?
@@ -60,6 +62,14 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                 title: "Command Palette",
                 symbolName: "magnifyingglass",
                 defaultHotkey: .cmdShiftK
+            ) {}
+        )
+        registry.registerSystemShortcut(
+            MiniAppShortcutAction(
+                id: MiniBoxCenterController.openActionID,
+                title: "Central: todas as ações",
+                symbolName: "circle.hexagongrid.fill",
+                defaultHotkey: MiniBoxCenterController.defaultHotkey
             ) {}
         )
         AppRegistration.registerAll(into: registry)
@@ -188,6 +198,16 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
                 self?.toggleCommandPalette()
             }
         )
+        registry.registerSystemShortcut(
+            MiniAppShortcutAction(
+                id: MiniBoxCenterController.openActionID,
+                title: "Central: todas as ações",
+                symbolName: "circle.hexagongrid.fill",
+                defaultHotkey: MiniBoxCenterController.defaultHotkey
+            ) { [weak self] in
+                self?.center.toggleWithKeyboard()
+            }
+        )
         AppRegistration.registerAll(into: registry)
         registry.registerURLHandler(host: "stream") { [weak self] url in
             guard let invite = TickerRemoteStreamInvite.parse(url.absoluteString) else {
@@ -207,6 +227,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
             self?.refreshStatusItemAppearance()
         }
         MiniBoxUpdater.shared.startBackgroundChecks()
+        center.start()
 
         if UserDefaults.standard.bool(forKey: AppPreferences.openHubOnLaunchKey) {
             showHubWindow()
@@ -252,6 +273,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         } onChange: { [weak self] in
             Task { @MainActor in self?.observePendingDecisions() }
         }
+        center.badge = pendingCount
         tickerToggleItem?.badge = pendingCount > 0 ? NSMenuItemBadge(count: pendingCount) : nil
         refreshStatusItemAppearance()
     }
@@ -421,6 +443,15 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuD
         addAction("Command Palette…", "magnifyingglass", shortcut: paletteShortcut, to: menu) { [weak self] in
             self?.toggleCommandPalette()
         }
+        let centerShortcut = registry.hotkey(forActionID: MiniBoxCenterController.openActionID,
+                                             defaultHotkey: MiniBoxCenterController.defaultHotkey)
+        addAction("Central: todas as ações", "circle.hexagongrid.fill", shortcut: centerShortcut, to: menu) { [weak self] in
+            self?.center.toggleWithKeyboard()
+        }
+        let dot = addAction("Ponto na borda da tela", "smallcircle.filled.circle", to: menu) { [weak self] in
+            self?.center.isDotVisible.toggle()
+        }
+        dot.state = center.isDotVisible ? .on : .off
         if !more.items.isEmpty {
             let item = NSMenuItem(title: more.title, action: nil, keyEquivalent: "")
             item.submenu = more
