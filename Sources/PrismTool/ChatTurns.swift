@@ -1,0 +1,406 @@
+import AppKit
+import MiniBoxCore
+import SwiftUI
+
+struct PrismThinkingDrawer: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let turn: PrismConversationTurn
+    @State private var expanded = false
+    private var active: Bool { turn.isRunning && turn.thinkingDurationMs == nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 7) {
+                    if active {
+                        TimelineView(.periodic(from: .now, by: 0.1)) { time in
+                            Circle().fill(prismAccent).frame(width: 7, height: 7)
+                                .opacity(reduceMotion ? 1 : 0.7 + 0.3 * sin(time.date.timeIntervalSinceReferenceDate * 5))
+                            Text("Pensando… (\(seconds(PrismHarnessRunner.elapsedMs(since: turn.thinkingStarted ?? .now))))")
+                        }
+                    } else {
+                        Image(systemName: "sparkles")
+                        Text("Raciocínio · \(seconds(turn.thinkingDurationMs ?? 0)) · \(turn.thinkingText.split(whereSeparator: \.isWhitespace).count) palavras")
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").imageScale(.small)
+                }
+                .font(metrics.font(11, weight: .medium)).monospacedDigit()
+                .foregroundStyle(.white.opacity(0.69))
+                .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(5))
+                .background(.white.opacity(0.055), in: Capsule())
+            }.buttonStyle(.plain)
+            if expanded {
+                ScrollView {
+                    Text(verbatim: turn.thinkingText).font(metrics.font(.callout)).foregroundStyle(.secondary)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .defaultScrollAnchor(.bottom)
+                .frame(maxHeight: metrics.space(160))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 12).overlay(alignment: .leading) { Rectangle().fill(prismAccent.opacity(0.5)).frame(width: 2) }
+            }
+        }
+        .onChange(of: active) { if !active { expanded = false } }
+    }
+
+    private func seconds(_ ms: Int) -> String {
+        String(format: "%.1fs", Double(ms) / 1000).replacingOccurrences(of: ".", with: ",")
+    }
+}
+
+/// A second question about the last answer.
+struct PrismFollowUp: Identifiable {
+    let title: String
+    let tier: PrismTier
+    let prompt: String
+    var web = false
+    var id: String { title }
+
+    static let essentials = "Só decisões, fatos e riscos"
+    static let all = [
+        PrismFollowUp(title: "Conferir na web", tier: .quickSummary,
+                      prompt: "Verifique e atualize os pontos principais da conversa acima com fontes atuais da web. Destaque o que mudou e cite os links.", web: true),
+        PrismFollowUp(title: "Resumir em 3 pontos", tier: .quickSummary,
+                      prompt: "Reduza a resposta acima a no máximo 3 pontos práticos, sem enrolação, no mesmo idioma."),
+        PrismFollowUp(title: essentials, tier: .quickSummary, prompt: """
+            Strip all LLM fluff, filler, hedging, and preamble. Distill the core signal in the SAME language as the input and return ONLY a single fenced ```json block with this exact schema:
+            ```json
+            {
+              "tldr": "One razor-sharp sentence (max 22 words)",
+              "decisions": ["Concrete decision that actually requires the user's call"],
+              "facts": ["Hard fact, number, date, or concrete change — zero filler"],
+              "risks": ["Hidden risk, caveat, edge case, or blind spot buried in the content"]
+            }
+            ```
+            Keep each array to 2–5 crisp, high-signal strings. Use an empty array [] only if genuinely nothing applies.
+            """),
+        PrismFollowUp(title: "Lista de tarefas", tier: .quickSummary,
+                      prompt: "Extraia as tarefas concretas, os responsáveis (se houver) e as perguntas em aberto como uma lista de verificação curta."),
+        PrismFollowUp(title: "Comparar em uma tabela", tier: .quickSummary,
+                      prompt: "Compare as opções acima em uma tabela Markdown com critérios claros. Termine com a melhor escolha em uma frase."),
+        PrismFollowUp(title: "Aprofundar", tier: .agentAction,
+                      prompt: "Aprofunde a conversa acima: custos escondidos, casos extremos, números concretos e a recomendação prática mais clara."),
+        PrismFollowUp(title: "Traduzir PT ↔ EN", tier: .quickSummary,
+                      prompt: "Traduza a resposta acima: de português para inglês natural, ou de inglês para português do Brasil natural.")
+    ]
+}
+
+extension ChatView {
+    // MARK: - Original text
+
+    var sourceDrawer: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: metrics.space(10)) {
+                Text(sourceLabel).font(metrics.font(.caption)).foregroundStyle(.white.opacity(0.6))
+                if let data = session.ingested.imagePNGData, let image = NSImage(data: data) {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                        .frame(maxHeight: metrics.space(130)).clipShape(RoundedRectangle(cornerRadius: metrics.corner(7)))
+                }
+                if session.hasOriginalSourceText {
+                    Text(verbatim: session.ingested.text).font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.8))
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: readingWidth, alignment: .leading)
+            .padding(.horizontal, metrics.space(22)).padding(.vertical, metrics.space(12))
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxHeight: metrics.space(170))
+        .background(Color.black.opacity(0.24))
+    }
+
+    // MARK: - Conversation
+
+    @ViewBuilder
+    var contentArea: some View {
+        if session.turns.isEmpty {
+            if !session.hasSource {
+                welcome
+            } else {
+                VStack(spacing: metrics.space(12)) {
+                    Text("Pronto para ler: " + sourceLabel).foregroundStyle(.white.opacity(0.75))
+                    Button("Resumir") { session.run(tier: .quickSummary, includeVault: true) }.buttonStyle(ChatPrimaryButton())
+                }.font(metrics.font(.body))
+            }
+        } else {
+            PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count) {
+                VStack(alignment: .leading, spacing: metrics.space(28)) {
+                    ForEach(session.turns) { turn in
+                        turnCard(turn, isLatest: turn.id == session.turns.last?.id)
+                    }
+                }
+                .frame(maxWidth: readingWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, metrics.space(22))
+                .padding(.vertical, metrics.space(20))
+            }
+        }
+    }
+
+    /// The main window has room for a greeting above the field. The floating one stays only a field.
+    @ViewBuilder private var welcome: some View {
+        if isMain {
+            VStack(spacing: metrics.space(10)) {
+                Image(systemName: session.isEphemeral ? "theatermasks.fill" : "bubble.left.fill")
+                    .font(.system(size: metrics.icon(26) * metrics.text)).foregroundStyle(session.isEphemeral ? PrismChatMode.web.color : prismAccent)
+                Text(session.isEphemeral ? "Conversa anônima" : "O que você quer saber?")
+                    .font(metrics.font(22, weight: .semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
+            }
+            .padding(metrics.space(18))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        } else { Color.clear }
+    }
+
+    func turnCard(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
+        let segments = turn.segments
+        let plain = segments.allSatisfy { if case .prose = $0 { true } else { false } }
+        let selected = session.studioID
+
+        return VStack(alignment: .leading, spacing: metrics.space(12)) {
+            if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
+                let rich = turn.promptSegments.contains(where: { if case .prose = $0 { false } else { true } })
+                HStack(spacing: 0) {
+                    Spacer(minLength: metrics.space(56))
+                    Group {
+                        if rich {
+                            PrismRichMarkdownView(segments: turn.promptSegments, isRunning: false,
+                                                  onStudio: { session.studioID = .init(turn: turn.id, index: $0, inPrompt: true) },
+                                                  selectedIndex: selected?.turn == turn.id && selected?.inPrompt == true ? selected?.index : nil)
+                        } else {
+                            Text(visiblePrompt).font(metrics.font(.body)).foregroundStyle(.white.opacity(0.94)).lineSpacing(3)
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, metrics.space(14)).padding(.vertical, metrics.space(9))
+                    .background((session.isEphemeral ? PrismChatMode.web.color : prismAccent).opacity(0.15), in: RoundedRectangle(cornerRadius: metrics.corner(14)))
+                }
+            }
+
+            if let error = turn.error, !turn.isInterrupted {
+                failure(error, turn)
+            } else {
+                if !turn.webSources.isEmpty { sources(turn.webSources) }
+                if turn.isRunning, !turn.steps.isEmpty { steps(turn) }
+                // A finished summary stands alone. The reasoning is there to follow along, or in the full text.
+                if !turn.thinkingText.isEmpty, turn.isRunning || readingMode == .classic || turn.calmBrief == nil {
+                    PrismThinkingDrawer(turn: turn)
+                }
+                if turn.isRunning && ((turn.markdown.isEmpty && turn.thinkingText.isEmpty) || isStreamingJSON(turn)) {
+                    // The live step already says what happens, so the status shows only when it adds something.
+                    if isStreamingJSON(turn) || turn.steps.last.map({ $0 + "…" }) != turn.status {
+                        HStack(spacing: metrics.space(9)) {
+                            ProgressView().controlSize(.small)
+                            Text(isStreamingJSON(turn) ? "Separando o que importa…" : turn.status.isEmpty ? "Pensando…" : turn.status)
+                                .font(metrics.font(.callout)).foregroundStyle(.white.opacity(0.65))
+                        }
+                    }
+                } else if !turn.isRunning, plain, let report = turn.deSlopReport {
+                    PrismDeSlopView(report: report)
+                } else if !turn.isRunning, readingMode != .classic, plain, let brief = turn.calmBrief {
+                    PrismCalmBriefView(brief: brief, mode: readingMode, accent: prismAccent)
+                } else {
+                    PrismRichMarkdownView(segments: segments, isRunning: turn.isRunning,
+                                          isHealing: session.healingTurnIDs.contains(turn.id),
+                                          onStudio: { session.studioID = .init(turn: turn.id, index: $0) },
+                                          selectedIndex: selected?.turn == turn.id && selected?.inPrompt == false ? selected?.index : nil) { source, message in
+                        session.healMermaidIfNeeded(turnID: turn.id, brokenSource: source, errorMessage: message)
+                    }
+                }
+                if let notice = turn.fallbackNotice {
+                    Text(notice).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.signalAmber)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                if turn.isInterrupted { retryButton("Interrompido. Tentar de novo", turn) }
+                if !turn.isRunning && !turn.markdown.isEmpty {
+                    answerActions(turn, isLatest: isLatest).opacity(isLatest || hoveredTurnID == turn.id ? 1 : 0)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering { hoveredTurnID = turn.id } else if hoveredTurnID == turn.id { hoveredTurnID = nil }
+        }
+    }
+
+    private func failure(_ message: String, _ turn: PrismConversationTurn) -> some View {
+        let token = MiniBoxTheme.actionToken(for: .destructive)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(14), style: .continuous)
+        return VStack(alignment: .leading, spacing: metrics.space(10)) {
+            Label("Não consegui responder", systemImage: "exclamationmark.triangle.fill")
+                .font(metrics.font(.headline)).foregroundStyle(token.foregroundColor)
+            Text(message).font(metrics.font(.body)).foregroundStyle(.white.opacity(0.88)).lineSpacing(3)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: metrics.space(8)) {
+                Button { session.retryTurn(turn) } label: { Label("Tentar de novo", systemImage: "arrow.clockwise") }
+                    .buttonStyle(ChatPrimaryButton()).disabled(session.isRunning)
+                Button("Trocar modelo") { window.showModelSwitcherPopover = true }.buttonStyle(ChatActionButton()).help("⌘M")
+            }
+        }
+        .padding(metrics.space(16)).frame(maxWidth: .infinity, alignment: .leading)
+        .background(token.backgroundColor, in: shape).overlay(shape.strokeBorder(token.borderColor))
+    }
+
+    func retryButton(_ title: String, _ turn: PrismConversationTurn) -> some View {
+        Button { session.retryTurn(turn) } label: { Label(title, systemImage: "arrow.clockwise") }
+            .buttonStyle(.plain).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(.white.opacity(0.85))
+            .disabled(session.isRunning)
+    }
+
+    /// The user sees each search and each page while it happens.
+    func steps(_ turn: PrismConversationTurn) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(6)) {
+            ForEach(Array(turn.steps.enumerated()), id: \.offset) { index, step in
+                let isLive = index == turn.steps.count - 1 && turn.markdown.isEmpty && turn.thinkingText.isEmpty
+                Label(step, systemImage: step.hasPrefix("Lendo") ? "doc.text.magnifyingglass" : "globe.americas.fill")
+                    .symbolEffect(.pulse, isActive: isLive && !reduceMotion)
+                    .foregroundStyle(isLive ? PrismChatMode.web.color : .white.opacity(0.55))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .font(metrics.font(.callout)).lineLimit(1)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: turn.steps.count)
+    }
+
+    func sources(_ sources: [PrismWebSource]) -> some View {
+        var seen = Set<String>()
+        let sites = sources.filter { seen.insert($0.domain).inserted }
+        return FlowWrapRow(spacing: metrics.space(10)) {
+            Text("Fontes").foregroundStyle(.white.opacity(0.55))
+            ForEach(sites) { source in
+                Button(source.domain) { if let url = URL(string: source.url) { NSWorkspace.shared.open(url) } }
+                    .buttonStyle(.plain).underline().foregroundStyle(.white.opacity(0.8)).help(source.title + "\n" + source.url)
+            }
+        }.font(metrics.font(.caption))
+    }
+
+    func answerActions(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
+        let text = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
+        let id = turn.id.uuidString
+        var actions = [
+            MiniBoxDockItem(id: id + ".copy", symbol: "doc.on.doc", title: "Copiar") { copyText(text, title: "Resposta copiada") },
+            MiniBoxDockItem(id: id + ".listen", symbol: "speaker.wave.2", title: "Ouvir", color: PrismChatMode.web.color,
+                            isDisabled: !canListen) { listen(text) },
+            MiniBoxDockItem(id: id + ".diagram", symbol: "wand.and.stars", title: "Ver em diagrama", color: PrismChatMode.visual.color,
+                            isDisabled: session.isRunning) { transform(.diagrama, text: text) }
+        ]
+        if PrismChatArtifact.isLong(turn) {
+            actions.append(.init(id: id + ".aside", symbol: "rectangle.righthalf.inset.filled", title: "Ler ao lado", color: prismAccent,
+                                 isOn: session.studioID == .document(turn.id)) { session.studioID = .document(turn.id) })
+        }
+        actions += [
+            MiniBoxDockItem(id: id + ".retry", symbol: "arrow.clockwise", title: "Refazer", isDisabled: session.isRunning) { session.retryTurn(turn) },
+            MiniBoxDockItem(id: id + ".radar", symbol: "dot.radiowaves.left.and.right", title: "Mandar ao Radar",
+                            color: Color(red: 1, green: 0.54, blue: 0.39)) { sendTakeaway(turn) }
+        ]
+        if !session.isEphemeral {
+            actions.append(.init(id: id + ".memory", symbol: "bookmark", title: "Salvar na memória", color: PrismChatMode.deep.color) {
+                guard let snippet = turn.extractMemorySnippet() else { return }
+                session.addMemoryNote(snippet)
+                ToastHUD.shared.show(title: "Salvo na memória", symbolName: "bookmark.fill", accent: prismAccent)
+            })
+        }
+        let reading = turn.calmBrief == nil ? [] : PrismReadingMode.allCases.map { mode in
+            MiniBoxDockItem(id: id + mode.rawValue, symbol: mode.symbolName, title: mode.label, hint: mode.description,
+                          color: PrismChatMode.deep.color, isOn: readingMode == mode, isExclusive: true) { readingModeRaw = mode.rawValue }
+        }
+        return VStack(alignment: .leading, spacing: metrics.space(6)) {
+            HStack(spacing: metrics.space(8)) {
+                MiniBoxToolDock(groups: [actions, reading].filter { !$0.isEmpty }, hovered: $window.hoveredTool, size: 30, isFramed: false)
+                if isLatest { followUps }
+            }
+            if turn.fallbackNotice == nil, let timing = turn.metrics ?? turn.speedLabel {
+                Text(timing).font(metrics.font(.caption)).foregroundStyle(.white.opacity(0.58)).lineLimit(1)
+            }
+            if session.loadedFromCache, isLatest {
+                Button { chat.show(chat.conversation(about: session.ingested, refresh: true), in: window) } label: {
+                    Label("Resposta guardada. Refazer do zero", systemImage: "bolt.fill")
+                }.buttonStyle(ChatActionButton())
+            }
+        }
+    }
+
+    private var followUps: some View {
+        Menu {
+            ForEach(PrismFollowUp.all) { item in Button(item.title) { run(item) } }
+        } label: {
+            Label("Continuar", systemImage: "arrow.turn.down.right").font(metrics.font(.callout).weight(.semibold))
+                .foregroundStyle(.white.opacity(0.78)).frame(minHeight: metrics.controlHeight(30)).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().disabled(session.isRunning)
+        .help("Uma segunda pergunta sobre esta resposta")
+    }
+
+    func run(_ item: PrismFollowUp) {
+        session.commandText = ""
+        session.run(tier: item.tier, instruction: item.prompt, displayPrompt: item.title, useWebSearch: item.web, includeVault: true)
+    }
+
+    /// The raw JSON of a structured answer never shows on screen.
+    func isStreamingJSON(_ turn: PrismConversationTurn) -> Bool {
+        guard turn.displayPrompt == PrismFollowUp.essentials || (turn.prompt == nil && turn.tier == .quickSummary) else { return false }
+        let text = turn.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.hasPrefix("{") || text.hasPrefix("```")
+    }
+
+}
+
+struct FlowWrapRow: Layout {
+    var spacing: CGFloat = 7
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? 520
+        var rowWidth: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        var widestRow: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.init(width: maxWidth, height: nil))
+            if rowWidth > 0 && rowWidth + spacing + size.width > maxWidth {
+                widestRow = max(widestRow, rowWidth)
+                totalHeight += rowHeight + spacing
+                rowWidth = size.width
+                rowHeight = size.height
+            } else {
+                rowWidth = rowWidth > 0 ? rowWidth + spacing + size.width : size.width
+                rowHeight = max(rowHeight, size.height)
+            }
+        }
+        widestRow = max(widestRow, rowWidth)
+        totalHeight += rowHeight
+        return CGSize(width: min(maxWidth, widestRow), height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var rows: [[(LayoutSubview, CGSize)]] = [[]]
+        var currentWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.init(width: bounds.width, height: nil))
+            if !rows[rows.count - 1].isEmpty && currentWidth + spacing + size.width > bounds.width {
+                rows.append([(subview, size)])
+                currentWidth = size.width
+            } else {
+                rows[rows.count - 1].append((subview, size))
+                currentWidth = currentWidth > 0 ? currentWidth + spacing + size.width : size.width
+            }
+        }
+
+        var y = bounds.minY
+        for row in rows {
+            let rowTotalWidth = row.reduce(CGFloat(0)) { $0 + $1.1.width } + CGFloat(max(0, row.count - 1)) * spacing
+            let rowMaxHeight = row.map(\.1.height).max() ?? 0
+            var x = bounds.minX + max(0, (bounds.width - rowTotalWidth) / 2)
+            for (subview, size) in row {
+                subview.place(
+                    at: CGPoint(x: x, y: y + (rowMaxHeight - size.height) / 2),
+                    proposal: ProposedViewSize(size)
+                )
+                x += size.width + spacing
+            }
+            y += rowMaxHeight + spacing
+        }
+    }
+}

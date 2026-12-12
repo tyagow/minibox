@@ -46,7 +46,13 @@ public final class PrismMiniApp: MiniApp {
     public let speechEngine: SpeechEngine
     public let audioHUDController: AudioBriefPlayerHUDController
 
-    private let cardController = PrismFloatingCardController()
+    let chat = ChatCoordinator()
+    private let floating: ChatFloatingWindow
+    /// The host sets this to open its main window on the Chat page. The floating window then offers "Levar para a janela principal".
+    public var onOpenMainWindow: (() -> Void)? {
+        get { floating.onOpenMainWindow }
+        set { floating.onOpenMainWindow = newValue }
+    }
     private var pendingAudioSessionID: UUID?
     private var audioRecordSessionMap: [UUID: UUID] = [:]
     private var launchToken: UInt64 = 0
@@ -59,6 +65,7 @@ public final class PrismMiniApp: MiniApp {
         audioConfig: AudioBriefConfigStore = .shared
     ) {
         self.audioConfig = audioConfig
+        floating = ChatFloatingWindow(chat: chat)
         let engine = SpeechEngine()
         self.speechEngine = engine
         self.audioHUDController = AudioBriefPlayerHUDController(
@@ -70,7 +77,7 @@ public final class PrismMiniApp: MiniApp {
         _ = PrismSessionStore.shared
         _ = PrismWorkspaceStore.shared
 
-        cardController.onTriggerAudioBrief = { [weak self] text, source, sessionID in
+        chat.speak = { [weak self] text, source, sessionID in
             self?.briefText(text, source: source, sessionID: sessionID)
         }
 
@@ -204,10 +211,7 @@ public final class PrismMiniApp: MiniApp {
                         method: "MCP"
                     )
                     if NSApp != nil {
-                        self.cardController.present(
-                            ingested: ingested,
-                            initialInstruction: (instruction?.isEmpty == false ? instruction : nil)
-                        )
+                        self.floating.present(ingested: ingested, instruction: instruction?.isEmpty == false ? instruction : nil)
                     }
                 }
                 return ("Opened in Veto Chat (\(text.count) chars).", false)
@@ -577,7 +581,7 @@ public final class PrismMiniApp: MiniApp {
 
     public func triggerPrimaryAction() {
         launchToken &+= 1
-        cardController.newChat()
+        floating.newChat()
     }
 
     // MARK: - Prism Card Actions
@@ -585,7 +589,7 @@ public final class PrismMiniApp: MiniApp {
     /// Opens the conversation that is never saved. It reads nothing.
     public func openAnonymousChat() {
         launchToken &+= 1
-        cardController.openEphemeral()
+        floating.openAnonymous()
     }
 
     public static var hasCopiedText: Bool { SelectedTextIngestor.clipboardHasText }
@@ -596,24 +600,24 @@ public final class PrismMiniApp: MiniApp {
             openQuickChat(mode: .visual)
             return
         }
-        withTranscript(clip) { [weak self] in self?.cardController.present(ingested: $0, command: .diagrama) }
+        withTranscript(clip) { [weak self] in self?.floating.present(ingested: $0, command: .diagrama) }
     }
 
     /// Does one thing with a text the center read from the screen. It stays on the model that read it, never another one.
     public func act(on text: String, from app: String, request: String, draws: Bool, with profile: PrismProfile) {
         launchToken &+= 1
         let source = IngestedText(text: text, sourceAppName: app, method: "Tela")
-        cardController.present(ingested: source, request: request, draws: draws, profile: profile)
+        floating.present(ingested: source, request: request, draws: draws, profile: profile)
     }
 
     /// Opens the chat already listening, with the copied text as the subject. A second press sends what was said.
     public func talkAboutClipboard() {
-        if cardController.sendDictation() { return }
+        if floating.sendDictation() { return }
         guard let clip = captureClipboardTextOrFile() else {
             openQuickChat(startVoiceListening: true)
             return
         }
-        withTranscript(clip) { [weak self] in self?.cardController.presentVoice(about: $0) }
+        withTranscript(clip) { [weak self] in self?.floating.presentVoice(about: $0) }
     }
 
     /// Opens an empty, auto-focused Prism Quick Chat card (optionally running an initial prompt immediately
@@ -634,12 +638,12 @@ public final class PrismMiniApp: MiniApp {
         // Security (P1): never switch an auto-running prompt to Pi Full Power with shell and file tools.
         let shouldPreferPi = preferPiFullPower
             || (!isAutoRunningPrompt && resolvedWorkspace != nil && PrismWorkspaceStore.shared.autoActivatePiOnFolderAttach)
-        cardController.presentQuickChat(
-            initialPrompt: initialPrompt,
+        floating.presentQuickChat(
+            prompt: initialPrompt,
             mode: mode,
             displayPrompt: displayPrompt,
             workspacePath: resolvedWorkspace,
-            sessionTitle: sessionTitle,
+            title: sessionTitle,
             preferPiFullPower: shouldPreferPi,
             autoRun: autoRun,
             startVoiceListening: startVoiceListening
@@ -659,7 +663,7 @@ public final class PrismMiniApp: MiniApp {
                 return
             }
             self.launchToken &+= 1
-            self.cardController.newChat()
+            self.floating.newChat()
             if !AXIsProcessTrusted() {
                 ToastHUD.shared.show(
                     title: "Sem acesso ao texto selecionado",
@@ -827,7 +831,7 @@ public final class PrismMiniApp: MiniApp {
                 )
                 return
             }
-            cardController.present(ingested: ingested)
+            floating.present(ingested: ingested)
         } catch {
             ToastHUD.shared.show(
                 title: "Could Not Read File",
@@ -849,7 +853,7 @@ public final class PrismMiniApp: MiniApp {
     }
 
     private func presentSmartIngested(_ ingested: IngestedText) {
-        withTranscript(ingested) { [weak self] in self?.cardController.present(ingested: $0) }
+        withTranscript(ingested) { [weak self] in self?.floating.present(ingested: $0) }
     }
 
     /// A video link becomes its transcript first. A newer request cancels the older one.
@@ -897,21 +901,15 @@ public final class PrismMiniApp: MiniApp {
 
     public func openSavedSession(id: UUID) {
         launchToken &+= 1
-        cardController.presentSavedSession(id: id)
+        guard !floating.presentSaved(id) else { return }
+        ToastHUD.shared.show(title: "Não achei esta conversa", subtitle: "Ela pode ter sido apagada", symbolName: "bubble.left",
+                             accent: MiniBoxTheme.signalAmber)
     }
 
     /// ⌥⌘E: Hide / show the active Prism Card without closing or cancelling the session.
     /// If no Prism window is currently open, seamlessly reopens the most recent saved session.
     public func toggleWindowVisibility() {
-        // 1. If the Prism Card is already visible on screen, hide it cleanly.
-        if cardController.isVisible {
-            cardController.hideWindow()
-            return
-        }
-        // 2. Otherwise show the hidden Prism Card, or reopen last session, or open a fresh Quick Chat.
-        if cardController.toggleVisibility() {
-            return
-        }
+        if floating.toggleVisibility() { return }
         if !reopenLastSession() {
             openQuickChat()
         }
@@ -920,7 +918,7 @@ public final class PrismMiniApp: MiniApp {
     @discardableResult
     public func reopenLastSession() -> Bool {
         launchToken &+= 1
-        if cardController.reopenLastSession() {
+        if floating.reopenLast() {
             return true
         }
         ToastHUD.shared.show(
@@ -950,7 +948,7 @@ public final class PrismMiniApp: MiniApp {
         lastHandledImage = ingested
         lastHandledImageInstruction = payload.initialInstruction
         if NSApp != nil {
-            cardController.present(ingested: ingested, initialInstruction: payload.initialInstruction)
+            floating.present(ingested: ingested, instruction: payload.initialInstruction)
         }
     }
 
@@ -981,20 +979,6 @@ public final class PrismMiniApp: MiniApp {
         }
     }
 
-    public func briefClipboard() {
-        guard let clip = SelectedTextIngestor.captureClipboardText() else {
-            ToastHUD.shared.show(
-                title: "Clipboard Has No Text",
-                subtitle: "Copy text first, then trigger Audio Brief",
-                symbolName: "doc.on.clipboard",
-                accent: MiniBoxTheme.signalAmber
-            )
-            return
-        }
-        pendingAudioSessionID = nil
-        audioHUDController.startBriefing(input: .init(clip), directRead: false)
-    }
-
     public func briefText(
         _ text: String,
         source: String = "MiniBox",
@@ -1012,54 +996,15 @@ public final class PrismMiniApp: MiniApp {
         audioHUDController.startBriefing(input: input, directRead: directRead)
     }
 
-    public func playAudioRecord(_ record: AudioBriefRecord) {
-        audioHUDController.playRecord(record)
-    }
-
-    public func copyAudioFile(for record: AudioBriefRecord) {
-        audioHUDController.copyAudioFile(for: record)
-    }
-
     public func toggleAudioPlayback() {
         audioHUDController.togglePlayPause()
-    }
-
-    public func stopAudioPlayback() {
-        audioHUDController.stopPlayback()
     }
 
     // MARK: - Views
 
     public func makeMainView() -> AnyView? {
         AnyView(
-            PrismMainView(
-                audioConfig: audioConfig,
-                speechEngine: speechEngine,
-                onLaunchWithText: { [weak self] text in
-                    self?.presentCard(for: text)
-                },
-                onLaunchFromClipboard: { [weak self] in
-                    self?.analyzeClipboard()
-                },
-                onOpenSession: { [weak self] id in
-                    self?.openSavedSession(id: id)
-                },
-                onAudioBriefText: { [weak self] text, source, sessionID in
-                    self?.briefText(text, source: source, sessionID: sessionID)
-                },
-                onPlayAudioRecord: { [weak self] record in
-                    self?.playAudioRecord(record)
-                },
-                onCopyAudioRecord: { [weak self] record in
-                    self?.copyAudioFile(for: record)
-                },
-                onToggleAudioPlayback: { [weak self] in
-                    self?.toggleAudioPlayback()
-                },
-                onStopAudioPlayback: { [weak self] in
-                    self?.stopAudioPlayback()
-                }
-            )
+            ChatHome(chat: chat) { [weak self] in self?.floating.moveToFloating() }
         )
     }
 

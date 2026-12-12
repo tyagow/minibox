@@ -39,7 +39,7 @@ struct PrismVisualAndScrollTests {
         flowchart LR
         """, tier: .quickSummary)
         let items = PrismChatArtifact.extract([first, next])
-        #expect(items.map(\.badge) == ["Mermaid", "SVG", "Tabela", "Código", "HTML"])
+        #expect(items.map(\.badge) == ["Diagrama", "SVG", "Tabela", "Código", "Página"])
         #expect(items.map(\.id.turn) == [first.id, first.id, next.id, next.id, next.id])
         #expect(items.map(\.id.index) == [1, 2, 0, 1, 2])
         #expect(items[3].source == "  let a = 1")

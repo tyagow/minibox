@@ -179,15 +179,15 @@ struct PrismRichMarkdownView: View {
                     if selectedIndex == index {
                         HStack(spacing: metrics.space(10)) {
                             Image(systemName: "rectangle.split.2x1")
-                            Text(artifact.kind == .mermaid ? "Mermaid" : artifact.kind.rawValue.uppercased()).fontWeight(.semibold)
+                            Text(artifact.kind == .mermaid ? "Diagrama" : artifact.kind.rawValue.uppercased()).fontWeight(.semibold)
                             Spacer()
-                            Label("Aberto no Studio", systemImage: "arrow.up.right")
+                            Label("Aberto ao lado", systemImage: "arrow.up.right")
                         }
                         .font(metrics.font(.callout))
-                        .foregroundStyle(Color(red: 0.72, green: 0.77, blue: 1))
+                        .foregroundStyle(prismAccent)
                         .padding(metrics.space(12))
-                        .background(Color.indigo.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.indigo.opacity(0.35)))
+                        .background(prismAccent.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(prismAccent.opacity(0.35)))
                     } else {
                         PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
                                           onMermaidError: onMermaidError, onStudio: onStudio.map { open in { open(index) } })

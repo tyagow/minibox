@@ -27,13 +27,13 @@ struct PrismEphemeralTests {
     func lifetime() {
         var secret: PrismCardSession? = chat(isEphemeral: true)
         weak var trace = secret
-        let host = PrismCardHostState(initialSession: chat(isEphemeral: false))
-        if let secret { host.pushSession(secret) }
-        host.pushSession(chat(isEphemeral: false))
-        #expect(host.ephemeral === secret && host.ephemeral?.turns.count == 1)
+        let desk = ChatCoordinator()
+        if let secret { desk.show(secret, in: desk.main) }
+        desk.show(chat(isEphemeral: false), in: desk.main)
+        #expect(desk.anonymous === secret && desk.anonymous?.turns.count == 1)
         #expect(PrismSessionStore.shared.index.allSatisfy { $0.id != secret?.sessionID })
-        host.endEphemeral()
+        desk.endAnonymous()
         secret = nil
-        #expect(host.ephemeral == nil && trace == nil)
+        #expect(desk.anonymous == nil && trace == nil)
     }
 }
