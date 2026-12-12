@@ -4,6 +4,7 @@
   "repository": "tyagow/minibox",
   "bundle_identifier": "com.tiago.minibox",
   "version_file": "VERSION",
+  "style_guide_file": "docs/STYLE_GUIDE.md",
   "swift_language_mode": "6.0",
   "min_macos_version": "14.0",
   "verification_command": "./scripts/ai-verify.sh",
@@ -44,6 +45,7 @@
     "preferences_key_prefix": "minibox.<miniapp-id>.*",
     "default_hotkey_policy": "Must be nil for new community mini-apps unless explicitly requested; must never collide with existing mini-apps; must include at least one modifier.",
     "R11": "Universal Window Dragability (APPKIT-004). Every interactive NSWindow and NSPanel must move freely across monitors. Use MiniBoxWindowDragKit by calling MiniBoxWindowDragInstaller.install(on:) after assigning the content view and applying .miniBoxWindowDragHandle() to custom headers and chrome. Never set isMovable = false or rely solely on isMovableByWindowBackground = true under NSHostingView. Preserve controls, selection, resize edges and user positions across refreshes. Only reset placement on explicit layout changes or to recover an inaccessible window. Passive click-through and capture overlays must document // minibox-audit:ignore APPKIT-004 -- <reason> on the declaration or preceding line.",
+    "R18": "Obsidian Precision Style Guide & Button Contrast (UI-CONTRAST-001). Read docs/STYLE_GUIDE.md before changing or generating UI. Every text/button/badge must pass WCAG 2.1 >= 4.5:1 (>= 5.3:1 on primary/destructive). Use MiniBoxTheme.actionToken(for:) in SwiftUI and MiniBoxTheme.obsidianCSSVariables (--mb-*) in WebKit/HTML visuals. NEVER pair .white text with bright .mint, .yellow, .orange, signalAmber, signalGreen, or coral/salmon red fills.",
     "zero_third_party_dependencies_by_default": true,
     "dependency_direction": {
       "MiniBoxCore": [],

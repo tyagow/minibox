@@ -66,6 +66,11 @@ SECRET_PATTERNS = [
     ("Private key PEM header", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
 ]
 WKWEBVIEW_LOAD_HTML_RE = re.compile(r"\.loadHTMLString\s*\(")
+UI_WHITE_FG_RE = re.compile(r"\.(?:foregroundStyle|foregroundColor)\s*\(\s*(?:Color)?\.white\s*\)")
+UI_BRIGHT_SOLID_BG_RE = re.compile(
+    r"\.background\s*\([^)]*(?:\bColor\.(?:mint|yellow|orange)\b|\.(?:mint|yellow|orange)\b|MiniBoxTheme\.(?:signalAmber|signalGreen)\b)"
+)
+UI_TINTED_OPACITY_RE = re.compile(r"\.opacity\s*\(\s*0\.[0-3]")
 TRY_BANG_RE = re.compile(r"\btry!\s+")
 FATAL_ERROR_RE = re.compile(r"\bfatalError\s*\(")
 PRINT_CALL_RE = re.compile(r"(?<![A-Za-z0-9_.])print\s*\(")
@@ -349,6 +354,22 @@ def audit_swift_sources(
                         in_diff=is_line_in_diff(line_no),
                     )
                 )
+
+            # UI-CONTRAST-001 (Rule R18): Never pair pure white foreground text with bright solid fills.
+            if UI_WHITE_FG_RE.search(code) and not line_is_ignored(lines, idx, "UI-CONTRAST-001"):
+                window = "\n".join(code_lines[max(0, idx - 2) : min(len(code_lines), idx + 4)])
+                if UI_BRIGHT_SOLID_BG_RE.search(window) and not UI_TINTED_OPACITY_RE.search(window):
+                    findings.append(
+                        Finding(
+                            rule_id="UI-CONTRAST-001",
+                            severity="error",
+                            file=rel,
+                            line=line_no,
+                            message="R18 forbids white text over bright solid fills (.mint/.yellow/.orange/signalAmber/signalGreen — WCAG contrast < 4.5:1).",
+                            fix_hint="Use MiniBoxTheme.actionToken(for:) from docs/STYLE_GUIDE.md (e.g. Obsidian Ink #071013 on bright fills, or tinted obsidian surfaces).",
+                            in_diff=is_line_in_diff(line_no),
+                        )
+                    )
 
             # SEC-001: Hardcoded developer home paths or secrets
             if HARDCODED_HOME_RE.search(code) and not line_is_ignored(lines, idx, "SEC-001"):

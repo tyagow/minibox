@@ -237,8 +237,14 @@ public struct PrismVisualCanvasView: View {
         let base = """
         <!doctype html><html><head><meta charset="utf-8">
         <style>
-          :root { color-scheme: dark; }
-          body { margin:0; background:#0b0d12; color:#e8ecf4; font:13px/1.5 -apple-system,sans-serif; }
+          \(MiniBoxTheme.obsidianCSSVariables)
+          body { margin:0; background:var(--mb-bg); color:var(--mb-fg); font:13px/1.5 -apple-system,sans-serif; }
+          button, .btn { background:var(--mb-secondary-bg); color:var(--mb-secondary-fg); border:1px solid var(--mb-border); border-radius:7px; padding:6px 12px; font-weight:600; }
+          button.primary, .btn-primary { background:var(--mb-primary-bg); color:var(--mb-primary-fg); border-color:rgba(255,255,255,0.20); }
+          button.destructive, .btn-destructive { background:var(--mb-destructive-solid-bg); color:var(--mb-destructive-solid-fg); border-color:rgba(255,255,255,0.18); }
+          table { border-collapse:collapse; width:100%; background:var(--mb-card); border:1px solid var(--mb-border); border-radius:8px; overflow:hidden; }
+          th, td { padding:8px 10px; border-bottom:1px solid var(--mb-border); text-align:left; }
+          th { color:var(--mb-muted); font-size:11px; text-transform:uppercase; letter-spacing:0.04em; }
         </style>
         """
         if case .html(let raw) = artifact {

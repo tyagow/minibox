@@ -100,6 +100,7 @@ Every PR is checked by `./scripts/validate-structure.sh`, `MiniAppContractTests`
   - Every push/merge to `main` touching app code (`Sources/`, `Package.swift`, `VERSION`, `scripts/build-app.sh`) **automatically builds and publishes a new GitHub Release** (`v<major>.<minor>.<next-patch>`) via `.github/workflows/release.yml`, which users receive automatically in MiniBox's Auto-Updater.
   - For intentional minor/major bumps (e.g. `2.2.0`), update `VERSION` or run `./scripts/release.sh <version> --push`. To skip a binary release on a non-shippable commit, include `[skip release]` in the commit message.
 - **R17 — Protected Files:** A mini-app PR MUST NOT weaken or modify `.github/workflows/*`, `scripts/validate-structure.sh`, `scripts/ai-verify.sh`, or `Sources/MiniBoxCore/MiniAppContractValidator.swift`.
+- **R18 — Obsidian Style Guide & Button Contrast (`UI-CONTRAST-001`):** Read `docs/STYLE_GUIDE.md` before changing or generating any UI. Every text label, badge, and button MUST pass WCAG 2.1 `>= 4.5:1` (`>= 5.3:1` on primary/destructive). Always use `MiniBoxTheme.actionToken(for:)` in SwiftUI and `MiniBoxTheme.obsidianCSSVariables` (`--mb-*`) in WebKit/HTML/SVG previews. **NEVER** pair `.white` text with `.mint`, `.yellow`, `.orange`, `signalAmber`, `signalGreen`, or bright coral red fills.
 
 ---
 

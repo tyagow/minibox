@@ -1732,23 +1732,26 @@ public struct TickerDynamicCardView: View {
     private func actionForeground(for actionStyle: TickerActionStyle, disabled: Bool) -> Color {
         switch actionStyle {
         case .primary:
-            return embedded ? .black : .white
+            let token = MiniBoxTheme.actionToken(for: embedded ? .primaryMint : .primary)
+            return disabled ? token.foregroundColor.opacity(0.72) : token.foregroundColor
         case .secondary:
             return style.primaryText
         case .destructive:
-            return disabled ? TickerTheme.breaking.opacity(0.65) : TickerTheme.breaking
+            let token = MiniBoxTheme.actionToken(for: .destructive)
+            return disabled ? token.foregroundColor.opacity(0.65) : token.foregroundColor
         }
     }
 
     private func actionBackground(for actionStyle: TickerActionStyle, disabled: Bool) -> Color {
         switch actionStyle {
         case .primary:
-            if embedded { return .mint.opacity(disabled ? 0.8 : 1) }
-            return disabled ? MiniBoxTheme.vermilion.opacity(0.45) : MiniBoxTheme.vermilion
+            let token = MiniBoxTheme.actionToken(for: embedded ? .primaryMint : .primary)
+            return disabled ? token.backgroundColor.opacity(0.55) : token.backgroundColor
         case .secondary:
             return embedded ? Color.primary.opacity(0.09) : style.surface
         case .destructive:
-            return TickerTheme.breaking.opacity(0.12)
+            let token = MiniBoxTheme.actionToken(for: .destructive)
+            return disabled ? token.backgroundColor.opacity(0.65) : token.backgroundColor
         }
     }
 
@@ -1756,11 +1759,12 @@ public struct TickerDynamicCardView: View {
         if embedded { return .clear }
         switch actionStyle {
         case .primary:
-            return Color.white.opacity(0.18)
+            return MiniBoxTheme.actionToken(for: .primary).borderColor
         case .secondary:
             return style.hairline
         case .destructive:
-            return TickerTheme.breaking.opacity(disabled ? 0.20 : 0.38)
+            let token = MiniBoxTheme.actionToken(for: .destructive)
+            return disabled ? token.borderColor.opacity(0.45) : token.borderColor
         }
     }
 
