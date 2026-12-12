@@ -1132,6 +1132,8 @@ final class PrismCardHostState {
     @ObservationIgnored var handleChatKey: ((UInt16) -> Bool)?
     @ObservationIgnored var handleModelKey: ((UInt16) -> Bool)?
     var commandFocusTrigger: Int = 0
+    /// The dock icon under the pointer, or nil.
+    var hoveredTool: String?
     var voiceStartTrigger: Int = 0
     /// Preserves live sessions that have unsent `commandText` drafts (including 0-turn Quick Chats
     /// not yet flushed to disk) when the user changes conversation.
@@ -2129,7 +2131,7 @@ private struct PrismFollowUp: Identifiable {
 
 // MARK: - Main Floating Card View
 
-/// One conversation. Six controls are always visible: history, new, menu, model, microphone and send.
+/// One conversation. The tools live in the dock above the field; the "…" menu keeps only rare window options.
 struct PrismFloatingCardView: View {
     private enum Panel: String, Identifiable {
         case shortcuts, instructions, memory, context, folder
@@ -2190,6 +2192,7 @@ struct PrismFloatingCardView: View {
                 headerButton("sidebar.left", "Histórico (⌘F busca)", active: hostState.showHistorySidebar, action: onToggleSidebar)
                 title
                 Spacer(minLength: metrics.space(8))
+                PrismToolDock(groups: [windowTools], hovered: $hostState.hoveredTool, size: 28, isFramed: false, labelEdge: .bottom)
                 headerButton("plus", "Nova conversa (⌘N)", title: "Novo", action: onNewChat)
                 menu
             }
@@ -2198,6 +2201,65 @@ struct PrismFloatingCardView: View {
         .padding(.leading, 84).padding(.trailing, metrics.space(10))
         .frame(height: max(44, ceil(metrics.controlHeight(38))))
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
+        .zIndex(2)
+    }
+
+    private var windowTools: [PrismDockItem] {
+        var tools = [PrismDockItem(id: "pin", symbol: session.isPinned ? "pin.fill" : "pin", title: "Manter acima",
+                                   color: MiniBoxTheme.signalAmber, isOn: session.isPinned) {
+            session.isPinned.toggle()
+            onTogglePin(session.isPinned)
+        }]
+        if bus.bridge != nil {
+            tools.append(.init(id: "ticker", symbol: "dot.radiowaves.left.and.right", title: "Ticker ao lado", hint: "⌘T",
+                               color: PrismChatMode.deep.color, isOn: bus.expanded) { bus.toggle() })
+        }
+        return tools
+    }
+
+    private var dockGroups: [[PrismDockItem]] {
+        let suggested = session.chatMode == .fast ? PrismChatMode.suggestion(for: session.commandText) : nil
+        let modes = PrismChatMode.allCases.map { mode in
+            PrismDockItem(id: "mode." + mode.rawValue, symbol: mode.symbolName, title: mode.title, hint: mode.shortcutHint,
+                          color: mode.color, isOn: session.chatMode == mode, isExclusive: true, isSuggested: suggested == mode) {
+                switchChatMode(mode)
+            }
+        }
+        let folder = session.workspaceDisplayName
+        let canEdit = session.isFullPowerWorkspaceActive
+        let notes = session.memory.isEmpty ? "" : "\(session.memory.noteCount)"
+        let knowledge = [
+            PrismDockItem(id: "folder", symbol: folder == nil ? "folder" : "folder.fill", title: folder ?? "Pasta",
+                          hint: folder == nil ? "⌘O" : canEdit ? "pode editar" : "só leitura",
+                          color: canEdit ? MiniBoxTheme.signalAmber : PrismChatMode.web.color, isOn: folder != nil) { panel = .folder },
+            PrismDockItem(id: "skills", symbol: "square.stack.3d.up", title: "Skills e contexto", hint: "@",
+                          color: PrismChatMode.visual.color, isOn: !MiniBoxContextVault.shared.injection.entries.isEmpty) { panel = .context },
+            PrismDockItem(id: "memory", symbol: "bookmark", title: "Memória", hint: notes,
+                          color: PrismChatMode.deep.color, isOn: !session.memory.isEmpty) { panel = .memory },
+            PrismDockItem(id: "instructions", symbol: "text.badge.star", title: session.systemContext?.shortLabel ?? "Instruções",
+                          color: PrismChatMode.fast.color, isOn: session.systemContext != nil) { panel = .instructions }
+        ]
+        var sources = [
+            PrismDockItem(id: "clipboard", symbol: "doc.on.clipboard", title: "Usar o texto copiado", action: useClipboard),
+            PrismDockItem(id: "file", symbol: "paperclip", title: "Abrir arquivo", action: openDocumentFromCard)
+        ]
+        if MiniBoxHandoff.shared.canCaptureScreen {
+            sources.append(.init(id: "capture", symbol: "camera.viewfinder", title: "Capturar a tela") {
+                MiniBoxHandoff.shared.requestScreenCapture()
+            })
+        }
+        return [modes, knowledge, sources]
+    }
+
+    private var dock: some View {
+        ViewThatFits(in: .horizontal) {
+            PrismToolDock(groups: dockGroups, hovered: $hostState.hoveredTool)
+            PrismToolDock(groups: dockGroups, hovered: $hostState.hoveredTool, size: 30, showsActiveTitle: false)
+            PrismToolDock(groups: dockGroups, hovered: $hostState.hoveredTool, size: 24, showsActiveTitle: false)
+        }
+        .popover(isPresented: .init(get: { panel != nil && panel != .shortcuts }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
+            if let panel { panelContent(panel) }
+        }
     }
 
     @ViewBuilder private var title: some View {
@@ -2236,28 +2298,13 @@ struct PrismFloatingCardView: View {
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Mais").accessibilityLabel("Mais")
-        .popover(item: $panel, arrowEdge: .bottom) { panelContent($0) }
+        .popover(isPresented: .init(get: { panel == .shortcuts }, set: { if !$0 { panel = nil } }), arrowEdge: .bottom) {
+            panelContent(.shortcuts)
+        }
     }
 
     @ViewBuilder private var menuContent: some View {
         Section {
-            Picker("Modo: \(session.chatMode.title)", selection: .init(get: { session.chatMode }, set: switchChatMode)) {
-                ForEach(PrismChatMode.allCases) { Text("\($0.title)  \($0.shortcutHint)").tag($0) }
-            }.pickerStyle(.menu)
-            Button("Pasta de trabalho… (⌘O)") { panel = .folder }
-            Button("Skills e contexto…") { panel = .context }
-            Button("Abrir arquivo…", action: openDocumentFromCard)
-            Button("Usar o texto copiado", action: useClipboard)
-            if MiniBoxHandoff.shared.canCaptureScreen {
-                Button("Capturar a tela") { MiniBoxHandoff.shared.requestScreenCapture() }
-            }
-        }
-        Section {
-            Picker("Resumos: \(readingMode.label)", selection: $readingModeRaw) {
-                ForEach(PrismReadingMode.allCases) { Text($0.label).tag($0.rawValue) }
-            }.pickerStyle(.menu)
-            Button(session.memory.isEmpty ? "Memória desta conversa…" : "Memória desta conversa (\(session.memory.noteCount))…") { panel = .memory }
-            Button(session.systemContext.map { "Instruções: \($0.shortLabel)…" } ?? "Instruções desta conversa…") { panel = .instructions }
             if session.loadedFromCache { Button("Refazer do zero", action: onReRunFresh) }
             let targets = MiniBoxHandoff.shared.actions(for: .text, excludingAppID: "prism")
             if !targets.isEmpty, !session.fullSourceHandoffText.isEmpty {
@@ -2273,7 +2320,6 @@ struct PrismFloatingCardView: View {
                     if bus.expanded { Button("Em outra janela") { bus.detach() } }
                 }
             }
-            Toggle("Manter acima dos outros apps", isOn: .init(get: { session.isPinned }, set: { session.isPinned = $0; onTogglePin($0) }))
             Toggle("Fundo transparente", isOn: .init(get: { session.isTranslucent }, set: { session.isTranslucent = $0 }))
             let scale = MiniBoxDisplayScale.shared
             Button("Texto maior (⌘+)") { scale.set(readingScale: scale.metrics.text + 0.1) }
@@ -2933,10 +2979,20 @@ struct PrismFloatingCardView: View {
 
     private func answerActions(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
         let text = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
-        return HStack(spacing: metrics.space(16)) {
-            Button("Copiar") { copyText(text, title: "Resposta copiada") }
-            Button("Ouvir") { listen(text) }.disabled(!canTriggerAudioBrief())
-            Button("Diagrama") { transform(.diagrama, text: text) }.disabled(session.isRunning)
+        let id = turn.id.uuidString
+        let actions = [
+            PrismDockItem(id: id + ".copy", symbol: "doc.on.doc", title: "Copiar") { copyText(text, title: "Resposta copiada") },
+            PrismDockItem(id: id + ".listen", symbol: "speaker.wave.2", title: "Ouvir", color: PrismChatMode.web.color,
+                          isDisabled: !canTriggerAudioBrief()) { listen(text) },
+            PrismDockItem(id: id + ".diagram", symbol: "wand.and.stars", title: "Ver em diagrama", color: PrismChatMode.visual.color,
+                          isDisabled: session.isRunning) { transform(.diagrama, text: text) }
+        ]
+        let reading = turn.calmBrief == nil ? [] : PrismReadingMode.allCases.map { mode in
+            PrismDockItem(id: id + mode.rawValue, symbol: mode.symbolName, title: mode.label, hint: mode.description,
+                          color: PrismChatMode.deep.color, isOn: readingMode == mode, isExclusive: true) { readingModeRaw = mode.rawValue }
+        }
+        return HStack(spacing: metrics.space(8)) {
+            PrismToolDock(groups: [actions, reading].filter { !$0.isEmpty }, hovered: $hostState.hoveredTool, size: 30, isFramed: false)
             Menu {
                 if isLatest {
                     Section { ForEach(PrismFollowUp.all) { item in Button(item.title) { run(item) } } }.disabled(session.isRunning)
@@ -2980,14 +3036,10 @@ struct PrismFloatingCardView: View {
 
     private var commandPlaceholder: String {
         if voiceController.state.isListening { return "Pode falar…" }
-        switch session.chatMode {
-        case .web: return "Pesquisar na web…"
-        case .visual: return "O que você quer ver em um diagrama?"
-        case .deep: return "Pergunte algo que precisa de análise…"
-        case .fast:
-            if let folder = session.workspaceDisplayName { return "Pergunte sobre \(folder)…" }
-            return isPureQuickChat ? "Pergunte qualquer coisa…" : "Pergunte sobre o texto…"
-        }
+        if let mode = PrismChatMode.allCases.first(where: { "mode." + $0.rawValue == hostState.hoveredTool }) { return mode.promise }
+        guard session.chatMode == .fast else { return session.chatMode.promise }
+        if let folder = session.workspaceDisplayName { return "Pergunte sobre \(folder)…" }
+        return isPureQuickChat ? PrismChatMode.fast.promise : "Pergunte sobre o texto…"
     }
 
     @ViewBuilder
@@ -3087,6 +3139,8 @@ struct PrismFloatingCardView: View {
                 }.font(metrics.font(.caption))
             }
 
+            dock.frame(maxWidth: .infinity).zIndex(1)
+
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 // Return sends. Shift+Return adds a line.
                 TextField(commandPlaceholder, text: commandTextBinding, axis: .vertical)
@@ -3099,14 +3153,6 @@ struct PrismFloatingCardView: View {
 
                 HStack(spacing: metrics.space(6)) {
                     modelPill
-                    if session.chatMode != .fast {
-                        chip(session.chatMode.title + "  ×", "Voltar ao modo rápido (⌘1)") { switchChatMode(.fast) }
-                    }
-                    if let folder = session.workspaceDisplayName {
-                        let power = session.isFullPowerWorkspaceActive
-                        chip(folder + (power ? " · pode editar" : " · só leitura"), "Pasta de trabalho (⌘O)",
-                             color: power ? MiniBoxTheme.signalAmber : .white) { panel = .folder }
-                    }
                     Spacer(minLength: 0)
                     if listening {
                         PrismVoiceWaveform(level: voiceController.audioLevel, isListening: true)
@@ -3119,13 +3165,14 @@ struct PrismFloatingCardView: View {
                                     foreground: .white.opacity(0.85), fill: listening ? MiniBoxTheme.vermilion : .white.opacity(0.07),
                                     action: toggleVoiceDictation)
                         roundButton("arrow.up", "Enviar (Return)", foreground: hasText ? .black : .white.opacity(0.4),
-                                    fill: .white.opacity(hasText ? 0.94 : 0.07), action: submitCommand).disabled(!hasText)
+                                    fill: hasText ? session.chatMode.color : .white.opacity(0.07), action: submitCommand).disabled(!hasText)
                     }
                 }
             }
             .padding(.horizontal, metrics.space(14)).padding(.top, metrics.space(13)).padding(.bottom, metrics.space(10))
             .background(Color(red: 0.095, green: 0.102, blue: 0.128), in: shape)
-            .overlay(shape.strokeBorder(listening ? MiniBoxTheme.vermilion.opacity(0.62) : .white.opacity(isCommandFocused ? 0.22 : 0.11)))
+            .overlay(shape.strokeBorder(listening ? MiniBoxTheme.vermilion.opacity(0.62) : session.chatMode.color.opacity(isCommandFocused ? 0.5 : 0.26)))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: session.chatMode)
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)

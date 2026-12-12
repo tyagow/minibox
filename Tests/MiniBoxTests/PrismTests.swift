@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import ImageIO
 import MiniBoxCore
-import PrismTool
+@testable import PrismTool
 import Testing
 
 @Suite("Prism Mini-App Tests")
@@ -343,5 +343,13 @@ struct PrismTests {
         #expect(PrismReadingMode.current(defaults: defaults) == .relief)
         PrismReadingMode.save(.stepByStep, defaults: defaults)
         #expect(PrismReadingMode.current(defaults: defaults) == .stepByStep)
+    }
+
+    @Test("The draft points at a better mode, and everyday words do not")
+    func modeSuggestion() {
+        #expect(PrismChatMode.suggestion(for: "Desenha um diagrama do deploy") == .visual)
+        #expect(PrismChatMode.suggestion(for: "qual o preço do M5 Max?") == .web)
+        #expect(PrismChatMode.suggestion(for: "ANÁLISE: compare os dois planos") == .deep)
+        for plain in ["", "o que eu faço hoje", "resume isso", "preciosa"] { #expect(PrismChatMode.suggestion(for: plain) == nil) }
     }
 }

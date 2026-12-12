@@ -19,7 +19,7 @@
 - [x] **Safety** — Open decisions and uncollected answers survive clear, expiry and replacement. Receipts state only what happened.
 - [x] **Filter** — One `TickerReading` per item (needs you, good to know, noise) with literal quotes, on private models only. Replaces the older summary and brief engines.
 - [x] **Ticker** — One window, two states (Barra, Inbox), one opaque Obsidian surface.
-- [x] **Prism** — At most six controls; everything else is in one menu.
+- [x] **Prism** — An animated tool dock keeps every mode and tool one click away; the menu keeps only rare window options.
 - [x] **Removed** — 3D/Orbit Stage, Digest, Prumo, per-app profiles, War Room, floating widgets, layout assistant, Pulso IA and the older Ticker themes. Entries below describe them as they shipped.
 
 ### Next — `v5.2`

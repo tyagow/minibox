@@ -26,7 +26,7 @@ public enum PrismReadingMode: String, CaseIterable, Identifiable, Codable, Senda
     public var symbolName: String {
         switch self {
         case .relief: return "leaf"
-        case .stepByStep: return "circle.grid.2x1"
+        case .stepByStep: return "1.circle"
         case .classic: return "doc.text"
         }
     }

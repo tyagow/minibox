@@ -134,6 +134,12 @@ struct SurfacePreviewTests {
             for (label, session) in [("1-vazio", empty), ("2-conversa", talk), ("3-resumo", report)] {
                 let view = PrismFloatingCardView(hostState: PrismCardHostState(initialSession: session)).environment(\.miniboxScale, scale.metrics)
                 try await Self.write(view, NSSize(width: 900, height: 700), "prism-\(name)-\(label)")
+                if label == "1-vazio" {
+                    let host = PrismCardHostState(initialSession: session)
+                    host.hoveredTool = "mode.web"
+                    let hover = PrismFloatingCardView(hostState: host).environment(\.miniboxScale, scale.metrics)
+                    try await Self.write(hover, NSSize(width: 900, height: 700), "prism-\(name)-5-mouse")
+                }
                 if label == "2-conversa" { try await Self.write(view, NSSize(width: 560, height: 700), "prism-\(name)-4-estreito") }
             }
         }
