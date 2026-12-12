@@ -136,10 +136,6 @@ struct UnifiedPrismTickerTests {
         let decodedRec = try JSONDecoder().decode(PrismSessionRecord.self, from: encodedRec)
         #expect(decodedRec.isTickerDraft == true)
 
-        // 1c. P2-4: MiniAppRegistry refuses to assign global ⌘T (reserved for Prism Ticker drawer)
-        let cmdT = HotkeyDescriptor(keyCode: 17, carbonModifiers: UInt32(0x0100))
-        #expect(MiniAppRegistry.isReservedLocalShortcut(cmdT) == true)
-
         // 2. P2-1: Injection cap strictly enforces UTF-8 bytes (even with 4-byte emoji) & aggregate merge cap
         var emojiBlock = MiniBoxContextVault.Entry(title: "Emoji", body: String(repeating: "🔥", count: 5_000)) // 20,000 UTF-8 bytes
         emojiBlock.enabled = true

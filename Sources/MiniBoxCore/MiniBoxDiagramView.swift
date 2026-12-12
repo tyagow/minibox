@@ -48,7 +48,8 @@ public struct MiniBoxDiagramView: View {
             }
             if let focus { walker(focus) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Without the minimum, the drawing sets its own width and the view never gets narrower again.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width = $0 }
         .focusable().focusEffectDisabled()
         .onKeyPress(.rightArrow) { walk(1) }

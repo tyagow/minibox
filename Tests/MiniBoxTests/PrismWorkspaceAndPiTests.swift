@@ -384,9 +384,9 @@ struct PrismWorkspaceAndPiTests {
         #expect(!agentArgs.contains("--system-prompt"))
     }
 
-    @Test("PrismCardHostState stashes and restores unsent Quick Chat drafts across app switches ")
+    @Test("An unsent question and its folder stay in their own conversation")
     @MainActor
-    func hostStatePreservesUnsentDraftAcrossSessionSwitches() throws {
+    func unsentDraftStaysInItsConversation() throws {
         let dirA = FileManager.default.temporaryDirectory
             .appendingPathComponent("prism-draft-a-\(UUID().uuidString)", isDirectory: true)
         let dirB = FileManager.default.temporaryDirectory
@@ -410,19 +410,15 @@ struct PrismWorkspaceAndPiTests {
         sessionB.setWorkspacePath(dirB.path, autoEnableFullPower: false)
         sessionB.commandText = "Summarize this Chrome tab"
 
-        let host = PrismCardHostState(initialSession: sessionA)
-        host.pushSession(sessionB)
-        #expect(host.activeSession.sessionID == sessionB.sessionID)
-
-        // Opening it again pops App A's stashed live session with unsent draft & workspace intact
-        let restoredA = try #require(host.popStashedDraftSession(id: sessionA.sessionID))
-        host.pushSession(restoredA)
-        #expect(host.activeSession.commandText == "Explain why migration 042 locks the table")
-        #expect(host.activeSession.workspacePath == dirA.standardizedFileURL.path)
-
-        // And App B's unsent prompt was stashed cleanly too.
-        let restoredB = try #require(host.popStashedDraftSession(id: sessionB.sessionID))
-        #expect(restoredB.commandText == "Summarize this Chrome tab")
-        #expect(restoredB.workspacePath == dirB.standardizedFileURL.path)
+        let desk = ChatCoordinator()
+        desk.show(sessionA, in: desk.main)
+        desk.show(sessionB, in: desk.main)
+        #expect(desk.drafts(besides: sessionB).map(\.sessionID) == [sessionA.sessionID])
+        let opened = desk.open(sessionA.sessionID, in: desk.main)
+        #expect(opened && desk.main.session === sessionA)
+        #expect(sessionA.commandText == "Explain why migration 042 locks the table")
+        #expect(sessionA.workspacePath == dirA.standardizedFileURL.path)
+        #expect(desk.session(id: sessionB.sessionID) === sessionB && sessionB.commandText == "Summarize this Chrome tab")
+        #expect(sessionB.workspacePath == dirB.standardizedFileURL.path)
     }
 }
