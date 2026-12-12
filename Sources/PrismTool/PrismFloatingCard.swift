@@ -5741,10 +5741,6 @@ private struct PrismModelSwitcherPopover: View {
     @State private var customEndpointDraft: String = ""
     @State private var customCommandDraft: String = ""
 
-    private static let localBackends: [MiniBoxAIBackend] = [.splashLocal, .ollama, .lmStudio]
-    private static let cliBackends: [MiniBoxAIBackend] = [.codexCLI, .claudeCLI, .piCLI, .customCLI]
-    private static let cloudBackends: [MiniBoxAIBackend] = [.openAI, .anthropic, .gemini, .openRouter, .openAICompatible]
-
     private var activeProfile: PrismProfile {
         session.effectiveProfile
     }
@@ -5764,12 +5760,11 @@ private struct PrismModelSwitcherPopover: View {
 
     private var modelOptions: [MiniBoxModelOption] {
         var list = catalogState.models
-        let trimmed = activeProfile.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty && !list.contains(where: { $0.id == trimmed }) {
-            list.insert(
-                MiniBoxModelOption(id: trimmed, displayName: trimmed, badge: "Custom"),
-                at: 0
-            )
+        let id = modelPickerBinding.wrappedValue
+        if !list.contains(where: { $0.id == id }) {
+            let tier = MiniBoxSplashTier.from(profile: activeProfile)
+            list.insert(MiniBoxModelOption(id: id, displayName: tier?.displayName,
+                                           badge: tier == nil ? "Custom" : "Local"), at: 0)
         }
         return list
     }
@@ -5779,293 +5774,260 @@ private struct PrismModelSwitcherPopover: View {
         return "\(activeBackend.rawValue)|\(activeProfile.endpointURL)|\(hasKey ? "k1" : "k0")"
     }
 
+    private enum Category: String, CaseIterable {
+        case local = "Local", cli = "CLI / MCP", cloud = "Cloud"
+
+        var providers: [MiniBoxAIBackend] {
+            switch self {
+            case .local: [.splashLocal, .ollama, .lmStudio]
+            case .cli: [.codexCLI, .claudeCLI, .piCLI, .customCLI]
+            case .cloud: [.openAI, .anthropic, .gemini, .openRouter, .openAICompatible]
+            }
+        }
+    }
+
+    @State private var browsing: Category?
+    @State private var showCustomID: Bool?
+    @FocusState private var editingID: Bool
+
+    private var category: Category {
+        browsing ?? (activeBackend.isLocal ? .local : activeBackend.usesHTTP ? .cloud : .cli)
+    }
+
+    private var customIDExpanded: Bool {
+        showCustomID ?? (!activeProfile.model.isEmpty && MiniBoxSplashTier.from(profile: activeProfile) == nil
+            && !catalogState.models.contains { $0.id == activeProfile.model })
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(11)) {
-            // Header
-            HStack(alignment: .center, spacing: metrics.space(7)) {
-                Image(systemName: "cpu")
-                    .font(.system(size: metrics.icon(11.5), weight: .bold))
-                    .foregroundStyle(prismAccent)
-                VStack(alignment: .leading, spacing: metrics.space(1)) {
-                    Text("Modelo, Harness & Effort")
-                        .font(metrics.font(12, weight: .bold))
-                        .foregroundStyle(.white)
-                    Text("Mantém o histórico e a memória do chat")
-                        .font(metrics.font(10))
-                        .foregroundStyle(.white.opacity(0.48))
-                }
-                Spacer(minLength: 6)
-                Text(session.profileOverride != nil ? "Custom" : "Auto · \(session.chatMode.routingTier.shortLabel)")
-                    .font(metrics.font(9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(session.profileOverride != nil ? prismAccent : MiniBoxTheme.signalGreen)
-                    .padding(.horizontal, metrics.space(6.5))
-                    .padding(.vertical, metrics.space(2.5))
-                    .background(
-                        Capsule().fill((session.profileOverride != nil ? prismAccent : MiniBoxTheme.signalGreen).opacity(0.16))
-                    )
-                    .overlay(
-                        Capsule().strokeBorder((session.profileOverride != nil ? prismAccent : MiniBoxTheme.signalGreen).opacity(0.45), lineWidth: 0.6)
-                    )
-            }
-
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-
-            // 1. Harness / Backend grouped chips
-            VStack(alignment: .leading, spacing: metrics.space(7)) {
-                sectionHeader("HARNESS / PROVIDER")
-
-                backendGroupRow(label: "Local", backends: Self.localBackends)
-                backendGroupRow(label: "CLI / MCP", backends: Self.cliBackends)
-                backendGroupRow(label: "Cloud API", backends: Self.cloudBackends)
-            }
-
+        MiniBoxPopoverShell(size: .studio) {
+            MiniBoxPopoverHeader(icon: "cpu", accent: prismAccent, title: "Modelo, Harness & Effort",
+                                 subtitle: "O histórico e a memória do chat são mantidos.",
+                                 badge: session.profileOverride == nil ? "Auto · \(session.chatMode.routingTier.shortLabel)" : "Manual")
+            providers
             if activeBackend == .splashLocal && !splash.installedTiers.isEmpty {
                 splashSwitcher
-            }
-
-            // Optional endpoint / custom command field for OpenAI-Compatible or Custom CLI
-            if activeBackend == .openAICompatible {
-                VStack(alignment: .leading, spacing: metrics.space(4)) {
-                    sectionHeader("ENDPOINT URL")
-                    TextField(activeBackend.defaultEndpointURL, text: $customEndpointDraft)
-                        .textFieldStyle(.plain)
-                        .font(metrics.font(11, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, metrics.space(8))
-                        .padding(.vertical, metrics.space(5.5))
-                        .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
-                        .onSubmit { applyEndpointDraft() }
-                        .onChange(of: customEndpointDraft) { _, _ in applyEndpointDraft() }
+            } else if activeBackend == .openAICompatible {
+                MiniBoxPopoverSection(title: "Endpoint URL") {
+                    field(activeBackend.defaultEndpointURL, text: $customEndpointDraft)
+                        .onChange(of: customEndpointDraft) { applyEndpointDraft() }
                 }
             } else if activeBackend == .customCLI {
-                VStack(alignment: .leading, spacing: metrics.space(4)) {
-                    sectionHeader("CUSTOM CLI COMMAND")
-                    TextField("Shell command (reads stdin)", text: $customCommandDraft)
-                        .textFieldStyle(.plain)
-                        .font(metrics.font(11, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, metrics.space(8))
-                        .padding(.vertical, metrics.space(5.5))
-                        .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
-                        .onSubmit { applyCustomCommandDraft() }
-                        .onChange(of: customCommandDraft) { _, _ in applyCustomCommandDraft() }
+                MiniBoxPopoverSection(title: "Comando CLI personalizado") {
+                    field("Comando que lê stdin", text: $customCommandDraft)
+                        .onChange(of: customCommandDraft) { applyCustomCommandDraft() }
                 }
             }
-
-            // 2. Model selector (catalog dropdown + editable custom ID)
-            VStack(alignment: .leading, spacing: metrics.space(6)) {
+            modelSelector
+            MiniBoxPopoverSection(title: "Effort / Thinking") {
                 HStack(spacing: metrics.space(6)) {
-                    sectionHeader("MODELO")
-                    Spacer()
-                    if activeBackend.usesHTTP {
-                        HStack(spacing: metrics.space(4)) {
-                            if catalogState.isLoading {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .scaleEffect(0.75)
-                            } else if catalogState.source == .live {
-                                Circle()
-                                    .fill(MiniBoxTheme.signalGreen)
-                                    .frame(width: 5, height: 5)
-                                Text("Live (\(catalogState.models.count))")
-                                    .font(metrics.font(9.5, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.55))
-                            }
-                            Button {
-                                Task {
-                                    await catalog.refreshModels(
-                                        for: activeBackend,
-                                        endpointURL: activeProfile.endpointURL,
-                                        apiKey: activeProfile.apiKey,
-                                        apiKeyEnvVar: activeProfile.apiKeyEnvVar,
-                                        force: true
-                                    )
-                                }
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.65))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(catalogState.isLoading)
-                            .help("Atualizar lista de modelos de \(activeBackend.shortName)")
-                        }
-                    }
-                }
-
-                Picker("Modelo", selection: modelPickerBinding) {
-                    ForEach(modelOptions) { option in
-                        Text(option.menuTitle).tag(option.id)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: .infinity)
-
-                HStack(spacing: metrics.space(6)) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: metrics.icon(9.5), weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.42))
-                    TextField("Custom model ID (ex: \(activeBackend.defaultModel))", text: $customModelDraft)
-                        .textFieldStyle(.plain)
-                        .font(metrics.font(11, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .onSubmit {
-                            applyCustomModelDraft()
-                        }
-                        .onChange(of: customModelDraft) { _, newValue in
-                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty, trimmed != activeProfile.model else { return }
-                            applyCustomModelDraft()
-                        }
-                }
-                .padding(.horizontal, metrics.space(8))
-                .padding(.vertical, metrics.space(5.5))
-                .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
-            }
-
-            // 3. Effort / Thinking segmented pills
-            VStack(alignment: .leading, spacing: metrics.space(6)) {
-                sectionHeader("EFFORT / THINKING")
-                HStack(spacing: metrics.space(4)) {
                     ForEach(PrismEffort.allCases) { effort in
-                        let isSelected = activeProfile.effort == effort
-                        Button {
+                        MiniBoxPopoverSegment(effort.label, selected: activeProfile.effort == effort, accent: prismAccent) {
                             var updated = activeProfile
                             updated.effort = effort
                             session.setProfileOverride(updated)
-                        } label: {
-                            Text(shortEffortLabel(effort))
-                                .font(metrics.font(10.5, weight: isSelected ? .bold : .medium))
-                                .foregroundStyle(isSelected ? .white : .white.opacity(0.66))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, metrics.space(5))
-                                .background(
-                                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
-                                        .fill(isSelected ? prismAccent.opacity(0.42) : Color.white.opacity(0.05))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
-                                        .strokeBorder(isSelected ? prismAccent.opacity(0.75) : Color.white.opacity(0.09), lineWidth: 0.7)
-                                )
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
-
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-
-            // 4. Footer actions
-            HStack(spacing: metrics.space(6)) {
-                Button {
-                    let tier = session.chatMode.routingTier
-                    let current = session.resolvedExecutionProfile(for: tier)
-                    PrismConfigStore.shared.routing[tier] = current
-                    ToastHUD.shared.show(
-                        title: "Padrão \(tier.shortLabel) atualizado",
-                        subtitle: current.badgeLabel,
-                        symbolName: "checkmark.circle.fill",
-                        accent: prismAccent
-                    )
-                } label: {
-                    HStack(spacing: metrics.space(4)) {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: metrics.icon(9), weight: .semibold))
-                        Text("Usar como padrão (\(session.chatMode.routingTier.shortLabel))")
-                            .font(metrics.font(10.5, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.white.opacity(0.88))
-                    .padding(.horizontal, metrics.space(8.5))
-                    .padding(.vertical, metrics.space(5))
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.65))
-                }
-                .buttonStyle(.plain)
-                .help("Salvar este modelo/harness como padrão global para \(session.chatMode.routingTier.label)")
-
-                Spacer(minLength: 4)
-
-                Button {
-                    session.setProfileOverride(nil)
-                    syncDraftsFromSession()
-                } label: {
-                    HStack(spacing: metrics.space(4)) {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: metrics.icon(9), weight: .semibold))
-                        Text("Padrão automático")
-                            .font(metrics.font(10.5, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(session.profileOverride != nil ? prismAccent : .white.opacity(0.32))
-                    .padding(.horizontal, metrics.space(8.5))
-                    .padding(.vertical, metrics.space(5))
-                    .background(Capsule().fill(session.profileOverride != nil ? prismAccent.opacity(0.16) : Color.white.opacity(0.03)))
-                    .overlay(Capsule().strokeBorder(session.profileOverride != nil ? prismAccent.opacity(0.45) : Color.white.opacity(0.06), lineWidth: 0.65))
-                }
-                .buttonStyle(.plain)
-                .disabled(session.profileOverride == nil)
-                .help("Voltar ao roteamento automático global por modo")
-            }
+            footer
         }
-        .padding(metrics.space(14))
-        .frame(width: 344)
-        .onAppear {
-            syncDraftsFromSession()
-        }
-        .onChange(of: session.profileOverride) { _, _ in
+        .onAppear { syncDraftsFromSession() }
+        .onChange(of: session.profileOverride) { syncDraftsFromSession() }
+        .onChange(of: activeBackend) {
+            browsing = nil
+            showCustomID = nil
             syncDraftsFromSession()
         }
         .task(id: activeBackend) {
             if activeBackend == .splashLocal { await splash.refresh() }
         }
-        .task(id: refreshTaskIdentity) {
-            guard activeBackend.usesHTTP else { return }
-            await catalog.refreshModels(
-                for: activeBackend,
-                endpointURL: activeProfile.endpointURL,
-                apiKey: activeProfile.apiKey,
-                apiKeyEnvVar: activeProfile.apiKeyEnvVar,
-                force: false
-            )
+        .task(id: refreshTaskIdentity) { await refreshModels(force: false) }
+    }
+
+    private var providers: some View {
+        MiniBoxPopoverSection(title: "Provedor") {
+            HStack(spacing: metrics.space(6)) {
+                ForEach(Category.allCases, id: \.self) { group in
+                    MiniBoxPopoverSegment(group.rawValue, selected: category == group, accent: prismAccent) {
+                        withAnimation(.easeInOut(duration: 0.16)) { browsing = group }
+                    }
+                }
+            }
+            ViewThatFits(in: .horizontal) {
+                providerRow
+                ScrollView(.horizontal) { providerRow }.fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .preferredColorScheme(.dark)
+    }
+
+    private var providerRow: some View {
+        HStack(spacing: metrics.space(7)) {
+            ForEach(category.providers) { backend in
+                Button { selectBackend(backend) } label: {
+                    MiniBoxPopoverCard(isSelected: activeBackend == backend, accent: prismAccent) {
+                        VStack(spacing: metrics.space(4)) {
+                            Text(backend == .customCLI ? "Custom" : backend.shortName)
+                                .font(metrics.font(12, weight: .semibold))
+                            HStack(spacing: metrics.space(5)) {
+                                Circle().fill(backendStatusColor(backend)).frame(width: 6, height: 6)
+                                Text(backend.isLocal ? "Local" : backend.usesHTTP ? "API" :
+                                        backend == .codexCLI || backend == .claudeCLI ? "MCP" : "CLI")
+                                    .font(metrics.font(.caption)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .fixedSize()
+                        .padding(.horizontal, metrics.space(6)).padding(.vertical, metrics.space(9))
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(backendTooltip(backend))
+            }
+        }
     }
 
     private var splashSwitcher: some View {
-        VStack(alignment: .leading, spacing: metrics.space(5)) {
-            sectionHeader("TROCAR TIER LOCAL")
-            HStack(spacing: metrics.space(5)) {
+        MiniBoxPopoverSection(title: "Splash local") {
+            HStack(spacing: metrics.space(10)) {
                 ForEach(MiniBoxSplashTier.allCases) { tier in
                     let active = splash.activeTier == tier && splash.switchingTo == nil
                     let installed = splash.installedTiers.contains(tier)
-                    Button {
-                        session.switchSplash(to: tier)
-                    } label: {
-                        HStack(spacing: metrics.space(3)) {
-                            if splash.switchingTo == tier {
-                                ProgressView().controlSize(.mini)
-                            } else if active {
-                                Circle().fill(MiniBoxTheme.signalGreen).frame(width: 5, height: 5)
+                    Button { session.switchSplash(to: tier) } label: {
+                        MiniBoxPopoverCard(isSelected: active, accent: MiniBoxTheme.signalGreen) {
+                            VStack(alignment: .leading, spacing: metrics.space(5)) {
+                                HStack(spacing: metrics.space(6)) {
+                                    Image(systemName: tier == .fast ? "bolt.fill" : "brain")
+                                        .foregroundStyle(tier == .fast ? MiniBoxTheme.signalAmber : Color.purple)
+                                    Text(tier == .fast ? "Fast" : "Deep").font(metrics.font(.headline)).foregroundStyle(.primary)
+                                    Spacer(minLength: 0)
+                                    if splash.switchingTo == tier {
+                                        ProgressView().controlSize(.small)
+                                    } else if active {
+                                        Text("Ativo").font(metrics.font(11, weight: .bold))
+                                            .foregroundStyle(.mint)
+                                            .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(2))
+                                            .background(.mint.opacity(0.14), in: Capsule())
+                                    }
+                                }
+                                .frame(minHeight: metrics.controlHeight(19))
+                                Text(tier.displayName).font(metrics.font(13, weight: .semibold)).foregroundStyle(.primary)
+                                Text(":\(String(tier.port)) · \(tier == .fast ? "MoE · 1M ctx" : "Denso · 256K ctx")")
+                                    .foregroundStyle(.secondary)
+                                Text(tier == .fast ? "~80 tok/s" : "Raciocínio").foregroundStyle(.secondary)
                             }
-                            Text("\(tier.shortBadge) (:\(tier.port))")
-                                .font(metrics.font(10, weight: .semibold))
-                                .lineLimit(1).minimumScaleFactor(0.8)
+                            .font(metrics.font(.callout))
+                            .padding(metrics.space(12))
+                            .frame(maxHeight: .infinity, alignment: .topLeading)
                         }
-                        .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(26))
-                        .background(Capsule().fill(active ? MiniBoxTheme.signalGreen.opacity(0.16) : Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .disabled(!installed || splash.switchingTo != nil)
-                    .help(active ? "Ativo agora · \(tier.summary)" : installed ? tier.summary : "Não instalado")
+                    .help(installed ? tier.summary : "Não instalado")
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             Text(splash.statusMessage ?? "48 GB RAM · troca exclusiva automática")
-                .font(metrics.font(10)).foregroundStyle(.white.opacity(0.62))
+                .font(metrics.font(.caption)).foregroundStyle(.secondary)
+        }
+    }
+
+    private func field(_ placeholder: String, text: Binding<String>) -> some View {
+        MiniBoxPopoverCard {
+            TextField(placeholder, text: text).textFieldStyle(.plain)
+                .font(metrics.font(.mono)).padding(metrics.space(10))
+        }
+    }
+
+    private func refreshModels(force: Bool) async {
+        guard activeBackend.usesHTTP else { return }
+        await catalog.refreshModels(for: activeBackend, endpointURL: activeProfile.endpointURL,
+                                    apiKey: activeProfile.apiKey, apiKeyEnvVar: activeProfile.apiKeyEnvVar,
+                                    force: force)
+    }
+
+    private var modelSelector: some View {
+        let state = catalogState
+        let selection = modelPickerBinding.wrappedValue
+        let label = MiniBoxSplashTier.from(profile: activeProfile)?.displayName ??
+            (selection == "auto" ? "Automático" : state.models.first { $0.id == selection }?.displayName ?? selection)
+        return MiniBoxPopoverSection(title: "Modelo · \(activeBackend.shortName)", trailing: {
+            if state.isLoading {
+                ProgressView().controlSize(.small)
+            } else {
+                Text("\(state.source == .live ? "Live · " : "")\(state.models.count)")
+                    .font(metrics.font(11, weight: .semibold)).monospacedDigit()
+                    .padding(.horizontal, metrics.space(8)).padding(.vertical, metrics.space(2))
+                    .background(MiniBoxTheme.subtleHover, in: Capsule())
+            }
+            if activeBackend.usesHTTP {
+                Button { Task { await refreshModels(force: true) } } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain).disabled(state.isLoading)
+                .help("Atualizar modelos de \(activeBackend.shortName)")
+            }
+        }) {
+            Menu {
+                Picker("Modelo", selection: modelPickerBinding) {
+                    ForEach(modelOptions) { option in Text(option.menuTitle).tag(option.id) }
+                }.pickerStyle(.inline)
+            } label: {
+                MiniBoxPopoverCard {
+                    HStack {
+                        Text(label).font(metrics.font(13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").font(metrics.font(.caption)).foregroundStyle(.secondary)
+                    }.padding(metrics.space(10))
+                }
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .help(selection)
+            Button {
+                let expand = !customIDExpanded
+                showCustomID = expand
+                editingID = expand
+            } label: {
+                Label("ID customizado", systemImage: customIDExpanded ? "minus" : "plus")
+                    .font(metrics.font(.callout)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            if customIDExpanded {
+                field("ID do modelo, ex. \(activeBackend.defaultModel)", text: $customModelDraft)
+                    .focused($editingID)
+                    .onChange(of: customModelDraft) { applyCustomModelDraft() }
+            }
+        }
+    }
+
+    private var footer: some View {
+        let tier = session.chatMode.routingTier
+        return MiniBoxPopoverFooter {
+            Button {
+                let current = session.resolvedExecutionProfile(for: tier)
+                PrismConfigStore.shared.routing[tier] = current
+                ToastHUD.shared.show(title: "Padrão \(tier.shortLabel) atualizado", subtitle: current.badgeLabel,
+                                     symbolName: "checkmark.circle.fill", accent: prismAccent)
+            } label: {
+                Label("Salvar como padrão (\(tier.shortLabel))", systemImage: "star.fill")
+                    .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
+                    .background(prismAccent.opacity(0.28), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+            Button {
+                session.setProfileOverride(nil)
+                browsing = nil
+                showCustomID = nil
+                syncDraftsFromSession()
+            } label: {
+                Label("Automático", systemImage: "arrow.counterclockwise")
+                    .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
+                    .background(MiniBoxTheme.subtleHover, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(session.profileOverride == nil)
+            .help("Voltar ao roteamento automático global por modo")
         }
     }
 
@@ -6083,73 +6045,20 @@ private struct PrismModelSwitcherPopover: View {
                 } else if newModel == "auto", MiniBoxSplashTier.from(profile: activeProfile) != nil {
                     updated.endpointURL = activeBackend.defaultEndpointURL
                 }
+                showCustomID = nil
                 customModelDraft = newModel
                 session.setProfileOverride(updated)
             }
         )
     }
 
-    private func backendGroupRow(label: String, backends: [MiniBoxAIBackend]) -> some View {
-        VStack(alignment: .leading, spacing: metrics.space(4)) {
-            Text(label)
-                .font(metrics.font(9.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.42))
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: metrics.space(4))], spacing: metrics.space(4)) {
-                ForEach(backends) { backend in
-                    let isSelected = activeBackend == backend
-                    let indicator = backendStatusColor(backend)
-                    Button {
-                        selectBackend(backend)
-                    } label: {
-                        HStack(spacing: metrics.space(4)) {
-                            Circle()
-                                .fill(indicator)
-                                .frame(width: 5, height: 5)
-                            Text(backend.shortName)
-                                .font(metrics.font(10.5, weight: isSelected ? .bold : .medium))
-                                .foregroundStyle(isSelected ? .white : .white.opacity(0.76))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, metrics.space(6))
-                        .padding(.vertical, metrics.space(5))
-                        .background(
-                            RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
-                                .fill(isSelected ? prismAccent.opacity(0.32) : Color.white.opacity(0.05))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous)
-                                .strokeBorder(isSelected ? prismAccent.opacity(0.72) : Color.white.opacity(0.08), lineWidth: 0.7)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help(backendTooltip(backend))
-                }
-            }
-        }
-    }
-
     private func selectBackend(_ backend: MiniBoxAIBackend) {
-        let currentEffort = activeProfile.effort
-        let nextModel: String
-        if backend == activeBackend {
-            nextModel = activeProfile.model
-        } else {
-            nextModel = backend == .splashLocal ? "auto" : catalog.preferredDefaultModel(for: backend)
-        }
+        guard backend != activeBackend else { return }
         let updated = PrismProfile(
             backend: backend,
-            model: nextModel,
-            effort: currentEffort,
-            endpointURL: backend == activeBackend ? activeProfile.endpointURL : backend.defaultEndpointURL,
-            apiKeyEnvVar: backend.defaultAPIKeyEnvVar,
-            apiKey: backend == activeBackend ? activeProfile.apiKey : "",
-            customCommand: backend == activeBackend ? activeProfile.customCommand : ""
+            model: backend == .splashLocal ? "auto" : catalog.preferredDefaultModel(for: backend),
+            effort: activeProfile.effort
         )
-        customModelDraft = updated.model
-        customEndpointDraft = updated.endpointURL
-        customCommandDraft = updated.customCommand
         session.setProfileOverride(updated)
     }
 
@@ -6211,23 +6120,6 @@ private struct PrismModelSwitcherPopover: View {
         }
         return backend.displayName
     }
-
-    private func shortEffortLabel(_ effort: PrismEffort) -> String {
-        switch effort {
-        case .off: return "Off"
-        case .low: return "Low"
-        case .medium: return "Med"
-        case .high: return "High"
-        case .xhigh: return "xHigh"
-        }
-    }
-
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(metrics.font(9.5, weight: .bold, design: .monospaced))
-            .tracking(0.8)
-            .foregroundStyle(.white.opacity(0.45))
-    }
 }
 
 // MARK: - Workspace / Project Context & Navigation Popover (⌘O)
@@ -6255,7 +6147,7 @@ private struct PrismWorkspacePopover: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
+        MiniBoxPopoverShell(size: .standard) {
             activeFolderHeader
 
             if activePath != nil {
@@ -6281,14 +6173,12 @@ private struct PrismWorkspacePopover: View {
 
             Toggle(isOn: $store.autoActivatePiOnFolderAttach) {
                 Text("Auto-ativar Pi Full Power ao anexar pasta")
-                    .font(metrics.font(10.5, weight: .medium))
+                    .font(metrics.font(12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.76))
             }
             .toggleStyle(.switch)
-            .controlSize(.mini)
+            .controlSize(.small)
         }
-        .padding(metrics.space(14))
-        .frame(width: 360)
         .onAppear {
             isPiInstalled = PrismWorkspaceStore.isPiCLIInstalled()
             reloadEntries()
@@ -6297,92 +6187,14 @@ private struct PrismWorkspacePopover: View {
             filterText = ""
             reloadEntries()
         }
-        .preferredColorScheme(.dark)
     }
 
     private var activeFolderHeader: some View {
-        VStack(alignment: .leading, spacing: metrics.space(8)) {
-            HStack(alignment: .center, spacing: metrics.space(8)) {
-                Image(systemName: activePath != nil ? "folder.fill" : "folder.badge.plus")
-                    .font(.system(size: metrics.icon(13), weight: .semibold))
-                    .foregroundStyle(
-                        activePath != nil
-                            ? (session.isFullPowerWorkspaceActive ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
-                            : prismAccent
-                    )
-
-                VStack(alignment: .leading, spacing: metrics.space(1.5)) {
-                    if let path = activePath {
-                        Text(session.workspaceDisplayName ?? path)
-                            .font(metrics.font(12.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(PrismWorkspaceStore.shortDisplayPath(path))
-                            .font(metrics.font(10, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.50))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    } else {
-                        Text("Pasta / Projeto")
-                            .font(metrics.font(12.5, weight: .bold))
-                            .foregroundStyle(.white)
-                        Text("Anexe uma pasta para navegar e ativar Pi Full Power")
-                            .font(metrics.font(10))
-                            .foregroundStyle(.white.opacity(0.50))
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: 4)
-
-                if let path = activePath {
-                    let parent = PrismWorkspaceStore.parentDirectory(of: path)
-                    Button {
-                        if let parent {
-                            session.setWorkspacePath(parent, autoEnableFullPower: false)
-                        }
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: metrics.icon(10), weight: .bold))
-                            .foregroundStyle(parent != nil ? .white.opacity(0.86) : .white.opacity(0.24))
-                            .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(parent == nil)
-                    .help("Subir para a pasta pai")
-
-                    let pinned = store.isPinned(path: path)
-                    Button {
-                        if pinned {
-                            store.unpinProject(path: path)
-                        } else {
-                            store.pinProject(path: path)
-                        }
-                    } label: {
-                        Image(systemName: pinned ? "star.fill" : "star")
-                            .font(.system(size: metrics.icon(10), weight: .semibold))
-                            .foregroundStyle(pinned ? MiniBoxTheme.signalAmber : .white.opacity(0.75))
-                            .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
-                    }
-                    .buttonStyle(.plain)
-                    .help(pinned ? "Desafixar projeto" : "Fixar projeto (⭐)")
-
-                    Button {
-                        session.setWorkspacePath(nil)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: metrics.icon(9.5), weight: .bold))
-                            .foregroundStyle(.white.opacity(0.66))
-                            .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Desanexar pasta desta conversa")
-                }
-            }
-
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            MiniBoxPopoverHeader(icon: activePath == nil ? "folder.badge.plus" : "folder.fill", accent: prismAccent,
+                                 title: session.workspaceDisplayName ?? "Pasta / Projeto",
+                                 subtitle: activePath.map { PrismWorkspaceStore.shortDisplayPath($0) }
+                                     ?? "Anexe uma pasta para navegar e ativar o Pi Full Power.")
             HStack(spacing: metrics.space(6)) {
                 Button {
                     chooseFolderViaPanel()
@@ -6391,7 +6203,7 @@ private struct PrismWorkspacePopover: View {
                         Image(systemName: "folder.badge.plus")
                             .font(.system(size: metrics.icon(10), weight: .semibold))
                         Text("Escolher…")
-                            .font(metrics.font(11, weight: .semibold))
+                            .font(metrics.font(12, weight: .semibold))
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, metrics.space(10))
@@ -6412,10 +6224,10 @@ private struct PrismWorkspacePopover: View {
                     } label: {
                         HStack(spacing: metrics.space(4)) {
                             Image(systemName: pinned ? "star.fill" : "star")
-                                .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                                .font(.system(size: metrics.icon(12), weight: .semibold))
                                 .foregroundStyle(pinned ? MiniBoxTheme.signalAmber : .white.opacity(0.72))
                             Text(pinned ? "Fixado" : "Fixar")
-                                .font(metrics.font(10.5, weight: .semibold))
+                                .font(metrics.font(12, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.86))
                         }
                         .padding(.horizontal, metrics.space(9))
@@ -6427,7 +6239,37 @@ private struct PrismWorkspacePopover: View {
                 }
 
                 Spacer(minLength: 4)
+                if let path = activePath {
+                    let parent = PrismWorkspaceStore.parentDirectory(of: path)
+                    Button {
+                        if let parent {
+                            session.setWorkspacePath(parent, autoEnableFullPower: false)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: metrics.icon(10), weight: .bold))
+                            .foregroundStyle(parent != nil ? .white.opacity(0.86) : .white.opacity(0.24))
+                            .frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(parent == nil)
+                    .help("Subir para a pasta pai")
+
+                    Button {
+                        session.setWorkspacePath(nil)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: metrics.icon(12), weight: .bold))
+                            .foregroundStyle(.white.opacity(0.66))
+                            .frame(width: 22, height: 22)
+                            .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Desanexar pasta desta conversa")
+                }
             }
+
         }
     }
 
@@ -6442,7 +6284,7 @@ private struct PrismWorkspacePopover: View {
                         .foregroundStyle(MiniBoxTheme.signalGreen)
                         .padding(.top, metrics.space(1))
                     Text("Full Power Ativo (\(backend.shortName)) — acesso real a read/bash/edit/write nesta pasta")
-                        .font(metrics.font(10.5, weight: .semibold))
+                        .font(metrics.font(12, weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.signalGreen.opacity(0.95))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -6461,10 +6303,10 @@ private struct PrismWorkspacePopover: View {
                 HStack(spacing: metrics.space(8)) {
                     HStack(spacing: metrics.space(5)) {
                         Image(systemName: "eye.fill")
-                            .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                            .font(.system(size: metrics.icon(12), weight: .semibold))
                             .foregroundStyle(MiniBoxTheme.signalAmber)
-                        Text("Modo Leitura (HTTP)")
-                            .font(metrics.font(10.5, weight: .semibold))
+                        Text("Leitura · HTTP")
+                            .font(metrics.font(12, weight: .semibold))
                             .foregroundStyle(MiniBoxTheme.signalAmber)
                     }
 
@@ -6476,8 +6318,8 @@ private struct PrismWorkspacePopover: View {
                         HStack(spacing: metrics.space(4)) {
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: metrics.icon(9), weight: .bold))
-                            Text("Ativar Pi Full Power (Qwen 4)")
-                                .font(metrics.font(10, weight: .bold))
+                            Text("Ativar Pi Full Power")
+                                .font(metrics.font(12, weight: .bold))
                                 .lineLimit(1)
                         }
                         .foregroundStyle(.white)
@@ -6508,24 +6350,17 @@ private struct PrismWorkspacePopover: View {
     }
 
     private func explorerSection(for path: String) -> some View {
-        VStack(alignment: .leading, spacing: metrics.space(6)) {
-            HStack(spacing: metrics.space(6)) {
-                sectionHeader("EXPLORAR PASTA")
-                Spacer()
-                Text("\(entries.count) itens · clique pasta p/ abrir · arquivo p/ @")
-                    .font(metrics.font(9, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.40))
-                    .lineLimit(1)
-            }
-
+        MiniBoxPopoverSection(title: "Explorar pasta", trailing: {
+            Text("\(entries.count) itens").font(metrics.font(.caption)).foregroundStyle(.secondary)
+        }) {
             if entries.count > 10 {
                 HStack(spacing: metrics.space(5)) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: metrics.icon(9.5)))
+                        .font(.system(size: metrics.icon(12)))
                         .foregroundStyle(.white.opacity(0.45))
                     TextField("Filtrar arquivos e subpastas…", text: $filterText)
                         .textFieldStyle(.plain)
-                        .font(metrics.font(10.5))
+                        .font(metrics.font(12))
                         .foregroundStyle(.white)
                     if !filterText.isEmpty {
                         Button {
@@ -6546,7 +6381,7 @@ private struct PrismWorkspacePopover: View {
 
             if filteredEntries.isEmpty {
                 Text(entries.isEmpty ? "Pasta vazia" : "Nenhum item corresponde ao filtro")
-                    .font(metrics.font(10.5))
+                    .font(metrics.font(12))
                     .foregroundStyle(.white.opacity(0.42))
                     .padding(.vertical, metrics.space(6))
             } else {
@@ -6567,7 +6402,7 @@ private struct PrismWorkspacePopover: View {
                                         .frame(width: metrics.icon(14))
 
                                     Text(entry.isDirectory ? "\(entry.name)/" : entry.name)
-                                        .font(metrics.font(11, weight: entry.isDirectory ? .semibold : .regular, design: .monospaced))
+                                        .font(metrics.font(12, weight: entry.isDirectory ? .semibold : .regular, design: .monospaced))
                                         .foregroundStyle(.white.opacity(entry.isDirectory ? 0.92 : 0.80))
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -6576,11 +6411,11 @@ private struct PrismWorkspacePopover: View {
 
                                     if entry.isDirectory {
                                         Image(systemName: "chevron.right")
-                                            .font(.system(size: metrics.icon(8.5), weight: .semibold))
+                                            .font(.system(size: metrics.icon(11), weight: .semibold))
                                             .foregroundStyle(.white.opacity(0.36))
                                     } else {
                                         Text("@")
-                                            .font(metrics.font(9.5, weight: .bold, design: .monospaced))
+                                            .font(metrics.font(11, weight: .bold, design: .monospaced))
                                             .foregroundStyle(prismAccent.opacity(0.82))
                                     }
                                 }
@@ -6596,14 +6431,13 @@ private struct PrismWorkspacePopover: View {
                         }
                     }
                 }
-                .frame(maxHeight: 164)
+                .frame(height: min(210, CGFloat(filteredEntries.count) * metrics.controlHeight(30)))
             }
         }
     }
 
     private var pinnedProjectsSection: some View {
-        VStack(alignment: .leading, spacing: metrics.space(5)) {
-            sectionHeader("PROJETOS FIXADOS (⭐)")
+        MiniBoxPopoverSection(title: "Projetos fixados") {
             ForEach(store.savedProjects.prefix(6)) { project in
                 let isCurrent = activePath == project.path
                 HStack(spacing: metrics.space(6)) {
@@ -6612,16 +6446,16 @@ private struct PrismWorkspacePopover: View {
                     } label: {
                         HStack(spacing: metrics.space(6)) {
                             Image(systemName: isCurrent ? "checkmark.circle.fill" : "star.fill")
-                                .font(.system(size: metrics.icon(9.5), weight: .semibold))
+                                .font(.system(size: metrics.icon(12), weight: .semibold))
                                 .foregroundStyle(isCurrent ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
                                 .frame(width: metrics.icon(13))
                             VStack(alignment: .leading, spacing: 0.5) {
                                 Text(project.name)
-                                    .font(metrics.font(11, weight: .semibold))
+                                    .font(metrics.font(12, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.92))
                                     .lineLimit(1)
                                 Text(PrismWorkspaceStore.shortDisplayPath(project.path))
-                                    .font(metrics.font(9.5, design: .monospaced))
+                                    .font(metrics.font(11, design: .monospaced))
                                     .foregroundStyle(.white.opacity(0.42))
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -6648,7 +6482,7 @@ private struct PrismWorkspacePopover: View {
                         store.unpinProject(path: project.path)
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: metrics.icon(8.5), weight: .bold))
+                            .font(.system(size: metrics.icon(11), weight: .bold))
                             .foregroundStyle(.white.opacity(0.45))
                             .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
                     }
@@ -6666,8 +6500,7 @@ private struct PrismWorkspacePopover: View {
     }
 
     private var recentFoldersSection: some View {
-        VStack(alignment: .leading, spacing: metrics.space(5)) {
-            sectionHeader("PASTAS RECENTES")
+        MiniBoxPopoverSection(title: "Pastas recentes") {
             ForEach(store.recentFolders.prefix(5), id: \.self) { path in
                 let isCurrent = activePath == path
                 let name = URL(fileURLWithPath: path).lastPathComponent
@@ -6676,15 +6509,15 @@ private struct PrismWorkspacePopover: View {
                 } label: {
                     HStack(spacing: metrics.space(6)) {
                         Image(systemName: isCurrent ? "checkmark.circle.fill" : "clock")
-                            .font(.system(size: metrics.icon(9.5), weight: .medium))
+                            .font(.system(size: metrics.icon(12), weight: .medium))
                             .foregroundStyle(isCurrent ? MiniBoxTheme.signalGreen : .white.opacity(0.46))
                             .frame(width: metrics.icon(13))
                         Text(name.isEmpty ? "/" : name)
-                            .font(metrics.font(10.5, weight: .semibold))
+                            .font(metrics.font(12, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.88))
                             .lineLimit(1)
                         Text(PrismWorkspaceStore.shortDisplayPath(path))
-                            .font(metrics.font(9.5, design: .monospaced))
+                            .font(metrics.font(11, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.40))
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -6726,13 +6559,6 @@ private struct PrismWorkspacePopover: View {
         NSApp?.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         session.setWorkspacePath(url.path)
-    }
-
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(metrics.font(9.5, weight: .bold, design: .monospaced))
-            .tracking(0.8)
-            .foregroundStyle(.white.opacity(0.45))
     }
 }
 
@@ -6780,55 +6606,32 @@ struct PrismShortcutsHelperPopover: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(11)) {
-            HStack(spacing: metrics.space(6)) {
-                Image(systemName: "keyboard")
-                    .font(.system(size: metrics.icon(11), weight: .semibold))
-                    .foregroundStyle(prismAccent)
-                Text("Atalhos Prism")
-                    .font(metrics.font(12, weight: .bold))
-                    .foregroundStyle(.white)
-                Spacer()
-                Text("?")
-                    .font(metrics.font(10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.45))
-            }
-
+        MiniBoxPopoverShell(size: .compact) {
+            MiniBoxPopoverHeader(icon: "keyboard", accent: prismAccent, title: "Atalhos",
+                                 subtitle: "Prism e Spatial Stage", badge: "?")
             section(title: "Global", rows: Self.globalShortcuts)
-
-            Rectangle()
-                .fill(Color.white.opacity(0.08))
-                .frame(height: 1)
-
+            Divider()
             section(title: "No Prism / Stage", rows: Self.localShortcuts)
         }
-        .padding(metrics.space(13))
-        .frame(width: 280)
-        .preferredColorScheme(.dark)
     }
 
     private func section(title: String, rows: [ShortcutRow]) -> some View {
-        VStack(alignment: .leading, spacing: metrics.space(6)) {
-            Text(title.uppercased())
-                .font(metrics.font(9.5, weight: .bold, design: .monospaced))
-                .tracking(0.8)
-                .foregroundStyle(.white.opacity(0.48))
-
+        MiniBoxPopoverSection(title: title) {
             ForEach(rows) { row in
                 HStack(spacing: metrics.space(8)) {
                     Text(row.label)
-                        .font(metrics.font(11.5, weight: .medium))
+                        .font(metrics.font(12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.88))
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 6)
                     HStack(spacing: metrics.space(3)) {
                         ForEach(Array(row.keys.enumerated()), id: \.offset) { idx, key in
                             if idx > 0 {
                                 Text("+")
-                                    .font(metrics.font(9.5, weight: .semibold))
+                                    .font(metrics.font(11, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.35))
                             }
-                            keycap(key)
+                            keycap(key).fixedSize()
                         }
                     }
                 }
@@ -6838,7 +6641,7 @@ struct PrismShortcutsHelperPopover: View {
 
     private func keycap(_ text: String) -> some View {
         Text(text)
-            .font(metrics.font(10, weight: .semibold, design: .monospaced))
+            .font(metrics.font(11, weight: .semibold, design: .monospaced))
             .foregroundStyle(.white.opacity(0.92))
             .padding(.horizontal, metrics.space(6))
             .frame(minHeight: metrics.controlHeight(19))

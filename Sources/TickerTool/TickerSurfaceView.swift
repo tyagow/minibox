@@ -254,26 +254,29 @@ private struct TickerSurfaceContent: View {
     }
 
     private var waitingDrawer: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: metrics.space(12)) {
-                ForEach(store.waitingItems) { item in
-                    Text("\(item.source) · \(item.text)").font(metrics.font(.headline)).lineLimit(2)
-                    if let matcher = store.returns.condition(for: item)?.matcher {
-                        Text("\(matcher.sourceContains) · \(matcher.kind.rawValue)").foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Button("Trazer de volta agora") {
-                            store.returns.cancel(item.id)
-                            showWaiting = false
-                            controller.open(item)
-                        }.foregroundStyle(.mint)
-                        Spacer()
-                        Button("Cancelar espera") { store.returns.cancel(item.id) }
-                    }
-                    Divider()
+        MiniBoxPopoverShell(size: .compact) {
+            MiniBoxPopoverHeader(icon: "clock", accent: .mint, title: "Em espera",
+                                 subtitle: "Retorno por condição", badge: "\(store.waitingItems.count)")
+            ForEach(store.waitingItems) { item in
+                MiniBoxPopoverCard {
+                    VStack(alignment: .leading, spacing: metrics.space(8)) {
+                        Text("\(item.source) · \(item.text)").font(metrics.font(.headline)).lineLimit(2)
+                        if let matcher = store.returns.condition(for: item)?.matcher {
+                            Text("\(matcher.sourceContains) · \(matcher.kind.rawValue)").foregroundStyle(.secondary)
+                        }
+                        MiniBoxPopoverFooter {
+                            Button("Trazer de volta") {
+                                store.returns.cancel(item.id)
+                                showWaiting = false
+                                controller.open(item)
+                            }.foregroundStyle(.mint)
+                            Spacer(minLength: 0)
+                            Button("Cancelar espera") { store.returns.cancel(item.id) }
+                        }.buttonStyle(.plain)
+                    }.padding(metrics.space(12))
                 }
-            }.padding(metrics.space(14))
-        }.frame(width: 320, height: min(320, CGFloat(store.waitingItems.count) * 130))
+            }
+        }
     }
 
     private var filterStrip: some View {
@@ -328,8 +331,9 @@ private struct TickerSurfaceContent: View {
     }
 
     private var presets: some View {
-        VStack(alignment: .leading, spacing: metrics.space(12)) {
-            Text("Filtros salvos").font(metrics.font(.headline))
+        MiniBoxPopoverShell(size: .compact) {
+            MiniBoxPopoverHeader(icon: "line.3.horizontal.decrease.circle", accent: .mint, title: "Filtros salvos",
+                                 subtitle: "Salve ou aplique uma seleção.", badge: "\(state.savedFilterViews.count)")
             HStack {
                 TextField("Nome da seleção", text: $viewName)
                 Button("Salvar") {
@@ -338,26 +342,27 @@ private struct TickerSurfaceContent: View {
                     showViews = false
                 }.disabled(viewName.trimmingCharacters(in: .whitespaces).isEmpty || state.pinnedFilters.isEmpty)
             }
-            ScrollView {
-                VStack(spacing: metrics.space(10)) {
-                    ForEach(state.savedFilterViews) { view in
-                        HStack {
-                            Button(view.name) { controller.changeFilters(view.filters); showViews = false }
-                            Spacer()
-                            Button {
-                                if view.fromDeck { controller.deckStore.removeWidget(id: view.id) }
-                                else { state.savedFilterViews.removeAll { $0.id == view.id } }
-                            } label: { Image(systemName: "trash") }
-                        }
+            if !state.savedFilterViews.isEmpty {
+                Divider()
+                ForEach(state.savedFilterViews) { view in
+                    HStack {
+                        Button(view.name) { controller.changeFilters(view.filters); showViews = false }
+                        Spacer()
+                        Button {
+                            if view.fromDeck { controller.deckStore.removeWidget(id: view.id) }
+                            else { state.savedFilterViews.removeAll { $0.id == view.id } }
+                        } label: { Image(systemName: "trash") }
                     }
                 }
-            }.frame(height: min(260, CGFloat(state.savedFilterViews.count) * 30))
-        }.padding(metrics.space(16)).frame(width: 270)
+            }
+        }
     }
 
     private var appRule: some View {
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
-            Text(context.lastExternalAppName.isEmpty ? "MiniBox" : context.lastExternalAppName).font(metrics.font(.headline))
+        MiniBoxPopoverShell(size: .compact) {
+            MiniBoxPopoverHeader(icon: "macwindow", accent: .mint,
+                                 title: context.lastExternalAppName.isEmpty ? "MiniBox" : context.lastExternalAppName,
+                                 subtitle: "Configuração do Ticker neste app")
             if let rule = context.activeProfile?.surfaceRule {
                 if let frame = rule.frame { Text("\(Int(frame.width)) × \(Int(frame.height)) · \(Int(frame.minX)), \(Int(frame.minY))") }
                 if let filters = rule.filters {
@@ -376,7 +381,7 @@ private struct TickerSurfaceContent: View {
                 context.acceptSurface()
                 showApp = false
             }.disabled(context.lastExternalBundleID.isEmpty)
-        }.padding(metrics.space(16)).frame(width: 240)
+        }
     }
 
     private func suggestion(_ offer: MiniBoxAppContextStore.SurfaceSuggestion) -> some View {

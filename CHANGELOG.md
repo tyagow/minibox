@@ -3,6 +3,10 @@
 All notable user-facing improvements, polish passes, and fixes to MiniBox are recorded here.
 Format follows a clean, anti-bloat release log (newest first).
 
+## [4.0.2] — 2026-12-11
+
+- Browse local, CLI / MCP and cloud providers in ⌘M, compare Splash tiers and reveal custom model IDs on demand. Model, appearance, workspace, shortcut, context and Ticker popovers now share a layout that adapts to text size.
+
 ## [4.0.1] — 2026-12-11
 
 - Switch between **Prism**, **Juntos** and **Ticker** in one native macOS window. Hide chat with ⌘\\, toggle Ticker with ⌘T, or hide and restore the entire window with ⌥⌘E. Your layout and drafts stay in place.

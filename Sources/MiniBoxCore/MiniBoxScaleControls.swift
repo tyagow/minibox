@@ -200,7 +200,7 @@ public struct MiniBoxScaleButton: View {
             .padding(.horizontal, metrics.space(6)).frame(minHeight: metrics.controlHeight(24))
             .background(.primary.opacity(0.08), in: Capsule())
             .help("Tamanho do texto e dos controles (⌘+ / ⌘− / ⌘0)")
-            .popover(isPresented: $open) { controls.font(.system(size: 12)).buttonStyle(.automatic) }
+            .popover(isPresented: $open) { controls }
     }
 
     private static let presets = [("Compacto", 90), ("Padrão", 100), ("Leitura", 125), ("Foco", 150), ("Cinema", 180)]
@@ -212,65 +212,83 @@ public struct MiniBoxScaleButton: View {
     private var controls: some View {
         let value = store.metrics(target)
         let percentage = Int((value.text * 100).rounded())
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Aparência").font(.headline)
-                Spacer()
-                Picker("Aplicar em", selection: $everywhere) {
-                    Text("Só aqui").tag(false)
-                    Text("Tudo").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 168)
-                    .onChange(of: everywhere) { _, all in if all { store.applyEverywhere(from: scope) } }
+        let accent = Color.indigo
+        return MiniBoxPopoverShell(size: .standard) {
+            MiniBoxPopoverHeader(icon: "textformat.size", accent: accent, title: "Aparência",
+                                 subtitle: "Tamanho do texto e dos controles", badge: "\(percentage)%")
+            MiniBoxPopoverSection(title: "Aplicar em") {
+                HStack(spacing: value.space(6)) {
+                    MiniBoxPopoverSegment("Só aqui", selected: !everywhere, accent: accent) { everywhere = false }
+                    MiniBoxPopoverSegment("Tudo", selected: everywhere, accent: accent) {
+                        if !everywhere { store.applyEverywhere(from: scope) }
+                        everywhere = true
+                    }
+                }
             }
-            HStack(spacing: 5) {
-                ForEach(Self.presets, id: \.1) { preset in
-                    Button { setText(Double(preset.1) / 100) } label: {
-                        VStack(spacing: 3) {
-                            Text(preset.0).font(.system(size: 11))
-                            Text("\(preset.1)%").monospacedDigit().fontWeight(.semibold)
+            MiniBoxPopoverSection(title: "Tamanho do texto", trailing: {
+                Text("⌘−   ⌘0   ⌘+").font(value.font(.caption)).foregroundStyle(.secondary)
+            }) {
+                let columns = value.text > 1.4 ? 3 : 5
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: value.space(6)), count: columns)) {
+                    ForEach(Self.presets, id: \.1) { preset in
+                        Button { setText(Double(preset.1) / 100) } label: {
+                            MiniBoxPopoverCard(isSelected: percentage == preset.1, accent: accent) {
+                                VStack(spacing: value.space(3)) {
+                                    Text("\(preset.1)%").monospacedDigit().fontWeight(.semibold)
+                                    Text(preset.0).font(value.font(.caption)).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity).padding(.vertical, value.space(9))
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+                HStack {
+                    Button("−") { setText(value.text - 0.05) }
+                    Slider(value: Binding(get: { store.metrics(target).text }, set: setText),
+                           in: MiniBoxDisplayScale.range).accessibilityLabel("Tamanho do texto")
+                    Button("+") { setText(value.text + 0.05) }
+                }
+            }
+            MiniBoxPopoverSection(title: "Espaçamento") {
+                HStack(spacing: value.space(6)) {
+                    ForEach(MiniBoxVisualDensity.allCases, id: \.self) { density in
+                        MiniBoxPopoverSegment(density.label, selected: value.density == density, accent: accent) {
+                            store.edit(target) { store.set(target, density: density) }
                         }
-                        .frame(maxWidth: .infinity).padding(.vertical, 8)
-                        .background(Color.accentColor.opacity(percentage == preset.1 ? 0.25 : 0.06),
-                                    in: RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain)
+                    }
+                }
+                MiniBoxPopoverCard {
+                    HStack(spacing: value.space(10)) {
+                        VStack(alignment: .leading, spacing: value.space(3)) {
+                            Text("MiniBox").font(value.font(.headline))
+                            Text("Texto e controles").font(value.font(.callout)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("Abrir").font(value.font(.callout)).padding(.horizontal, value.space(10))
+                            .frame(minHeight: value.controlHeight(26)).background(accent.opacity(0.25), in: Capsule())
+                    }.padding(value.space(14))
                 }
             }
             HStack {
-                Button("−") { setText(value.text - 0.05) }
-                Slider(value: Binding(get: { store.metrics(target).text }, set: setText),
-                       in: MiniBoxDisplayScale.range).accessibilityLabel("Tamanho do texto")
-                Button("+") { setText(value.text + 0.05) }
-                Text("\(percentage)%").monospacedDigit().frame(width: 45)
-            }
-            Picker("Espaçamento", selection: Binding(get: { value.density }, set: { density in
-                store.edit(target) { store.set(target, density: density) }
-            })) {
-                ForEach(MiniBoxVisualDensity.allCases, id: \.self) { Text($0.label).tag($0) }
-            }.labelsHidden().pickerStyle(.segmented)
-            HStack(spacing: value.space(10)) {
-                VStack(alignment: .leading, spacing: value.space(3)) {
-                    Text("MiniBox").font(value.font(.headline))
-                    Text("Texto e controles").font(value.font(.caption)).foregroundStyle(.secondary)
-                }
+                Text("Auto-ajustar à janela")
                 Spacer()
-                Text("Abrir").font(value.font(.callout)).padding(.horizontal, value.space(10))
-                    .frame(minHeight: value.controlHeight(26)).background(.tint.opacity(0.18), in: Capsule())
-            }.padding(value.space(10)).frame(minHeight: 105)
-                .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: value.corner(10)))
-            Toggle("Auto-ajustar à janela", isOn: Binding(get: { store.autoScale(target) },
-                set: { store.set(target, autoScaleWithWindow: $0) })).toggleStyle(.switch)
-            HStack {
+                Toggle("Auto-ajustar à janela", isOn: Binding(get: { store.autoScale(target) },
+                    set: { store.set(target, autoScaleWithWindow: $0) })).toggleStyle(.switch).labelsHidden()
+            }
+            MiniBoxPopoverFooter {
                 Button("Restaurar padrão") {
                     store.edit(target) {
                         store.replace(target, with: .init(readingScale: 1, density: .balanced, autoScaleWithWindow: false))
                     }
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if !everywhere {
                     Button("Usar padrão global") { store.replace(scope, with: .init()) }
                 }
-            }
-        }.padding(18).frame(width: 388)
+            }.buttonStyle(.plain)
+        }
+        .tint(accent)
+        .environment(\.miniboxScale, value)
     }
 }
 

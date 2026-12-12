@@ -1,0 +1,175 @@
+import AppKit
+import SwiftUI
+
+public enum MiniBoxPopoverSize: CGFloat, Sendable {
+    case compact = 340, standard = 440, studio = 520
+
+    public func width(for metrics: MiniBoxScaleMetrics) -> CGFloat {
+        // Leave room for controls and padding even at the smallest text size.
+        min(rawValue + 100, rawValue * (1 + (metrics.text - 1) / 2))
+    }
+}
+
+public struct MiniBoxPopoverShell<Content: View>: View {
+    @Environment(\.miniboxScale) private var metrics
+    private let size: MiniBoxPopoverSize
+    private let content: Content
+
+    public init(size: MiniBoxPopoverSize, @ViewBuilder content: () -> Content) {
+        self.size = size
+        self.content = content()
+    }
+
+    public var body: some View {
+        let limit = (NSScreen.main?.visibleFrame.height ?? 900) - 100
+        let stack = VStack(alignment: .leading, spacing: metrics.space(14)) { content }
+            .padding(metrics.space(18))
+            .frame(width: size.width(for: metrics), alignment: .leading)
+        ViewThatFits(in: .vertical) {
+            stack
+            ScrollView { stack }.frame(height: limit)
+        }
+        .frame(width: size.width(for: metrics)).frame(maxHeight: limit)
+        .font(metrics.font(.body))
+        .foregroundStyle(.primary)
+        .buttonStyle(.automatic)
+        .background(MiniBoxTheme.hudFill)
+        .preferredColorScheme(.dark)
+    }
+}
+
+public struct MiniBoxPopoverHeader: View {
+    @Environment(\.miniboxScale) private var metrics
+    private let icon: String
+    private let accent: Color
+    private let title: String
+    private let subtitle: String
+    private let badge: String?
+
+    public init(icon: String, accent: Color, title: String, subtitle: String, badge: String? = nil) {
+        self.icon = icon
+        self.accent = accent
+        self.title = title
+        self.subtitle = subtitle
+        self.badge = badge
+    }
+
+    public var body: some View {
+        HStack(spacing: metrics.space(11)) {
+            Image(systemName: icon)
+                .font(metrics.font(17, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: metrics.controlHeight(38), height: metrics.controlHeight(38))
+                .background(accent.opacity(0.16), in: RoundedRectangle(cornerRadius: metrics.corner(11)))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: metrics.space(3)) {
+                Text(title).font(metrics.font(16, weight: .bold))
+                Text(subtitle).font(metrics.font(.callout)).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let badge {
+                Text(badge).font(metrics.font(11, weight: .semibold)).monospacedDigit()
+                    .padding(.horizontal, metrics.space(9)).padding(.vertical, metrics.space(5))
+                    .background(accent.opacity(0.22), in: Capsule())
+                    .fixedSize()
+            }
+        }
+    }
+}
+
+public struct MiniBoxPopoverSection<Trailing: View, Content: View>: View {
+    @Environment(\.miniboxScale) private var metrics
+    private let title: String
+    private let trailing: Trailing
+    private let content: Content
+
+    public init(title: String, @ViewBuilder trailing: () -> Trailing = { EmptyView() },
+                @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.trailing = trailing()
+        self.content = content()
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            HStack(spacing: metrics.space(8)) {
+                Text(title.uppercased()).font(metrics.font(10.5, weight: .semibold))
+                    .tracking(0.8).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                trailing
+            }
+            content
+        }
+    }
+}
+
+public struct MiniBoxPopoverCard<Content: View>: View {
+    @Environment(\.miniboxScale) private var metrics
+    private let isSelected: Bool
+    private let accent: Color
+    private let content: Content
+
+    public init(isSelected: Bool = false, accent: Color = .accentColor, @ViewBuilder content: () -> Content) {
+        self.isSelected = isSelected
+        self.accent = accent
+        self.content = content()
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
+        content
+            .background(isSelected ? accent.opacity(0.17) : MiniBoxTheme.subtleHover, in: shape)
+            .overlay(shape.strokeBorder(isSelected ? accent : MiniBoxTheme.hairline, lineWidth: 1))
+            .contentShape(shape)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+public struct MiniBoxPopoverSegment: View {
+    @Environment(\.miniboxScale) private var metrics
+    private let title: String
+    private let selected: Bool
+    private let accent: Color
+    private let action: () -> Void
+
+    public init(_ title: String, selected: Bool, accent: Color, action: @escaping () -> Void) {
+        self.title = title
+        self.selected = selected
+        self.accent = accent
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Text(title).font(metrics.font(12, weight: .semibold))
+                .foregroundStyle(.primary.opacity(selected ? 1 : 0.76))
+                .fixedSize()
+                .padding(.horizontal, metrics.space(7))
+                .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(32))
+                .background(selected ? accent.opacity(0.42) : MiniBoxTheme.subtleHover, in: Capsule())
+                .overlay(Capsule(style: .circular).strokeBorder(selected ? accent : .clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+public struct MiniBoxPopoverFooter<Content: View>: View {
+    @Environment(\.miniboxScale) private var metrics
+    private let content: Content
+
+    public init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    public var body: some View {
+        VStack(spacing: metrics.space(12)) {
+            Divider()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.space(12)) { content }
+                VStack(spacing: metrics.space(8)) { content }.fixedSize(horizontal: false, vertical: true)
+            }
+            .font(metrics.font(12, weight: .semibold))
+        }
+    }
+}

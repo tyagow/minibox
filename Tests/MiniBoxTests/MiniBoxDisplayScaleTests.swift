@@ -6,6 +6,16 @@ import PrismTool
 
 @MainActor @Suite("Fluid typography and split layout")
 struct MiniBoxDisplayScaleTests {
+    @Test("Popover widths grow with text and stop at each size's cap")
+    func popoverWidths() {
+        for (size, base) in [(MiniBoxPopoverSize.compact, CGFloat(340)), (.standard, 440.0), (.studio, 520.0)] {
+            let widths = (75...200).map { size.width(for: .init(text: Double($0) / 100)) }
+            #expect(widths == widths.sorted())
+            #expect(widths[0] < base && widths[25] == base && widths[26] > base)
+            #expect(widths[125] == base + 100)
+        }
+    }
+
     @Test("Scopes inherit per field, persist continuous zoom, and preserve independent app baselines")
     func preferences() throws {
         let suite = "minibox.scale.\(UUID())"

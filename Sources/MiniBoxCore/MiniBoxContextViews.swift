@@ -15,7 +15,7 @@ public struct MiniBoxContextBar: View {
                 Text("@skill  + Contexto").fontWeight(.semibold)
             }
             .popover(isPresented: $picking) {
-                MiniBoxContextPanel(compact: true).frame(width: 390, height: 380)
+                MiniBoxContextPanel(compact: true, inPopover: true)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: metrics.space(5)) {
@@ -61,7 +61,7 @@ public struct MiniBoxContextButton: View {
         .buttonStyle(.plain)
         .help("Skills & Contexto")
         .popover(isPresented: $presenting) {
-            MiniBoxContextPanel().frame(width: 520, height: 500)
+            MiniBoxContextPanel(inPopover: true)
         }
     }
 }
@@ -73,23 +73,45 @@ public struct MiniBoxContextPanel: View {
     @State private var search = ""
     @State private var editing: MiniBoxContextVault.Entry?
     @State private var deleting: MiniBoxContextVault.Entry?
-    public init(compact: Bool = false) { self.compact = compact }
+    private let inPopover: Bool
+
+    public init(compact: Bool = false, inPopover: Bool = false) {
+        self.compact = compact
+        self.inPopover = inPopover
+    }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(12)) {
-            HStack {
-                Label("Skills & Contexto", systemImage: "square.stack.3d.up").font(metrics.font(.headline))
-                Spacer()
-                if vault.scanning { ProgressView().controlSize(.small) }
-                Button { vault.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar arquivos")
-                Button("Novo bloco") { editing = .init(title: "", body: "") }
+        Group {
+            if inPopover {
+                MiniBoxPopoverShell(size: compact ? .standard : .studio) {
+                    panel
+                }
+            } else {
+                panel.padding(metrics.space(18))
             }
+        }
+        .alert("Excluir bloco?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Excluir", role: .destructive) { if let deleting { vault.remove(deleting.id) } }
+            Button("Cancelar", role: .cancel) {}
+        }
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: metrics.space(14)) {
+            MiniBoxPopoverHeader(icon: "square.stack.3d.up", accent: .indigo, title: "Skills & Contexto",
+                                 subtitle: editing == nil
+                                    ? "A seleção vale para o observador local e acompanha o próximo envio do Prism, inclusive para modelos externos."
+                                    : "Conteúdo do bloco")
             if let entry = editing {
                 editor(entry)
             } else {
-                Text("A seleção vale para o observador local e acompanha o próximo envio do Prism, inclusive para modelos externos.")
-                    .font(metrics.font(.caption)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                TextField("Buscar @skill, contexto ou persona", text: $search)
+                MiniBoxPopoverSection(title: "Biblioteca", trailing: {
+                    if vault.scanning { ProgressView().controlSize(.small) }
+                    Button { vault.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar arquivos")
+                    Button("Novo bloco") { editing = .init(title: "", body: "") }
+                }) {
+                    TextField("Buscar @skill, contexto ou persona", text: $search)
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: metrics.space(8)) {
                         ForEach(vault.entries.filter(matches)) { entry in
@@ -122,16 +144,12 @@ public struct MiniBoxContextPanel: View {
                         }
                     }
                 }
+                .frame(height: inPopover ? metrics.controlHeight(compact ? 188 : 308) : nil)
                 let injection = vault.injection
                 Text("\(injection.entries.count) em uso · \(injection.utf8ByteCount) de 12.000 bytes" +
                      (injection.truncated ? " · Seleção parcial" : ""))
                     .font(metrics.font(.caption)).foregroundStyle(injection.truncated ? Color.orange : Color.secondary)
             }
-        }
-        .padding(metrics.space(16))
-        .alert("Excluir bloco?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("Excluir", role: .destructive) { if let deleting { vault.remove(deleting.id) } }
-            Button("Cancelar", role: .cancel) {}
         }
     }
 
@@ -171,6 +189,7 @@ public struct MiniBoxContextPanel: View {
     @ViewBuilder private func editor(_ entry: MiniBoxContextVault.Entry) -> some View {
         if entry.path != nil {
             ScrollView { Text(entry.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                .frame(height: inPopover ? metrics.controlHeight(compact ? 225 : 345) : nil)
             Button("Voltar") { editing = nil }
         } else if let value = Binding($editing) {
             TextField("Nome do bloco", text: value.title)
@@ -178,6 +197,7 @@ public struct MiniBoxContextPanel: View {
                 ForEach(MiniBoxContextVault.Entry.Kind.allCases.filter { $0 != .skill }, id: \.self) { Text($0.rawValue) }
             }.pickerStyle(.segmented)
             TextEditor(text: value.body).font(metrics.font(.body))
+                .frame(height: inPopover ? metrics.controlHeight(compact ? 188 : 308) : nil)
             HStack {
                 Button("Cancelar") { editing = nil }
                 Spacer()
