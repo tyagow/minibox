@@ -409,7 +409,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// Grows and shrinks from the top edge, in one continuous movement.
     private func move(_ panel: NSWindow, to frame: NSRect, animate: Bool) {
         guard (movingTo ?? panel.frame) != frame else { return }
-        guard animate, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        guard animate, panel.isVisible, panel.occlusionState.contains(.visible), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             movingTo = nil
             return panel.setFrame(frame, display: true)
         }
