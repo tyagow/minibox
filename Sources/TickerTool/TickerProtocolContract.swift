@@ -3,7 +3,7 @@ import MiniBoxCore
 
 public enum TickerProtocolContract {
     public static let initializeInstructions = """
-    Read minibox_agent_instructions for standing rules. Use ticker_post for a short human update. Put complete changes, risks and verification in full_content for approval, decision and diff_review. Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for dialogue. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. Delivery alone confirms no action. Never fake execution.
+    Read minibox_agent_instructions for standing rules. Rich-Context Rule: keep text as a short human headline and ALWAYS dump full, un-abbreviated context in full_content (entities, metrics, tables, diffs, logs, risks, verification, rollback) on BOTH ticker_post updates and 2-way decisions — MiniBox's local AI automatically cleans noise into Layer-1 summaries and Layer-2 visuals. Never send bare 1-liners with empty full_content. Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for dialogue. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. Delivery alone confirms no action. Never fake execution.
     """
 
     // Use the same port-specific bytes as the installer and its on-disk hash.
@@ -15,9 +15,9 @@ public enum TickerProtocolContract {
 
     enum Tool {
         static let instructions = "Read live standing rules, the minibox-2way skill, templates and available tools before posting."
-        static let post = "Send a brief informational update. Use dedupe_key to refresh it, full_content for evidence, or ticker_ask for a decision."
-        static let interactive = "Ask without waiting. Include full_content for approval, decision and diff_review. Save interaction_id, then poll ticker_get_response or check ticker_inbox."
-        static let ask = "Ask and wait up to 25 seconds (15 by default). Include full_content for approval, decision and diff_review. On timeout follow next without reposting."
+        static let post = "Send an update with a short headline in text and rich, un-abbreviated evidence/context (metrics, entities, logs, tables) in full_content — MiniBox's local AI distills it into Layer-1/Layer-2 visuals. Use dedupe_key to refresh, or ticker_ask for a 2-way decision."
+        static let interactive = "Ask without waiting. Put a short headline in text and dump full context/evidence (options, diff, risks, checks, rollback) in full_content. Save interaction_id, then poll ticker_get_response or check ticker_inbox."
+        static let ask = "Ask and wait up to 25 seconds (15 by default). Put a short headline in text and dump full context/evidence (options, diff, risks, checks, rollback) in full_content. On timeout follow next without reposting."
         static let poll = "Poll your interaction for up to 25000 ms. Acknowledge the returned response_id with ticker_update."
         static let inbox = "Recover your unacknowledged human replies, oldest first. Reading leaves them pending. Use include_acknowledged for history and since for pagination."
         static let reply = "Continue a multi_turn conversation using the current response_id and message. Set resolve=true to close after verified completion."

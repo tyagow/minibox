@@ -79,9 +79,9 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         # Talk to Tiago through MiniBox
 
         - “Fala comigo pelo MiniBox”, “manda no Ticker” or “ask me in MiniBox” means send the message now. Use HTTP if MCP is unavailable.
-        - Peça aprovação antes de um deploy arriscado ou comando destrutivo. Ask when blocked or choosing an architecture.
-        - Envie um resumo ao concluir se Tiago estiver em outra tarefa. Send a verified result, no approval card needed.
-        - Give a short human headline. For every decision include the actual change or options, diff, risks, checks and rollback in `full_content`. Omit secrets. Keep the same identity throughout.
+        - **Rich-Context Golden Rule (NEVER send empty 1-liners):** Keep `text` as a short human headline, and **dump rich, complete context into `full_content`** on EVERY update, incident, digest, and decision (affected entities/files/services, tables, metrics, logs, diffs, options, risks, checks, and rollback). Do NOT pre-summarize away evidence — MiniBox's local AI automatically cleans the noise and renders Layer-1 summaries and Layer-2 visuals/charts for Tiago. Omit secrets. Keep the same identity throughout.
+        - Peça aprovação 2-way (`ticker_ask` / `/api/interactions`) antes de deploy arriscado, comando destrutivo, bloqueio ou escolha de arquitetura.
+        - Envie um resumo completo ao concluir se Tiago estiver em outra tarefa (manchete em `text` + resultado verificado e evidências em `full_content`).
 
         ## 1. Prefer connected minibox MCP at http://127.0.0.1:\(serverPort)/mcp
 
@@ -131,16 +131,16 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    public static let shortPrompt = "Me responde pelo MiniBox (skill minibox-2way)."
+    public static let shortPrompt = "Fala comigo pelo MiniBox (skill minibox-2way): manchete em text, contexto completo em full_content (a IA local resume) e ticker_ask para decisões 2-way."
 
     public static func quickTalkToMePrompt(serverPort: Int = 4789, english: Bool = false) -> String {
         let base = "http://127.0.0.1:\(serverPort)"
         let endpoint = base + "/mcp"
         let fallback = "curl -fsS \(base)/api/v1/skill.md"
         if english {
-            return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Send short updates with ticker_post, ask for decisions with ticker_ask (complete evidence in full_content and multi_turn:true), acknowledge the exact response_id and report the final result. If the skill and MCP are unavailable, read the HTTP instructions with `\(fallback)`."
+            return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Always put a short headline in `text` and dump RICH, complete context in `full_content` (metrics, affected entities/files, diffs, logs, risks, checks, rollback) — do NOT pre-summarize it away because MiniBox's local AI cleans the noise into Layer-1/Layer-2 visuals. Use `ticker_post` for rich status updates and `ticker_ask` (with `multi_turn: true`) for 2-way decisions, then acknowledge the exact `response_id` and report the verified result. If the skill and MCP are unavailable, read the HTTP instructions with `\(fallback)`."
         }
-        return "Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox: mande atualizações curtas com ticker_post, peça decisões com ticker_ask (com evidência completa em full_content e multi_turn:true), confirme o response_id recebido e reporte o resultado final. Se a skill e o MCP não estiverem disponíveis, consulte as instruções HTTP com `\(fallback)`."
+        return "Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox. Coloque apenas a manchete curta em `text` e despeje TODO o contexto rico em `full_content` (métricas, entidades/arquivos afetados, diffs, logs, riscos, verificações e rollback) — NÃO enxugue antes, porque a IA local do MiniBox limpa o ruído e gera os visuais de Camada 1 e Camada 2. Use `ticker_post` para atualizações ricas e `ticker_ask` (com `multi_turn: true`) para decisões 2-way, confirme o `response_id` recebido e reporte o resultado verificado. Se a skill e o MCP não estiverem disponíveis, consulte as instruções HTTP com `\(fallback)`."
     }
 
     public enum MCPRegistrationStatus: Equatable, Sendable {
