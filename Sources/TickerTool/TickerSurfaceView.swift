@@ -35,8 +35,18 @@ private struct TickerSurfaceContent: View {
     private var state: MiniBoxSurfaceState { controller.state }
     private var store: TickerStore { controller.store }
     private var reader: TickerReader { controller.reader }
-    private var items: [TickerItem] { controller.frozenItems ?? controller.visibleItems }
-    private var selected: TickerItem? { items.first { $0.id == state.selectedItemID } }
+    private var items: [TickerItem] {
+        if controller.channelFilter.isActive {
+            return controller.channelFilteredItems
+        }
+        return controller.frozenItems ?? controller.visibleItems
+    }
+    private var selected: TickerItem? {
+        items.first { $0.id == state.selectedItemID }
+            ?? (controller.channelFilter.isActive
+                ? (store.items.first { $0.id == state.selectedItemID } ?? store.archivedItems.first { $0.id == state.selectedItemID })
+                : nil)
+    }
 
     private var view: TickerHUDPresentation { controller.layout.view }
     /// Focus and Paths show one decision. The other views show many messages.
@@ -56,6 +66,14 @@ private struct TickerSurfaceContent: View {
                     if floating { Rectangle().fill(palette.divider).frame(height: 0.75) }
                     if controller.commandOpen { commandBar }
                     if selected == nil || split || isStage { viewStrip(width: proxy.size.width) }
+                    if (selected == nil || split) && !isStage && (!controller.channelSummaries.isEmpty || controller.channelFilter.isActive) {
+                        TickerAIChannelStripView(
+                            filter: $controller.channelFilter,
+                            channels: controller.channelSummaries,
+                            palette: palette
+                        )
+                        Rectangle().fill(palette.divider).frame(height: 0.75)
+                    }
                     content(split: split, width: proxy.size.width)
                 }
             }
