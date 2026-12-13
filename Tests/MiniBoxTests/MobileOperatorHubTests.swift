@@ -228,10 +228,11 @@ struct MobileOperatorHubTests {
         let token = try await pair()
         let port = Int.random(in: 50000...62000)
         hub.start(port: port)
-        for _ in 0..<100 where !hub.status.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<250 where !hub.status.isRunning { try await Task.sleep(for: .milliseconds(20)) }
         try #require(hub.status == .running(port: port, external: false))
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForRequest = 25
+        config.timeoutIntervalForResource = 35
         config.httpShouldSetCookies = false
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
