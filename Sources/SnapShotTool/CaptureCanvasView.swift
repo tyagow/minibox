@@ -48,11 +48,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private let toolbarState = CaptureToolbarState()
-    private var toolbarHostView: NSHostingView<FloatingToolbarView>?
+    private var toolbarHostView: FirstMouseHostingView<FloatingToolbarView>?
     private var wideToolbarSize = CGSize.zero
     private var compactToolbarSize = CGSize.zero
     private var history = AnnotationHistory()
     private var liveAnnotation: Annotation?
+    private var rawFreehandPoints: [CGPoint] = []
     private var selectedAnnotationID: UUID?
     private var dragMode: DragMode = .none
     var currentMousePoint: CGPoint = .zero
@@ -63,11 +64,16 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var visionGuideMap: SnapshotVisionGuideMap?
     private var visionAnalyzeTask: Task<Void, Never>?
     private var activeSnapGuides: [SnapGuideLine] = []
+    private var snappedVisionElement: VisionUIElement?
+    private var hoveredVisionElement: VisionUIElement?
+    private var smartFeedbackMessage: (text: String, anchor: CGPoint)?
+    private var smartFeedbackTask: Task<Void, Never>?
     private var holdSnapTask: Task<Void, Never>?
     private var relocations: [VisualRelocationProposal] = []
     private var liveRelocation: VisualRelocationProposal?
     private var ghostHeldByKey: Bool = false
     private var ghostReport: CaptureDiffReport?
+    private var ghostCurrentRawImage: CGImage?
     private var ghostSplitFraction: CGFloat = 0.5
     private var activeProbePoint: CGPoint?
     /// Guides and instructions belong to the monitor with the pointer, not to all of them.
@@ -104,15 +110,25 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         commitActiveTextIfNeeded()
         holdSnapTask?.cancel()
         visionAnalyzeTask?.cancel()
+        smartFeedbackTask?.cancel()
         selectionRect = nil
         selectedAnnotationID = nil
         liveAnnotation = nil
+        rawFreehandPoints = []
         activeSnapGuides = []
+        snappedVisionElement = nil
+        hoveredVisionElement = nil
+        smartFeedbackMessage = nil
         relocations = []
         liveRelocation = nil
         ghostHeldByKey = false
         ghostReport = nil
+        ghostCurrentRawImage = nil
         toolbarState.ghostActive = false
+        toolbarState.isAIDeckOpen = false
+        toolbarState.tickerDraft = nil
+        toolbarState.hoveredTooltip = nil
+        toolbarState.visionElementCount = 0
         toolbarState.probeSnapshot = nil
         activeProbePoint = nil
         history = AnnotationHistory()
@@ -198,11 +214,26 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             guard let self else { return }
             self.window?.makeFirstResponder(self)
         }
-        toolbarState.onToggleSmartGeometry = { [weak self] _ in
+        toolbarState.onToggleSmartGeometry = { [weak self] enabled in
             guard let self else { return }
             self.activeSnapGuides = []
+            self.snappedVisionElement = nil
+            self.hoveredVisionElement = nil
+            if enabled && self.visionGuideMap == nil {
+                self.scheduleVisionGuideAnalysis()
+            }
             self.window?.makeFirstResponder(self)
             self.needsDisplay = true
+        }
+        toolbarState.onToggleAIDeck = { [weak self] _ in
+            guard let self else { return }
+            self.layoutToolbar()
+        }
+        toolbarState.onLayoutInvalidated = { [weak self] in
+            guard let self else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.layoutToolbar()
+            }
         }
         toolbarState.onAutoFrame = { [weak self] in self?.triggerAutoFrame() }
         toolbarState.onExtractStructured = { [weak self] mode in self?.triggerExtractStructured(mode: mode) }
@@ -247,7 +278,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onSendToTicker = { [weak self] in self?.triggerSendToTicker() }
         toolbarState.onCancel = { [weak self] in self?.triggerCancel() }
 
-        let host = NSHostingView(rootView: FloatingToolbarView(state: toolbarState, compact: true))
+        let host = FirstMouseHostingView(rootView: FloatingToolbarView(state: toolbarState, compact: true))
         addSubview(host)
         // Measure both arrangements once, outside the mouse-drag path.
         compactToolbarSize = host.fittingSize
@@ -284,6 +315,20 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
 
         host.isHidden = false
+        let dynamicPanelOpen = toolbarState.isAIDeckOpen || toolbarState.tickerDraft != nil
+        if dynamicPanelOpen {
+            if host.rootView.compact {
+                host.rootView = FloatingToolbarView(state: toolbarState, compact: false)
+            }
+            let measured = host.fittingSize
+            let size = CGSize(
+                width: max(wideToolbarSize.width, measured.width),
+                height: max(wideToolbarSize.height, measured.height)
+            )
+            host.frame = Self.toolbarFrame(size: size, selection: sel, bounds: bounds)
+            return
+        }
+
         let wide = Self.toolbarFrame(size: wideToolbarSize, selection: sel, bounds: bounds)
         let compact = Self.toolbarFrame(size: compactToolbarSize, selection: sel, bounds: bounds)
         let useCompact = !bounds.contains(wide) || (wide.intersects(sel) && !compact.intersects(sel))
@@ -399,12 +444,22 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     in: ctx
                 )
             }
+            if let hovered = hoveredVisionElement, toolbarState.smartGeometryEnabled {
+                drawVisionElementHighlight(hovered.rect, strong: false, in: ctx)
+            }
+            if let snapped = snappedVisionElement, toolbarState.smartGeometryEnabled {
+                drawVisionElementHighlight(snapped.rect, strong: true, in: ctx)
+            }
             if !activeSnapGuides.isEmpty {
                 drawSnapGuides(activeSnapGuides, in: ctx)
             }
             ctx.restoreGState()
 
             drawSelectionChrome(sel, in: ctx)
+
+            if let feedback = smartFeedbackMessage {
+                drawSmartFeedbackPill(feedback.text, near: feedback.anchor, in: ctx)
+            }
 
             if let probe = toolbarState.probeSnapshot, let pt = activeProbePoint {
                 drawProbeCard(probe, near: pt, in: ctx)
@@ -554,6 +609,34 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             ghostSplitFraction = max(0, min(1, (currentMousePoint.x - sel.minX) / sel.width))
             needsDisplay = true
         }
+        if toolbarState.smartGeometryEnabled,
+           let sel = selectionRect?.standardized,
+           sel.contains(currentMousePoint),
+           let guideMap = visionGuideMap {
+            let showHoverAssist = toolbarState.isRelocateMode
+                || toolbarState.activeTool == .highlighter
+                || toolbarState.activeTool == .rectangle
+                || toolbarState.activeTool == .ellipse
+                || toolbarState.activeTool == .arrow
+                || toolbarState.activeTool == .stepBadge
+            let nextHovered: VisionUIElement? = showHoverAssist
+                ? guideMap.elements
+                    .filter { el in
+                        if toolbarState.activeTool == .highlighter {
+                            return el.kind == .textLine && el.rect.insetBy(dx: -8, dy: -6).contains(currentMousePoint)
+                        }
+                        return el.rect.insetBy(dx: -4, dy: -4).contains(currentMousePoint)
+                    }
+                    .min(by: { ($0.rect.width * $0.rect.height) < ($1.rect.width * $1.rect.height) })
+                : nil
+            if nextHovered != hoveredVisionElement {
+                hoveredVisionElement = nextHovered
+                needsDisplay = true
+            }
+        } else if hoveredVisionElement != nil {
+            hoveredVisionElement = nil
+            needsDisplay = true
+        }
         updateCursor(at: currentMousePoint)
         if selectionRect == nil {
             needsDisplay = true
@@ -651,7 +734,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             let num = history.nextStepNumber
             let snappedPt: CGPoint
             if toolbarState.smartGeometryEnabled, let guideMap = visionGuideMap {
-                snappedPt = guideMap.snapPoint(pt, threshold: 8.0).point
+                snappedPt = guideMap.snapPoint(pt, threshold: 14.0).point
             } else {
                 snappedPt = pt
             }
@@ -669,6 +752,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         case .pen, .highlighter, .arrow, .line, .rectangle, .ellipse, .pixelate:
             selectedAnnotationID = nil
+            rawFreehandPoints = [pt]
             let filled = toolbarState.filledShapes || event.modifierFlags.contains(.option)
             dragMode = .drawingAnnotation(startPoint: pt, filled: filled)
             liveAnnotation = makeInitialAnnotation(tool: toolbarState.activeTool, at: pt, filled: filled)
@@ -736,9 +820,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             )
             var alignmentHint: String?
             if toolbarState.smartGeometryEnabled, !event.modifierFlags.contains(.control), let guideMap = visionGuideMap {
-                let snap = guideMap.snapRect(rawTarget, threshold: 8.0)
+                let snap = guideMap.snapRect(rawTarget, threshold: 14.0)
                 rawTarget = snap.rect
                 activeSnapGuides = snap.guides
+                snappedVisionElement = snap.snappedElement
                 if let aligned = snap.snappedElement?.text, !aligned.isEmpty {
                     alignmentHint = "Alinhar com \"\(aligned)\""
                 } else if !snap.guides.isEmpty {
@@ -748,6 +833,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 }
             } else {
                 activeSnapGuides = []
+                snappedVisionElement = nil
             }
             liveRelocation = VisualRelocationProposal(
                 sourceRect: sourceRect,
@@ -764,12 +850,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             dragMode = .none
             holdSnapTask?.cancel()
             activeSnapGuides = []
+            snappedVisionElement = nil
+            rawFreehandPoints = []
             layoutToolbar()
             needsDisplay = true
         }
 
         switch dragMode {
         case .creatingSelection:
+            ghostCurrentRawImage = nil
             if let sel = selectionRect, sel.width < 8 || sel.height < 8 {
                 selectionRect = nil
             } else {
@@ -778,6 +867,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             syncToolbarState()
 
         case .movingSelection, .resizingSelection:
+            ghostCurrentRawImage = nil
             scheduleVisionGuideAnalysis()
 
         case .movingAnnotation(_, _, let snapshot):
@@ -786,10 +876,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 syncToolbarState()
             }
 
-        case .drawingAnnotation:
-            if var finished = liveAnnotation, isMeaningful(finished) {
-                finished = finalizeSmartAnnotation(finished)
-                history.commit { $0.append(finished) }
+        case .drawingAnnotation(_, let filled):
+            let controlHeld = event.modifierFlags.contains(.control)
+            if let finished = liveAnnotation, isMeaningful(finished) {
+                commitSmartAnnotation(finished, rawPoints: rawFreehandPoints, filled: filled, bypassSmart: controlHeld)
                 syncToolbarState()
             }
             liveAnnotation = nil
@@ -819,13 +909,31 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers ?? ""
 
-        // Escape cancels overlay (or deselects)
+        // Escape cancels overlay (or closes inline IA/Radar panels first)
         if event.keyCode == 53 { // Esc
             if activeTextField != nil {
                 cancelActiveText()
+            } else if toolbarState.tickerDraft != nil {
+                toolbarState.tickerDraft = nil
+                layoutToolbar()
+                window?.makeFirstResponder(self)
+            } else if toolbarState.isAIDeckOpen {
+                toolbarState.isAIDeckOpen = false
+                layoutToolbar()
+                window?.makeFirstResponder(self)
+            } else if toolbarState.probeSnapshot != nil {
+                toolbarState.probeSnapshot = nil
+                activeProbePoint = nil
+                needsDisplay = true
             } else {
                 triggerCancel()
             }
+            return
+        }
+
+        // If the user is typing inside the inline IA prompt or Radar composer, let SwiftUI own keyboard events.
+        if toolbarState.isEditingAIPrompt || toolbarState.tickerDraft != nil {
+            super.keyDown(with: event)
             return
         }
 
@@ -891,6 +999,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 return
             }
             switch chars.lowercased() {
+            case "k":
+                if selectionRect != nil {
+                    toolbarState.isAIDeckOpen.toggle()
+                    layoutToolbar()
+                }
+                return
             case "f":
                 if selectionRect != nil { triggerAutoFrame() }
                 return
@@ -1105,8 +1219,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let rawImage = capturedDisplay.image
         let logicalBounds = bounds
 
-        // Fast path when no markup/relocation/probe needs structured OCR enrichment
-        if annotations.isEmpty && relocList.isEmpty && probe == nil {
+        let instructionText = toolbarState.aiInstructionText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Fast path when no markup/relocation/probe/instruction needs structured OCR enrichment
+        if annotations.isEmpty && relocList.isEmpty && probe == nil && instructionText.isEmpty {
             delegate?.canvas(
                 self,
                 didRequestAskPrism: image,
@@ -1197,6 +1313,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             selectionRect: selectionRect,
             annotations: annotations,
             ocrLines: ocrLines,
+            userInstruction: toolbarState.aiInstructionText,
             sourceAppName: sourceAppName,
             windowTitle: probe?.windowTitle
         )
@@ -1231,6 +1348,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             )
             guard !Task.isCancelled, let self else { return }
             self.visionGuideMap = map
+            self.toolbarState.visionElementCount = map.elements.count
+            self.layoutToolbar()
         }
     }
 
@@ -1381,6 +1500,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             toolbarState.ghostActive = false
             ghostHeldByKey = false
             ghostReport = nil
+            ghostCurrentRawImage = nil
             toolbarState.ghostSummary = nil
             needsDisplay = true
             return
@@ -1388,6 +1508,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard let (currentRaw, sel) = exportRawSelectionImage() else { return }
         ghostHeldByKey = fromKeyHold
         toolbarState.ghostActive = true
+        ghostCurrentRawImage = currentRaw
         ghostSplitFraction = max(0, min(1, (currentMousePoint.x - sel.minX) / max(1, sel.width)))
         let report = CaptureDiffEngine.analyze(reference: ref.image, current: currentRaw)
         ghostReport = report
@@ -1484,43 +1605,109 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.restoreGState()
     }
 
+    private func drawVisionElementHighlight(_ rect: CGRect, strong: Bool, in ctx: CGContext) {
+        ctx.saveGState()
+        let path = CGPath(roundedRect: rect, cornerWidth: 4, cornerHeight: 4, transform: nil)
+        ctx.addPath(path)
+        ctx.setFillColor(CGColor(red: 0.28, green: 0.90, blue: 0.85, alpha: strong ? 0.14 : 0.06))
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(CGColor(red: 0.28, green: 0.90, blue: 0.85, alpha: strong ? 0.92 : 0.45))
+        ctx.setLineWidth(strong ? 1.5 : 1.0)
+        if !strong {
+            ctx.setLineDash(phase: 0, lengths: [3, 3])
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private func drawSmartFeedbackPill(_ text: String, near anchor: CGPoint, in ctx: CGContext) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let sz = attrStr.size()
+        let w = sz.width + 18
+        let h = sz.height + 8
+        let x = min(max(12, anchor.x - w / 2), bounds.width - w - 12)
+        let y = min(max(12, anchor.y - h - 10), bounds.height - h - 12)
+        let pill = CGRect(x: x, y: y, width: w, height: h)
+        let path = CGPath(roundedRect: pill, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.setFillColor(CGColor(red: 0.06, green: 0.09, blue: 0.11, alpha: 0.94))
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(CGColor(red: 0.28, green: 0.90, blue: 0.85, alpha: 0.85))
+        ctx.setLineWidth(1.1)
+        ctx.strokePath()
+        ctx.restoreGState()
+        attrStr.draw(at: CGPoint(x: pill.minX + 9, y: pill.minY + 4))
+    }
+
+    private func flashSmartFeedback(_ text: String, near anchor: CGPoint) {
+        smartFeedbackTask?.cancel()
+        smartFeedbackMessage = (text, anchor)
+        needsDisplay = true
+        smartFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.smartFeedbackMessage = nil
+            self.needsDisplay = true
+        }
+    }
+
     private func drawGhostOverlay(in sel: CGRect, ctx: CGContext) {
-        guard let ref = SnapshotReferenceStore.shared.latest,
-              let (currentRaw, _) = exportRawSelectionImage() else { return }
+        guard let ref = SnapshotReferenceStore.shared.latest else { return }
+        let currentRaw = ghostCurrentRawImage ?? exportRawSelectionImage()?.0
+        if ghostCurrentRawImage == nil { ghostCurrentRawImage = currentRaw }
+        guard let currentRaw else { return }
 
-        if let report = ghostReport, report.compatibleGeometry,
-           let curtain = CaptureDiffEngine.renderSplitCurtain(
-               reference: ref.image,
-               current: currentRaw,
-               splitFraction: ghostSplitFraction,
-               highlightRegions: report.changedRegions
-           ) {
-            ctx.saveGState()
-            ctx.translateBy(x: sel.minX, y: sel.maxY)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(curtain, in: CGRect(origin: .zero, size: sel.size))
-            ctx.restoreGState()
-        } else {
-            // Incompatible geometry: still render honest translucent overlay on left half
-            let splitX = sel.minX + sel.width * ghostSplitFraction
-            let leftClip = CGRect(x: sel.minX, y: sel.minY, width: max(0, splitX - sel.minX), height: sel.height)
-            ctx.saveGState()
-            ctx.clip(to: leftClip)
-            ctx.setAlpha(0.75)
-            ctx.translateBy(x: sel.minX, y: sel.maxY)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(ref.image, in: CGRect(origin: .zero, size: sel.size))
-            ctx.restoreGState()
+        let splitX = sel.minX + sel.width * ghostSplitFraction
+        let leftClip = CGRect(x: sel.minX, y: sel.minY, width: max(0, splitX - sel.minX), height: sel.height)
+        let rightClip = CGRect(x: splitX, y: sel.minY, width: max(0, sel.maxX - splitX), height: sel.height)
 
+        // Draw reference on left of divider, current on right — zero per-frame bitmap allocation (120fps smooth).
+        ctx.saveGState()
+        ctx.clip(to: leftClip)
+        ctx.translateBy(x: sel.minX, y: sel.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(ref.image, in: CGRect(origin: .zero, size: sel.size))
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        ctx.clip(to: rightClip)
+        ctx.translateBy(x: sel.minX, y: sel.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(currentRaw, in: CGRect(origin: .zero, size: sel.size))
+        ctx.restoreGState()
+
+        // Changed region contours (when compatible geometry)
+        if let report = ghostReport, report.compatibleGeometry, !report.regions.isEmpty {
             ctx.saveGState()
-            ctx.setStrokeColor(CGColor(red: 1.0, green: 0.72, blue: 0.24, alpha: 0.95))
+            ctx.setStrokeColor(CGColor(red: 1.0, green: 0.75, blue: 0.28, alpha: 0.95))
             ctx.setLineWidth(1.5)
-            ctx.beginPath()
-            ctx.move(to: CGPoint(x: splitX, y: sel.minY))
-            ctx.addLine(to: CGPoint(x: splitX, y: sel.maxY))
-            ctx.strokePath()
+            for region in report.regions {
+                let n = region.normalizedRect
+                let box = CGRect(
+                    x: sel.minX + n.minX * sel.width,
+                    y: sel.minY + n.minY * sel.height,
+                    width: n.width * sel.width,
+                    height: n.height * sel.height
+                )
+                ctx.stroke(box)
+            }
             ctx.restoreGState()
         }
+
+        // Crisp dual-tone split curtain line
+        ctx.saveGState()
+        ctx.setFillColor(CGColor(red: 0.28, green: 0.88, blue: 1.0, alpha: 0.98))
+        ctx.fill(CGRect(x: splitX - 1, y: sel.minY, width: 1.5, height: sel.height))
+        ctx.setFillColor(CGColor(red: 1.0, green: 0.75, blue: 0.28, alpha: 0.98))
+        ctx.fill(CGRect(x: splitX + 0.5, y: sel.minY, width: 1.5, height: sel.height))
+        ctx.restoreGState()
 
         // Honest Fantasma status pill at top-center of selection
         let label = "Fantasma · \(ghostReport?.summaryPTBR ?? "Comparando")"
@@ -1590,39 +1777,135 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         holdSnapTask?.cancel()
         guard toolbarState.smartGeometryEnabled else { return }
         holdSnapTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            try? await Task.sleep(nanoseconds: 320_000_000)
             guard !Task.isCancelled, let self,
                   case .drawingAnnotation = self.dragMode,
                   var live = self.liveAnnotation,
-                  case .freehand(let points, let isHighlighter) = live.kind,
+                  case .freehand(_, let isHighlighter) = live.kind,
                   !isHighlighter,
-                  let recognized = SnapshotShapeRecognizer.recognize(from: points, snapAngles: true) else {
+                  let recognized = SnapshotShapeRecognizer.recognize(from: self.rawFreehandPoints, snapAngles: true) else {
                 return
             }
-            live.kind = recognized.annotationKind(filled: filled)
+            let (kind, label, anchor) = self.applyVisionSnap(to: recognized, filled: filled)
+            live.kind = kind
             self.liveAnnotation = live
+            self.flashSmartFeedback("✓ \(label) · segure Ctrl p/ livre", near: anchor)
             self.needsDisplay = true
         }
     }
 
-    private func finalizeSmartAnnotation(_ annotation: Annotation) -> Annotation {
-        guard toolbarState.smartGeometryEnabled else { return annotation }
-        var result = annotation
-        switch result.kind {
-        case .freehand(let points, let isHighlighter):
+    private func applyVisionSnap(
+        to shape: RecognizedShape,
+        filled: Bool
+    ) -> (kind: AnnotationKind, label: String, anchor: CGPoint) {
+        switch shape {
+        case .rectangle(let rect):
+            if let guideMap = visionGuideMap {
+                let snap = guideMap.snapRect(rect, threshold: 14.0)
+                let label = snap.snappedElement != nil ? "Retângulo alinhado ao elemento" : "Retângulo limpo"
+                return (.rectangle(rect: snap.rect, filled: filled), label, CGPoint(x: snap.rect.midX, y: snap.rect.minY))
+            }
+            return (.rectangle(rect: rect, filled: filled), "Retângulo limpo", CGPoint(x: rect.midX, y: rect.minY))
+
+        case .ellipse(let rect):
+            if let guideMap = visionGuideMap {
+                let snap = guideMap.snapRect(rect, threshold: 14.0)
+                let isCircle = abs(snap.rect.width - snap.rect.height) <= 1.5
+                let label = snap.snappedElement != nil
+                    ? (isCircle ? "Círculo alinhado" : "Elipse alinhada")
+                    : (isCircle ? "Círculo perfeito" : "Elipse limpa")
+                return (.ellipse(rect: snap.rect, filled: filled), label, CGPoint(x: snap.rect.midX, y: snap.rect.minY))
+            }
+            let isCircle = abs(rect.width - rect.height) <= 1.5
+            return (.ellipse(rect: rect, filled: filled), isCircle ? "Círculo perfeito" : "Elipse limpa", CGPoint(x: rect.midX, y: rect.minY))
+
+        case .arrow(let start, let end):
+            var snappedEnd = end
+            var label = "Seta alinhada"
+            if let guideMap = visionGuideMap {
+                let snap = guideMap.snapPoint(end, threshold: 14.0)
+                snappedEnd = snap.point
+                if snap.snappedElement != nil { label = "Seta grudada no elemento" }
+            }
+            return (.arrow(start: start, end: snappedEnd), label, snappedEnd)
+
+        case .line(let start, let end):
+            var snappedEnd = end
+            if let guideMap = visionGuideMap {
+                snappedEnd = guideMap.snapPoint(end, threshold: 14.0).point
+            }
+            return (.line(start: start, end: snappedEnd), "Linha reta", snappedEnd)
+        }
+    }
+
+    private func commitSmartAnnotation(
+        _ annotation: Annotation,
+        rawPoints: [CGPoint],
+        filled: Bool,
+        bypassSmart: Bool
+    ) {
+        guard toolbarState.smartGeometryEnabled && !bypassSmart else {
+            history.commit { $0.append(annotation) }
+            return
+        }
+
+        switch annotation.kind {
+        case .freehand(_, let isHighlighter):
             if isHighlighter {
                 if let guideMap = visionGuideMap {
-                    let locked = guideMap.lockHighlighterStroke(points, threshold: 14.0)
-                    result.kind = .freehand(points: locked.points, isHighlighter: true)
+                    let locked = guideMap.lockHighlighterStroke(rawPoints.isEmpty ? [] : rawPoints, threshold: 16.0)
+                    var finalAnn = annotation
+                    if !locked.points.isEmpty {
+                        finalAnn.kind = .freehand(points: locked.points, isHighlighter: true)
+                    }
+                    history.commit { $0.append(finalAnn) }
+                    if let line = locked.lockedLine {
+                        flashSmartFeedback("✓ Grifado na linha de texto", near: CGPoint(x: line.rect.midX, y: line.rect.minY))
+                    }
+                    return
                 }
-            } else if points.count >= 4 {
-                let smoothed = SnapshotInkSmoother.smoothFreehand(points, epsilon: 1.8)
-                result.kind = .freehand(points: smoothed, isHighlighter: false)
+                history.commit { $0.append(annotation) }
+                return
             }
+
+            // Pen: auto-recognize rough shapes on release AND snap magnetically to Vision UI elements!
+            // Keep 2-step undo: ⌘Z once reverts back to your raw ink, ⌘Z twice deletes it.
+            let sourcePoints = rawPoints.count >= 2 ? rawPoints : {
+                if case .freehand(let pts, _) = annotation.kind { return pts }
+                return []
+            }()
+
+            if let recognized = SnapshotShapeRecognizer.recognize(from: sourcePoints, snapAngles: true) {
+                let (snappedKind, label, anchor) = applyVisionSnap(to: recognized, filled: filled)
+                var rawSmoothed = annotation
+                if sourcePoints.count >= 4 {
+                    rawSmoothed.kind = .freehand(points: SnapshotInkSmoother.smoothFreehand(sourcePoints, epsilon: 2.6), isHighlighter: false)
+                }
+                var snapped = annotation
+                snapped.kind = snappedKind
+                history.commit { $0.append(rawSmoothed) }
+                history.commit { items in
+                    if !items.isEmpty { items[items.count - 1] = snapped }
+                }
+                flashSmartFeedback("✓ \(label) · ⌘Z volta ao traço", near: anchor)
+                return
+            }
+
+            if sourcePoints.count >= 4 {
+                var smoothed = annotation
+                let cleanPoints = SnapshotInkSmoother.smoothFreehand(sourcePoints, epsilon: 2.6)
+                smoothed.kind = .freehand(points: cleanPoints, isHighlighter: false)
+                history.commit { $0.append(smoothed) }
+                if let last = cleanPoints.last {
+                    flashSmartFeedback("✓ Traço suavizado", near: last)
+                }
+                return
+            }
+            history.commit { $0.append(annotation) }
+
         default:
-            break
+            history.commit { $0.append(annotation) }
         }
-        return result
     }
 
     private func triggerCancel() {
@@ -1665,19 +1948,24 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard var live = liveAnnotation else { return }
         let smartOn = toolbarState.smartGeometryEnabled && !controlHeld
         activeSnapGuides = []
+        snappedVisionElement = nil
 
         switch live.kind {
-        case .freehand(var points, let isHighlighter):
-            if let last = points.last, hypot(currentPoint.x - last.x, currentPoint.y - last.y) >= 1.5 {
-                points.append(currentPoint)
+        case .freehand(_, let isHighlighter):
+            if let last = rawFreehandPoints.last, hypot(currentPoint.x - last.x, currentPoint.y - last.y) >= 1.5 {
+                rawFreehandPoints.append(currentPoint)
                 if isHighlighter && smartOn, let guideMap = visionGuideMap {
-                    let locked = guideMap.lockHighlighterStroke(points, threshold: 14.0)
+                    let locked = guideMap.lockHighlighterStroke(rawFreehandPoints, threshold: 16.0)
                     live.kind = .freehand(points: locked.points, isHighlighter: true)
+                    snappedVisionElement = locked.lockedLine
+                } else if !isHighlighter && smartOn {
+                    let preview = rawFreehandPoints.count >= 6
+                        ? SnapshotInkSmoother.smoothFreehand(rawFreehandPoints, epsilon: 2.2)
+                        : rawFreehandPoints
+                    live.kind = .freehand(points: preview, isHighlighter: false)
+                    scheduleHoldToSnap(filled: filled)
                 } else {
-                    live.kind = .freehand(points: points, isHighlighter: isHighlighter)
-                    if !isHighlighter && smartOn {
-                        scheduleHoldToSnap(filled: filled)
-                    }
+                    live.kind = .freehand(points: rawFreehandPoints, isHighlighter: isHighlighter)
                 }
             }
 
@@ -1686,9 +1974,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 ? snapAngle(from: start, to: currentPoint)
                 : (smartOn ? SnapshotShapeRecognizer.snapAngle(from: start, to: currentPoint, thresholdDegrees: 7.0) : currentPoint)
             if smartOn, let guideMap = visionGuideMap {
-                let snap = guideMap.snapPoint(end, threshold: 8.0)
+                let snap = guideMap.snapPoint(end, threshold: 14.0)
                 end = snap.point
                 activeSnapGuides = snap.guides
+                snappedVisionElement = snap.snappedElement
             }
             live.kind = .arrow(start: start, end: end)
 
@@ -1697,27 +1986,30 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 ? snapAngle(from: start, to: currentPoint)
                 : (smartOn ? SnapshotShapeRecognizer.snapAngle(from: start, to: currentPoint, thresholdDegrees: 7.0) : currentPoint)
             if smartOn, let guideMap = visionGuideMap {
-                let snap = guideMap.snapPoint(end, threshold: 8.0)
+                let snap = guideMap.snapPoint(end, threshold: 14.0)
                 end = snap.point
                 activeSnapGuides = snap.guides
+                snappedVisionElement = snap.snappedElement
             }
             live.kind = .line(start: start, end: end)
 
         case .rectangle:
             var rect = shiftHeld ? squareRect(from: startPoint, to: currentPoint) : normalizedRect(from: startPoint, to: currentPoint)
             if smartOn, let guideMap = visionGuideMap {
-                let snap = guideMap.snapRect(rect, threshold: 8.0)
+                let snap = guideMap.snapRect(rect, threshold: 14.0)
                 rect = snap.rect
                 activeSnapGuides = snap.guides
+                snappedVisionElement = snap.snappedElement
             }
             live.kind = .rectangle(rect: rect, filled: filled)
 
         case .ellipse:
             var rect = shiftHeld ? squareRect(from: startPoint, to: currentPoint) : normalizedRect(from: startPoint, to: currentPoint)
             if smartOn, let guideMap = visionGuideMap {
-                let snap = guideMap.snapRect(rect, threshold: 8.0)
+                let snap = guideMap.snapRect(rect, threshold: 14.0)
                 rect = snap.rect
                 activeSnapGuides = snap.guides
+                snappedVisionElement = snap.snappedElement
             }
             live.kind = .ellipse(rect: rect, filled: filled)
 
@@ -1796,6 +2088,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
         if sel.contains(pt) {
+            if toolbarState.isRelocateMode {
+                NSCursor.openHand.set()
+                return
+            }
             switch toolbarState.activeTool {
             case .select: NSCursor.openHand.set()
             case .text: NSCursor.iBeam.set()
@@ -1805,4 +2101,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             NSCursor.crosshair.set()
         }
     }
+}
+
+/// Ensures toolbar buttons and the inline IA Deck respond on the very first click inside a non-activating `.screenSaver` overlay.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
