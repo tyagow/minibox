@@ -1024,6 +1024,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
     public let selectedChoices: [String: [String]]
     public let selectedVariantID: String?
     public let visualPins: [TickerParsedVisualPin]
+    public let decisionAnswers: [String: TickerDecisionItemAnswer]
     public let respondedAt: Date
     public let responder: String
 
@@ -1037,6 +1038,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         selectedChoices: [String: [String]] = [:],
         selectedVariantID: String? = nil,
         visualPins: [TickerParsedVisualPin] = [],
+        decisionAnswers: [String: TickerDecisionItemAnswer] = [:],
         respondedAt: Date = Date(),
         responder: String = "Tiago"
     ) {
@@ -1051,6 +1053,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         let cleanedVariant = selectedVariantID?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.selectedVariantID = (cleanedVariant?.isEmpty == false) ? cleanedVariant : nil
         self.visualPins = visualPins
+        self.decisionAnswers = decisionAnswers
         self.respondedAt = respondedAt
         let cleanedResponder = responder.trimmingCharacters(in: .whitespacesAndNewlines)
         self.responder = cleanedResponder.isEmpty ? "Tiago" : cleanedResponder
@@ -1058,7 +1061,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, actionID, actionLabel, inputText, formValues, checkedIDs, selectedChoices
-        case selectedVariantID, visualPins
+        case selectedVariantID, visualPins, decisionAnswers
         case respondedAt, responder
     }
 
@@ -1073,6 +1076,7 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         self.selectedChoices = try c.decodeIfPresent([String: [String]].self, forKey: .selectedChoices) ?? [:]
         self.selectedVariantID = try c.decodeIfPresent(String.self, forKey: .selectedVariantID)
         self.visualPins = try c.decodeIfPresent([TickerParsedVisualPin].self, forKey: .visualPins) ?? []
+        self.decisionAnswers = try c.decodeIfPresent([String: TickerDecisionItemAnswer].self, forKey: .decisionAnswers) ?? [:]
         self.respondedAt = try c.decodeIfPresent(Date.self, forKey: .respondedAt) ?? Date()
         self.responder = try c.decodeIfPresent(String.self, forKey: .responder) ?? "Tiago"
     }
@@ -1092,6 +1096,9 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         if let selectedVariantID { dict["selected_variant_id"] = selectedVariantID }
         if !visualPins.isEmpty {
             dict["visual_pins"] = visualPins.map { $0.toDictionary() }
+        }
+        if !decisionAnswers.isEmpty {
+            dict["decision_answers"] = TickerDecisionSheetIngestion.serializeAnswers(decisionAnswers)
         }
         return dict
     }
@@ -1272,6 +1279,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var requiresEvidence: Bool
     public var threadMessages: [TickerThreadMessage]
     public var handledReplyRecords: [String: TickerReplyIdempotencyRecord]
+    public var decisionSheet: TickerParsedDecisionSheet?
 
     public init(
         interactionID: String = TickerInteractionState.generateInteractionID(),
@@ -1295,7 +1303,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         multiTurn: Bool = false,
         requiresEvidence: Bool = false,
         threadMessages: [TickerThreadMessage] = [],
-        handledReplyRecords: [String: TickerReplyIdempotencyRecord] = [:]
+        handledReplyRecords: [String: TickerReplyIdempotencyRecord] = [:],
+        decisionSheet: TickerParsedDecisionSheet? = nil
     ) {
         let cleanedID = interactionID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.interactionID = cleanedID.isEmpty ? Self.generateInteractionID() : cleanedID
@@ -1327,6 +1336,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         self.requiresEvidence = requiresEvidence
         self.threadMessages = threadMessages
         self.handledReplyRecords = handledReplyRecords
+        self.decisionSheet = decisionSheet
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1334,6 +1344,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         case idempotencyKey, payloadHash, expiresAt, viewedAt
         case actions, blocks, input, response, callbackURL, agentReceipt
         case deliveredToAgentAt, deliveredVia, deliveryError, multiTurn, requiresEvidence, threadMessages, handledReplyRecords
+        case decisionSheet
     }
 
     private static let legacyTransportAutoAckDetails: Set<String> = [
@@ -1393,6 +1404,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         self.requiresEvidence = try c.decodeIfPresent(Bool.self, forKey: .requiresEvidence) ?? false
         self.threadMessages = try c.decodeIfPresent([TickerThreadMessage].self, forKey: .threadMessages) ?? []
         self.handledReplyRecords = try c.decodeIfPresent([String: TickerReplyIdempotencyRecord].self, forKey: .handledReplyRecords) ?? [:]
+        self.decisionSheet = try c.decodeIfPresent(TickerParsedDecisionSheet.self, forKey: .decisionSheet)
     }
 
     /// Strict SSRF-safe validator for optional agent webhook callback URLs.
@@ -1462,7 +1474,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         actions: [TickerCardAction],
         input: TickerCardInputSpec?,
         callbackURL: String? = nil,
-        multiTurn: Bool = false
+        multiTurn: Bool = false,
+        decisionSheet: TickerParsedDecisionSheet? = nil
     ) -> String {
         struct FingerprintPayload: Encodable {
             let text: String
@@ -1488,6 +1501,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             let callbackURL: String?
             /// Optional so `false` is omitted from JSON encoding, keeping pre-v3 legacy payload hashes byte-identical.
             let multiTurn: Bool?
+            let decisionSheet: TickerParsedDecisionSheet?
         }
         let payload = FingerprintPayload(
             text: text,
@@ -1511,7 +1525,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             actions: actions,
             input: input,
             callbackURL: callbackURL,
-            multiTurn: multiTurn ? true : nil
+            multiTurn: multiTurn ? true : nil,
+            decisionSheet: decisionSheet
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -1725,6 +1740,32 @@ public struct TickerCardTemplate: Identifiable, Codable, Equatable, Sendable {
                 ],
                 input: TickerCardInputSpec(
                     placeholder: "Optional note (required when rejecting)…",
+                    multiline: false,
+                    submitLabel: nil
+                ),
+                createdAt: epoch
+            ),
+            TickerCardTemplate(
+                id: "decision_sheet",
+                name: "Decision Sheet",
+                description: "Structured 1–12 decision batch (Praxis contract) with per-item recommendation, if_accept/if_opposite consequences, high-stakes safety rail, and single atomic Send returning decision_answers.",
+                category: "decision",
+                isBuiltIn: true,
+                defaultPriority: .urgent,
+                blocks: [],
+                actions: [
+                    TickerCardAction(
+                        id: "submit_decisions",
+                        label: "Enviar respostas",
+                        symbol: "checkmark.seal.fill",
+                        style: .primary,
+                        hotkey: "1",
+                        requiresInput: false,
+                        closesCard: true
+                    )
+                ],
+                input: TickerCardInputSpec(
+                    placeholder: "Nota geral opcional sobre o pacote…",
                     multiline: false,
                     submitLabel: nil
                 ),
@@ -2413,6 +2454,7 @@ public final class TickerResponseBroker {
         selectedChoices: [String: [String]] = [:],
         selectedVariantID: String? = nil,
         visualPins: [TickerParsedVisualPin] = [],
+        decisionAnswers: [String: TickerDecisionItemAnswer] = [:],
         responder: String = "Tiago",
         store: TickerStore = .shared
     ) -> TickerCommitResult {
@@ -2458,6 +2500,7 @@ public final class TickerResponseBroker {
             selectedChoices: selectedChoices,
             selectedVariantID: selectedVariantID,
             visualPins: visualPins,
+            decisionAnswers: decisionAnswers,
             respondedAt: now,
             responder: responder
         )

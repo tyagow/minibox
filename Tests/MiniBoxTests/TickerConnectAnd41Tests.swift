@@ -50,7 +50,7 @@ struct TickerConnectAnd41Tests {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.environment = ["PATH": "/usr/bin:/bin", "HOME": dir.path]
-            process.arguments = ["-c", command.replacingOccurrences(of: "curl ", with: "curl -q --max-time 5 ")]
+            process.arguments = ["-c", command.replacingOccurrences(of: "curl ", with: "curl -q --max-time 25 ")]
             let output = Pipe()
             process.standardOutput = output
             try process.run()

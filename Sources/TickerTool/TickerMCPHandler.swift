@@ -2041,6 +2041,23 @@ public final class TickerMCPHandler {
             result["warnings"] = [["code": "TECHNICAL_HEADLINE", "field": "text",
                                    "guidance": "Use a short human headline. Move internal IDs and status tags into full_content."]]
         }
+        let actionDescriptors = (item.interaction?.actions ?? []).map { ($0.id, $0.label, $0.style.rawValue) }
+        if let passiveWarning = TickerDecisionSheetIngestion.detectPassiveDecisionCardWarning(
+            templateID: item.interaction?.templateID ?? (arguments["template"] as? String),
+            text: item.text,
+            details: item.details,
+            fullContent: item.fullContent,
+            actions: actionDescriptors,
+            hasDecisionSheet: item.interaction?.decisionSheet != nil
+        ) {
+            result["contract_warning"] = [
+                "code": passiveWarning.code,
+                "message": passiveWarning.message,
+                "capability_id": passiveWarning.capabilityID,
+                "example_payload": passiveWarning.examplePayload
+            ] as [String: Any]
+            metrics[principal.id, default: .init()].advisoriesEmitted += 1
+        }
         if item.priority == .breaking && !replay {
             let now = Date()
             var recent = breakingPosts[principal.id, default: []].filter { now.timeIntervalSince($0) < 60 }
@@ -2191,7 +2208,30 @@ public final class TickerMCPHandler {
         let ttlMinutes = intValue(arguments["ttl_minutes"])
         let pinned = (arguments["pinned"] as? Bool) ?? false
 
-        let templateID = Self.nonEmptyString(arguments["template"])
+        var templateID = Self.nonEmptyString(arguments["template"])
+        let parsedDecisionSheet: TickerParsedDecisionSheet?
+        if let rawSheet = arguments["decision_sheet"] ?? arguments["decisionSheet"] {
+            do {
+                parsedDecisionSheet = try TickerDecisionSheetIngestion.parse(raw: rawSheet)
+                if templateID == nil { templateID = "decision_sheet" }
+            } catch {
+                return .failure(CardCreationError(
+                    message: "Error: \(error.localizedDescription)",
+                    summary: "Rejected invalid decision_sheet",
+                    httpStatusCode: 422,
+                    httpStatusText: "Unprocessable Entity"
+                ))
+            }
+        } else if templateID?.lowercased() == "decision_sheet" {
+            return .failure(CardCreationError(
+                message: "Error: template 'decision_sheet' requires a 'decision_sheet' object with 1–12 items (each with title and recommendation).",
+                summary: "Missing decision_sheet payload",
+                httpStatusCode: 422,
+                httpStatusText: "Unprocessable Entity"
+            ))
+        } else {
+            parsedDecisionSheet = nil
+        }
         let explicitBlocks = TickerWidgetBlock.parseArray(from: arguments["blocks"])
         let explicitActions = TickerCardAction.parseArray(from: arguments["actions"])
         let explicitInput = (arguments["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
@@ -2212,6 +2252,7 @@ public final class TickerMCPHandler {
         }
 
         let hasInteractivePayload = templateID != nil
+            || parsedDecisionSheet != nil
             || !explicitActions.isEmpty
             || !explicitBlocks.isEmpty
             || explicitInput != nil
@@ -2279,7 +2320,8 @@ public final class TickerMCPHandler {
                 actions: finalActions,
                 input: compiled.input,
                 callbackURL: validatedCallbackURL,
-                multiTurn: multiTurn
+                multiTurn: multiTurn,
+                decisionSheet: parsedDecisionSheet
             )
             let idempotencyKey = Self.nonEmptyString(arguments["idempotency_key"])
             if let idempotencyKey,
@@ -2337,7 +2379,8 @@ public final class TickerMCPHandler {
                 input: compiled.input,
                 callbackURL: validatedCallbackURL,
                 multiTurn: multiTurn,
-                requiresEvidence: TickerProtocolContract.requiresEvidence(arguments, actions: finalActions)
+                requiresEvidence: TickerProtocolContract.requiresEvidence(arguments, actions: finalActions),
+                decisionSheet: parsedDecisionSheet
             )
         } else {
             if let rawPriority = Self.nonEmptyString(arguments["priority"]) {
@@ -2466,7 +2509,30 @@ public final class TickerMCPHandler {
         let ttlMinutes = intValue(arguments["ttl_minutes"])
         let pinned = (arguments["pinned"] as? Bool) ?? false
 
-        let templateID = Self.nonEmptyString(arguments["template"])
+        var templateID = Self.nonEmptyString(arguments["template"])
+        let parsedDecisionSheet: TickerParsedDecisionSheet?
+        if let rawSheet = arguments["decision_sheet"] ?? arguments["decisionSheet"] {
+            do {
+                parsedDecisionSheet = try TickerDecisionSheetIngestion.parse(raw: rawSheet)
+                if templateID == nil { templateID = "decision_sheet" }
+            } catch {
+                return .failure(CardCreationError(
+                    message: "Error: \(error.localizedDescription)",
+                    summary: "Rejected invalid decision_sheet",
+                    httpStatusCode: 422,
+                    httpStatusText: "Unprocessable Entity"
+                ))
+            }
+        } else if templateID?.lowercased() == "decision_sheet" {
+            return .failure(CardCreationError(
+                message: "Error: template 'decision_sheet' requires a 'decision_sheet' object with 1–12 items (each with title and recommendation).",
+                summary: "Missing decision_sheet payload",
+                httpStatusCode: 422,
+                httpStatusText: "Unprocessable Entity"
+            ))
+        } else {
+            parsedDecisionSheet = nil
+        }
         let explicitBlocks = TickerWidgetBlock.parseArray(from: arguments["blocks"])
         let explicitActions = TickerCardAction.parseArray(from: arguments["actions"])
         let explicitInput = (arguments["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
@@ -2592,7 +2658,8 @@ public final class TickerMCPHandler {
             actions: finalActions,
             input: finalInput,
             callbackURL: validatedCallbackURL,
-            multiTurn: multiTurn
+            multiTurn: multiTurn,
+            decisionSheet: parsedDecisionSheet
         )
 
         let idempotencyKey = Self.nonEmptyString(arguments["idempotency_key"])
@@ -2655,7 +2722,8 @@ public final class TickerMCPHandler {
             input: finalInput,
             callbackURL: validatedCallbackURL,
             multiTurn: multiTurn,
-            requiresEvidence: TickerProtocolContract.requiresEvidence(arguments, actions: finalActions)
+            requiresEvidence: TickerProtocolContract.requiresEvidence(arguments, actions: finalActions),
+            decisionSheet: parsedDecisionSheet
         )
 
         // Validate explicit evidence and hash the original request before moving any headline overflow.
@@ -3827,8 +3895,9 @@ public final class TickerMCPHandler {
                     ],
                     "template": [
                         "type": "string",
-                        "description": "Built-in ('approval', 'visual_review', 'decision', 'read_ack', 'diff_review', 'progress') or custom template ID."
+                        "description": "Built-in ('decision_sheet', 'approval', 'visual_review', 'decision', 'read_ack', 'diff_review', 'progress') or custom template ID."
                     ],
+                    "decision_sheet": TickerDecisionSheetIngestion.decisionSheetMCPSchema(),
                     "blocks": [
                         "type": "array",
                         "description": "Declarative widget blocks (callout, key_value, code_diff, progress, checklist, choice_group, text_input).",
@@ -3947,7 +4016,8 @@ public final class TickerMCPHandler {
                         "enum": ["normal", "urgent", "breaking"],
                         "description": "Urgency level (default 'urgent' or template default)."
                     ],
-                    "template": ["type": "string", "description": "Optional built-in ('approval', 'visual_review', 'decision', 'read_ack', 'diff_review', 'progress') or custom template ID."],
+                    "template": ["type": "string", "description": "Optional built-in ('decision_sheet', 'approval', 'visual_review', 'decision', 'read_ack', 'diff_review', 'progress') or custom template ID."],
+                    "decision_sheet": TickerDecisionSheetIngestion.decisionSheetMCPSchema(),
                     "blocks": ["type": "array", "items": widgetBlockSchema],
                     "actions": ["type": "array", "items": cardActionSchema],
                     "input": cardInputSchema,

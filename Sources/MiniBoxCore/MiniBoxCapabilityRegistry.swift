@@ -37,8 +37,10 @@ public struct MiniBoxCapability: Codable, Equatable, Hashable, Sendable, Identif
 }
 
 public enum MiniBoxCapabilityRegistry: Sendable {
-    public static let currentGeneration: Int = 2
+    public static let currentGeneration: Int = 3
     public static let discoveryRuleLine = "Never assume a capability is unsupported from memory; check `GET /api/v1/capabilities` or `minibox_agent_instructions`, and adopt any `minibox_update` delta immediately."
+
+    static let decisionSheetExample = #"{"text":"Adotar a fila única?","template":"decision_sheet","full_content":"Duas filas duplicam a triagem. O piloto levou 8 min em vez de 12.","decision_sheet":{"title":"Triagem","preselect_normal_recommendations":true,"items":[{"id":"D1","title":"Unificar as filas?","recommendation":"Usar uma fila.","meaning":"Uma equipe faz a triagem.","if_accept":"Migrar as duas filas.","if_opposite":"Manter filas separadas.","stakes":"normal","evidence":["Piloto de 8 min vs. 12 min"]}]}}"#
 
     public static let all: [MiniBoxCapability] = [
         .init(
@@ -71,6 +73,16 @@ public enum MiniBoxCapabilityRegistry: Sendable {
             Read TickerUserResponse.selected_variant_id and visual_pins: [{ number, variant_id, x_pct, y_pct, note }].
             """,
             examplePayload: #"{"text":"Which label is clearer?","full_content":"Compare the checkout buttons.","template":"visual_review","visual_mock":{"variants":[{"id":"a","label":"A","format":"html","html":"<button>Buy</button>"},{"id":"b","label":"B","format":"html","html":"<button>Pay</button>"}]}}"#
+        ),
+        .init(
+            id: "decision_sheet", sinceGeneration: 3, title: "Two-way decision sheets",
+            summary: "Collect 1–12 structured decisions in Radar. Never offer only “Enviar dúvida” or require confirmation on another page.",
+            howToUse: """
+            Use ticker_ask or ticker_post_interactive (POST /api/interactions) with template: "decision_sheet" and \
+            decision_sheet: { items: [{ id, title, recommendation, stakes }] }. Only normal stakes may be preselected. \
+            Read TickerUserResponse.decision_answers by item ID. Choices are accept, opposite or change (note required for change).
+            """,
+            examplePayload: decisionSheetExample, status: .active
         )
     ]
 
@@ -149,10 +161,8 @@ public final class MiniBoxProtocolDeltaTracker: @unchecked Sendable {
     ) -> MiniBoxProtocolUpdate? {
         let known = advance(clientKey, known: clientKnownGeneration ?? 0, to: currentGeneration)
         guard known < currentGeneration else { return nil }
-        let delta = capabilities.filter {
-            $0.status == .active && $0.sinceGeneration <= currentGeneration &&
-                (known == 0 ? $0.sinceGeneration == currentGeneration : $0.sinceGeneration > known)
-        }
+        // Announce only the current release. The manifest retains the full capability history.
+        let delta = capabilities.filter { $0.status == .active && $0.sinceGeneration == currentGeneration }
         return MiniBoxProtocolUpdate(
             protocolGeneration: currentGeneration, previousGeneration: known == 0 ? nil : known,
             newCapabilities: delta, capabilitiesEndpoint: "/api/v1/capabilities",

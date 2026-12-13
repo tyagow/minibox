@@ -37,6 +37,7 @@ final class TickerDecisionSession {
         var selectedChoices: [String: [String]] = [:]
         var selectedVisualVariantID: String?
         var visualPins: [TickerParsedVisualPin] = []
+        var decisionAnswers: [String: TickerDecisionItemAnswer] = [:]
         var pendingInputActionID: String?
         var hasUnconfirmedObserverDraft = false
         var isSendingRemote = false
@@ -57,6 +58,15 @@ final class TickerDecisionSession {
             isDecision = interaction?.effectiveStatus.isOpen == true
             selectedVisualVariantID = interaction?.response?.selectedVariantID ?? defaultVisualVariantID
             visualPins = interaction?.response?.visualPins ?? []
+            if let existing = interaction?.response?.decisionAnswers, !existing.isEmpty {
+                decisionAnswers = existing
+            } else if let sheet = interaction?.decisionSheet, sheet.preselectNormalRecommendations {
+                var initial: [String: TickerDecisionItemAnswer] = [:]
+                for item in sheet.items where item.stakes == .normal {
+                    initial[item.id] = TickerDecisionItemAnswer(choice: .accept)
+                }
+                decisionAnswers = initial
+            }
             guard let interaction else { return }
             for block in interaction.blocks {
                 switch block {
@@ -156,11 +166,33 @@ final class TickerDecisionSession {
             draft.commitFeedback = "Escolha um botão de ação para confirmar o envio."
             return nil
         }
+        var decisionAnswersPayload: [String: TickerDecisionItemAnswer] = [:]
+        var synthesizedDecisionSummary: String?
+        if let sheet = current.interaction?.decisionSheet {
+            let missing = sheet.items.filter { draft.decisionAnswers[$0.id] == nil }
+            let invalidChanges = sheet.items.filter { item in
+                guard let ans = draft.decisionAnswers[item.id] else { return false }
+                return !ans.isValid
+            }
+            if !missing.isEmpty {
+                let firstID = missing[0].id
+                draft.commitFeedback = missing.count == 1
+                    ? "Falta responder o item \(firstID) antes de enviar."
+                    : "Faltam \(missing.count) decisões pendentes (começando por \(firstID))."
+                return nil
+            }
+            if !invalidChanges.isEmpty {
+                draft.commitFeedback = "Escreva como prefere alterar o item \(invalidChanges[0].id) antes de enviar."
+                return nil
+            }
+            decisionAnswersPayload = draft.decisionAnswers
+            synthesizedDecisionSummary = TickerDecisionSheetIngestion.formatSummary(answers: decisionAnswersPayload, sheet: sheet)
+        }
         let note = draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = draft.formValues.sorted { $0.key < $1.key }
             .map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
-        let input = note.isEmpty ? fallback : note
-        let hasVisualFeedback = !draft.visualPins.isEmpty
+        let input = note.isEmpty ? (fallback ?? synthesizedDecisionSummary) : note
+        let hasVisualFeedback = !draft.visualPins.isEmpty || !decisionAnswersPayload.isEmpty
         guard !action.requiresInput || input != nil || hasVisualFeedback else {
             draft.pendingInputActionID = actionID
             draft.commitFeedback = "Digite uma nota ou adicione um pin no mock para enviar."
@@ -175,6 +207,7 @@ final class TickerDecisionSession {
             selectedChoices: draft.selectedChoices,
             selectedVariantID: draft.selectedVisualVariantID,
             visualPins: draft.visualPins,
+            decisionAnswers: decisionAnswersPayload,
             store: store
         )
         if case .committed = result {

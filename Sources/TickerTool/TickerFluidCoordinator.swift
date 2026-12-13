@@ -95,7 +95,11 @@ final class TickerFluidCoordinator {
         let shape: FluidContentProfile.Shape
         let bodyH: CGFloat
         let preferredViewport: CGSize?
-        if let visualMock = item.visual?.visualMock, detachedLens != .visualMock {
+        if let decisionSheet = item.interaction?.decisionSheet, !decisionSheet.items.isEmpty {
+            shape = .wideData
+            preferredViewport = nil
+            bodyH = min(560, max(380, CGFloat(decisionSheet.items.count) * 155))
+        } else if let visualMock = item.visual?.visualMock, detachedLens != .visualMock {
             shape = .visualMock
             preferredViewport = CGSize(width: visualMock.viewport.width, height: visualMock.viewport.height)
             bodyH = min(560, max(360, CGFloat(visualMock.viewport.height) * 0.72 + 120))

@@ -1436,6 +1436,7 @@ public final class TickerRemoteStreamManager {
         inputText: String? = nil,
         selectedVariantID: String? = nil,
         visualPins: [TickerParsedVisualPin] = [],
+        decisionAnswers: [String: TickerDecisionItemAnswer] = [:],
         responder: String = "Tiago",
         session customSession: URLSession? = nil
     ) async -> Result<TickerRemoteStreamResponseReceipt, TickerRemoteStreamRespondError> {
@@ -1495,6 +1496,9 @@ public final class TickerRemoteStreamManager {
         }
         if !visualPins.isEmpty {
             body["visual_pins"] = visualPins.map { $0.toDictionary() }
+        }
+        if !decisionAnswers.isEmpty {
+            body["decision_answers"] = TickerDecisionSheetIngestion.serializeAnswers(decisionAnswers)
         }
         guard let payloadData = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
             return .failure(.networkFailed("Falha ao serializar resposta."))
@@ -1569,6 +1573,9 @@ public final class TickerRemoteStreamManager {
                 actionID: action.id,
                 actionLabel: resolvedLabel,
                 inputText: (cleanedInput?.isEmpty == false ? cleanedInput : nil),
+                selectedVariantID: selectedVariantID,
+                visualPins: visualPins,
+                decisionAnswers: decisionAnswers,
                 respondedAt: respondedAt
             )
             store.recordRemoteStreamResponse(

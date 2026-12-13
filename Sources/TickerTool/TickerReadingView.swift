@@ -10,6 +10,7 @@ struct TickerReadingView: View {
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     var suppressDetachedLens: FluidLensKind? = nil
+    var suppressDecisionSheet: Bool = false
     /// Modo Livre calm anti-slop mode: renders the compiled `VetoPresentation` first and collapses raw sender prose behind "Original".
     var calmAntiSlop: Bool = false
     var onOriginalExpandedChange: ((Bool) -> Void)? = nil
@@ -110,6 +111,74 @@ struct TickerReadingView: View {
                 }
             }
         )
+    }
+
+    static func decisionSheet(from parsed: TickerParsedDecisionSheet) -> MiniBoxDecisionSheet {
+        MiniBoxDecisionSheet(
+            title: parsed.title,
+            summary: parsed.summary,
+            preselectNormalRecommendations: parsed.preselectNormalRecommendations,
+            items: parsed.items.map { item in
+                MiniBoxDecisionItem(
+                    id: item.id,
+                    title: item.title,
+                    recommendation: item.recommendation,
+                    meaning: item.meaning,
+                    ifAccept: item.ifAccept,
+                    ifOpposite: item.ifOpposite,
+                    acceptLabel: item.acceptLabel,
+                    oppositeLabel: item.oppositeLabel,
+                    stakes: item.stakes == .high ? .high : .normal,
+                    evidence: item.evidence
+                )
+            }
+        )
+    }
+
+    static func decisionAnswersBinding(for draft: TickerDecisionSession.Draft) -> Binding<[String: MiniBoxDecisionAnswer]> {
+        Binding<[String: MiniBoxDecisionAnswer]>(
+            get: {
+                var out: [String: MiniBoxDecisionAnswer] = [:]
+                for (id, ans) in draft.decisionAnswers {
+                    let mappedChoice: MiniBoxDecisionChoice = switch ans.choice {
+                    case .accept: .accept
+                    case .opposite: .opposite
+                    case .change: .change
+                    }
+                    out[id] = MiniBoxDecisionAnswer(choice: mappedChoice, note: ans.note)
+                }
+                return out
+            },
+            set: { updated in
+                var out: [String: TickerDecisionItemAnswer] = [:]
+                for (id, ans) in updated {
+                    let mappedChoice: TickerDecisionChoice = switch ans.choice {
+                    case .accept: .accept
+                    case .opposite: .opposite
+                    case .change: .change
+                    }
+                    out[id] = TickerDecisionItemAnswer(choice: mappedChoice, note: ans.note)
+                }
+                draft.decisionAnswers = out
+                draft.commitFeedback = nil
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var decisionSheetSection: some View {
+        if !suppressDecisionSheet, let parsed = item.interaction?.decisionSheet {
+            let draft = store.decisions.draft(for: item)
+            let sheet = Self.decisionSheet(from: parsed)
+            MiniBoxDecisionSheetView(
+                sheet: sheet,
+                answers: Self.decisionAnswersBinding(for: draft),
+                isTheaterMode: false,
+                accent: controller.config.accentSwatch.color
+            )
+            .disabled(!canAnswer)
+            .opacity(canAnswer ? 1.0 : 0.85)
+        }
     }
 
     private var localPrototypeLinks: [MiniBoxLocalPrototypeLink] {
@@ -322,11 +391,12 @@ struct TickerReadingView: View {
             missingRemote2WayNotice
             if calmAntiSlop {
                 if canAnswer { missing }
+                decisionSheetSection
                 visualMockSection
                 localPrototypeSection
                 if shouldShowLivingVisualCanvas {
                     livingVisualCanvasSection
-                } else if let presentation = effectivePresentation {
+                } else if item.interaction?.decisionSheet == nil, let presentation = effectivePresentation {
                     VetoPresentationView(presentation: presentation, palette: palette)
                 }
                 if hasVisualOrReadOnlyBlocks {
@@ -347,6 +417,7 @@ struct TickerReadingView: View {
                     factGrid(facts)
                 }
                 if canAnswer { missing }
+                decisionSheetSection
                 visualMockSection
                 localPrototypeSection
                 if shouldShowLivingVisualCanvas {

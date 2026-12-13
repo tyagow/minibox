@@ -575,7 +575,7 @@ private struct TickerSurfaceContent: View {
 
     private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
         let inset = metrics.space(18)
-        let columnMaxWidth: CGFloat = item.visual?.visualMock != nil ? 1040 : 760
+        let columnMaxWidth: CGFloat = item.visual?.visualMock != nil ? 1040 : (item.interaction?.decisionSheet != nil ? 880 : 760)
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
