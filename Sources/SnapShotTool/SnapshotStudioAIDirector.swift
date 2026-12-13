@@ -17,7 +17,18 @@ public struct SnapshotStudioProviderOption: Identifiable, Equatable, Hashable, S
     public var isLocal: Bool { backend.isLocal }
     public var supportsVision: Bool { backend.usesHTTP }
     public var supportsImageGen: Bool { backend == .gemini || backend == .openAI }
-    public var models: [MiniBoxModelOption] { MiniBoxModelCatalog.curatedModels(for: backend) }
+    public var models: [MiniBoxModelOption] {
+        MiniBoxModelCatalog.curatedModels(for: backend).filter { !Self.isImageModel($0.id) }
+    }
+
+    static func isImageModel(_ id: String) -> Bool {
+        id.hasPrefix("gpt-image-") || (id.hasPrefix("gemini-") && id.contains("-image"))
+    }
+
+    func allowsImageGeneration(selected: MiniBoxAIBackend?, input: String) -> Bool {
+        isConfigured && supportsImageGen && selected == backend && SnapshotStudioAIDirector.requestsImageEdit(input)
+    }
+
     public var profile: MiniBoxAIProfile { MiniBoxAIProfile(backend: backend, model: model, endpointURL: endpointURL) }
 }
 
@@ -57,7 +68,8 @@ public enum SnapshotStudioProviderCatalog {
         let model = defaults.string(forKey: modelKey) ?? ""
         var result: [SnapshotStudioProviderOption] = []
         func add(_ backend: MiniBoxAIBackend, _ ready: Bool, _ badge: String, endpoint: String? = nil) {
-            result.append(.init(backend: backend, model: saved == backend && !model.isEmpty ? model : backend.defaultModel,
+            let useSaved = saved == backend && !model.isEmpty && !SnapshotStudioProviderOption.isImageModel(model)
+            result.append(.init(backend: backend, model: useSaved ? model : backend.defaultModel,
                                 endpointURL: endpoint ?? backend.defaultEndpointURL, isConfigured: ready, statusBadge: badge))
         }
         for endpoint in splash {
@@ -124,6 +136,12 @@ public enum SnapshotStudioDirectorError: LocalizedError, Equatable, Sendable {
 }
 
 public enum SnapshotStudioAIDirector {
+    static func requestsImageEdit(_ input: String) -> Bool {
+        let command = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+        return command.firstMatch(of: /^(?:por favor,? )?(?:(?:gere|gera|gerar|crie|criar|edite|editar|edita) (?:(?:uma|a|esta|essa) )?(?:imagem|foto|captura|ilustracao)|(?:generate|create|edit|restyle) (?:(?:an?|the|this) )?(?:image|photo|screenshot))\b/) != nil
+    }
+
     public static func parseInstantLocalCommand(_ input: String) -> SnapshotStudioPlan? {
         let command = input.trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
@@ -381,7 +399,7 @@ extension SnapshotStudioAIDirector {
         }
         guard let reply, !reply.isEmpty else { throw SnapshotStudioDirectorError.invalidResponse }
         var result = parseResponseJSON(reply)
-        if allowImageGeneration {
+        if allowImageGeneration, requestsImageEdit(input), profile.backend == .gemini || profile.backend == .openAI {
             for case let .generateImage(description) in result.actions {
                 try Task.checkCancellation()
                 result.generatedImageData = try await SnapshotStudioImageGenerator.generateOrEdit(
@@ -390,6 +408,11 @@ extension SnapshotStudioAIDirector {
                 )
                 break
             }
+        } else {
+            result = SnapshotStudioPlan(replyPTBR: result.replyPTBR, actions: result.actions.filter {
+                if case .generateImage = $0 { return false }
+                return true
+            })
         }
         return result
     }
@@ -487,16 +510,13 @@ public enum SnapshotStudioImageGenerator {
         screenshotJPEG: Data, prompt: String, preferredBackend: MiniBoxAIBackend, apiKey: String,
         session: URLSession = .shared
     ) async throws -> Data {
-        let providers: [MiniBoxAIBackend] = preferredBackend == .openAI ? [.openAI, .gemini] : [.gemini, .openAI]
-        for provider in providers {
-            // Never forward another provider's inline key to the image service.
-            guard let key = MiniBoxAIKeyVault.resolveKey(for: provider.vaultProvider,
-                                                         inlineKey: provider == preferredBackend ? apiKey : "") else { continue }
-            let request = try imageRequest(screenshotJPEG: screenshotJPEG, prompt: prompt, backend: provider, apiKey: key)
-            let data = try await send(request, session: session)
-            return try decodeImage(data, backend: provider)
+        guard preferredBackend == .gemini || preferredBackend == .openAI,
+              !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SnapshotStudioDirectorError.missingImageGenKey
         }
-        throw SnapshotStudioDirectorError.missingImageGenKey
+        let request = try imageRequest(screenshotJPEG: screenshotJPEG, prompt: prompt, backend: preferredBackend, apiKey: apiKey)
+        let data = try await send(request, session: session)
+        return try decodeImage(data, backend: preferredBackend)
     }
 
     static func imageRequest(
@@ -506,11 +526,11 @@ public enum SnapshotStudioImageGenerator {
         let endpoint = gemini
             ? "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
             : "https://api.openai.com/v1/images/edits"
-        guard var url = URL(string: endpoint) else { throw URLError(.badURL) }
-        if gemini { url.append(queryItems: [URLQueryItem(name: "key", value: apiKey)]) }
+        guard let url = URL(string: endpoint) else { throw URLError(.badURL) }
         var request = URLRequest(url: url, timeoutInterval: 180)
         request.httpMethod = "POST"
         if gemini {
+            request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let parts: [JSONObject] = [
                 ["text": prompt],
@@ -529,7 +549,7 @@ public enum SnapshotStudioImageGenerator {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
             request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
             var body = Data()
-            for (name, value) in [("model", "gpt-image-1"), ("prompt", prompt)] {
+            for (name, value) in [("model", "gpt-image-1.5"), ("prompt", prompt)] {
                 body.append(contentsOf: "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8)
             }
             body.append(contentsOf: "--\(boundary)\r\nContent-Disposition: form-data; name=\"image\"; filename=\"snapshot.png\"\r\n".utf8)

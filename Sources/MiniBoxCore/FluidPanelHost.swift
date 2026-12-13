@@ -179,9 +179,11 @@ public final class FluidSceneCoordinator {
         content: Content
     ) -> FluidPanel {
         let calm = isCalmEnvironment()
+        let visible = screenVisibleFrame(for: targetFrame)
+        let clampedTarget = FluidSpatialLayout.clamp(targetFrame, to: visible)
         let startOrigin: CGPoint
         if let existing = satellites[role] {
-            startOrigin = existing.panel.frame.origin
+            let existingStart = existing.panel.frame.origin
             existing.panel.focusPolicy = focusPolicy
             existing.panel.onEscape = onEscape
             existing.panel.onKeyDown = onKeyDown
@@ -199,13 +201,17 @@ public final class FluidSceneCoordinator {
                 hostView = host
             }
 
-            // Commit size changes strictly outside the display-link loop.
-            if existing.panel.frame.size != targetFrame.size {
-                existing.panel.setFrame(CGRect(origin: startOrigin, size: targetFrame.size), display: true)
+            // Commit size changes strictly outside the display-link loop, clamped cleanly inside the visible screen.
+            if existing.panel.frame.size != clampedTarget.size {
+                let safeIntermediate = FluidSpatialLayout.clamp(CGRect(origin: existingStart, size: clampedTarget.size), to: visible)
+                existing.panel.setFrame(safeIntermediate, display: true)
                 existing.panel.invalidateShadow()
+                startOrigin = safeIntermediate.origin
+            } else {
+                startOrigin = existingStart
             }
 
-            satellites[role]?.baseFrame = targetFrame
+            satellites[role]?.baseFrame = clampedTarget
             satellites[role]?.isProtected = isProtected
             satellites[role]?.isManuallyPositioned = isManuallyPositioned
             satellites[role]?.isManuallyResized = isManuallyResized
@@ -215,10 +221,10 @@ public final class FluidSceneCoordinator {
             satellites[role]?.onDismissComplete = nil
 
             if calm || !existing.panel.occlusionState.contains(.visible) {
-                engine.snap(targetFrame.origin, for: role.rawValue)
-                existing.panel.setFrameOrigin(FluidSpringEngine.snapToPixel(targetFrame.origin, backingScale: existing.panel.backingScaleFactor))
+                engine.snap(clampedTarget.origin, for: role.rawValue)
+                existing.panel.setFrameOrigin(FluidSpringEngine.snapToPixel(clampedTarget.origin, backingScale: existing.panel.backingScaleFactor))
             } else {
-                engine.setTarget(targetFrame.origin, for: role.rawValue, startOrigin: startOrigin, profile: profile)
+                engine.setTarget(clampedTarget.origin, for: role.rawValue, startOrigin: startOrigin, profile: profile)
                 ensureDisplayLink(hostView: hostView)
             }
             existing.panel.orderFrontRegardless()
@@ -227,12 +233,13 @@ public final class FluidSceneCoordinator {
         }
 
         if let anchorFrame, !calm {
-            startOrigin = FluidSpatialLayout.bloomStartOrigin(for: targetFrame, from: anchorFrame)
+            let rawStart = FluidSpatialLayout.bloomStartOrigin(for: clampedTarget, from: anchorFrame)
+            startOrigin = FluidSpatialLayout.clamp(CGRect(origin: rawStart, size: clampedTarget.size), to: visible).origin
         } else {
-            startOrigin = targetFrame.origin
+            startOrigin = clampedTarget.origin
         }
 
-        let initialFrame = CGRect(origin: startOrigin, size: targetFrame.size)
+        let initialFrame = CGRect(origin: startOrigin, size: clampedTarget.size)
         let panel = FluidPanel.make(frame: initialFrame, focusPolicy: focusPolicy, accessibilityTitle: accessibilityTitle)
         panel.onEscape = onEscape
         panel.onKeyDown = onKeyDown
@@ -260,7 +267,7 @@ public final class FluidSceneCoordinator {
         satellites[role] = SatelliteState(
             role: role,
             panel: panel,
-            baseFrame: targetFrame,
+            baseFrame: clampedTarget,
             isManuallyPositioned: isManuallyPositioned,
             isManuallyResized: isManuallyResized,
             isProtected: isProtected,
@@ -273,10 +280,10 @@ public final class FluidSceneCoordinator {
         panel.orderFrontRegardless()
 
         if calm || !panel.occlusionState.contains(.visible) {
-            engine.snap(targetFrame.origin, for: role.rawValue)
-            panel.setFrameOrigin(FluidSpringEngine.snapToPixel(targetFrame.origin, backingScale: panel.backingScaleFactor))
+            engine.snap(clampedTarget.origin, for: role.rawValue)
+            panel.setFrameOrigin(FluidSpringEngine.snapToPixel(clampedTarget.origin, backingScale: panel.backingScaleFactor))
         } else {
-            engine.setTarget(targetFrame.origin, for: role.rawValue, startOrigin: startOrigin, profile: profile)
+            engine.setTarget(clampedTarget.origin, for: role.rawValue, startOrigin: startOrigin, profile: profile)
             ensureDisplayLink(hostView: host)
         }
 
@@ -578,11 +585,24 @@ public final class FluidSceneCoordinator {
 
     private func screenVisibleFrame(for frame: CGRect) -> CGRect {
         guard NSApp != nil else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
         let center = CGPoint(x: frame.midX, y: frame.midY)
-        if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
+        if let match = screens.first(where: { $0.frame.contains(center) }) {
             return match.visibleFrame
         }
-        return (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // Largest overlap first, then nearest screen center — never strand on NSScreen.main when half off-screen.
+        let best = screens.max { lhs, rhs in
+            let la = lhs.frame.intersection(frame)
+            let ra = rhs.frame.intersection(frame)
+            let lArea = (la.isNull || la.isEmpty) ? 0 : la.width * la.height
+            let rArea = (ra.isNull || ra.isEmpty) ? 0 : ra.width * ra.height
+            if lArea != rArea { return lArea < rArea }
+            let ld = hypot(lhs.frame.midX - frame.midX, lhs.frame.midY - frame.midY)
+            let rd = hypot(rhs.frame.midX - frame.midX, rhs.frame.midY - frame.midY)
+            return ld > rd
+        }
+        return (best ?? NSScreen.main ?? screens[0]).visibleFrame
     }
 
     private func isCalmEnvironment() -> Bool {

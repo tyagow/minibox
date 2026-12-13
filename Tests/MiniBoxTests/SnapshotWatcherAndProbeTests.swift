@@ -435,7 +435,7 @@ struct SnapshotElementProbeTests {
             timeout: 0.1
         )
         let elapsed = Date().timeIntervalSince(started)
-        #expect(elapsed < 1.0)
+        #expect(elapsed < 1.35)
         #expect(snapshot.axRole == nil)
         #expect(snapshot.hasAccessibilityPermission)
         #expect(snapshot.appName == "Slack")

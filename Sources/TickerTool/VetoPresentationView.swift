@@ -85,17 +85,27 @@ struct VetoPresentationView: View {
             ForEach(Array(presentation.metrics.enumerated()), id: \.offset) { _, item in
                 let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
                 VStack(alignment: .leading, spacing: metrics.space(4)) {
-                    Text(item.label.uppercased())
-                        .font(metrics.font(10, weight: .semibold))
-                        .tracking(0.5)
+                    Text(item.label)
+                        .font(metrics.font(11.5, weight: .medium))
                         .foregroundStyle(palette.tertiaryText)
                         .lineLimit(1)
-                    Text(item.value)
-                        .font(metrics.font(24, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(toneColor(item.tone))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                    if TickerMetricVerdict.isCleanZero(label: item.label, value: item.value) {
+                        // A zero on a lower-is-better metric is good news: a checkmark, not an empty number.
+                        HStack(spacing: metrics.space(6)) {
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(17), weight: .semibold))
+                            Text(item.value).font(metrics.font(22, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
+                        }
+                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(item.value) \(item.label), tudo certo")
+                    } else {
+                        Text(item.value)
+                            .font(metrics.font(22, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(toneColor(item.tone))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
                     if let delta = item.delta, !delta.isEmpty {
                         Text(delta)
                             .font(metrics.font(11.5, weight: .medium))
@@ -259,9 +269,8 @@ struct VetoPresentationView: View {
         ) {
             ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
                 VStack(alignment: .leading, spacing: metrics.space(2)) {
-                    Text(fact.name.uppercased())
-                        .font(metrics.font(9.5, weight: .semibold))
-                        .tracking(0.45)
+                    Text(fact.name)
+                        .font(metrics.font(11.5, weight: .medium))
                         .foregroundStyle(palette.tertiaryText)
                         .lineLimit(1)
                     Text(fact.value)

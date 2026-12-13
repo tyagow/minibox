@@ -228,11 +228,169 @@ public enum MiniBoxTheme {
     public static let fontMonoMeta = Font.system(size: 11, weight: .medium, design: .monospaced)
     public static let fontMonoCaption = Font.system(size: 10, weight: .medium, design: .monospaced)
 
+    // MARK: - Editorial Type Scale
+
+    public static let fontDisplay = Font.system(size: 24, weight: .semibold)
+    public static let fontTitle = Font.system(size: 17, weight: .semibold)
+    public static let fontHeadline = Font.system(size: 14, weight: .semibold)
+    public static let fontBody = Font.system(size: 13.5, weight: .regular)
+    public static let fontCallout = Font.system(size: 13, weight: .regular)
+    public static let fontCaption = Font.system(size: 12, weight: .medium)
+    public static let fontMicro = Font.system(size: 11, weight: .semibold)
+
     // MARK: - Motion & Hover Transitions
 
     public static let hoverAnimation: Animation = .easeOut(duration: 0.13)
     public static let pressAnimation: Animation = .easeOut(duration: 0.08)
     public static let stageTransitionAnimation: Animation = .easeInOut(duration: 0.16)
+}
+
+// MARK: - Obsidian Surfaces (four depth tiers + glass)
+
+public extension MiniBoxTheme {
+    /// The dark surfaces of the main window, from the back to the front, and the ink on them.
+    /// Depth reads from luminance steps and a top-edge rim, never from borders.
+    enum Obsidian {
+        /// Exact sRGB values behind every Obsidian color, used for WCAG contrast checks.
+        public enum RGB {
+            public static let void = SRGB(r: 7 / 255, g: 8 / 255, b: 11 / 255)
+            public static let canvas = SRGB(r: 11 / 255, g: 13 / 255, b: 18 / 255)
+            public static let elevated = SRGB(r: 18 / 255, g: 21 / 255, b: 28 / 255)
+            public static let raised = SRGB(r: 25 / 255, g: 29 / 255, b: 38 / 255)
+            public static let glass = SRGB(r: 15 / 255, g: 17 / 255, b: 23 / 255)
+            public static let ink = SRGB(r: 237 / 255, g: 241 / 255, b: 247 / 255)
+            public static let muted = SRGB(r: 182 / 255, g: 190 / 255, b: 203 / 255)
+            public static let faint = SRGB(r: 154 / 255, g: 163 / 255, b: 178 / 255)
+            public static let darkInk = SRGB(r: 7 / 255, g: 16 / 255, b: 19 / 255)
+
+            /// Every surface a text ink may sit on.
+            public static let surfaces: [(name: String, color: SRGB)] = [
+                ("void", void), ("canvas", canvas), ("elevated", elevated), ("raised", raised), ("glass", glass),
+            ]
+            /// Every text ink used on Obsidian surfaces.
+            public static let inks: [(name: String, color: SRGB)] = [("ink", ink), ("muted", muted), ("faint", faint)]
+        }
+
+        /// Sidebar and window backing.
+        public static let void = RGB.void.color
+        /// Content canvas.
+        public static let canvas = RGB.canvas.color
+        /// Cards and panels.
+        public static let elevated = RGB.elevated.color
+        /// Selected rows, inputs and bubbles.
+        public static let raised = RGB.raised.color
+        /// Floating chrome, drawn at 0.94 over a blur so nothing behind it tints it.
+        public static let glass = RGB.glass.color
+        /// Older name of `elevated`.
+        public static let card = elevated
+        /// Older name of `raised`.
+        public static let inset = raised
+
+        public static let ink = RGB.ink.color
+        public static let muted = RGB.muted.color
+        public static let faint = RGB.faint.color
+        /// Text on a bright fill.
+        public static let darkInk = RGB.darkInk.color
+
+        public static let line = Color.white.opacity(0.07)
+        public static let lineStrong = Color.white.opacity(0.11)
+        /// The bright top edge of a lifted surface.
+        public static let rimTop = Color.white.opacity(0.10)
+        public static let hover = Color.white.opacity(0.05)
+        public static let pressed = Color.white.opacity(0.08)
+
+        /// The top-edge specular gradient: bright at the top, nearly gone by the sides and bottom.
+        public static let rimGradient = LinearGradient(
+            stops: [
+                .init(color: rimTop, location: 0),
+                .init(color: Color.white.opacity(0.04), location: 0.4),
+                .init(color: Color.white.opacity(0.03), location: 1),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    /// The 4-point spacing scale.
+    enum Space {
+        public static let s1: CGFloat = 4
+        public static let s2: CGFloat = 8
+        public static let s3: CGFloat = 12
+        public static let s4: CGFloat = 16
+        public static let s5: CGFloat = 24
+        public static let s6: CGFloat = 32
+    }
+
+    /// Corner radii, from small chips to floating chrome.
+    enum Radius {
+        public static let small: CGFloat = 6
+        public static let control: CGFloat = 8
+        public static let card: CGFloat = 12
+        public static let panel: CGFloat = 16
+        public static let floating: CGFloat = 22
+    }
+}
+
+/// How far a surface sits above the canvas.
+public enum ObsidianTier: Sendable, CaseIterable {
+    case canvas, elevated, raised, glass
+
+    public var fill: Color {
+        switch self {
+        case .canvas: MiniBoxTheme.Obsidian.canvas
+        case .elevated: MiniBoxTheme.Obsidian.elevated
+        case .raised: MiniBoxTheme.Obsidian.raised
+        case .glass: MiniBoxTheme.Obsidian.glass.opacity(0.94)
+        }
+    }
+
+    /// The canvas is the floor: it has no rim and casts no shadow.
+    public var hasRim: Bool { self != .canvas }
+
+    var ambientShadow: (opacity: Double, radius: CGFloat, y: CGFloat) {
+        switch self {
+        case .canvas: (0, 0, 0)
+        case .elevated: (0.22, 10, 4)
+        case .raised: (0.26, 8, 3)
+        case .glass: (0.42, 20, 9)
+        }
+    }
+}
+
+private struct ObsidianSurfaceModifier: ViewModifier {
+    @Environment(\.displayScale) private var displayScale
+    let tier: ObsidianTier
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shadow = tier.ambientShadow
+        content
+            .background {
+                ZStack {
+                    if tier == .glass {
+                        VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow, state: .active)
+                    }
+                    tier.fill
+                }
+                .clipShape(shape)
+            }
+            .overlay {
+                if tier.hasRim {
+                    shape.strokeBorder(MiniBoxTheme.Obsidian.rimGradient, lineWidth: 1 / max(displayScale, 1))
+                        .allowsHitTesting(false)
+                }
+            }
+            .shadow(color: .black.opacity(shadow.opacity), radius: shadow.radius, y: shadow.y)
+            .shadow(color: .black.opacity(tier.hasRim ? 0.30 : 0), radius: 0.5, y: 1)
+    }
+}
+
+public extension View {
+    /// Paints an Obsidian surface: its tier fill, a 1-pixel top-edge rim, an ambient shadow and a 1-point contact shadow.
+    func obsidianSurface(_ tier: ObsidianTier, radius: CGFloat = MiniBoxTheme.Radius.card) -> some View {
+        modifier(ObsidianSurfaceModifier(tier: tier, radius: radius))
+    }
 }
 
 /// Native macOS NSVisualEffectView wrapper for authentic sidebar, popover, and HUD translucency.

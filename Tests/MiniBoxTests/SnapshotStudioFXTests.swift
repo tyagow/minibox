@@ -280,20 +280,32 @@ struct SnapshotStudioFXTests {
 
     // MARK: Override image
 
-    @Test func overrideImageReplacesCompositeUntilComparisonIsOn() throws {
+    @Test func overridePreservesRedactionsAndUntintedInkAboveEffects() throws {
         let source = try image(400, 200)
         let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
         let selection = CGRect(x: 20, y: 10, width: 160, height: 80)
         let marker = Annotation(kind: .rectangle(rect: CGRect(x: 30, y: 20, width: 20, height: 20), filled: true),
                                 color: .blue, strokeWidth: 2)
-        let override = try image(320, 160, fill: (0.9, 0.1, 0.1))
+        let override = try image(320, 160, fill: (0.9, 0.1, 0.1),
+                                 rects: [(CGRect(x: 120, y: 60, width: 20, height: 40), (1, 1, 1))])
+        let redaction = Annotation(kind: .pixelate(rect: CGRect(x: 80, y: 40, width: 20, height: 20), blockSize: 20),
+                                   color: .black, strokeWidth: 2)
 
         var state = SnapshotStudioState(overrideImage: override)
         #expect(state.usesOverrideImage && state.hasActiveEffects)
+        state.adjustments = .init(contrast: 1.2, grayscale: true)
+        state.spotlight = .init(focusRects: [CGRect(x: 0.7, y: 0.6, width: 0.2, height: 0.2)], dimOpacity: 0.7)
         let replaced = try #require(SnapshotStudioCompositor.render(
-            sourceImage: source, logicalBounds: bounds, selectionRect: selection, annotations: [marker], state: state
+            sourceImage: source, logicalBounds: bounds, selectionRect: selection, annotations: [marker, redaction], state: state
         ))
-        #expect(replaced === override)
+        let blue = try pixel(replaced, 40, 40)
+        #expect(blue[2] > 200 && blue[0] < 40)
+        let left = try pixel(replaced, 125, 80)
+        let right = try pixel(replaced, 155, 80)
+        #expect(left == right)
+        #expect(abs(left[0] - left[1]) < 3)
+        state.adjustments = .init()
+        state.spotlight = nil
 
         state.showOriginalComparison = true
         #expect(!state.usesOverrideImage && !state.hasActiveEffects)
@@ -317,6 +329,25 @@ struct SnapshotStudioFXTests {
         state.overrideImage = nil
         state.adjustments = .init()
         #expect(!state.hasActiveEffects)
+    }
+
+    @Test func studioUndoRestoresBothHistoryStacksAndBoundsPreviewMemory() throws {
+        var history = AnnotationHistory()
+        let mark = Annotation(kind: .line(start: .zero, end: CGPoint(x: 5, y: 5)), color: .blue, strokeWidth: 2)
+        history.commit { $0.append(mark) }
+        history.clear()
+        history.undo()
+        let before = history.snapshot()
+        history.clear()
+        history.restore(before)
+        #expect(history.items == [mark] && history.canUndo && history.canRedo)
+        history.redo()
+        #expect(history.items.isEmpty)
+        let source = try image(1440, 900)
+        let preview = StudioArtifactPreview(kind: "image", title: "Prévia", image: source, isFramePreview: true)
+        #expect(preview.isFramePreview && preview.image?.width == 720 && preview.image?.height == 450)
+        let generated = StudioArtifactPreview(kind: "image", title: "Gerada", image: source)
+        #expect(!generated.isFramePreview && generated.image === source)
     }
 
     @Test func stateEqualityComparesOverrideIdentity() throws {

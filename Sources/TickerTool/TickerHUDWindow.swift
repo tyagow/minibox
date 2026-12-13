@@ -371,7 +371,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func frame(for presentation: TickerHUDPresentation) -> NSRect {
-        let visible = visibleFrame
+        let anchor = hudPanel?.frame ?? savedFrame
+        let visible: NSRect = {
+            if let anchor, NSApp != nil, let matched = dominantScreen(for: anchor) {
+                return matched.visibleFrame
+            }
+            return visibleFrame
+        }()
         var size = presentation.firstSize
         if presentation == .bar {
             size.width = min(size.width, visible.width * 0.68)
@@ -381,9 +387,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 ?? CGSize(width: (size.width * boost).rounded(), height: (size.height * boost).rounded())
             size = CGSize(width: min(visible.width - 48, size.width), height: min(visible.height - 48, size.height))
         }
-        let anchor = hudPanel?.frame ?? savedFrame
+        let resolvedAnchor = anchor
             ?? NSRect(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 12, width: size.width, height: size.height)
-        return clampFrame(NSRect(x: anchor.midX - size.width / 2, y: anchor.maxY - size.height,
+        return clampFrame(NSRect(x: resolvedAnchor.midX - size.width / 2, y: resolvedAnchor.maxY - size.height,
                                  width: size.width, height: size.height), in: visible)
     }
 
@@ -526,14 +532,15 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         guard place == .floating else { return }
         config.isHUDVisible = true
         guard NSApp != nil else { return }
+        let safeFrame = clamped(frame)
         if let panel = hudPanel {
-            move(panel, to: frame, animate: animate)
+            move(panel, to: safeFrame, animate: animate)
             panel.orderFrontRegardless()
             return
         }
         store.pruneExpired()
         startExpiryTimer()
-        let panel = TickerHUDPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+        let panel = TickerHUDPanel(contentRect: safeFrame, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -604,9 +611,29 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         TickerSurfaceGeometry.clampFrame(frame, minSize: Self.minSize, maxSize: Self.maxSize, in: visible)
     }
 
+    private func dominantScreen(for frame: NSRect) -> NSScreen? {
+        guard NSApp != nil else { return nil }
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return nil }
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        if let containing = screens.first(where: { $0.frame.contains(center) }) {
+            return containing
+        }
+        return screens.max { lhs, rhs in
+            let la = lhs.frame.intersection(frame)
+            let ra = rhs.frame.intersection(frame)
+            let lArea = (la.isNull || la.isEmpty) ? 0 : la.width * la.height
+            let rArea = (ra.isNull || ra.isEmpty) ? 0 : ra.width * ra.height
+            if lArea != rArea { return lArea < rArea }
+            let ld = hypot(lhs.frame.midX - frame.midX, lhs.frame.midY - frame.midY)
+            let rd = hypot(rhs.frame.midX - frame.midX, rhs.frame.midY - frame.midY)
+            return ld > rd
+        }
+    }
+
     private func clamped(_ frame: NSRect) -> NSRect {
         guard NSApp != nil else { return clampFrame(frame, in: visibleFrame) }
-        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) } ?? activeScreen()
+        let screen = dominantScreen(for: frame) ?? activeScreen()
         guard let visible = screen?.visibleFrame else { return frame }
         return clampFrame(frame, in: visible)
     }
@@ -736,7 +763,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         guard let previous = frameBeforeGesture else { return }
         frameBeforeGesture = nil
         if previous.size != frame.size { frameBeforeMaximize = nil }
-        // Native moves may deliberately straddle two displays. Only constrain custom resizes.
+        // Native drags may cross between displays; constrain custom resizes (and opening/expanding always clamps cleanly to one screen).
         let final = previous.size == frame.size ? frame : clamped(frame)
         guard previous != final else { return }
         // An open card that was moved takes its bar along.
@@ -914,6 +941,15 @@ struct TickerHUDPalette {
     let secondaryText = Color(red: 182 / 255, green: 190 / 255, blue: 203 / 255)
     let tertiaryText = Color(red: 154 / 255, green: 163 / 255, blue: 178 / 255)
     let divider = Color.white.opacity(0.11)
+    /// Obsidian layers: canvas `#0B0D12` → elevated `#12151C` (docks, headers) → raised `#191D26` (selected rows and tabs).
+    let elevated = Color(red: 18 / 255, green: 21 / 255, blue: 28 / 255)
+    let raised = Color(red: 25 / 255, green: 29 / 255, blue: 38 / 255)
+    /// Hairline between groups and rows.
+    let line = Color.white.opacity(0.07)
+    /// Hover wash on a calm row or a ghost button.
+    let hover = Color.white.opacity(0.05)
+    /// Top specular edge of a raised or elevated surface.
+    let specular = Color.white.opacity(0.09)
 
     /// The same colors for charts, KPI tiles and tags.
     var visualStyle: TickerVisualStyle {

@@ -784,8 +784,12 @@ public struct SnapshotVisionGuideMap: Equatable, Sendable {
 
     // MARK: Point snapping
 
-    /// Snaps an arrow endpoint or step badge to the nearest element center or edge midpoint.
-    public func snapPoint(_ point: CGPoint, threshold: CGFloat = 8.0) -> PointSnapResult {
+    public func snapArrowTip(from start: CGPoint, to end: CGPoint) -> PointSnapResult {
+        snapPoint(end, threshold: min(12, start.distance(to: end) * 0.22), includeCenter: false)
+    }
+
+    /// Step badges and lines may use the center. Arrows leave the label uncovered.
+    public func snapPoint(_ point: CGPoint, threshold: CGFloat = 8.0, includeCenter: Bool = true) -> PointSnapResult {
         guard threshold > 0 else { return PointSnapResult(point: point, guides: [], snappedElement: nil) }
         var best: (anchor: CGPoint, distance: CGFloat, element: VisionUIElement)?
         for element in elements {
@@ -797,7 +801,7 @@ public struct SnapshotVisionGuideMap: Equatable, Sendable {
                 CGPoint(x: e.midX, y: e.maxY),
                 CGPoint(x: e.minX, y: e.midY)
             ]
-            for anchor in anchors {
+            for anchor in anchors.dropFirst(includeCenter ? 0 : 1) {
                 let distance = anchor.distance(to: point)
                 if distance <= threshold, best == nil || distance < best!.distance {
                     best = (anchor, distance, element)

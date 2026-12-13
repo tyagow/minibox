@@ -30,6 +30,13 @@ struct SnapshotStudioAIDirectorTests {
         #expect(gemini.profile.model == "gemini-2.5-pro")
         #expect(gemini.models == MiniBoxModelCatalog.curatedModels(for: .gemini))
         #expect(gemini.supportsImageGen && gemini.supportsVision)
+        #expect(gemini.allowsImageGeneration(selected: .gemini, input: "Edite esta imagem em aquarela"))
+        #expect(!gemini.allowsImageGeneration(selected: nil, input: "Gere uma imagem"))
+        #expect(!gemini.allowsImageGeneration(selected: .splashLocal, input: "Gere uma imagem"))
+        #expect(!gemini.allowsImageGeneration(selected: .gemini, input: "Não gere uma imagem"))
+        #expect(!gemini.allowsImageGeneration(selected: .gemini, input: "Transforme em diagrama"))
+        #expect(!options[0].allowsImageGeneration(selected: .splashLocal, input: "Gere uma imagem"))
+        #expect(!options.flatMap(\.models).contains { SnapshotStudioProviderOption.isImageModel($0.id) })
         #expect(options.first { $0.backend == .codexCLI }?.supportsVision == false)
         let offline = SnapshotStudioProviderCatalog.options(
             vault: vault, defaults: defaults, splash: [], environment: [:], installed: { _ in false }
@@ -148,7 +155,8 @@ struct SnapshotStudioAIDirectorTests {
         let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
         #expect(decoded.width == 1400 && decoded.height == 700)
         let gemini = try Generator.imageRequest(screenshotJPEG: jpeg, prompt: "Pinte", backend: .gemini, apiKey: "fixture")
-        #expect(gemini.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=fixture")
+        #expect(gemini.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent")
+        #expect(gemini.value(forHTTPHeaderField: "x-goog-api-key") == "fixture")
         let payload = try body(gemini)
         let config = try #require(payload["generationConfig"] as? JSON)
         #expect(config["responseModalities"] as? [String] == ["IMAGE", "TEXT"])
@@ -162,9 +170,52 @@ struct SnapshotStudioAIDirectorTests {
         #expect(edit.url?.absoluteString == "https://api.openai.com/v1/images/edits")
         #expect(edit.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
         let multipart = try #require(edit.httpBody)
-        #expect(multipart.range(of: Data("name=\"model\"\r\n\r\ngpt-image-1".utf8)) != nil)
+        #expect(multipart.range(of: Data("name=\"model\"\r\n\r\ngpt-image-1.5\r\n".utf8)) != nil)
         #expect(multipart.range(of: Data("name=\"prompt\"\r\n\r\nPinte".utf8)) != nil)
         #expect(multipart.range(of: Data("Content-Type: image/png\r\n\r\n".utf8) + Data([137, 80, 78, 71])) != nil)
+    }
+
+    private final class StudioServer: URLProtocol, @unchecked Sendable {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            let url = request.url!
+            let chat = url.path.hasSuffix("/chat/completions")
+            let response = HTTPURLResponse(url: url, statusCode: chat ? 200 : 429, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if chat {
+                let json = #"{"choices":[{"message":{"content":"{\"actions\":[{\"type\":\"generateImage\",\"prompt\":\"Edit\"}]}"}}]}"#
+                client?.urlProtocol(self, didLoad: Data(json.utf8))
+            }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    @Test func modelCannotAuthorizeImageEditsAndHTTPFailuresSurvive() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StudioServer.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let ctx = try #require(CGContext(data: nil, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let screen = try #require(ctx.makeImage())
+        func plan(_ prompt: String) async throws -> SnapshotStudioPlan {
+            try await Director.plan(input: prompt, screenshot: screen, elements: [], selectionRect: CGRect(x: 0, y: 0, width: 24, height: 24),
+                                    profile: .init(backend: .openAI, apiKey: "fixture"), allowImageGeneration: true, session: session)
+        }
+        let unsolicited = try await plan("Qual é o título?")
+        #expect(unsolicited.actions.isEmpty && unsolicited.generatedImageData == nil)
+        await #expect(throws: SnapshotStudioDirectorError.rejected(429)) { try await plan("Edite a imagem") }
+    }
+
+    @Test func generatorNeverResolvesAnotherProvider() async {
+        await #expect(throws: SnapshotStudioDirectorError.missingImageGenKey) {
+            try await Generator.generateOrEdit(screenshotJPEG: Data(), prompt: "Edit", preferredBackend: .splashLocal, apiKey: "fixture")
+        }
+        await #expect(throws: SnapshotStudioDirectorError.missingImageGenKey) {
+            try await Generator.generateOrEdit(screenshotJPEG: Data(), prompt: "Edit", preferredBackend: .openAI, apiKey: "")
+        }
     }
 
     @Test func imageResponseDecoders() throws {

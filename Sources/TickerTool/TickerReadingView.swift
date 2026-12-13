@@ -303,7 +303,7 @@ struct TickerReadingView: View {
         if shouldShowLivingVisualCanvas, let current = compiledVisualScene {
             let draft = store.decisions.draft(for: item)
             MiniBoxVisualCanvasView(
-                spec: current.spec,
+                spec: Self.canvasSpec(current.spec, readingHeadline: headlineText, calm: calmAntiSlop),
                 document: current.document,
                 activeLens: current.activeLens,
                 canUndoReframe: sceneHistory?.canUndo == true,
@@ -331,6 +331,18 @@ struct TickerReadingView: View {
                 }
             )
         }
+    }
+
+    /// The reading view already shows the headline in 24 pt. The canvas repeats it above its lens switcher
+    /// (Barras / Frases / Teatro) only when it says something new; in Modo Livre it never repeats.
+    static func canvasSpec(_ spec: VisualSceneSpec, readingHeadline: String, calm: Bool) -> VisualSceneSpec {
+        let normalize = { (text: String) in
+            text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased()
+        }
+        guard calm || normalize(spec.headline) == normalize(readingHeadline) else { return spec }
+        var calmSpec = spec
+        calmSpec.headline = ""
+        return calmSpec
     }
 
     private var hasInputBlocks: Bool {
@@ -470,12 +482,16 @@ struct TickerReadingView: View {
 
     // MARK: - What matters
 
-    private var summary: some View {
+    /// Keep the sender's headline whenever there is a real body or a decision; use the AI reading for bare updates.
+    private var headlineText: String {
         let title = controller.engine.cleanLayer1Title(for: item, followsThread: false)
+        return (item.interaction != nil || !richBody.isEmpty) ? title : (reading?.sentence ?? title)
+    }
+
+    private var summary: some View {
         let isQuestion = item.interaction != nil
         let hasBody = !richBody.isEmpty
-        // Keep the sender's headline whenever there is a real body or a decision; use the AI reading for bare updates.
-        let headline = (isQuestion || hasBody) ? title : (reading?.sentence ?? title)
+        let headline = headlineText
         let showQuickDigest: Bool = {
             guard let sentence = reading?.sentence.trimmingCharacters(in: .whitespacesAndNewlines),
                   !sentence.isEmpty,
@@ -486,7 +502,7 @@ struct TickerReadingView: View {
             if !calmAntiSlop {
                 HStack(spacing: metrics.space(8)) {
                     (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).lineLimit(1)
-                        .foregroundStyle(palette.secondaryText).help("#" + item.channel)
+                        .foregroundStyle(palette.tertiaryText).help("#" + item.channel)
                     if item.streamID != nil, item.isAnswerablePendingInteraction {
                         Text("Pede confirmação")
                             .font(metrics.font(10.5, weight: .semibold))
@@ -508,25 +524,24 @@ struct TickerReadingView: View {
                         } label: {
                             Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")
                         }
-                        .foregroundStyle(palette.secondaryText)
+                        .foregroundStyle(palette.tertiaryText)
                         .help("Cria uma regra visível em Ajustes → Radar")
                     }
                     Button { controller.archiveItem(item) } label: { Label("Arquivar", systemImage: "archivebox") }
-                        .foregroundStyle(palette.secondaryText).help("Arquivar (E)")
+                        .foregroundStyle(palette.tertiaryText).help("Arquivar (E)")
                 }
                 .font(metrics.font(.caption))
             }
             Text(headline)
-                .font(metrics.font(20, weight: .bold, design: controller.config.fontStyle.fontDesign))
+                .font(metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
+                .tracking(-0.4)
                 .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if showQuickDigest, let reading {
+                // Editorial prose, no rule beside it.
                 Text(reading.sentence)
-                    .font(metrics.font(.callout))
+                    .font(metrics.font(15, weight: .regular))
                     .foregroundStyle(palette.secondaryText)
-                    .padding(.leading, metrics.space(10))
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(.mint.opacity(0.7)).frame(width: 2.5)
-                    }
+                    .lineSpacing(metrics.space(3))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -549,16 +564,22 @@ struct TickerReadingView: View {
         return reader.hasFailed(item) ? "Sua IA local não respondeu." : nil
     }
 
+    /// Plain rows split by `white 0.07` hairlines: label in faint `#9AA3B2`, value in ink, medium, monospaced digits.
     private func factGrid(_ facts: [MiniBoxReading.Fact]) -> some View {
-        Grid(alignment: .topLeading, horizontalSpacing: metrics.space(14), verticalSpacing: metrics.space(6)) {
-            ForEach(facts, id: \.self) { fact in
+        Grid(alignment: .topLeading, horizontalSpacing: metrics.space(16), verticalSpacing: metrics.space(8)) {
+            ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                if index > 0 {
+                    Rectangle().fill(palette.line).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+                }
                 GridRow {
                     Text(fact.name).foregroundStyle(palette.tertiaryText)
-                    Text(fact.value).fontWeight(.semibold).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(fact.value).fontWeight(.medium).monospacedDigit().foregroundStyle(palette.primaryText)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }.font(metrics.font(.callout))
+        }
+        .font(metrics.font(13.5))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var missing: some View {
@@ -575,22 +596,15 @@ struct TickerReadingView: View {
     // MARK: - Rendered Markdown body
 
     @ViewBuilder private var renderedBody: some View {
-        if hasVisualOrReadOnlyBlocks || hasInputBlocks {
-            // Continuous page feel (avoid stacked box-in-box borders when visuals/forms are already present).
-            VStack(alignment: .leading, spacing: metrics.space(10)) {
-                Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
-                MiniBoxMarkdownView(markdown: richBody, accent: .mint)
-                    .padding(.vertical, metrics.space(2))
+        // One continuous page: no outer card and no stroke. A hairline separates it from visuals or forms above.
+        VStack(alignment: .leading, spacing: metrics.space(12)) {
+            if hasVisualOrReadOnlyBlocks || hasInputBlocks {
+                Rectangle().fill(palette.line).frame(height: 1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            let shape = RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
-            MiniBoxMarkdownView(markdown: richBody, accent: .mint)
-                .padding(metrics.space(14))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.card, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            MiniBoxMarkdownView(markdown: richBody, accent: TickerTheme.radar)
+                .padding(.vertical, metrics.space(2))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Quiet Anti-Slop Original Disclosure (Modo Livre)
@@ -639,14 +653,11 @@ struct TickerReadingView: View {
             .font(metrics.font(11.5, weight: .medium))
 
             if showOriginalMarkdown, !richBody.isEmpty {
-                MiniBoxMarkdownView(markdown: richBody, accent: .mint)
-                    .padding(metrics.space(14))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.card, in: RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
-                            .strokeBorder(palette.divider, lineWidth: 0.75)
-                    )
+                VStack(alignment: .leading, spacing: metrics.space(12)) {
+                    Rectangle().fill(palette.line).frame(height: 1)
+                    MiniBoxMarkdownView(markdown: richBody, accent: TickerTheme.radar)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -663,8 +674,9 @@ struct TickerReadingView: View {
                     copied = NSPasteboard.general.setString(text, forType: .string)
                 } label: {
                     Label(copied ? "Copiado" : "Copiar", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(copied ? MiniBoxTheme.signalGreen : palette.tertiaryText)
                 }
-                .foregroundStyle(.mint)
+                .help("Copiar o texto original")
 
                 if !richBody.isEmpty {
                     Button { showRawSource.toggle() } label: {
@@ -677,7 +689,7 @@ struct TickerReadingView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .font(metrics.font(.caption))
+            .font(metrics.font(11.5, weight: .medium))
 
             if showRawSource {
                 Text(verbatim: text)

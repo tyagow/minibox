@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// One conversation and the list beside it. The main window and the floating window use this same view.
-/// The tools live in the dock above the field.
+/// The tools live inside the composer's bottom bar as quiet ghost icons.
 struct ChatView: View {
     enum Panel: String, Identifiable {
         case shortcuts, instructions, memory, context, folder
@@ -89,13 +89,22 @@ struct ChatView: View {
         }.buttonStyle(.plain).help("Ver o original: " + sourceLabel)
     }
 
-    // MARK: - Dock
+    // MARK: - Composer Action Groups
 
-    var dockGroups: [[MiniBoxDockItem]] {
+    var composerActionGroups: [[ChatActionItem]] {
         let suggested = session.chatMode == .fast ? PrismChatMode.suggestion(for: session.commandText) : nil
         let modes = PrismChatMode.allCases.map { mode in
-            MiniBoxDockItem(id: "mode." + mode.rawValue, symbol: mode.symbolName, title: mode.title, hint: mode.shortcutHint,
-                          color: mode.color, isOn: session.chatMode == mode, isExclusive: true, isSuggested: suggested == mode) {
+            ChatActionItem(
+                id: "mode." + mode.rawValue,
+                symbol: mode.symbolName,
+                title: mode.title,
+                hint: mode.shortcutHint,
+                color: mode.color,
+                isOn: session.chatMode == mode,
+                isExclusive: true,
+                isSuggested: suggested == mode,
+                calmWhenOn: mode == .fast
+            ) {
                 if mode != .visual || !drawNow() { switchChatMode(mode) }
             }
         }
@@ -103,21 +112,43 @@ struct ChatView: View {
         let canEdit = session.isFullPowerWorkspaceActive
         let notes = session.memory.isEmpty ? "" : "\(session.memory.noteCount)"
         let knowledge = [
-            MiniBoxDockItem(id: "folder", symbol: folder == nil ? "folder" : "folder.fill", title: folder ?? "Pasta",
-                          hint: folder == nil ? "⌘O" : canEdit ? "pode editar" : "só leitura",
-                          color: canEdit ? MiniBoxTheme.signalAmber : PrismChatMode.web.color, isOn: folder != nil) { panel = .folder },
-            MiniBoxDockItem(id: "skills", symbol: "square.stack.3d.up", title: "Skills e contexto", hint: "@",
-                          color: PrismChatMode.visual.color, isOn: !MiniBoxContextVault.shared.injection.entries.isEmpty) { panel = .context },
-            MiniBoxDockItem(id: "memory", symbol: "bookmark", title: "Memória", hint: notes,
-                          color: PrismChatMode.deep.color, isOn: !session.memory.isEmpty) { panel = .memory },
-            MiniBoxDockItem(id: "instructions", symbol: "text.badge.star", title: session.systemContext?.shortLabel ?? "Instruções",
-                          color: PrismChatMode.fast.color, isOn: session.systemContext != nil) { panel = .instructions }
+            ChatActionItem(
+                id: "folder",
+                symbol: folder == nil ? "folder" : "folder.fill",
+                title: folder ?? "Pasta",
+                hint: folder == nil ? "⌘O" : canEdit ? "pode editar" : "só leitura",
+                color: canEdit ? MiniBoxTheme.signalAmber : PrismChatMode.web.color,
+                isOn: folder != nil
+            ) { panel = .folder },
+            ChatActionItem(
+                id: "skills",
+                symbol: "square.stack.3d.up",
+                title: "Skills e contexto",
+                hint: "@",
+                color: PrismChatMode.visual.color,
+                isOn: !MiniBoxContextVault.shared.injection.entries.isEmpty
+            ) { panel = .context },
+            ChatActionItem(
+                id: "memory",
+                symbol: "bookmark",
+                title: "Memória",
+                hint: notes,
+                color: PrismChatMode.deep.color,
+                isOn: !session.memory.isEmpty
+            ) { panel = .memory },
+            ChatActionItem(
+                id: "instructions",
+                symbol: "text.badge.star",
+                title: session.systemContext?.shortLabel ?? "Instruções",
+                color: PrismChatMode.fast.color,
+                isOn: session.systemContext != nil
+            ) { panel = .instructions }
         ]
         var sources = [
-            MiniBoxDockItem(id: "clipboard", symbol: "doc.on.clipboard", title: "Usar o texto copiado", action: useClipboard),
-            MiniBoxDockItem(id: "file", symbol: "paperclip", title: "Abrir arquivo", action: openDocumentFromCard)
+            ChatActionItem(id: "clipboard", symbol: "doc.on.clipboard", title: "Usar o texto copiado", action: useClipboard),
+            ChatActionItem(id: "file", symbol: "paperclip", title: "Abrir arquivo", action: openDocumentFromCard),
+            ChatActionItem(id: "shortcuts", symbol: "keyboard", title: "Atalhos e tamanho do texto") { panel = .shortcuts }
         ]
-        sources.append(.init(id: "shortcuts", symbol: "keyboard", title: "Atalhos e tamanho do texto") { panel = .shortcuts })
         // A capture is saved in the gallery.
         if MiniBoxHandoff.shared.canCaptureScreen, !session.isEphemeral {
             sources.append(.init(id: "capture", symbol: "camera.viewfinder", title: "Capturar a tela") {
@@ -126,17 +157,6 @@ struct ChatView: View {
         }
         // Memory is kept on disk, so an anonymous conversation has none.
         return [modes, session.isEphemeral ? knowledge.filter { $0.id != "memory" } : knowledge, sources]
-    }
-
-    var dock: some View {
-        ViewThatFits(in: .horizontal) {
-            MiniBoxToolDock(groups: dockGroups, hovered: $window.hoveredTool)
-            MiniBoxToolDock(groups: dockGroups, hovered: $window.hoveredTool, size: 30, showsActiveTitle: false)
-            MiniBoxToolDock(groups: dockGroups, hovered: $window.hoveredTool, size: 24, showsActiveTitle: false)
-        }
-        .popover(isPresented: .init(get: { panel != nil }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
-            if let panel { panelContent(panel) }
-        }
     }
 
     @ViewBuilder func panelContent(_ panel: Panel) -> some View {
@@ -300,7 +320,7 @@ struct ChatView: View {
                 } else if isMain {
                     ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
                 }
-                if showsInlineList || isMain { Rectangle().fill(.white.opacity(0.08)).frame(width: 1) }
+                if showsInlineList || isMain { Rectangle().fill(ChatStyle.hairline).frame(width: 1) }
                 workspace
             }
             .overlay(alignment: .leading) { drawer }

@@ -93,6 +93,31 @@ struct MainWindowTests {
         #expect(MainWindowController.recovered(onDesk, screens: []) == onDesk)
     }
 
+    @Test("Three-monitor setup with negative ultrawide and vertical monitor never opens half off-screen")
+    func recoversThreeMonitorOffscreenFrames() {
+        let builtIn = NSRect(x: 0, y: 0, width: 1512, height: 949)
+        let ultrawide = NSRect(x: -524, y: 982, width: 2560, height: 1080)
+        let verticalBenQ = NSRect(x: 2036, y: -22, width: 1080, height: 1875)
+        let screens = [builtIn, ultrawide, verticalBenQ]
+
+        // Real saved frame sticking 8pt past BenQ's right edge (3124 > 3116) is clamped inside BenQ.
+        let benQSpill = NSRect(x: 2044, y: 924, width: 1080, height: 893)
+        let recoveredBenQ = MainWindowController.recovered(benQSpill, screens: screens)
+        #expect(verticalBenQ.contains(recoveredBenQ))
+
+        // Straddling the ultrawide/BenQ seam (half off-screen on each) pulls cleanly onto the dominant monitor.
+        let straddling = NSRect(x: 1500, y: 1100, width: 1080, height: 800)
+        let recoveredStraddle = MainWindowController.recovered(straddling, screens: screens)
+        #expect(screens.contains { $0.contains(recoveredStraddle) })
+
+        // Summoning onto the pointer's screen (ultrawide or built-in) centers cleanly inside it instead of staying stranded on BenQ.
+        let summonedUltrawide = MainWindowController.recovered(benQSpill, screens: screens, preferredScreen: ultrawide)
+        #expect(ultrawide.contains(summonedUltrawide))
+
+        let summonedBuiltIn = MainWindowController.recovered(benQSpill, screens: screens, preferredScreen: builtIn)
+        #expect(builtIn.contains(summonedBuiltIn))
+    }
+
     // MARK: Menu
 
     @Test("The menu is short, has each shortcut and keeps the rare options out")

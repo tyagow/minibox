@@ -192,38 +192,41 @@ public struct TickerAIChannelFilterState: Equatable, Sendable {
 
 // MARK: - View
 
-/// One pill per AI plus one filter icon. Sits above the Radar list; the host mounts it.
-struct TickerAIChannelStripView: View {
+/// One calm text tab per AI. It lives inside the Radar lens row, beside the view tabs.
+/// The active AI gets a 2 pt Radar underline; counts are faint monospaced digits, and turn Radar coral only while an AI waits.
+struct TickerAIChannelTabs: View {
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var filter: TickerAIChannelFilterState
     let channels: [TickerAIChannelSummary]
     let palette: TickerHUDPalette
-
-    @State private var showFilters = false
-
-    private var secondary: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .secondary) }
-    private var selected: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .positive) }
+    @Namespace private var underline
 
     var body: some View {
-        HStack(spacing: metrics.space(6)) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: metrics.space(6)) {
-                    pill(title: "Todas", count: nil, pending: channels.reduce(0) { $0 + $1.pendingCount },
-                         isSelected: filter.selectedAI == nil, help: "Mostrar todas as IAs") {
-                        filter.selectedAI = nil
-                    }
-                    ForEach(channels) { channel in
-                        pill(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
-                             isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
-                            filter.selectedAI = filter.selectedAI == channel.id ? nil : channel.id
-                        }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: metrics.space(14)) {
+                tab(title: "Todas", count: nil, pending: channels.reduce(0) { $0 + $1.pendingCount },
+                    isSelected: filter.selectedAI == nil, help: "Mostrar todas as IAs") {
+                    filter.selectedAI = nil
+                }
+                ForEach(channels) { channel in
+                    tab(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
+                        isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
+                        filter.selectedAI = filter.selectedAI == channel.id ? nil : channel.id
                     }
                 }
-                .padding(.vertical, metrics.space(2))
             }
-            filterButton
+            .padding(.horizontal, metrics.space(2))
+            .padding(.trailing, metrics.space(16))
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: filter)
+        // A soft trailing fade says "more AIs to the side" instead of a hard cut.
+        .mask {
+            HStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: metrics.space(18))
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: filter)
     }
 
     private func help(for channel: TickerAIChannelSummary) -> String {
@@ -233,52 +236,52 @@ struct TickerAIChannelStripView: View {
         return "Canal de \(channel.name): " + parts.joined(separator: ", ")
     }
 
-    private func pill(title: String, count: Int?, pending: Int, isSelected: Bool, help: String,
-                      action: @escaping () -> Void) -> some View {
-        let token = isSelected ? selected : secondary
-        return Button(action: action) {
+    private func tab(title: String, count: Int?, pending: Int, isSelected: Bool, help: String,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: metrics.space(5)) {
-                if pending > 0 {
-                    Circle()
-                        .fill(MiniBoxTheme.signalAmber)
-                        .frame(width: metrics.space(6), height: metrics.space(6))
-                        .accessibilityHidden(true)
-                }
                 Text(title)
-                    .font(metrics.font(12, weight: .semibold))
+                    .font(metrics.font(12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? palette.primaryText : palette.secondaryText)
                     .lineLimit(1)
                 if let count {
                     Text("\(pending > 0 ? pending : count)")
-                        .font(metrics.font(11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(pending > 0 ? MiniBoxTheme.actionToken(for: .warning).foregroundColor : palette.tertiaryText)
+                        .font(metrics.font(11, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(pending > 0 ? TickerTheme.radar : palette.tertiaryText)
                 }
             }
-            .foregroundStyle(token.foregroundColor)
-            .padding(.horizontal, metrics.space(10))
-            .frame(minHeight: metrics.space(28))
-            .background(token.backgroundColor, in: Capsule())
-            .overlay(Capsule().strokeBorder(token.borderColor, lineWidth: 0.75).allowsHitTesting(false))
-            .contentShape(Capsule())
+            .frame(minHeight: metrics.controlHeight(28))
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    Capsule().fill(TickerTheme.radar).frame(height: 2)
+                        .matchedGeometryEffect(id: "ai-underline", in: underline)
+                }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(pending > 0 ? "\(title), \(pending) esperando você" : title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+}
 
-    private var filterButton: some View {
-        Button { showFilters.toggle() } label: {
-            Image(systemName: filter.hasRefinements ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                .font(.system(size: metrics.icon(16), weight: .semibold))
-                .foregroundStyle(filter.hasRefinements ? selected.foregroundColor : palette.secondaryText)
-                .frame(width: metrics.space(30), height: metrics.space(30))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Filtrar por data, tipo e status")
-        .accessibilityLabel(filter.hasRefinements
+/// Date, type and status refinements, as one visible icon at the end of the lens row.
+struct TickerAIChannelFilterButton: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Binding var filter: TickerAIChannelFilterState
+    let palette: TickerHUDPalette
+    @State private var showFilters = false
+
+    var body: some View {
+        let label = filter.hasRefinements
             ? "Filtrar por data, tipo e status, \(filter.refinementCount) ativos"
-            : "Filtrar por data, tipo e status")
+            : "Filtrar por data, tipo e status"
+        MiniBoxBarButton(icon: filter.hasRefinements ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
+                         label, color: TickerTheme.radar, isOn: filter.hasRefinements || showFilters) {
+            showFilters.toggle()
+        }
         .popover(isPresented: $showFilters, arrowEdge: .bottom) { filterPopover }
     }
 

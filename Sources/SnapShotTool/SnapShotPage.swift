@@ -31,10 +31,11 @@ struct SnapShotPage: View {
     private var opened: SavedScreenshot? { items.first { $0.id == openedID } }
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84) }
 
-    private var gap: CGFloat { metrics.space(16) }
+    private var colGap: CGFloat { metrics.space(22) }
+    private var rowGap: CGFloat { metrics.space(26) }
     private var columnCount: Int {
         let least = 236 * min(metrics.text, 1.35)
-        return max(1, Int((width - gap) / (least + gap)))
+        return max(1, Int((width - colGap) / (least + colGap)))
     }
 
     var body: some View {
@@ -107,7 +108,7 @@ struct SnapShotPage: View {
         let token = MiniBoxTheme.actionToken(for: .warning)
         return HStack(spacing: metrics.space(12)) {
             Image(systemName: "eye.trianglebadge.exclamationmark")
-            Text("O macOS ainda não deixa o MiniBox ver a tela.").frame(maxWidth: .infinity, alignment: .leading)
+            Text("O macOS ainda não deixa o Veto ver a tela.").frame(maxWidth: .infinity, alignment: .leading)
             MiniBoxBarButton("Permitir", symbol: "arrow.up.right", color: token.foregroundColor, isPrimary: true) {
                 _ = Permissions.requestScreenRecordingPermission()
                 Permissions.openScreenRecordingSettings()
@@ -123,10 +124,11 @@ struct SnapShotPage: View {
     private var grid: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: columnCount), spacing: gap) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: colGap), count: columnCount), spacing: rowGap) {
                     ForEach(items) { item in card(item).id(item.id).zIndex(hoveredID == item.id ? 1 : 0) }
                 }
-                .padding(gap)
+                .padding(.horizontal, colGap)
+                .padding(.vertical, metrics.space(20))
             }
             .onChange(of: selectedID) { _, id in if let id { withAnimation(spring) { proxy.scrollTo(id) } } }
         }
@@ -139,14 +141,21 @@ struct SnapShotPage: View {
 
     private func card(_ item: SavedScreenshot) -> some View {
         let isHot = hoveredID == item.id
+        let isSelected = selectedID == item.id
         let shape = RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
-        return VStack(alignment: .leading, spacing: metrics.space(7)) {
+        return VStack(alignment: .leading, spacing: metrics.space(8)) {
             SnapShotThumbnail(item: item, pixels: 900)
                 .frame(maxWidth: .infinity).aspectRatio(1.6, contentMode: .fit)
-                .background(Ink.card).clipShape(shape)
-                .overlay(shape.strokeBorder(selectedID == item.id ? Self.color : isHot ? Self.color.opacity(0.5) : Ink.line,
-                                            lineWidth: selectedID == item.id ? 2 : 1))
-                .shadow(color: .black.opacity(isHot ? 0.45 : 0.2), radius: isHot ? 12 : 4, y: isHot ? 5 : 2)
+                .background(Ink.elevated).clipShape(shape)
+                .overlay {
+                    if isSelected {
+                        shape.stroke(Self.color, lineWidth: 2).padding(-2)
+                    } else if isHot {
+                        shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    }
+                }
+                .shadow(color: .black.opacity(isHot ? 0.50 : 0.28), radius: isHot ? 16 : 6, y: isHot ? 8 : 3)
+                .offset(y: isHot && !reduceMotion ? -2 : 0)
                 .overlay(alignment: .bottom) {
                     if isHot {
                         tools(item, size: 30).padding(.bottom, metrics.space(8))

@@ -736,6 +736,7 @@ public struct MiniAppIconButton: View {
 @MainActor
 public struct MiniAppFloatingCardStyle: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
 
     public let cornerRadius: CGFloat
     public let showsDragHandle: Bool
@@ -781,20 +782,26 @@ public struct MiniAppFloatingCardStyle: ViewModifier {
                     state: .active
                 )
                 if darkChrome {
-                    MiniBoxTheme.hudFill.opacity(0.76)
+                    // Opaque enough that colors behind the panel never tint it.
+                    MiniBoxTheme.Obsidian.glass.opacity(0.94)
                 } else {
                     (colorScheme == .dark ? Color.black.opacity(0.28) : Color.white.opacity(0.45))
                 }
             }
             .clipShape(shape)
         )
-        .overlay(
-            shape
-                .strokeBorder(
-                    usesDarkLook ? MiniBoxTheme.hudHairline : MiniBoxTheme.hairlineStrong,
-                    lineWidth: 0.85
-                )
-        )
+        .overlay {
+            if darkChrome {
+                shape.strokeBorder(MiniBoxTheme.Obsidian.rimGradient, lineWidth: 1 / max(displayScale, 1))
+                    .allowsHitTesting(false)
+            } else {
+                shape
+                    .strokeBorder(
+                        usesDarkLook ? MiniBoxTheme.hudHairline : MiniBoxTheme.hairlineStrong,
+                        lineWidth: 0.85
+                    )
+            }
+        }
         .shadow(
             color: Color.black.opacity(usesDarkLook ? 0.44 : 0.18),
             radius: 20,

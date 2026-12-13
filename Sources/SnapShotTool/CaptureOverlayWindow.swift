@@ -10,6 +10,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
     private var stitchedSegments: [CaptureStripSegment] = []
     private var sourceAppNameAtCapture: String?
     private var isActive: Bool = false
+    private var sessionGeneration = 0
 
     public var onCaptureCompleted: (@MainActor (CGImage) -> Void)?
     public var playSoundOnCopy: Bool = true
@@ -33,15 +34,18 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             sourceAppNameAtCapture = nil
         }
 
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, generation = sessionGeneration] in
             guard let self else { return }
             do {
                 let displays = try await ScreenCaptureService.captureAllDisplays(showsCursor: showsCursor)
+                guard self.sessionGeneration == generation else { return }
                 self.presentOverlays(for: displays, preselectFullScreen: preselectFullScreen)
             } catch ScreenCaptureError.permissionDenied {
+                guard self.sessionGeneration == generation else { return }
                 self.isActive = false
                 Permissions.showScreenRecordingAlert()
             } catch {
+                guard self.sessionGeneration == generation else { return }
                 self.isActive = false
                 ToastHUD.shared.show(
                     title: "A captura falhou",
@@ -122,6 +126,8 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
     }
 
     public func dismissAll() {
+        sessionGeneration += 1
+        for canvas in canvases { canvas.teardown() }
         for panel in panels {
             panel.orderOut(nil)
             panel.close()
@@ -203,15 +209,15 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         NSCursor.crosshair.set()
     }
 
-    public func canvasDidActivateSelection(_ canvas: CaptureCanvasView, stitchPreserveOthers: Bool) {
+    @discardableResult
+    public func canvasDidActivateSelection(_ canvas: CaptureCanvasView, stitchPreserveOthers: Bool) -> Bool {
         if stitchPreserveOthers {
             for other in canvases where other !== canvas {
                 if let seg = other.captureCurrentStitchSegment() {
-                    stitchedSegments.append(seg)
+                    guard stage(seg) else { return false }
                 }
                 other.clearSelectionFromOtherDisplay()
             }
-            syncStitchedCount()
         } else {
             for other in canvases where other !== canvas {
                 other.clearSelectionFromOtherDisplay()
@@ -221,11 +227,25 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(canvas)
         }
+        return true
     }
 
-    public func canvas(_ canvas: CaptureCanvasView, didStageStitchSegment segment: CaptureStripSegment) {
+    static func canStage(_ count: Int) -> Bool { count < 3 }
+
+    private func stage(_ segment: CaptureStripSegment) -> Bool {
+        guard Self.canStage(stitchedSegments.count) else {
+            ToastHUD.shared.show(title: "Já há 3 recortes guardados",
+                                 subtitle: "A quarta vaga é da seleção atual. Pressione Enter para copiar a costura.",
+                                 symbolName: "rectangle.stack", accent: MiniBoxTheme.signalAmber, duration: 3)
+            return false
+        }
         stitchedSegments.append(segment)
         syncStitchedCount()
+        return true
+    }
+
+    public func canvas(_ canvas: CaptureCanvasView, didStageStitchSegment segment: CaptureStripSegment) -> Bool {
+        guard stage(segment) else { return false }
         ToastHUD.shared.show(
             title: "Costura · \(stitchedSegments.count) recorte\(stitchedSegments.count == 1 ? "" : "s") guardado\(stitchedSegments.count == 1 ? "" : "s")",
             subtitle: "Selecione outra região (em qualquer monitor) e aperte Enter",
@@ -233,6 +253,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             accent: Color(red: 0.42, green: 0.86, blue: 1.0),
             duration: 2.2
         )
+        return true
     }
 
     public func canvasDidClearStitch(_ canvas: CaptureCanvasView) {
@@ -448,7 +469,19 @@ enum SnapShotHandoff {
 }
 
 // minibox-audit:ignore APPKIT-004 -- Full-screen capture overlay reserves dragging for region selection
-private final class OverlayPanel: NSPanel {
+final class OverlayPanel: NSPanel {
+    override func cancelOperation(_ sender: Any?) {
+        (contentView as? CaptureCanvasView)?.handleEscape()
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53 {
+            if !event.isARepeat { cancelOperation(nil) }
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 }

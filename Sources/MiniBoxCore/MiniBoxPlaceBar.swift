@@ -1,24 +1,9 @@
 import SwiftUI
 
-public extension MiniBoxTheme {
-    /// The dark surfaces of the main window, from the back to the front, and the ink on them.
-    enum Obsidian {
-        public static let canvas = Color(red: 11 / 255, green: 13 / 255, blue: 18 / 255)
-        public static let card = Color(red: 19 / 255, green: 22 / 255, blue: 30 / 255)
-        public static let inset = Color(red: 26 / 255, green: 30 / 255, blue: 40 / 255)
-        public static let ink = Color(red: 237 / 255, green: 241 / 255, blue: 247 / 255)
-        public static let muted = Color(red: 182 / 255, green: 190 / 255, blue: 203 / 255)
-        public static let faint = Color(red: 154 / 255, green: 163 / 255, blue: 178 / 255)
-        public static let line = Color.white.opacity(0.10)
-        /// Text on a bright fill.
-        public static let darkInk = Color(red: 7 / 255, green: 16 / 255, blue: 19 / 255)
-    }
-}
-
 /// The one bar above a place of the main window: its name, one line about it, and its tools. All of it moves the window.
 /// When the bar is too narrow the line leaves first, then the names of the buttons.
 public struct MiniBoxPlaceBar<Tools: View>: View {
-    public static var height: CGFloat { 52 }
+    nonisolated public static var height: CGFloat { 52 }
 
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -49,7 +34,6 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
         }
         .padding(.horizontal, metrics.space(16))
         .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(Self.height))
-        .background(LinearGradient(colors: [color.opacity(0.14), .clear], startPoint: .leading, endPoint: .center))
         .background(MiniBoxTheme.Obsidian.canvas)
         .overlay(alignment: .bottom) { Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1) }
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
@@ -61,12 +45,13 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
             if let onBack {
                 MiniBoxBarButton(icon: "chevron.backward", "Voltar", tooltipAlignment: .bottomLeading, action: onBack)
             }
-            Image(systemName: symbol).font(.system(size: metrics.icon(17), weight: .semibold)).foregroundStyle(color)
+            Image(systemName: symbol).font(.system(size: metrics.icon(15), weight: .medium)).foregroundStyle(color)
                 .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
-            Text(name).font(metrics.font(16, weight: .bold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
+            Text(name).font(metrics.font(17, weight: .semibold)).tracking(-0.2)
+                .foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
                 .accessibilityAddTraits(.isHeader)
             if showsPhrase {
-                Text(phrase).font(metrics.font(.body)).foregroundStyle(MiniBoxTheme.Obsidian.muted).fixedSize()
+                Text(phrase).font(metrics.font(13)).foregroundStyle(MiniBoxTheme.Obsidian.faint).fixedSize()
                     .contentTransition(.numericText())
             }
             Spacer(minLength: metrics.space(8))
@@ -128,17 +113,27 @@ public struct MiniBoxBarButton: View {
     }
 
     private var showsTitle: Bool { !isIconOnly && !isTight }
-    private var ink: Color { isPrimary ? MiniBoxTheme.Obsidian.darkInk : isOn ? color : MiniBoxTheme.Obsidian.ink }
+    /// An icon-only tool at rest is a ghost: muted icon, no fill, no border.
+    private var isGhost: Bool { !isPrimary && !isOn && !showsTitle }
+    private var ink: Color {
+        if isPrimary { return MiniBoxTheme.Obsidian.darkInk }
+        if isOn { return color }
+        if isGhost { return isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted }
+        return MiniBoxTheme.Obsidian.ink
+    }
     private var fill: Color {
         if isPrimary { return color.opacity(isHovering ? 1 : 0.9) }
-        if isOn { return color.opacity(isHovering ? 0.26 : 0.18) }
-        return .white.opacity(isHovering ? 0.14 : 0.07)
+        if isOn { return color.opacity(isHovering ? 0.22 : 0.16) }
+        if isGhost { return isHovering ? MiniBoxTheme.Obsidian.hover : .clear }
+        return .white.opacity(isHovering ? 0.11 : 0.07)
     }
+    private var iconSize: CGFloat { metrics.icon(showsTitle ? 13 : 15) }
+    private var iconWeight: Font.Weight { showsTitle ? .semibold : .medium }
 
     public var body: some View {
         Button(action: action) {
             HStack(spacing: metrics.space(7)) {
-                Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
+                Image(systemName: symbol).font(.system(size: iconSize, weight: iconWeight))
                     .symbolEffect(.bounce, value: bounces)
                 if showsTitle {
                     Text(title).font(metrics.font(12.5, weight: .semibold))
@@ -147,9 +142,9 @@ public struct MiniBoxBarButton: View {
             }
             .foregroundStyle(ink).lineLimit(1)
             .padding(.horizontal, showsTitle ? metrics.space(12) : 0)
+            .frame(width: isIconOnly ? side : nil, height: isIconOnly ? side : nil)
             .frame(minWidth: side, minHeight: side)
             .background(fill, in: shape)
-            .overlay(shape.strokeBorder(isOn ? color.opacity(0.45) : .white.opacity(isPrimary ? 0 : 0.10)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -198,5 +193,36 @@ public struct MiniBoxBarButton: View {
     private var side: CGFloat {
         isIconOnly ? (metrics.density.factor > 1 ? 32 : 28) : metrics.controlHeight(32)
     }
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous) }
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+    }
+}
+
+/// A crisp 6-point dot that marks something new.
+public struct MiniBoxUnreadDot: View {
+    @Environment(\.miniboxScale) private var metrics
+    let color: Color
+
+    public init(color: Color = MiniBoxTheme.vermilion) {
+        self.color = color
+    }
+
+    public var body: some View {
+        Circle().fill(color)
+            .frame(width: metrics.space(6), height: metrics.space(6))
+            .accessibilityLabel("Nova")
+    }
+}
+
+/// A 1 by 16 point line that separates groups of tools in a bar.
+public struct MiniBoxBarDivider: View {
+    @Environment(\.miniboxScale) private var metrics
+
+    public init() {}
+
+    public var body: some View {
+        Rectangle().fill(MiniBoxTheme.Obsidian.line)
+            .frame(width: 1, height: metrics.space(16))
+            .accessibilityHidden(true)
+    }
 }

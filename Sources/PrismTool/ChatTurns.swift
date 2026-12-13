@@ -257,7 +257,7 @@ extension ChatView {
                     )
                 }
                 if !turn.isRunning && !turn.markdown.isEmpty {
-                    answerActions(turn, isLatest: isLatest).opacity(isLatest || hoveredTurnID == turn.id ? 1 : 0.6)
+                    answerActions(turn, isLatest: isLatest, isHovered: hoveredTurnID == turn.id)
                 }
             }
         }
@@ -319,15 +319,15 @@ extension ChatView {
         }.font(metrics.font(.caption))
     }
 
-    func answerActions(_ turn: PrismConversationTurn, isLatest: Bool) -> some View {
+    func answerActions(_ turn: PrismConversationTurn, isLatest: Bool, isHovered: Bool) -> some View {
         let text = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
         let id = turn.id.uuidString
         var actions = [
-            MiniBoxDockItem(id: id + ".copy", symbol: "doc.on.doc", title: "Copiar") { copyText(text, title: "Resposta copiada") },
-            MiniBoxDockItem(id: id + ".listen", symbol: "speaker.wave.2", title: "Ouvir", color: PrismChatMode.web.color,
-                            isDisabled: !canListen) { listen(text) },
-            MiniBoxDockItem(id: id + ".diagram", symbol: "wand.and.stars", title: "Ver em diagrama", color: PrismChatMode.visual.color,
-                            isDisabled: session.isRunning) { transform(.diagrama, text: text) }
+            ChatActionItem(id: id + ".copy", symbol: "doc.on.doc", title: "Copiar") { copyText(text, title: "Resposta copiada") },
+            ChatActionItem(id: id + ".listen", symbol: "speaker.wave.2", title: "Ouvir", color: PrismChatMode.web.color,
+                           isDisabled: !canListen) { listen(text) },
+            ChatActionItem(id: id + ".diagram", symbol: "wand.and.stars", title: "Ver em diagrama", color: PrismChatMode.visual.color,
+                           isDisabled: session.isRunning) { transform(.diagrama, text: text) }
         ]
         if text.count >= 140 {
             let isVisualOn = visualLensHistories[turn.id] != nil
@@ -352,9 +352,9 @@ extension ChatView {
                                  isOn: session.studioID == .document(turn.id)) { session.studioID = .document(turn.id) })
         }
         actions += [
-            MiniBoxDockItem(id: id + ".retry", symbol: "arrow.clockwise", title: "Refazer", isDisabled: session.isRunning) { session.retryTurn(turn) },
-            MiniBoxDockItem(id: id + ".radar", symbol: "dot.radiowaves.left.and.right", title: "Mandar ao Radar",
-                            color: Color(red: 1, green: 0.54, blue: 0.39)) { sendTakeaway(turn) }
+            ChatActionItem(id: id + ".retry", symbol: "arrow.clockwise", title: "Refazer", isDisabled: session.isRunning) { session.retryTurn(turn) },
+            ChatActionItem(id: id + ".radar", symbol: "dot.radiowaves.left.and.right", title: "Mandar ao Radar",
+                           color: Color(red: 1, green: 0.54, blue: 0.39)) { sendTakeaway(turn) }
         ]
         if !session.isEphemeral {
             actions.append(.init(id: id + ".memory", symbol: "bookmark", title: "Salvar na memória", color: PrismChatMode.deep.color) {
@@ -364,16 +364,28 @@ extension ChatView {
             })
         }
         let reading = turn.calmBrief == nil ? [] : PrismReadingMode.allCases.map { mode in
-            MiniBoxDockItem(id: id + mode.rawValue, symbol: mode.symbolName, title: mode.label, hint: mode.description,
-                          color: PrismChatMode.deep.color, isOn: readingMode == mode, isExclusive: true) { readingModeRaw = mode.rawValue }
+            ChatActionItem(id: id + mode.rawValue, symbol: mode.symbolName, title: mode.label, hint: mode.description,
+                           color: PrismChatMode.deep.color, isOn: readingMode == mode, isExclusive: true, calmWhenOn: true) { readingModeRaw = mode.rawValue }
         }
+        let restingColor = isHovered ? MiniBoxTheme.Obsidian.muted : MiniBoxTheme.Obsidian.faint
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
-            HStack(spacing: metrics.space(8)) {
-                MiniBoxToolDock(groups: [actions, reading].filter { !$0.isEmpty }, hovered: $window.hoveredTool, size: 30, isFramed: false)
-                if isLatest { followUps }
+            HStack(spacing: metrics.space(6)) {
+                ChatGhostActionBar(
+                    groups: [actions, reading].filter { !$0.isEmpty },
+                    hovered: $window.hoveredTool,
+                    iconSize: 28,
+                    dividerHeight: 14,
+                    dividerPadding: 4,
+                    restingForeground: restingColor
+                )
+                if isLatest {
+                    Rectangle().fill(ChatStyle.hairline).frame(width: 1, height: 14).padding(.horizontal, metrics.space(2))
+                    followUps(restingColor: restingColor)
+                }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
             if isLatest, turn.fallbackNotice == nil, let timing = turn.metrics ?? turn.speedLabel {
-                Text(timing).font(metrics.font(.caption)).foregroundStyle(.white.opacity(0.58)).lineLimit(1)
+                Text(timing).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.faint.opacity(0.75)).lineLimit(1)
             }
             if session.loadedFromCache, isLatest {
                 Button { chat.show(chat.conversation(about: session.ingested, refresh: true), in: window) } label: {
@@ -383,15 +395,13 @@ extension ChatView {
         }
     }
 
-    private var followUps: some View {
-        Menu {
-            ForEach(PrismFollowUp.all) { item in Button(item.title) { run(item) } }
-        } label: {
-            Label("Continuar", systemImage: "arrow.turn.down.right").font(metrics.font(.callout).weight(.semibold))
-                .foregroundStyle(.white.opacity(0.78)).frame(minHeight: metrics.controlHeight(30)).contentShape(Rectangle())
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().disabled(session.isRunning)
-        .help("Uma segunda pergunta sobre esta resposta")
+    private func followUps(restingColor: Color) -> some View {
+        ChatFollowUpMenuButton(
+            items: PrismFollowUp.all,
+            isDisabled: session.isRunning,
+            restingColor: restingColor,
+            onSelect: run
+        )
     }
 
     func run(_ item: PrismFollowUp) {
@@ -406,6 +416,40 @@ extension ChatView {
         return text.hasPrefix("{") || text.hasPrefix("```")
     }
 
+}
+
+private struct ChatFollowUpMenuButton: View {
+    @Environment(\.miniboxScale) private var metrics
+    let items: [PrismFollowUp]
+    let isDisabled: Bool
+    let restingColor: Color
+    let onSelect: (PrismFollowUp) -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+        Menu {
+            ForEach(items) { item in Button(item.title) { onSelect(item) } }
+        } label: {
+            Label("Continuar", systemImage: "arrow.turn.down.right")
+                .font(metrics.font(.callout).weight(.medium))
+                .foregroundStyle(isHovering ? MiniBoxTheme.Obsidian.ink : restingColor)
+                .padding(.horizontal, metrics.space(8))
+                .frame(minHeight: metrics.controlHeight(28))
+                .background(isHovering ? ChatStyle.hover : .clear, in: shape)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.38 : 1)
+        .help("Uma segunda pergunta sobre esta resposta")
+        .accessibilityLabel("Continuar")
+        .accessibilityHint("Uma segunda pergunta sobre esta resposta")
+        .onHover { isHovering = $0 }
+    }
 }
 
 struct FlowWrapRow: Layout {

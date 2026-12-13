@@ -78,19 +78,35 @@ public final class SnapshotStudioRailState {
         public let title: String
         public let content: String
         public let image: CGImage?
+        public let isFramePreview: Bool
 
         public init(
             id: UUID = UUID(),
             kind: String,
             title: String,
             content: String = "",
-            image: CGImage? = nil
+            image: CGImage? = nil,
+            isFramePreview: Bool = false
         ) {
             self.id = id
             self.kind = kind
             self.title = title
             self.content = content
-            self.image = image
+            self.isFramePreview = isFramePreview
+            self.image = isFramePreview ? image.flatMap(Self.thumbnail) : image
+        }
+
+        private static func thumbnail(_ image: CGImage) -> CGImage? {
+            let edge = max(image.width, image.height)
+            guard edge > 720 else { return image }
+            let w = max(1, image.width * 720 / edge)
+            let h = max(1, image.height * 720 / edge)
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return ctx.makeImage()
         }
 
         public static func == (lhs: StudioArtifactPreview, rhs: StudioArtifactPreview) -> Bool {
@@ -98,6 +114,7 @@ public final class SnapshotStudioRailState {
                 && lhs.kind == rhs.kind
                 && lhs.title == rhs.title
                 && lhs.content == rhs.content
+                && lhs.isFramePreview == rhs.isFramePreview
                 && lhs.image === rhs.image
         }
     }
@@ -109,7 +126,8 @@ public final class SnapshotStudioRailState {
         public let providerTag: String?
         public let appliedActionPills: [String]
         public let artifacts: [StudioArtifactPreview]
-        public let canUndo: Bool
+        public var canUndo: Bool
+        public var proposedExport: String?
         public let timestamp: Date
 
         public init(
@@ -120,15 +138,20 @@ public final class SnapshotStudioRailState {
             appliedActionPills: [String] = [],
             artifacts: [StudioArtifactPreview] = [],
             canUndo: Bool = false,
+            proposedExport: String? = nil,
             timestamp: Date = Date()
         ) {
             self.id = id
             self.isUser = isUser
             self.text = text
             self.providerTag = providerTag
-            self.appliedActionPills = appliedActionPills
+            self.appliedActionPills = appliedActionPills.map { label in
+                String(label.filter { !$0.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value == 0xFE0F } })
+                    .trimmingCharacters(in: .whitespaces)
+            }
             self.artifacts = artifacts
             self.canUndo = canUndo
+            self.proposedExport = proposedExport
             self.timestamp = timestamp
         }
     }
@@ -182,7 +205,7 @@ public final class SnapshotStudioRailState {
             title: "Gerar / Editar imagem",
             subtitle: "Transformação visual IA",
             symbolName: "wand.and.stars",
-            prompt: "Gere uma versão visual refinada e limpa desta imagem mantendo o contexto principal."
+            prompt: "Edite esta imagem para criar uma versão refinada e limpa mantendo o contexto principal."
         ),
         CreativePreset(
             id: "turn_into_diagram",
@@ -231,6 +254,7 @@ public final class SnapshotStudioRailState {
 
     @ObservationIgnored public var onSendPrompt: (@MainActor (String) -> Void)?
     @ObservationIgnored public var onSelectProvider: (@MainActor (ProviderChoice, String) -> Void)?
+    @ObservationIgnored var onConfirmExport: (@MainActor (String) -> Void)?
     @ObservationIgnored public var onUndoTurn: (@MainActor (UUID) -> Void)?
     @ObservationIgnored public var onApplyGeneratedImage: (@MainActor (CGImage) -> Void)?
     @ObservationIgnored public var onCopyArtifact: (@MainActor (StudioArtifactPreview) -> Void)?
@@ -291,6 +315,8 @@ public final class SnapshotStudioRailState {
     public func selectTab(_ tab: Tab) {
         activeTab = tab
         if tab != .studioAI {
+            voice.stopListening(commitFinal: false)
+            isEditingPrompt = false
             isProviderPickerOpen = false
         }
     }
@@ -312,7 +338,22 @@ public final class SnapshotStudioRailState {
         onSelectProvider?(provider, resolvedModel)
     }
 
+    func invalidateTurnActions() {
+        for index in messages.indices where messages[index].canUndo || messages[index].proposedExport != nil {
+            messages[index].canUndo = false
+            messages[index].proposedExport = nil
+        }
+    }
+
+    func confirmExport(_ id: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == id }),
+              let target = messages[index].proposedExport else { return }
+        messages[index].proposedExport = nil
+        onConfirmExport?(target)
+    }
+
     public func appendMessage(_ message: StudioMessage) {
+        if message.canUndo || message.proposedExport != nil { invalidateTurnActions() }
         messages.append(message)
     }
 
@@ -374,7 +415,7 @@ public final class SnapshotStudioRailState {
 public struct SnapshotStudioChatView: View {
     public static let railWidth: CGFloat = 368
     public static let minRailHeight: CGFloat = 420
-    public static let maxRailHeight: CGFloat = 640
+    public static let maxRailHeight: CGFloat = 740
 
     @Bindable var state: SnapshotStudioRailState
     @FocusState private var isPromptFocused: Bool
@@ -428,7 +469,7 @@ public struct SnapshotStudioChatView: View {
                 blendingMode: .behindWindow,
                 state: .active
             )
-            MiniBoxTheme.Obsidian.canvas.opacity(0.92)
+            StudioPalette.canvas.opacity(0.97)
         }
     }
 
@@ -463,8 +504,8 @@ public struct SnapshotStudioChatView: View {
             StudioIconButton(
                 symbol: "xmark",
                 tint: MiniBoxTheme.Obsidian.muted,
-                hoverTint: MiniBoxTheme.Obsidian.ink,
-                size: 26,
+                hoverTint: MiniBoxTheme.actionToken(for: .destructive).foregroundColor,
+                size: 28,
                 tooltip: CaptureHoverTooltip("Fechar Estúdio", keycap: "Esc"),
                 onHoverTooltip: { state.onHoverTooltip?($0) }
             ) {
@@ -530,10 +571,10 @@ public struct SnapshotStudioChatView: View {
                     if let provider = state.activeProvider {
                         HStack(spacing: 4) {
                             if provider.supportsVision {
-                                capabilityBadge("Visão", kind: .vision)
+                                capabilityIcon("eye", "Analisa imagens")
                             }
                             if provider.supportsImageGen {
-                                capabilityBadge("Img", kind: .imageGen)
+                                capabilityIcon("photo", "Gera e edita imagens sob pedido")
                             }
                         }
                     }
@@ -665,10 +706,10 @@ public struct SnapshotStudioChatView: View {
 
                     HStack(spacing: 3.5) {
                         if provider.supportsVision {
-                            capabilityBadge("Visão", kind: .vision)
+                            capabilityIcon("eye", "Analisa imagens")
                         }
                         if provider.supportsImageGen {
-                            capabilityBadge("Img", kind: .imageGen)
+                            capabilityIcon("photo", "Gera e edita imagens sob pedido")
                         }
                     }
 
@@ -705,7 +746,7 @@ public struct SnapshotStudioChatView: View {
                             .padding(.vertical, 3.5)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(isActiveModel ? StudioPalette.violetSolid : MiniBoxTheme.Obsidian.inset)
+                                    .fill(isActiveModel ? StudioPalette.violet.opacity(0.16) : MiniBoxTheme.Obsidian.inset)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -742,32 +783,14 @@ public struct SnapshotStudioChatView: View {
         return provider.isLocal ? MiniBoxTheme.signalGreen : StudioPalette.violet
     }
 
-    private enum CapabilityBadgeKind {
-        case vision
-        case imageGen
-    }
-
-    private func capabilityBadge(_ label: String, kind: CapabilityBadgeKind) -> some View {
-        let fg: Color
-        let bg: Color
-        let border: Color
-        switch kind {
-        case .vision:
-            fg = Color(red: 0.56, green: 0.88, blue: 1.0)
-            bg = Color(red: 0.055, green: 0.145, blue: 0.195)
-            border = Color(red: 0.38, green: 0.82, blue: 1.0).opacity(0.32)
-        case .imageGen:
-            fg = Color(red: 0.80, green: 0.74, blue: 1.0)
-            bg = Color(red: 0.135, green: 0.095, blue: 0.245)
-            border = Color(red: 0.68, green: 0.58, blue: 1.0).opacity(0.35)
-        }
-        return Text(label)
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(fg)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(Capsule(style: .continuous).fill(bg))
-            .overlay(Capsule(style: .continuous).strokeBorder(border, lineWidth: 0.7))
+    private func capabilityIcon(_ symbol: String, _ label: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(MiniBoxTheme.Obsidian.faint)
+            .frame(width: 18, height: 18)
+            .contentShape(Rectangle())
+            .onHover { hovering in state.onHoverTooltip?(hovering ? CaptureHoverTooltip(label) : nil) }
+            .accessibilityLabel(label)
     }
 
     // MARK: - Chat Stream / Empty Creative Presets
@@ -780,7 +803,7 @@ public struct SnapshotStudioChatView: View {
                     HStack(spacing: 9) {
                         ZStack {
                             Circle()
-                                .fill(StudioPalette.violetSolid.opacity(0.24))
+                                .fill(StudioPalette.raised)
                                 .frame(width: 28, height: 28)
                             Circle()
                                 .strokeBorder(StudioPalette.violet.opacity(0.48), lineWidth: 0.85)
@@ -810,7 +833,6 @@ public struct SnapshotStudioChatView: View {
                         ForEach(SnapshotStudioRailState.defaultPresets) { preset in
                             StudioPresetCard(
                                 preset: preset,
-                                tint: presetTint(for: preset.id),
                                 onHoverTooltip: { state.onHoverTooltip?($0) }
                             ) {
                                 state.runPreset(preset)
@@ -863,18 +885,6 @@ public struct SnapshotStudioChatView: View {
         }
     }
 
-    private func presetTint(for presetID: String) -> Color {
-        switch presetID {
-        case "studio_card": return StudioPalette.violet
-        case "spotlight_focus": return Color(red: 0.99, green: 0.79, blue: 0.34)
-        case "annotate_arrows": return StudioPalette.cyan
-        case "generate_edit_image": return Color(red: 0.90, green: 0.56, blue: 1.0)
-        case "turn_into_diagram": return Color(red: 0.43, green: 0.91, blue: 0.72)
-        case "redesign_ui": return Color(red: 0.50, green: 0.84, blue: 1.0)
-        default: return StudioPalette.violet
-        }
-    }
-
     // MARK: - Conversation Message Cards
 
     private func userMessageBubble(_ message: StudioMessage) -> some View {
@@ -888,11 +898,11 @@ public struct SnapshotStudioChatView: View {
                 .padding(.vertical, 8)
                 .background(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(StudioPalette.userBubbleFill)
+                        .fill(StudioPalette.raised)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(StudioPalette.violet.opacity(0.42), lineWidth: 0.8)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
                 )
         }
     }
@@ -966,6 +976,20 @@ public struct SnapshotStudioChatView: View {
                 }
             }
 
+            if let target = message.proposedExport {
+                let label = ["copy": "Copiar captura", "save": "Salvar captura",
+                             "radar": "Enviar ao Radar", "chat": "Enviar ao Chat"][target] ?? "Exportar"
+                Button { state.confirmExport(message.id) } label: {
+                    Label(label, systemImage: "square.and.arrow.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(StudioPalette.secondaryToken.foregroundColor)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(StudioPalette.secondaryToken.backgroundColor, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
             if !message.artifacts.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(message.artifacts) { artifact in
@@ -974,33 +998,18 @@ public struct SnapshotStudioChatView: View {
                 }
             }
         }
-        .padding(10)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(MiniBoxTheme.Obsidian.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
-        )
+        .overlay(alignment: .bottom) { Color.white.opacity(0.09).frame(height: 0.5) }
     }
 
     private func actionPillBadge(_ label: String) -> some View {
-        let token = StudioPalette.positiveToken
-        return Text(label)
-            .font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(token.foregroundColor)
+        Label(label, systemImage: "checkmark")
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(MiniBoxTheme.Obsidian.muted)
             .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(token.backgroundColor)
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(token.borderColor, lineWidth: 0.8)
-            )
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.06), in: Capsule())
     }
 
     // MARK: - Inline Artifact Cards (Image / Mermaid / Code / HTML / Markdown)
@@ -1020,7 +1029,6 @@ public struct SnapshotStudioChatView: View {
     }
 
     private func imageArtifactCard(_ artifact: StudioArtifactPreview, cgImage: CGImage) -> some View {
-        let primaryMint = StudioPalette.primaryMintToken
         let secondary = StudioPalette.secondaryToken
 
         return VStack(alignment: .leading, spacing: 7) {
@@ -1050,25 +1058,27 @@ public struct SnapshotStudioChatView: View {
                 )
 
             HStack(spacing: 6) {
-                Button {
-                    state.onApplyGeneratedImage?(cgImage)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text("Aplicar na captura")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .lineLimit(1)
+                if !artifact.isFramePreview {
+                    Button {
+                        state.onApplyGeneratedImage?(cgImage)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 10.5, weight: .bold))
+                            Text("Aplicar na captura")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(secondary.foregroundColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(StudioPalette.violet.opacity(0.16))
+                        )
                     }
-                    .foregroundStyle(primaryMint.foregroundColor)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(primaryMint.backgroundColor)
-                    )
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
 
                 Button {
                     state.onCopyArtifact?(artifact)
@@ -1326,8 +1336,9 @@ public struct SnapshotStudioChatView: View {
                 state.onResetStudioFX?()
             } label: {
                 Text("Resetar")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(StudioPalette.warningToken.foregroundColor)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                    .frame(height: 24)
             }
             .buttonStyle(.plain)
             Spacer(minLength: 0)
@@ -1382,8 +1393,11 @@ public struct SnapshotStudioChatView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(StudioPalette.warningToken.foregroundColor)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Fechar aviso de voz")
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -1520,15 +1534,9 @@ public struct SnapshotStudioChatView: View {
                         toolsSectionLabel("EXTRAIR (VISION LOCAL)")
                         Spacer()
                         if state.visionElementCount > 0 {
-                            Text("Vision · \(state.visionElementCount)")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(StudioPalette.positiveToken.foregroundColor)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(StudioPalette.positiveToken.backgroundColor)
-                                )
+                            Text("\(state.visionElementCount) elementos")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         }
                     }
 
@@ -1552,7 +1560,6 @@ public struct SnapshotStudioChatView: View {
                             title: state.stepBadgeCount > 0 ? "Legenda (\(state.stepBadgeCount))" : "Legenda 1,2,3",
                             symbol: "list.number",
                             keycap: "N",
-                            tint: Color(red: 0.43, green: 0.91, blue: 0.72),
                             isActive: state.stepBadgeCount > 0,
                             tooltip: CaptureHoverTooltip("Legenda automática 1, 2, 3", keycap: "N", detail: "Lê o texto sob cada pino numerado e copia bullets"),
                             onHoverTooltip: { state.onHoverTooltip?($0) }
@@ -1564,7 +1571,6 @@ public struct SnapshotStudioChatView: View {
                             title: "Auto-Enquadrar",
                             symbol: "viewfinder.rectangular",
                             keycap: "F",
-                            tint: StudioPalette.cyan,
                             isActive: false,
                             tooltip: CaptureHoverTooltip("Auto-Enquadrar", keycap: "F", detail: "Ajusta o recorte ao card principal com margem simétrica"),
                             onHoverTooltip: { state.onHoverTooltip?($0) }
@@ -1576,7 +1582,6 @@ public struct SnapshotStudioChatView: View {
                             title: state.stitchedCount > 0 ? "Costura (\(state.stitchedCount + 1))" : "Costura",
                             symbol: "rectangle.stack.badge.plus",
                             keycap: "⌘",
-                            tint: StudioPalette.cyan,
                             isActive: state.stitchedCount > 0,
                             tooltip: CaptureHoverTooltip("Costura Multi-Monitor", keycap: "⌘", detail: "Guarda e une até 4 recortes em uma única imagem"),
                             onHoverTooltip: { state.onHoverTooltip?($0) }
@@ -1588,7 +1593,6 @@ public struct SnapshotStudioChatView: View {
                             title: state.ghostActive ? "Fantasma ON" : "Fantasma",
                             symbol: "square.on.square.intersection.dashed",
                             keycap: "D",
-                            tint: Color(red: 0.99, green: 0.76, blue: 0.32),
                             isActive: state.ghostActive,
                             disabled: !state.hasGhostReference && !state.ghostActive,
                             tooltip: CaptureHoverTooltip(
@@ -1607,7 +1611,6 @@ public struct SnapshotStudioChatView: View {
                             title: state.isWatchingRegion ? "Parar Vigia" : "Vigia → Radar",
                             symbol: state.isWatchingRegion ? "eye.slash" : "eye.trianglebadge.exclamationmark",
                             keycap: "W",
-                            tint: Color(red: 0.43, green: 0.91, blue: 0.72),
                             isActive: state.isWatchingRegion,
                             tooltip: CaptureHoverTooltip("Vigia de Região", keycap: "W", detail: "Monitora mudanças visuais e alerta o Radar"),
                             onHoverTooltip: { state.onHoverTooltip?($0) }
@@ -1623,7 +1626,6 @@ public struct SnapshotStudioChatView: View {
                             title: "Raio-X AX",
                             symbol: "scope",
                             keycap: "X",
-                            tint: StudioPalette.violet,
                             isActive: state.hasProbeSnapshot,
                             tooltip: CaptureHoverTooltip("Raio-X do Elemento", keycap: "X", detail: "Inspeciona Accessibility API + OCR visível"),
                             onHoverTooltip: { state.onHoverTooltip?($0) }
@@ -1635,7 +1637,6 @@ public struct SnapshotStudioChatView: View {
                             title: state.relocationCount > 0 ? "Mover (\(state.relocationCount))" : "Arraste Correção",
                             symbol: "arrow.up.and.down.and.arrow.left.and.right",
                             keycap: "⌘⇧",
-                            tint: Color(red: 0.43, green: 0.91, blue: 0.72),
                             isActive: state.isRelocateMode || state.relocationCount > 0,
                             tooltip: CaptureHoverTooltip("Arraste a Correção", keycap: "⌘⇧", detail: "Move o elemento fotografado e mede Δx / Δy em pt"),
                             onHoverTooltip: { state.onHoverTooltip?($0) }
@@ -1690,7 +1691,7 @@ public struct SnapshotStudioChatView: View {
                             .frame(maxWidth: .infinity)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(StudioPalette.violetSolid.opacity(0.32))
+                                    .fill(StudioPalette.raised)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1709,7 +1710,7 @@ public struct SnapshotStudioChatView: View {
                         Button {
                             state.onSendToRadar?()
                         } label: {
-                            let mintToken = StudioPalette.primaryMintToken
+                            let radar = StudioPalette.secondaryToken
                             HStack(spacing: 5) {
                                 Image(systemName: "dot.radiowaves.left.and.right")
                                     .font(.system(size: 11, weight: .bold))
@@ -1717,13 +1718,13 @@ public struct SnapshotStudioChatView: View {
                                     .font(.system(size: 11, weight: .bold))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(mintToken.foregroundColor)
+                            .foregroundStyle(radar.foregroundColor)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(mintToken.backgroundColor)
+                                    .fill(radar.backgroundColor)
                             )
                         }
                         .buttonStyle(.plain)
@@ -1746,7 +1747,6 @@ public struct SnapshotStudioChatView: View {
             title: shortTitle,
             symbol: mode.symbolName,
             keycap: nil,
-            tint: StudioPalette.cyan,
             isActive: false,
             tooltip: CaptureHoverTooltip("Extrair \(mode.title)", detail: "Reconhece via Apple Vision e copia limpo"),
             onHoverTooltip: { state.onHoverTooltip?($0) }
@@ -1800,13 +1800,13 @@ public struct SnapshotStudioChatView: View {
 
 // MARK: - Studio Obsidian Palette Tokens
 
-private enum StudioPalette {
-    static let violet = Color(red: 0.68, green: 0.60, blue: 1.0)
-    static let violetSolid = Color(red: 0.40, green: 0.32, blue: 0.86)
-    static let userBubbleFill = Color(red: 0.23, green: 0.19, blue: 0.49)
+enum StudioPalette {
+    static let canvas = Color(red: 15/255, green: 17/255, blue: 23/255)
+    static let panel = Color(red: 18/255, green: 21/255, blue: 28/255)
+    static let raised = Color(red: 25/255, green: 29/255, blue: 38/255)
+    static let violet = Color(red: 187/255, green: 170/255, blue: 1)
     static let cyan = Color(red: 0.44, green: 0.86, blue: 1.0)
 
-    static var primaryMintToken: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .primaryMint) }
     static var positiveToken: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .positive) }
     static var secondaryToken: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .secondary) }
     static var warningToken: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .warning) }
@@ -1826,6 +1826,7 @@ private struct StudioSegmentedTabButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: tab.symbolName)
+                    .foregroundStyle(tab == .studioAI ? StudioPalette.violet : MiniBoxTheme.Obsidian.muted)
                     .font(.system(size: 10.5, weight: .semibold))
                 Text(tab.title)
                     .font(.system(size: 11.5, weight: isSelected ? .bold : .medium))
@@ -1842,14 +1843,14 @@ private struct StudioSegmentedTabButton: View {
                 Capsule(style: .continuous)
                     .fill(
                         isSelected
-                            ? (tab == .studioAI ? StudioPalette.violetSolid : MiniBoxTheme.Obsidian.inset)
+                            ? StudioPalette.raised
                             : (isHovering ? Color.white.opacity(0.06) : Color.clear)
                     )
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        isSelected ? Color.white.opacity(0.22) : Color.clear,
+                        isSelected ? Color.white.opacity(0.10) : Color.clear,
                         lineWidth: 0.75
                     )
             )
@@ -1866,7 +1867,6 @@ private struct StudioSegmentedTabButton: View {
 
 private struct StudioPresetCard: View {
     let preset: SnapshotStudioRailState.CreativePreset
-    let tint: Color
     let onHoverTooltip: (CaptureHoverTooltip?) -> Void
     let action: () -> Void
 
@@ -1875,20 +1875,10 @@ private struct StudioPresetCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: preset.symbolName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(tint)
-                        .frame(width: 22, height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(tint.opacity(0.14))
-                        )
-                    Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint)
-                }
+                Image(systemName: preset.symbolName)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(isHovering ? StudioPalette.violet : MiniBoxTheme.Obsidian.muted)
+                    .frame(height: 22)
 
                 Text(preset.title)
                     .font(.system(size: 11.5, weight: .semibold))
@@ -1905,12 +1895,12 @@ private struct StudioPresetCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isHovering ? MiniBoxTheme.Obsidian.inset : MiniBoxTheme.Obsidian.card)
+                    .fill(StudioPalette.raised)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        isHovering ? tint.opacity(0.55) : Color.white.opacity(0.10),
+                        isHovering ? StudioPalette.violet.opacity(0.45) : Color.white.opacity(0.07),
                         lineWidth: 0.85
                     )
             )
@@ -1935,7 +1925,6 @@ private struct StudioToolTile: View {
     let title: String
     let symbol: String
     let keycap: String?
-    let tint: Color
     let isActive: Bool
     var disabled: Bool = false
     let tooltip: CaptureHoverTooltip
@@ -1949,7 +1938,7 @@ private struct StudioToolTile: View {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(disabled ? MiniBoxTheme.Obsidian.faint.opacity(0.45) : (isActive ? MiniBoxTheme.Obsidian.ink : tint))
+                    .foregroundStyle(isHovering && !disabled ? StudioPalette.violet : MiniBoxTheme.Obsidian.muted)
                     .frame(width: 15)
 
                 Text(title)
@@ -1982,7 +1971,7 @@ private struct StudioToolTile: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
                         isActive
-                            ? tint.opacity(0.24)
+                            ? Color.white.opacity(0.09)
                             : (isHovering && !disabled ? MiniBoxTheme.Obsidian.inset : MiniBoxTheme.Obsidian.card)
                     )
             )
@@ -1990,8 +1979,8 @@ private struct StudioToolTile: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
                         isActive
-                            ? tint.opacity(0.65)
-                            : (isHovering && !disabled ? tint.opacity(0.45) : Color.white.opacity(0.10)),
+                            ? Color.white.opacity(0.18)
+                            : (isHovering && !disabled ? StudioPalette.violet.opacity(0.45) : Color.white.opacity(0.10)),
                         lineWidth: 0.85
                     )
             )

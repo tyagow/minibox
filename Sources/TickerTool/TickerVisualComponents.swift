@@ -50,6 +50,96 @@ private func tickerFormatNumber(_ value: Double) -> String {
     return String(format: "%.1f", value)
 }
 
+// MARK: - Lower-is-better zero verdict
+
+/// Decides when a metric reads as "nothing went wrong": a zero on a lower-is-better measure
+/// (regressões, falhas, erros, alertas …). Such a zero is drawn as a checkmark, never as an empty bar.
+enum TickerMetricVerdict {
+    static let lowerIsBetterStems = [
+        "regress", "falha", "falhou", "erro", "error", "fail", "bug", "incident", "alerta", "alert", "bloque", "block",
+        "violaç", "violac", "risco", "vulnerab", "crash", "aviso", "warning", "pendênc", "pendenc", "timeout", "flaky",
+        "rejeit", "reject", "quebr", "broken", "conflit", "conflict", "latência", "latencia", "latency", "retry",
+    ]
+
+    static func isLowerBetter(_ label: String) -> Bool {
+        let folded = label.lowercased()
+        return lowerIsBetterStems.contains { folded.contains($0) }
+    }
+
+    /// The leading number of a value like `0`, `0,0`, `0 %` or `0 falhas`. A ratio (`0/12`) is not a plain number.
+    static func leadingNumber(_ value: String) -> Double? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let numberPart = trimmed.prefix { $0.isNumber || $0 == "." || $0 == "," || $0 == "-" || $0 == "+" }
+        guard !numberPart.isEmpty else { return nil }
+        let rest = trimmed.dropFirst(numberPart.count)
+        guard !rest.contains("/") else { return nil }
+        return Double(numberPart.replacingOccurrences(of: ",", with: "."))
+    }
+
+    /// True for `0` on a lower-is-better label, in the label itself or in the unit after the number.
+    static func isCleanZero(label: String, value: String) -> Bool {
+        guard leadingNumber(value) == 0 else { return false }
+        return isLowerBetter(label) || isLowerBetter(value)
+    }
+
+    static func isCleanZero(_ metric: TickerMetricCard) -> Bool {
+        isCleanZero(label: metric.label, value: metric.value)
+    }
+}
+
+// MARK: - Calm KPI tile
+
+/// One KPI: sentence-case label in faint `#9AA3B2`, the number in 22 pt semibold rounded monospaced digits.
+/// A clean zero on a lower-is-better metric reads as a green checkmark instead of an empty number.
+struct TickerKPITile: View {
+    @Environment(\.miniboxScale) private var metrics
+    let metric: TickerMetricCard
+    let style: TickerVisualStyle
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
+        let clean = TickerMetricVerdict.isCleanZero(metric)
+        VStack(alignment: .leading, spacing: metrics.space(4)) {
+            Text(metric.label)
+                .font(metrics.font(11.5, weight: .medium))
+                .foregroundStyle(style.tertiaryText)
+                .lineLimit(1)
+            if clean {
+                HStack(spacing: metrics.space(6)) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: metrics.icon(17), weight: .semibold))
+                    Text(metric.value)
+                        .font(metrics.font(22, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .foregroundStyle(MiniBoxTheme.signalGreen)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(metric.value) \(metric.label), tudo certo")
+            } else {
+                Text(metric.value)
+                    .font(metrics.font(22, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(metric.tone == .normal ? style.primaryText : metric.tone.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            if let delta = metric.delta, !delta.isEmpty {
+                Text(delta)
+                    .font(metrics.font(11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(style.secondaryText)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, metrics.space(12))
+        .padding(.vertical, metrics.space(10))
+        .background(shape.fill(style.surface))
+        .overlay(shape.strokeBorder(style.hairline, lineWidth: 0.75))
+    }
+}
+
 // MARK: - Native SwiftUI Safe Visual Chart (Zero WebView / Zero Remote JS)
 
 public struct TickerVisualChartView: View {
@@ -118,7 +208,7 @@ public struct TickerVisualChartView: View {
                     Image(systemName: "chart.xyaxis.line")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(style.tertiaryText)
-                    Text("Waiting for time-series data…")
+                    Text("Aguardando a série de dados…")
                         .font(.system(size: 11.5))
                         .foregroundStyle(style.secondaryText)
                 }
@@ -153,14 +243,14 @@ public struct TickerVisualChartView: View {
             HStack(spacing: compact ? 10 : 14) {
                 if let latest = series.points.last {
                     statLabel(
-                        "Now",
+                        "agora",
                         value: tickerFormatNumber(latest.value),
                         color: isAboveThreshold(latest.value) ? TickerTheme.breaking : style.primaryText
                     )
                 }
                 if !compact || series.threshold == nil, let peak = peakPoint {
                     statLabel(
-                        "Peak",
+                        "pico",
                         value: tickerFormatNumber(peak.value),
                         color: isAboveThreshold(peak.value) ? TickerTheme.breaking : style.secondaryText
                     )
@@ -175,9 +265,8 @@ public struct TickerVisualChartView: View {
 
     private func statLabel(_ label: String, value: String, color: Color) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(label.uppercased())
-                .font(.system(size: 9, weight: .semibold))
-                .tracking(0.5)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(style.tertiaryText)
             Text(value)
                 .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
@@ -195,9 +284,8 @@ public struct TickerVisualChartView: View {
             .stroke(TickerTheme.breaking.opacity(0.8), style: StrokeStyle(lineWidth: 1.25, dash: [3, 2]))
             .frame(width: 12, height: 2)
 
-            Text("LIMIT")
-                .font(.system(size: 9, weight: .semibold))
-                .tracking(0.5)
+            Text("limite")
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(style.tertiaryText)
             Text(tickerFormatNumber(threshold))
                 .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
@@ -345,6 +433,13 @@ public struct TickerVisualChartView: View {
                 let norm = max(0.03, min(pt.value / maxVal, 1.0))
                 let isLatest = idx == count - 1
                 let above = isAboveThreshold(pt.value)
+                if pt.value == 0 && zeroIsClean {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: min(11, max(7, barW * 0.8)), weight: .bold))
+                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .frame(width: barW, height: 12, alignment: .bottom)
+                        .accessibilityLabel("\(pt.label): zero")
+                } else {
                 UnevenRoundedRectangle(
                     topLeadingRadius: radius,
                     bottomLeadingRadius: 1,
@@ -358,6 +453,7 @@ public struct TickerVisualChartView: View {
                         : accent.opacity(isLatest ? 1 : 0.5)
                 )
                 .frame(width: barW, height: max(3, CGFloat(norm) * (h - 4)))
+                }
             }
         }
         .frame(width: w, height: h, alignment: .bottomLeading)
@@ -392,6 +488,11 @@ public struct TickerVisualChartView: View {
         return series.points.map(\.label)
     }
 
+    /// A series with a limit, or named like "regressões", is lower-is-better: its zero is good news.
+    private var zeroIsClean: Bool {
+        series.threshold != nil || TickerMetricVerdict.isLowerBetter(series.title) || TickerMetricVerdict.isLowerBetter(series.unit ?? "")
+    }
+
     private func isAboveThreshold(_ value: Double) -> Bool {
         guard let threshold = series.threshold else { return false }
         return value >= threshold
@@ -422,34 +523,8 @@ struct TickerVisualEvidence: View {
     }
 
     private func detailMetricTile(_ metric: TickerMetricCard) -> some View {
-        let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(metric.label.uppercased())
-                .font(.system(size: 9.5, weight: .semibold))
-                .tracking(0.55)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Text(metric.value)
-                .font(.system(size: 19, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(metric.tone.color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            if let delta = metric.delta, !delta.isEmpty {
-                Text(delta)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
-        .background(shape.fill(MiniBoxTheme.subtleFill))
-        .overlay(shape.strokeBorder(MiniBoxTheme.hairline, lineWidth: 0.75))
+        TickerKPITile(metric: metric, style: style)
     }
-
 }
 
 /// The same native drawing as in Chat. Text that is not a complete diagram stays text.
