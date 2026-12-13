@@ -212,6 +212,50 @@ extension ChatView {
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 if turn.isInterrupted { retryButton("Interrompido. Tentar de novo", turn) }
+                if let history = visualLensHistories[turn.id], !turn.isRunning {
+                    MiniBoxVisualCanvasView(
+                        spec: history.current.spec,
+                        document: history.current.document,
+                        activeLens: history.current.activeLens,
+                        canUndoReframe: history.canUndo,
+                        isTheaterMode: false,
+                        accent: prismAccent,
+                        onSelectLens: { lens in
+                            var updated = history
+                            updated.selectLens(lens)
+                            visualLensHistories[turn.id] = updated
+                        },
+                        onUndoReframe: {
+                            var updated = history
+                            _ = updated.undo()
+                            visualLensHistories[turn.id] = updated
+                        },
+                        onToggleTheater: {
+                            let title = (turn.displayPrompt ?? turn.prompt ?? "Síntese visual")
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            MiniBoxVisualTheaterWindowController.shared.open(
+                                sessionKey: turn.id,
+                                title: title.isEmpty ? "Síntese visual" : title,
+                                initialHistory: history,
+                                accent: prismAccent,
+                                scale: metrics,
+                                onUpdateHistory: { updated in
+                                    visualLensHistories[turn.id] = updated
+                                },
+                                onAskFollowUp: { excerpt in
+                                    let quote = "Sobre este trecho: \"\(excerpt)\" — "
+                                    session.commandText = session.commandText.isEmpty ? quote : (session.commandText + "\n" + quote)
+                                    isCommandFocused = true
+                                }
+                            )
+                        },
+                        onAskFollowUp: { excerpt in
+                            let quote = "Sobre este trecho: \"\(excerpt)\" — "
+                            session.commandText = session.commandText.isEmpty ? quote : (session.commandText + "\n" + quote)
+                            isCommandFocused = true
+                        }
+                    )
+                }
                 if !turn.isRunning && !turn.markdown.isEmpty {
                     answerActions(turn, isLatest: isLatest).opacity(isLatest || hoveredTurnID == turn.id ? 1 : 0.6)
                 }
@@ -285,6 +329,24 @@ extension ChatView {
             MiniBoxDockItem(id: id + ".diagram", symbol: "wand.and.stars", title: "Ver em diagrama", color: PrismChatMode.visual.color,
                             isDisabled: session.isRunning) { transform(.diagrama, text: text) }
         ]
+        if text.count >= 140 {
+            let isVisualOn = visualLensHistories[turn.id] != nil
+            actions.append(.init(
+                id: id + ".lenses",
+                symbol: "square.grid.2x2",
+                title: isVisualOn ? "Ocultar lentes" : "Lentes",
+                color: MiniBoxTheme.signalGreen,
+                isOn: isVisualOn
+            ) {
+                if isVisualOn {
+                    visualLensHistories.removeValue(forKey: turn.id)
+                } else {
+                    let title = (turn.displayPrompt ?? turn.prompt ?? "Síntese visual").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let compiled = VisualSceneCompiler.compileTier0(title: title, body: text)
+                    visualLensHistories[turn.id] = VisualSceneReframeHistory(current: compiled)
+                }
+            })
+        }
         if PrismChatArtifact.isLong(turn) {
             actions.append(.init(id: id + ".aside", symbol: "rectangle.righthalf.inset.filled", title: "Ler ao lado", color: prismAccent,
                                  isOn: session.studioID == .document(turn.id)) { session.studioID = .document(turn.id) })

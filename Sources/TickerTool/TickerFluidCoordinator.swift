@@ -95,10 +95,14 @@ final class TickerFluidCoordinator {
         let shape: FluidContentProfile.Shape
         let bodyH: CGFloat
         let preferredViewport: CGSize?
-        if let visualMock = item.visual?.visualMock {
+        if let visualMock = item.visual?.visualMock, detachedLens != .visualMock {
             shape = .visualMock
             preferredViewport = CGSize(width: visualMock.viewport.width, height: visualMock.viewport.height)
             bodyH = min(560, max(360, CGFloat(visualMock.viewport.height) * 0.72 + 120))
+        } else if detachedLens == .visualMock || detachedLens == .localPrototype {
+            shape = .standardDecision
+            preferredViewport = nil
+            bodyH = 230 + (hasInputs ? 110 : 0)
         } else if hasTable || originalExpanded || (item.interaction?.blocks.contains(where: { if case .codeDiff = $0 { return true }; return false }) == true && detachedLens != .codeDiff) {
             shape = .wideData
             preferredViewport = nil
@@ -213,6 +217,7 @@ final class TickerFluidCoordinator {
         )
 
         if let payload = extracted, let lensRect {
+            let isInteractivePrototype = payload.kind == .visualMock || payload.kind == .localPrototype
             let lensView = TickerFluidLensView(
                 payload: payload,
                 sourceLabel: item.source,
@@ -220,6 +225,12 @@ final class TickerFluidCoordinator {
                 accent: controller.config.accentSwatch.color,
                 onDockInline: { [weak self] in
                     self?.dockLensInline(for: item)
+                },
+                controller: controller,
+                itemID: item.id,
+                onOpenTheater: { [weak controller] in
+                    guard let controller else { return }
+                    TickerTheaterWindowController.shared.open(item: item, controller: controller)
                 },
                 onResizeBegin: { [weak self] in self?.scene.beginResize(role: .lens) },
                 onResize: { [weak self] frame in self?.scene.continueResize(role: .lens, frame: frame) },
@@ -229,9 +240,9 @@ final class TickerFluidCoordinator {
                 role: .lens,
                 targetFrame: lensRect,
                 bloomFrom: readingRect,
-                focusPolicy: .keyOnDemand,
+                focusPolicy: isInteractivePrototype ? .keyOnClick : .keyOnDemand,
                 accessibilityTitle: "Radar — \(payload.kind.title)",
-                isProtected: false,
+                isProtected: isInteractivePrototype,
                 profile: .bloom,
                 onEscape: { [weak self] in
                     self?.dockLensInline(for: item)
@@ -313,9 +324,15 @@ final class TickerFluidCoordinator {
     private func handleReadingKeyEquivalent(_ event: NSEvent) -> Bool {
         guard let controller, let panel = scene.panel(for: .reading), panel.isKeyWindow,
               !(panel.firstResponder is NSTextView), !(panel.firstResponder is NSTextField) else { return false }
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-           event.charactersIgnoringModifiers == "z" {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if mods == .command, key == "z" {
             return controller.undoArchive()
+        }
+        if mods == [.command, .shift], (key == "t" || key == "f"),
+           let item = controller.store.items.first(where: { $0.id == controller.state.selectedItemID }) {
+            TickerTheaterWindowController.shared.open(item: item, controller: controller)
+            return true
         }
         return false
     }

@@ -5,6 +5,8 @@ import SwiftUI
 /// Concrete structured visual payload extracted from a `TickerItem` for the detached `Lente` silhouette.
 /// Never synthesizes metrics or charts from prose — only real structured data qualifies.
 enum TickerFluidLensPayload: Equatable {
+    case visualMock(TickerParsedVisualMock)
+    case localPrototype([MiniBoxLocalPrototypeLink])
     case metrics([TickerMetricCard])
     case chart(TickerChartSeries)
     case diagram(String)
@@ -12,6 +14,8 @@ enum TickerFluidLensPayload: Equatable {
 
     var kind: FluidLensKind {
         switch self {
+        case .visualMock: .visualMock
+        case .localPrototype: .localPrototype
         case .metrics: .metrics
         case .chart: .chart
         case .diagram: .diagram
@@ -20,15 +24,15 @@ enum TickerFluidLensPayload: Equatable {
     }
 
     static func extract(from item: TickerItem) -> TickerFluidLensPayload? {
+        if let mock = item.visual?.visualMock, !mock.variants.isEmpty {
+            return .visualMock(mock)
+        }
         if let visual = item.visual {
             if let series = visual.series, !series.points.isEmpty {
                 return .chart(series)
             }
             if let diagram = visual.diagramMermaid, !diagram.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return .diagram(diagram)
-            }
-            if !visual.metrics.isEmpty {
-                return .metrics(visual.metrics)
             }
         }
         if let blocks = item.interaction?.blocks {
@@ -38,6 +42,19 @@ enum TickerFluidLensPayload: Equatable {
                     return .codeDiff(title: title, language: language, snippet: snippet)
                 }
             }
+        }
+        if item.isTrustedForLocalPrototype {
+            let localLinks = MiniBoxLocalPrototypeDetector.extractLinks(
+                urlString: item.urlString,
+                details: item.details,
+                fullContent: item.fullContent
+            )
+            if !localLinks.isEmpty {
+                return .localPrototype(localLinks)
+            }
+        }
+        if let visual = item.visual, !visual.metrics.isEmpty {
+            return .metrics(visual.metrics)
         }
         return nil
     }
@@ -424,6 +441,23 @@ struct TickerFluidReadingView: View {
                     }
                 }
             }
+            if let item {
+                Button {
+                    TickerTheaterWindowController.shared.open(item: item, controller: controller)
+                } label: {
+                    HStack(spacing: metrics.space(4)) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: metrics.icon(10.5), weight: .semibold))
+                        Text("Teatro")
+                            .font(metrics.font(11, weight: .semibold))
+                    }
+                    .foregroundStyle(palette.secondaryText)
+                    .padding(.horizontal, metrics.space(8))
+                    .padding(.vertical, metrics.space(3.5))
+                    .background(Color.white.opacity(0.07), in: Capsule())
+                }
+                .help("Abrir em Teatro Adaptativo (⌘⇧T)")
+            }
             if canDetachLens {
                 Button(action: onToggleLens) {
                     HStack(spacing: metrics.space(4)) {
@@ -489,6 +523,9 @@ struct TickerFluidLensView: View {
     let displayScale: MiniBoxDisplayScale
     let accent: Color
     let onDockInline: () -> Void
+    var controller: TickerHUDController? = nil
+    var itemID: UUID? = nil
+    var onOpenTheater: (() -> Void)? = nil
     var onResizeBegin: () -> Void = {}
     var onResize: (CGRect) -> Void = { _ in }
     var onResizeEnd: (CGRect) -> Void = { _ in }
@@ -503,15 +540,22 @@ struct TickerFluidLensView: View {
         let radius = metrics.corner(16)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
+        let isInteractiveStage = payload.kind == .visualMock || payload.kind == .localPrototype
         VStack(alignment: .leading, spacing: 0) {
             header
             Rectangle().fill(palette.divider).frame(height: 0.75)
-            ScrollView {
+            if isInteractiveStage {
                 content
-                    .padding(metrics.space(14))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(metrics.space(10))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                ScrollView {
+                    content
+                        .padding(metrics.space(14))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.card, in: shape)
@@ -520,7 +564,7 @@ struct TickerFluidLensView: View {
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .lens),
-            maxSize: CGSize(width: 960, height: 860),
+            maxSize: CGSize(width: 1320, height: 920),
             showCornerGrip: true,
             onBegin: onResizeBegin,
             onResize: onResize,
@@ -557,6 +601,21 @@ struct TickerFluidLensView: View {
                 .foregroundStyle(palette.tertiaryText)
                 .lineLimit(1)
             Spacer(minLength: 0)
+            if let onOpenTheater {
+                Button(action: onOpenTheater) {
+                    HStack(spacing: metrics.space(4)) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: metrics.icon(10.5), weight: .semibold))
+                        Text("Teatro")
+                            .font(metrics.font(11, weight: .semibold))
+                    }
+                    .foregroundStyle(MiniBoxTheme.signalGreen)
+                    .padding(.horizontal, metrics.space(7))
+                    .padding(.vertical, metrics.space(3))
+                    .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
+                }
+                .help("Expandir em Teatro Fullscreen")
+            }
             Button(action: onDockInline) {
                 HStack(spacing: metrics.space(4)) {
                     Image(systemName: "arrow.down.left.and.arrow.up.right")
@@ -581,6 +640,49 @@ struct TickerFluidLensView: View {
     @ViewBuilder
     private var content: some View {
         switch payload {
+        case .visualMock(let parsed):
+            if let controller,
+               let itemID,
+               let liveItem = controller.store.items.first(where: { $0.id == itemID }),
+               let liveParsed = liveItem.visual?.visualMock,
+               let mock = TickerReadingView.sandboxMock(from: liveParsed) {
+                let draft = controller.store.decisions.draft(for: liveItem)
+                let selectedBinding = Binding<String>(
+                    get: { draft.selectedVisualVariantID ?? mock.variants.first?.id ?? "" },
+                    set: { draft.selectedVisualVariantID = $0 }
+                )
+                MiniBoxVisualMockReviewView(
+                    mock: mock,
+                    selectedVariantID: selectedBinding,
+                    pins: TickerReadingView.pinsBinding(for: draft, mock: mock),
+                    isStageMode: true,
+                    onToggleTheater: nil
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if controller == nil, let mock = TickerReadingView.sandboxMock(from: parsed) {
+                MiniBoxVisualMockReviewView(
+                    mock: mock,
+                    selectedVariantID: .constant(mock.variants.first?.id ?? ""),
+                    pins: .constant([]),
+                    isStageMode: true,
+                    onToggleTheater: nil
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text("Este card foi arquivado ou atualizado.")
+                    .font(metrics.font(.callout))
+                    .foregroundStyle(palette.secondaryText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+        case .localPrototype(let links):
+            MiniBoxLocalPrototypeStageView(
+                links: links,
+                onOpenExternal: { NSWorkspace.shared.open($0) },
+                onToggleTheater: nil
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
         case .metrics(let cards):
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: metrics.space(8))], spacing: metrics.space(8)) {
                 ForEach(Array(cards.enumerated()), id: \.offset) { _, metric in

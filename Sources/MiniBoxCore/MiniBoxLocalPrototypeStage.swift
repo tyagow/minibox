@@ -91,6 +91,7 @@ public struct MiniBoxLocalPrototypeStageView: View {
     @Environment(\.miniboxScale) private var scale
     @Environment(\.openURL) private var openURL
     @State private var browser: PrototypeBrowser?
+    @State private var hasActivated: Bool
     private let links: [MiniBoxLocalPrototypeLink]
     private let onOpenExternal: ((URL) -> Void)?
     private let onToggleTheater: (() -> Void)?
@@ -99,6 +100,7 @@ public struct MiniBoxLocalPrototypeStageView: View {
 
     public init(
         links: [MiniBoxLocalPrototypeLink], initialURL: URL? = nil,
+        autoLoad: Bool = false,
         onOpenExternal: ((URL) -> Void)? = nil, onToggleTheater: (() -> Void)? = nil
     ) {
         self.links = links
@@ -106,6 +108,7 @@ public struct MiniBoxLocalPrototypeStageView: View {
         self.onToggleTheater = onToggleTheater
         let selected = links.first { $0.url == initialURL } ?? links.first
         _browser = State(initialValue: selected.map(PrototypeBrowser.init))
+        _hasActivated = State(initialValue: autoLoad)
     }
 
     public var body: some View {
@@ -113,13 +116,11 @@ public struct MiniBoxLocalPrototypeStageView: View {
             if let browser {
                 toolbar(browser)
                 ZStack {
-                    MiniBoxLocalPrototypeWebView(browser: browser)
-                        .id(ObjectIdentifier(browser))
-                    if browser.phase != .ready {
-                        MiniBoxTheme.hudFill
-                        if browser.phase == .loading {
-                            ProgressView("Carregando protótipo…").tint(mint.backgroundColor)
-                        } else {
+                    if hasActivated {
+                        MiniBoxLocalPrototypeWebView(browser: browser)
+                            .id(ObjectIdentifier(browser))
+                        if browser.phase == .failed {
+                            MiniBoxTheme.hudFill
                             VStack(spacing: scale.space(10)) {
                                 Image(systemName: "network.slash").font(scale.font(.title))
                                 Text("Protótipo indisponível").font(scale.font(.headline))
@@ -131,12 +132,17 @@ public struct MiniBoxLocalPrototypeStageView: View {
                             .multilineTextAlignment(.center)
                             .padding(scale.space(22))
                             .background(neutral.backgroundColor, in: RoundedRectangle(cornerRadius: scale.corner(14)))
+                        } else if browser.phase == .loading && !browser.hasLoadedOnce {
+                            MiniBoxTheme.hudFill
+                            ProgressView("Carregando protótipo…").tint(mint.backgroundColor)
                         }
+                    } else {
+                        clickToLoadPlaceholder(browser)
                     }
                 }
-                .frame(minHeight: 420)
+                .frame(minHeight: 280)
             } else {
-                Text("Nenhum protótipo local disponível.").frame(minHeight: 420)
+                Text("Nenhum protótipo local disponível.").frame(minHeight: 280)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -150,6 +156,45 @@ public struct MiniBoxLocalPrototypeStageView: View {
         }
     }
 
+    private func clickToLoadPlaceholder(_ active: PrototypeBrowser) -> some View {
+        ZStack {
+            MiniBoxTheme.hudFill
+            VStack(spacing: scale.space(12)) {
+                Image(systemName: "macwindow.on.rectangle")
+                    .font(.system(size: scale.icon(28), weight: .semibold))
+                    .foregroundStyle(mint.backgroundColor)
+                Text(active.link.label)
+                    .font(scale.font(.headline))
+                    .foregroundStyle(neutral.foregroundColor)
+                Text(active.link.url.absoluteString)
+                    .font(scale.font(.mono))
+                    .foregroundStyle(neutral.foregroundColor.opacity(0.68))
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                        hasActivated = true
+                    }
+                } label: {
+                    Label("Abrir protótipo ao vivo", systemImage: "play.fill")
+                        .font(scale.font(13, weight: .semibold))
+                        .foregroundStyle(mint.foregroundColor)
+                        .padding(.horizontal, scale.space(16))
+                        .frame(height: scale.controlHeight(34))
+                        .background(mint.backgroundColor, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Text("Carrega somente ao clicar · loopback isolado")
+                    .font(scale.font(.caption))
+                    .foregroundStyle(neutral.foregroundColor.opacity(0.68))
+            }
+            .multilineTextAlignment(.center)
+            .padding(scale.space(24))
+            .frame(maxWidth: 420)
+            .background(neutral.backgroundColor, in: RoundedRectangle(cornerRadius: scale.corner(14)))
+        }
+    }
+
     private func toolbar(_ active: PrototypeBrowser) -> some View {
         VStack(spacing: scale.space(6)) {
             HStack(spacing: scale.space(4)) {
@@ -160,13 +205,21 @@ public struct MiniBoxLocalPrototypeStageView: View {
                     active.webView?.goForward()
                 }
                 MiniAppIconButton(symbolName: "arrow.clockwise", help: "Recarregar") {
-                    if active.phase == .failed { browser = PrototypeBrowser(active.link) }
-                    else { active.webView?.reload() }
+                    if !hasActivated {
+                        hasActivated = true
+                    } else if active.phase == .failed {
+                        browser = PrototypeBrowser(active.link)
+                    } else {
+                        active.webView?.reload()
+                    }
                 }
                 Text(active.link.originKey.components(separatedBy: "://").last ?? "")
                     .font(scale.font(.mono)).lineLimit(1).truncationMode(.middle)
                     .padding(.horizontal, scale.space(10)).frame(height: scale.controlHeight(28))
                     .background(neutral.backgroundColor, in: Capsule())
+                if hasActivated && active.phase == .loading && active.hasLoadedOnce {
+                    ProgressView().controlSize(.small).tint(mint.backgroundColor)
+                }
                 Spacer(minLength: 0)
                 ViewThatFits(in: .horizontal) {
                     actions(active).fixedSize()
@@ -180,6 +233,13 @@ public struct MiniBoxLocalPrototypeStageView: View {
                             let selected = active.link.id == link.id
                             let token = selected ? mint : neutral
                             Button {
+                                if !hasActivated {
+                                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                        if !selected { browser = PrototypeBrowser(link) }
+                                        hasActivated = true
+                                    }
+                                    return
+                                }
                                 guard !selected else { return }
                                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                                     browser = PrototypeBrowser(link)
@@ -256,6 +316,7 @@ private final class PrototypeBrowser: NSObject, WKNavigationDelegate {
     @ObservationIgnored weak var webView: WKWebView?
     @ObservationIgnored private var history: AnyCancellable?
     var phase = Phase.loading
+    var hasLoadedOnce = false
     var canGoBack = false
     var canGoForward = false
 
@@ -279,10 +340,10 @@ private final class PrototypeBrowser: NSObject, WKNavigationDelegate {
                 self?.canGoForward = forward
             }
 
-        // Navigation callbacks alone do not cover network subresources or every redirect hop.
+        // Navigation callbacks alone do not cover network subresources, WebSockets, or every redirect hop.
         let origin = NSRegularExpression.escapedPattern(for: link.originKey)
         let rules = [
-            ["trigger": ["url-filter": "^https?://"], "action": ["type": "block"]],
+            ["trigger": ["url-filter": "^(https?|wss?)://"], "action": ["type": "block"]],
             ["trigger": ["url-filter": "^\(origin)/"], "action": ["type": "ignore-previous-rules"]]
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: rules),
@@ -324,6 +385,7 @@ private final class PrototypeBrowser: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        hasLoadedOnce = true
         phase = .ready
     }
 
@@ -332,7 +394,7 @@ private final class PrototypeBrowser: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        phase = .failed
+        if (error as NSError).code != NSURLErrorCancelled { phase = .failed }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

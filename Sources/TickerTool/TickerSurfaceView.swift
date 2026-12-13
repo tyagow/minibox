@@ -201,6 +201,12 @@ private struct TickerSurfaceContent: View {
             Spacer(minLength: 0)
             // An open message has no list to filter, so the tools of the list leave.
             if isCard {
+                if let selected {
+                    icon("rectangle.expand.vertical", "Abrir em Teatro Adaptativo (⌘⇧T)") {
+                        TickerTheaterWindowController.shared.open(item: selected, controller: controller)
+                    }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
+                }
                 icon(controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                      controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Aumentar (⌘⇧F)", action: controller.toggleMaximize)
             } else { listTools }
@@ -223,6 +229,11 @@ private struct TickerSurfaceContent: View {
                                isCalling: count > 0, onBack: back) {
             HStack(spacing: metrics.space(8)) {
                 notices
+                if let selected {
+                    MiniBoxBarButton("Teatro", symbol: "arrow.up.left.and.arrow.down.right", help: "Abrir em Teatro Adaptativo", color: MiniBoxTheme.signalGreen) {
+                        TickerTheaterWindowController.shared.open(item: selected, controller: controller)
+                    }
+                }
                 if !isCard { listTools }
                 floatButton
             }

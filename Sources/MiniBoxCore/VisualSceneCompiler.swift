@@ -264,6 +264,9 @@ public struct VisualSceneReframeHistory: Equatable, Sendable {
     public mutating func push(_ next: VisualSceneCompilationResult) {
         guard next != current else { return }
         undoStack.append(current)
+        if undoStack.count > 12 {
+            undoStack.removeFirst(undoStack.count - 12)
+        }
         current = next
     }
 

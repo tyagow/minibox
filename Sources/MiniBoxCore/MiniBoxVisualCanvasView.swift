@@ -337,7 +337,18 @@ public struct MiniBoxVisualCanvasView: View {
     }
 
     @ViewBuilder private var statusPills: some View {
-        let unknown = spec.partialWarnings.map(\.unknownCount).reduce(0, +)
+        let unknown = spec.partialWarnings.reduce(0) { acc, item in
+            let next = acc.addingReportingOverflow(max(0, item.unknownCount))
+            return next.overflow ? Int.max : next.partialValue
+        }
+        let hasUnknownMetrics = spec.blocks.contains { block in
+            switch block.kind {
+            case .magnitudeBars(let m): return m.bars.contains(where: \.isUnknown)
+            case .stageSpine(let s): return s.stages.contains { $0.load == nil }
+            case .exceptionMatrix(let e): return e.unknownCount > 0
+            default: return false
+            }
+        }
         if !spec.contradictions.isEmpty {
             CanvasStatusPill(text: MiniBoxVisualCanvasFormat.plural(spec.contradictions.count, "conta divergente", "contas divergentes"),
                              symbol: "exclamationmark.triangle.fill", role: .warning)
@@ -346,7 +357,11 @@ public struct MiniBoxVisualCanvasView: View {
             CanvasStatusPill(text: "+\(unknown) não detalhados", symbol: "list.bullet.rectangle", role: .secondary)
         }
         if spec.contradictions.isEmpty && unknown == 0 {
-            CanvasStatusPill(text: "Contas conferem", symbol: "checkmark.seal", role: .positive)
+            CanvasStatusPill(
+                text: hasUnknownMetrics ? "Sem divergências · com lacunas" : "Sem divergências detectadas",
+                symbol: hasUnknownMetrics ? "exclamationmark.circle" : "checkmark.seal",
+                role: hasUnknownMetrics ? .secondary : .positive
+            )
         }
     }
 
@@ -1486,5 +1501,225 @@ struct EvidenceClaimsBlock: View {
         .overlay(alignment: .leading) {
             Rectangle().fill(ctx.accent).frame(width: 2).padding(.vertical, metrics.space(8))
         }
+    }
+}
+
+// MARK: - Dedicated Visual Canvas Theater Window (Shared by Chat & Core Consumers)
+
+/// Dedicated Obsidian widescreen NSWindow host for `MiniBoxVisualCanvasView(isTheaterMode: true)`.
+/// Lives in `MiniBoxCore` so `PrismTool` (Chat) can open a true 65/35 widescreen Theater window
+/// without violating R01/R02 module isolation or squeezing inside the 690pt chat column.
+@MainActor
+public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDelegate {
+    public static let shared = MiniBoxVisualTheaterWindowController()
+
+    private var window: NSWindow?
+    private var closeAfterExitFullScreen = false
+
+    public func open(
+        sessionKey: AnyHashable,
+        title: String,
+        initialHistory: VisualSceneReframeHistory,
+        accent: Color = MiniBoxTheme.signalGreen,
+        scale: MiniBoxScaleMetrics = MiniBoxScaleMetrics(text: 1.0),
+        onUpdateHistory: @escaping @MainActor (VisualSceneReframeHistory) -> Void,
+        onAskFollowUp: (@MainActor (String) -> Void)? = nil
+    ) {
+        guard NSApp != nil else { return }
+        closeAfterExitFullScreen = false
+
+        let root = MiniBoxVisualTheaterStageRoot(
+            title: title,
+            initialHistory: initialHistory,
+            accent: accent,
+            onUpdateHistory: onUpdateHistory,
+            onAskFollowUp: { [weak self] excerpt in
+                onAskFollowUp?(excerpt)
+                self?.close()
+            },
+            onToggleNativeFullScreen: { [weak self] in
+                self?.window?.toggleFullScreen(nil)
+            },
+            onClose: { [weak self] in
+                self?.close()
+            }
+        )
+        .id(sessionKey)
+        .environment(\.miniboxScale, scale)
+        .environment(\.colorScheme, .dark)
+
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = NSSize(
+            width: max(980, (visible.width * 0.90).rounded()),
+            height: max(640, (visible.height * 0.88).rounded())
+        )
+        let origin = NSPoint(
+            x: (visible.midX - size.width / 2).rounded(),
+            y: (visible.midY - size.height / 2).rounded()
+        )
+
+        if let existing = window {
+            existing.title = "Teatro · \(title)"
+            if !existing.styleMask.contains(.fullScreen) {
+                existing.setFrame(NSRect(origin: origin, size: size), display: false)
+            }
+            if let host = existing.contentView as? NSHostingView<AnyView> {
+                host.rootView = AnyView(root)
+            } else {
+                let host = NSHostingView(rootView: AnyView(root))
+                host.sizingOptions = []
+                existing.contentView = host
+            }
+            existing.showHere()
+            existing.collectionBehavior.insert(.fullScreenPrimary)
+            return
+        }
+
+        let win = NSWindow(
+            contentRect: NSRect(origin: origin, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Teatro · \(title)"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isReleasedWhenClosed = false
+        win.appearance = NSAppearance(named: .darkAqua)
+        win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
+        win.minSize = NSSize(width: 900, height: 600)
+        win.collectionBehavior = [.fullScreenPrimary, .moveToActiveSpace]
+        win.delegate = self
+        let host = NSHostingView(rootView: AnyView(root))
+        host.sizingOptions = []
+        win.contentView = host
+        MiniBoxWindowDragInstaller.install(on: win)
+        window = win
+        win.showHere()
+        win.collectionBehavior.insert(.fullScreenPrimary)
+    }
+
+    public func close() {
+        guard let win = window else { return }
+        if win.styleMask.contains(.fullScreen) {
+            closeAfterExitFullScreen = true
+            win.toggleFullScreen(nil)
+            return
+        }
+        teardown(win)
+    }
+
+    public func windowDidExitFullScreen(_ notification: Notification) {
+        guard closeAfterExitFullScreen, let win = window else { return }
+        closeAfterExitFullScreen = false
+        teardown(win)
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        window?.contentView = nil
+    }
+
+    private func teardown(_ win: NSWindow) {
+        win.orderOut(nil)
+        win.contentView = nil
+    }
+}
+
+private struct MiniBoxVisualTheaterStageRoot: View {
+    @Environment(\.miniboxScale) private var metrics
+    let title: String
+    @State private var history: VisualSceneReframeHistory
+    let accent: Color
+    let onUpdateHistory: (VisualSceneReframeHistory) -> Void
+    let onAskFollowUp: ((String) -> Void)?
+    let onToggleNativeFullScreen: () -> Void
+    let onClose: () -> Void
+
+    init(
+        title: String,
+        initialHistory: VisualSceneReframeHistory,
+        accent: Color,
+        onUpdateHistory: @escaping (VisualSceneReframeHistory) -> Void,
+        onAskFollowUp: ((String) -> Void)?,
+        onToggleNativeFullScreen: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.title = title
+        _history = State(initialValue: initialHistory)
+        self.accent = accent
+        self.onUpdateHistory = onUpdateHistory
+        self.onAskFollowUp = onAskFollowUp
+        self.onToggleNativeFullScreen = onToggleNativeFullScreen
+        self.onClose = onClose
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: metrics.space(10)) {
+                Color.clear.frame(width: 66, height: 1)
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: metrics.icon(13), weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("Teatro · \(title)")
+                    .font(metrics.font(13, weight: .semibold))
+                    .foregroundStyle(P.ink.color)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Button(action: onToggleNativeFullScreen) {
+                    Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(metrics.font(12, weight: .semibold))
+                        .foregroundStyle(P.muted.color)
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(5))
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Button(action: onClose) {
+                    Label("Sair (Esc)", systemImage: "xmark")
+                        .font(metrics.font(12, weight: .semibold))
+                        .foregroundStyle(P.ink.color)
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(5))
+                        .background(Color.white.opacity(0.11), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, metrics.space(16))
+            .frame(height: metrics.controlHeight(44))
+            .background(P.card.color)
+            .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
+
+            Rectangle().fill(P.hairline).frame(height: 1)
+
+            ScrollView {
+                MiniBoxVisualCanvasView(
+                    spec: history.current.spec,
+                    document: history.current.document,
+                    activeLens: history.current.activeLens,
+                    canUndoReframe: history.canUndo,
+                    isTheaterMode: true,
+                    accent: accent,
+                    onSelectLens: { lens in
+                        var updated = history
+                        updated.selectLens(lens)
+                        history = updated
+                        onUpdateHistory(updated)
+                    },
+                    onUndoReframe: {
+                        var updated = history
+                        _ = updated.undo()
+                        history = updated
+                        onUpdateHistory(updated)
+                    },
+                    onToggleTheater: nil,
+                    onAskFollowUp: onAskFollowUp
+                )
+                .padding(metrics.space(20))
+            }
+        }
+        .background(MiniBoxTheme.Obsidian.canvas)
+        .onExitCommand(perform: onClose)
     }
 }

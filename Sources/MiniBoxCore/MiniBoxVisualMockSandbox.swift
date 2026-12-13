@@ -357,11 +357,13 @@ public struct MiniBoxVisualMockReviewView: View {
         }
     }
 
+    @State private var containerWidth: CGFloat = 820
     private var motion: Animation? { reduceMotion ? nil : .spring(duration: 0.24) }
     private var viewport: CGSize { CGSize(width: mock.viewportWidth, height: mock.viewportHeight) }
 
     public var body: some View {
         let height = min(580, max(380, viewport.height * 0.85))
+        let showsSideRail = rail && containerWidth >= 660
         VStack(spacing: 0) {
             toolbar
             Divider()
@@ -373,16 +375,19 @@ public struct MiniBoxVisualMockReviewView: View {
                     }
                     .background(canvasColor)
                 }
-                if rail {
+                if showsSideRail {
                     Divider()
                     commentRail.frame(width: 264)
                 }
             }
             .frame(minHeight: isStageMode ? 240 : height, idealHeight: height)
-            if !rail && !comments.isEmpty {
+            if !showsSideRail && !comments.isEmpty {
                 Divider()
                 commentList.fixedSize(horizontal: false, vertical: true)
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { w in
+            if w > 0, w != containerWidth { containerWidth = w }
         }
         .background(panel)
         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -760,7 +765,16 @@ public struct MiniBoxVisualMockReviewView: View {
             .onHover { hover(pin, $0) }
             .popover(isPresented: Binding(
                 get: { editing?.id == pin.id },
-                set: { if !$0 && editing?.id == pin.id { editing = nil } }
+                set: { isPresented in
+                    if !isPresented && editing?.id == pin.id {
+                        let draftBody = Self.parseCategoryTag(from: note).body.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !draftBody.isEmpty {
+                            save(pin)
+                        } else {
+                            editing = nil
+                        }
+                    }
+                }
             )) { composer(pin) }
             .id(pin.id)
             .position(resolved)
@@ -812,7 +826,7 @@ public struct MiniBoxVisualMockReviewView: View {
                 }
                 .padding(rail ? 0 : 10)
             }
-            .onChange(of: hoveredPinID ?? focusedBadge) { _, id in
+            .onChange(of: focusedBadge) { _, id in
                 if let id { withAnimation(motion) { scroll.scrollTo(id) } }
             }
         }

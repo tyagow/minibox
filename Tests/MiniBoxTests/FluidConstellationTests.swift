@@ -691,4 +691,94 @@ struct FluidConstellationTests {
         recoveredManager.disconnect(streamID: stream1.id)
         #expect(recoveredManager.ingest(event: containedEv, streamID: stream1.id) == nil)
     }
+
+    @MainActor
+    @Test func fluidLensExtractsVisualMockAndLocalLoopbackPrototypeForDetachedStage() {
+        let brainReviewCard = TickerItem(
+            text: "Escolha como você quer revisar os PRs: 5 protótipos prontos",
+            details: "Abra: http://127.0.0.1:8794/",
+            source: "brain-review",
+            priority: .urgent
+        )
+        let extractedLocal = TickerFluidLensPayload.extract(from: brainReviewCard)
+        #expect(extractedLocal?.kind == .localPrototype)
+
+        let externalCard = TickerItem(
+            text: "Check external docs",
+            details: "Open https://example.com/demo",
+            source: "Codex"
+        )
+        #expect(TickerFluidLensPayload.extract(from: externalCard) == nil)
+
+        let mockPayload = TickerParsedVisualMock(
+            mockID: "mock_detach_test",
+            title: "Layout Review",
+            viewport: TickerParsedVisualMockViewport(width: 800, height: 500),
+            allowPins: true,
+            variants: [
+                TickerParsedVisualMockVariant(id: "A", label: "Option A", payload: .html("<h1>A</h1>")),
+                TickerParsedVisualMockVariant(id: "B", label: "Option B", payload: .html("<h1>B</h1>")),
+            ]
+        )
+        let mockCard = TickerItem(
+            text: "Review UI variants",
+            details: "Also at http://127.0.0.1:8794/",
+            source: "Codex VPS",
+            visual: TickerVisualPayload(visualMock: mockPayload)
+        )
+        let extractedMock = TickerFluidLensPayload.extract(from: mockCard)
+        #expect(extractedMock?.kind == .visualMock)
+
+        // Verify detached prototype stage solves beside Leitura without overlap on a standard desktop.
+        let desktop = CGRect(x: 0, y: 0, width: 1728, height: 1080)
+        let strip = CGRect(x: 624, y: 1016, width: 480, height: 50)
+        let reading = CGRect(x: 64, y: 500, width: 520, height: 480)
+        let lensSize = FluidSpatialLayout.preferredSize(for: .lens, lensKind: .visualMock, scale: MiniBoxScaleMetrics(text: 1.0))
+        let lensRect = FluidSpatialLayout.solveLensFrame(reading: reading, anchor: strip, preferredSize: lensSize, in: desktop)
+        #expect(lensRect != nil)
+        if let lensRect {
+            #expect(!lensRect.intersects(reading))
+            #expect(lensRect.width >= 600)
+        }
+
+        // Security gate (Opus P1-1): RSS feeds & remote streams mentioning localhost MUST NOT surface local prototype stage.
+        let rssCard = TickerItem(
+            text: "Malicious RSS post",
+            details: "Click http://127.0.0.1:5000/api/reset",
+            source: "External Blog",
+            urlString: "http://127.0.0.1:5000/api/reset",
+            dedupeKey: "feed:\(UUID().uuidString):post-1"
+        )
+        #expect(!rssCard.isTrustedForLocalPrototype)
+        #expect(TickerFluidLensPayload.extract(from: rssCard) == nil)
+
+        let remoteStreamCard = TickerItem(
+            text: "Remote agent status",
+            details: "Local endpoint http://localhost:8080/healthz",
+            source: "Active Defense",
+            streamID: UUID()
+        )
+        #expect(!remoteStreamCard.isTrustedForLocalPrototype)
+        #expect(TickerFluidLensPayload.extract(from: remoteStreamCard) == nil)
+
+        // Priority gate (Opus P2-9): real diagram lens wins over casual localhost mention.
+        let diagramCard = TickerItem(
+            text: "Service architecture",
+            details: "Dev server at http://127.0.0.1:8794/",
+            source: "Codex",
+            visual: TickerVisualPayload(diagramMermaid: "flowchart LR\nA --> B")
+        )
+        #expect(TickerFluidLensPayload.extract(from: diagramCard)?.kind == .diagram)
+
+        // Stable pin numbering (Opus P2-6): deleting pin #1 preserves #2 and #3.
+        let decisions = TickerDecisionSession()
+        let draft = decisions.draft(for: mockCard)
+        let sandboxMock = TickerReadingView.sandboxMock(from: mockPayload)!
+        let binding = TickerReadingView.pinsBinding(for: draft, mock: sandboxMock)
+        binding.wrappedValue = [
+            MiniBoxVisualPin(id: "A-2", number: 2, variantID: "A", xPct: 20, yPct: 30, viewportX: 160, viewportY: 150, note: "Keep two"),
+            MiniBoxVisualPin(id: "A-3", number: 3, variantID: "A", xPct: 60, yPct: 40, viewportX: 480, viewportY: 200, note: "Keep three"),
+        ]
+        #expect(draft.visualPins.map(\.number) == [2, 3])
+    }
 }
