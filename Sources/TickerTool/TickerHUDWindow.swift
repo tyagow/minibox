@@ -66,7 +66,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private var frameBeforeTemporaryExpand: NSRect?
     private var temporaryFrame: NSRect?
     private var frameBeforeMaximize: NSRect?
-    public var isMaximized: Bool { frameBeforeMaximize != nil }
+    public var isMaximized: Bool {
+        if place == .floating && presentationMode.isFluid {
+            return fluid.isReadingMaximized
+        }
+        return frameBeforeMaximize != nil
+    }
     /// The only geometry that survives a restart.
     private var savedFrame: NSRect?
     private let defaults: UserDefaults
@@ -366,15 +371,48 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     public func toggleMaximize() {
         guard place == .floating else { return }
+        if presentationMode.isFluid {
+            fluid.toggleMaximizeReading()
+            return
+        }
         let target: NSRect
         if let restored = frameBeforeMaximize {
             frameBeforeMaximize = nil
             target = clamped(restored)
         } else {
             frameBeforeMaximize = currentFrame
-            target = clamped(visibleFrame.insetBy(dx: 28, dy: 28))
+            let targetScreen = anchorScreen ?? activeScreen()
+            let visible = targetScreen?.visibleFrame ?? visibleFrame
+            target = clampFrame(visible.insetBy(dx: 24, dy: 20), in: visible)
         }
         presentFloating(target, animate: true)
+    }
+
+    /// Screen currently hosting this Radar controller (card, strip, HUD, or main window) so Teatro & Maximize stay on the same display.
+    var anchorScreen: NSScreen? {
+        guard NSApp != nil else { return nil }
+        let candidateRect: CGRect? = {
+            if place == .floating && presentationMode.isFluid {
+                return fluid.activeAnchorFrame
+            }
+            if let hudFrame = hudPanel?.frame {
+                return hudFrame
+            }
+            return NSApp.keyWindow?.frame ?? NSApp.mainWindow?.frame
+        }()
+        if let rect = candidateRect {
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
+                return match
+            }
+            if let bestOverlap = NSScreen.screens
+                .map({ ($0, $0.frame.intersection(rect)) })
+                .filter({ !$0.1.isNull && !$0.1.isEmpty })
+                .max(by: { ($0.1.width * $0.1.height) < ($1.1.width * $1.1.height) })?.0 {
+                return bestOverlap
+            }
+        }
+        return activeScreen()
     }
 
     /// Changes the view. The floating window takes the size the user last gave to that view.

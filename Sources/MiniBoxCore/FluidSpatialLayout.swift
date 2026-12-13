@@ -122,10 +122,22 @@ public enum FluidSpatialLayout {
         let safe = visible.insetBy(dx: screenMargin, dy: screenMargin)
         return switch role {
         case .strip: CGSize(width: min(860, safe.width), height: 64)
-        case .reading: CGSize(width: min(1120, safe.width), height: min(920, safe.height))
-        case .lens: CGSize(width: min(1320, safe.width), height: min(920, safe.height))
-        case .answer: CGSize(width: min(720, safe.width), height: min(560, safe.height))
+        case .reading: CGSize(width: max(360, safe.width), height: max(240, safe.height))
+        case .lens: CGSize(width: max(320, safe.width), height: max(220, safe.height))
+        case .answer: CGSize(width: min(760, safe.width), height: min(640, safe.height))
         }
+    }
+
+    /// Clean maximized frame inside `visible` (94% × 92% with balanced screen breathing room).
+    public static func maximizedFrame(in visible: CGRect) -> CGRect {
+        let safe = visible.insetBy(dx: 24, dy: 20)
+        guard safe.width > 360, safe.height > 260 else { return clamp(visible, to: visible) }
+        return CGRect(
+            x: safe.minX.rounded(),
+            y: safe.minY.rounded(),
+            width: safe.width.rounded(),
+            height: safe.height.rounded()
+        )
     }
 
     /// Dynamic content-aware preferred size for `Leitura` (never one rigid fixed box!).
@@ -308,6 +320,86 @@ public enum FluidSpatialLayout {
             }
         }
         return nil
+    }
+
+    /// Cohesive diptych solver: places `Leitura` and `Lente` TOGETHER directly below/above `strip` on the SAME screen,
+    /// top-aligned with a crisp `gutter` (and matched heights for interactive visual stages) so they never drift apart.
+    public static func solveReadingAndLensPair(
+        anchor strip: CGRect,
+        readingSize: CGSize,
+        lensSize: CGSize,
+        lensKind: FluidLensKind,
+        occupied: [CGRect] = [],
+        in visible: CGRect,
+        gutter: CGFloat = defaultGutter
+    ) -> (reading: CGRect, lens: CGRect?) {
+        let safe = visible.insetBy(dx: screenMargin, dy: screenMargin)
+        let isInteractiveStage = (lensKind == .visualMock || lensKind == .localPrototype)
+        let minLensW: CGFloat = isInteractiveStage ? 540 : 310
+        let fitReadingW = min(readingSize.width, max(360, safe.width * 0.42))
+        let maxRemainingForLens = safe.width - fitReadingW - gutter
+
+        guard maxRemainingForLens >= minLensW else {
+            let solo = solveReadingFrame(anchor: strip, preferredSize: readingSize, in: visible, gutter: gutter)
+            return (solo, nil)
+        }
+
+        let fitLensW = min(lensSize.width, maxRemainingForLens).rounded(.down)
+        let totalW = fitReadingW + gutter + fitLensW
+
+        let roomBelow = strip.minY - gutter - safe.minY
+        let roomAbove = safe.maxY - (strip.maxY + gutter)
+        let placeBelow = roomBelow >= roomAbove
+        let verticalRoom = max(300, placeBelow ? roomBelow : roomAbove)
+
+        let baseReadH = min(readingSize.height, verticalRoom)
+        let baseLensH = min(lensSize.height, verticalRoom)
+        let pairReadH: CGFloat
+        let pairLensH: CGFloat
+        if isInteractiveStage {
+            // Equal-height cohesive diptych for prototype / visual mock stages so both windows form one calm surface.
+            let matched = min(verticalRoom, max(baseReadH, baseLensH)).rounded()
+            pairReadH = matched
+            pairLensH = matched
+        } else {
+            pairReadH = baseReadH.rounded()
+            pairLensH = min(pairReadH, baseLensH).rounded()
+        }
+
+        let rawLeft = (strip.midX - totalW / 2).rounded()
+        let pairLeft = min(max(rawLeft, safe.minX), safe.maxX - totalW).rounded()
+        let topY: CGFloat = placeBelow
+            ? min(strip.minY - gutter, safe.maxY)
+            : min(strip.maxY + gutter + max(pairReadH, pairLensH), safe.maxY)
+
+        let readingRect = clamp(
+            CGRect(x: pairLeft, y: (topY - pairReadH).rounded(), width: fitReadingW.rounded(), height: pairReadH),
+            to: visible
+        )
+        let lensRect = clamp(
+            CGRect(x: (readingRect.maxX + gutter).rounded(), y: (readingRect.maxY - pairLensH).rounded(), width: fitLensW, height: pairLensH),
+            to: visible
+        )
+
+        let blockers = [strip] + occupied
+        let readingClean = !intersectsWithGap(readingRect, strip, gap: gutter * 0.5)
+        let lensClean = !intersectsWithGap(lensRect, readingRect, gap: gutter * 0.5)
+            && blockers.allSatisfy({ !intersectsWithGap(lensRect, $0, gap: gutter * 0.5) })
+
+        if readingClean && lensClean {
+            return (readingRect, lensRect)
+        }
+
+        let solo = solveReadingFrame(anchor: strip, preferredSize: readingSize, in: visible, gutter: gutter)
+        let fallbackLens = solveLensFrame(
+            reading: solo,
+            anchor: strip,
+            preferredSize: lensSize,
+            occupied: occupied,
+            in: visible,
+            gutter: gutter
+        )
+        return (solo, fallbackLens)
     }
 
     /// Computes a clean, non-overlapping frame for a floating `Resposta` Chat/Center card, shrinking gracefully to fit open side lanes before ever overlapping.

@@ -165,65 +165,88 @@ public final class TickerAILayerEngine {
         let system = TickerTalkRoute.conversationalInstructions(sender: item.source)
 
         if TickerInteractionRuntime.isRunningTests {
-            let raw = await TickerLocalInferenceGate.shared.withPermit { consent.isCurrent ? await self.infer(system, prompt) : nil }
+            let raw = await TickerLocalInferenceGate.shared.withPermit { !Task.isCancelled ? await self.infer(system, prompt) : nil }
             let answer = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             append(.init(role: .agent, text: answer.isEmpty ? TickerTalkRoute.silent : answer, modelLabel: "Sua IA"), to: item.id)
             return
         }
 
         let route = TickerInferenceRoute.current()
-        let activeProfile = modelOverride ?? route.preferred ?? route.local
-        let privateFallback: MiniBoxAIProfile? = (modelOverride == nil && route.preferred != nil) ? route.local : nil
+        var activeProfile = modelOverride ?? route.preferred ?? route.local
+        if activeProfile.timeoutSeconds < 45 {
+            activeProfile.timeoutSeconds = 45
+        }
+        var privateFallback: MiniBoxAIProfile? = (modelOverride == nil && route.preferred != nil) ? route.local : nil
+        if var fb = privateFallback, fb.timeoutSeconds < 45 {
+            fb.timeoutSeconds = 45
+            privateFallback = fb
+        }
+        let isPrivateProfile = MiniBoxPrivateEndpoint.isPrivate(activeProfile)
         let displayLabel = Self.modelDisplayLabel(for: activeProfile, isAuto: modelOverride == nil)
         streamingModelLabel[item.id] = displayLabel
 
         let itemID = item.id
         let onPartial: @Sendable (String) -> Void = { [weak self] partial in
+            let cleanedPartial = Self.stripStreamingThink(partial)
+            guard !cleanedPartial.isEmpty else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.thinking.contains(itemID) else { return }
-                self.streamingText[itemID] = partial
+                self.streamingText[itemID] = cleanedPartial
             }
         }
 
+        let finalProfile = activeProfile
+        let finalFallback = privateFallback
         let execute: @Sendable () async -> TalkOverrideOutcome = {
             do {
                 let res = try await MiniBoxAIRunner.shared.complete(
-                    profile: activeProfile,
+                    profile: finalProfile,
                     systemPrompt: system,
                     userPrompt: prompt,
                     temperature: 0.35,
-                    allowFallback: privateFallback != nil,
-                    allowCloudFallback: modelOverride != nil && !MiniBoxPrivateEndpoint.isPrivate(activeProfile),
-                    privateFallback: privateFallback,
+                    disableThinking: isPrivateProfile,
+                    enableThinking: isPrivateProfile ? false : nil,
+                    allowFallback: finalFallback != nil,
+                    allowCloudFallback: modelOverride != nil && !isPrivateProfile,
+                    privateFallback: finalFallback,
                     onPartial: onPartial
                 )
-                return .ok(res.text)
+                return .ok(Self.stripThinkAndCodeFences(res.text))
             } catch {
                 return .failed("Não consegui responder com \(displayLabel): \(error.localizedDescription)")
             }
         }
 
         let outcome: TalkOverrideOutcome
-        if MiniBoxPrivateEndpoint.isPrivate(activeProfile) {
+        if isPrivateProfile {
             outcome = await TickerLocalInferenceGate.shared.withPermit {
-                guard consent.isCurrent else { return .failed("") }
+                guard !Task.isCancelled else { return .failed("") }
                 return await execute()
             }
         } else {
-            outcome = consent.isCurrent ? await execute() : .failed("")
+            outcome = !Task.isCancelled ? await execute() : .failed("")
         }
 
         switch outcome {
         case .ok(let text):
             let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleaned.isEmpty {
-                append(.init(role: .agent, text: cleaned, modelLabel: displayLabel), to: item.id)
-            }
+            append(.init(role: .agent, text: cleaned.isEmpty ? TickerTalkRoute.silent : cleaned, modelLabel: displayLabel), to: item.id)
         case .failed(let message):
-            if !message.isEmpty {
-                append(.init(role: .agent, text: message, modelLabel: displayLabel), to: item.id)
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                append(.init(role: .agent, text: trimmed, modelLabel: displayLabel), to: item.id)
             }
         }
+    }
+
+    private nonisolated static func stripStreamingThink(_ raw: String) -> String {
+        var text = raw
+        if let end = text.range(of: "</think>") {
+            text = String(text[end.upperBound...])
+        } else if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<think>") {
+            return ""
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private nonisolated static func modelDisplayLabel(for profile: MiniBoxAIProfile, isAuto: Bool) -> String {
