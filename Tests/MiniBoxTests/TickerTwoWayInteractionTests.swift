@@ -170,13 +170,13 @@ struct TickerTwoWayInteractionTests {
 
     // MARK: - 2. Templates & TickerTemplateStore
 
-    @Test("All 6 built-in templates compile cleanly, caller overrides merge, and custom templates persist/reload/delete")
+    @Test("All 7 built-in templates compile cleanly, caller overrides merge, and custom templates persist/reload/delete")
     @MainActor
     func templatesBuiltInOverridesAndPersistence() throws {
         let env = try makeIsolatedEnvironment(tag: "templates")
         defer { env.cleanup() }
 
-        let builtInIDs = ["approval", "visual_review", "decision", "read_ack", "diff_review", "progress"]
+        let builtInIDs = ["decision_sheet", "approval", "visual_review", "decision", "read_ack", "diff_review", "progress"]
         #expect(Set(TickerCardTemplate.builtInTemplates.map(\.id)) == Set(builtInIDs))
 
         for templateID in builtInIDs {
@@ -186,7 +186,7 @@ struct TickerTwoWayInteractionTests {
             )
             #expect(compiled.templateID == templateID)
             #expect(compiled.defaultPriority != nil)
-            if templateID != "visual_review" {
+            if templateID != "visual_review" && templateID != "decision_sheet" {
                 #expect(!compiled.blocks.isEmpty)
             }
             #expect(!compiled.actions.isEmpty)
@@ -246,7 +246,7 @@ struct TickerTwoWayInteractionTests {
         let saved = env.templateStore.saveCustomTemplate(customTemplate)
         #expect(saved.id == "release_checklist")
         #expect(saved.isBuiltIn == false)
-        #expect(env.templateStore.allTemplates.count == 7)
+        #expect(env.templateStore.allTemplates.count == 8)
 
         // Built-in ID collision gets safely suffixed instead of overwriting built-in
         let colliding = env.templateStore.saveCustomTemplate(
@@ -275,7 +275,7 @@ struct TickerTwoWayInteractionTests {
 
         let reloadedAfterDelete = TickerTemplateStore(storageURL: env.templatesURL)
         #expect(reloadedAfterDelete.customTemplates.isEmpty)
-        #expect(reloadedAfterDelete.allTemplates.count == 6)
+        #expect(reloadedAfterDelete.allTemplates.count == 7)
     }
 
     // MARK: - 3. Atomic State Machine & TickerStore Upsert Guard
@@ -780,10 +780,10 @@ struct TickerTwoWayInteractionTests {
             headers: ownerHeaders
         )
         #expect(listTpl.isError == false)
-        #expect(listTpl.payload["built_in_count"] as? Int == 6)
+        #expect(listTpl.payload["built_in_count"] as? Int == 7)
         let listedTemplates = try #require(listTpl.payload["templates"] as? [[String: Any]])
         let listedIDs = Set(listedTemplates.compactMap { $0["id"] as? String })
-        #expect(listedIDs.isSuperset(of: ["approval", "visual_review", "decision", "read_ack", "diff_review", "progress"]))
+        #expect(listedIDs.isSuperset(of: ["decision_sheet", "approval", "visual_review", "decision", "read_ack", "diff_review", "progress"]))
 
         let saveTpl = try await callMCPToolAsync(
             handler: env.handler,
@@ -803,7 +803,7 @@ struct TickerTwoWayInteractionTests {
         )
         #expect(saveTpl.isError == false)
         #expect(saveTpl.payload["saved"] as? Bool == true)
-        #expect(saveTpl.payload["count"] as? Int == 7)
+        #expect(saveTpl.payload["count"] as? Int == 8)
 
         let deleteBuiltIn = try await callMCPToolAsync(
             handler: env.handler,
@@ -823,7 +823,7 @@ struct TickerTwoWayInteractionTests {
         )
         #expect(deleteCustom.isError == false)
         #expect(deleteCustom.payload["deleted"] as? Bool == true)
-        #expect(deleteCustom.payload["count"] as? Int == 6)
+        #expect(deleteCustom.payload["count"] as? Int == 7)
 
         // 5. ticker_post extended: accepts visual + message_type + actions cleanly
         let extPost = try await callMCPToolAsync(
@@ -971,7 +971,7 @@ struct TickerTwoWayInteractionTests {
         let templatesResp = env.handler.handle(TickerHTTPRequest(method: "GET", path: "/api/templates"))
         #expect(templatesResp.statusCode == 200)
         let templatesJSON = try decodeJSONObject(templatesResp.body)
-        #expect(templatesJSON["count"] as? Int == 6)
+        #expect(templatesJSON["count"] as? Int == 7)
         let supportedTypes = try #require(templatesJSON["supported_block_types"] as? [String])
         #expect(supportedTypes.count == 7)
 

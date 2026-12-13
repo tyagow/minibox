@@ -594,17 +594,35 @@ struct TickerDock: View {
         }
     }
 
+    private func decisionSheetLabel(for action: TickerCardAction) -> (label: String, isIncomplete: Bool) {
+        guard let sheet = item.interaction?.decisionSheet, action.style == .primary else {
+            return (action.label, false)
+        }
+        let missing = sheet.items.filter { draft.decisionAnswers[$0.id] == nil }.count
+        let invalidChanges = sheet.items.filter { item in
+            guard let ans = draft.decisionAnswers[item.id] else { return false }
+            return !ans.isValid
+        }.count
+        let pending = missing + invalidChanges
+        if pending > 0 {
+            return (pending == 1 ? "1 decisão pendente" : "\(pending) decisões pendentes", true)
+        }
+        let n = sheet.items.count
+        return (n == 1 ? "Enviar 1 resposta" : "Enviar \(n) respostas", false)
+    }
+
     private var buttons: some View {
         // The field and its arrow already are the "reply" button.
         let shown = actions.filter { $0.id != replyAction?.id || $0.id == draft.pendingInputActionID }
         return TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
             ForEach(shown) { action in
-                let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : .primaryMint)
+                let sheetMeta = decisionSheetLabel(for: action)
+                let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : (sheetMeta.isIncomplete ? .warning : .primaryMint))
                 let isPlain = action.style == .secondary
                 Button { send(action) } label: {
                     HStack(spacing: metrics.space(6)) {
                         if let symbol = action.symbol ?? (action.requiresInput && !hasInput ? "pencil" : nil) { Image(systemName: symbol) }
-                        Text(action.label).fixedSize(horizontal: false, vertical: true)
+                        Text(sheetMeta.label).fixedSize(horizontal: false, vertical: true)
                     }
                     .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(isPlain ? palette.primaryText : token.foregroundColor)
@@ -612,7 +630,7 @@ struct TickerDock: View {
                     .background(isPlain ? .white.opacity(0.1) : token.backgroundColor, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(text.isEmpty ? action.label : "“\(action.label)”, junto com o que você escreveu")
+                .help(text.isEmpty ? sheetMeta.label : "“\(sheetMeta.label)”, junto com o que você escreveu")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -631,6 +649,7 @@ struct TickerDock: View {
     private var hasInput: Bool {
         !text.isEmpty
             || !draft.visualPins.isEmpty
+            || !draft.decisionAnswers.isEmpty
             || draft.formValues.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
@@ -662,7 +681,23 @@ struct TickerDock: View {
 
     private func sendRemote(_ action: TickerCardAction) {
         guard !draft.isSendingRemote else { return }
-        let noteText = text.isEmpty ? nil : text
+        var decisionAnswers: [String: TickerDecisionItemAnswer] = [:]
+        var summaryFallback: String?
+        if let sheet = item.interaction?.decisionSheet {
+            let missing = sheet.items.filter { draft.decisionAnswers[$0.id] == nil }
+            let invalid = sheet.items.filter { draft.decisionAnswers[$0.id]?.isValid == false }
+            if !missing.isEmpty {
+                draft.commitFeedback = "Falta responder o item \(missing[0].id) antes de enviar."
+                return
+            }
+            if !invalid.isEmpty {
+                draft.commitFeedback = "Escreva como prefere alterar o item \(invalid[0].id) antes de enviar."
+                return
+            }
+            decisionAnswers = draft.decisionAnswers
+            summaryFallback = TickerDecisionSheetIngestion.formatSummary(answers: decisionAnswers, sheet: sheet)
+        }
+        let noteText = text.isEmpty ? summaryFallback : text
         let selectedVariant = draft.selectedVisualVariantID
         let pins = draft.visualPins
         draft.isSendingRemote = true
@@ -674,7 +709,8 @@ struct TickerDock: View {
                 actionLabel: action.label,
                 inputText: noteText,
                 selectedVariantID: selectedVariant,
-                visualPins: pins
+                visualPins: pins,
+                decisionAnswers: decisionAnswers
             )
             draft.isSendingRemote = false
             switch result {
@@ -684,6 +720,7 @@ struct TickerDock: View {
                 draft.inputText = ""
                 draft.selectedVisualVariantID = nil
                 draft.visualPins = []
+                draft.decisionAnswers = [:]
                 controller.didRespond(to: item.id)
             case .failure(let error):
                 draft.preparedActionID = nil

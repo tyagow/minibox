@@ -1,7 +1,7 @@
 import Foundation
 import MiniBoxCore
 import Testing
-import TickerTool
+@testable import TickerTool
 
 struct DecisionSheetContractTests {
     private typealias Ingestion = TickerDecisionSheetIngestion
@@ -159,5 +159,97 @@ struct DecisionSheetContractTests {
         }
         #expect(JSONSerialization.isValidJSONObject(Ingestion.decisionSheetMCPSchema()))
         #expect(JSONSerialization.isValidJSONObject(Ingestion.decisionAnswersResponseSchema()))
+    }
+
+    @MainActor
+    @Test func endToEndMCPDecisionSheetAndPassiveWarning() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.ds.\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let suite = "minibox.test.ds.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let store = TickerStore(storageURL: dir.appendingPathComponent("board.json"), feedsStorageURL: dir.appendingPathComponent("feeds.json"))
+        let broker = TickerResponseBroker()
+        let handler = TickerMCPHandler(
+            store: store,
+            config: TickerConfigStore(defaults: defaults),
+            broker: broker,
+            templateStore: TickerTemplateStore(storageURL: dir.appendingPathComponent("templates.json")),
+            principalStore: TickerPrincipalStore(defaults: defaults, secretStore: TickerInMemoryPrincipalSecretStore(), responseBroker: broker)
+        )
+
+        // 1. Passive brain-review card with only "Enviar dúvida" emits contract_warning automatically.
+        let passiveBody: [String: Any] = [
+            "text": headline,
+            "details": "Este cartão não aprova nada. Você confirma na página.",
+            "full_content": "1. Aprovar o plano?\n2. Subir limite para US$ 450?",
+            "template": "decision",
+            "actions": [["id": "duvida", "label": "Enviar dúvida", "style": "secondary"]]
+        ]
+        let passiveData = try JSONSerialization.data(withJSONObject: passiveBody)
+        let passiveResp = handler.handle(TickerHTTPRequest(method: "POST", path: "/api/interactions", body: passiveData))
+        #expect(passiveResp.statusCode == 201)
+        let passiveJSON = try #require(try JSONSerialization.jsonObject(with: passiveResp.body) as? [String: Any])
+        let warning = try #require(passiveJSON["contract_warning"] as? [String: Any])
+        #expect(warning["code"] as? String == "passive_decision_card")
+        #expect(warning["capability_id"] as? String == "decision_sheet")
+
+        // 2. Real 2-way decision_sheet card with high-stakes item D3 enforces safety & returns decision_answers.
+        let sheetBody: [String: Any] = [
+            "text": headline,
+            "details": "4 decisões do plano",
+            "full_content": "Custo médio cai de US$ 495 para US$ 360 (-27%).",
+            "template": "decision_sheet",
+            "decision_sheet": [
+                "title": "Plano de Review",
+                "preselect_normal_recommendations": true,
+                "items": [
+                    ["id": "D1", "title": "Aprovar o plano?", "recommendation": "Sim", "stakes": "normal"],
+                    ["id": "D2", "title": "Um leitor no devops comum?", "recommendation": "Sim (-US$ 77/mês)", "stakes": "normal"],
+                    ["id": "D3", "title": "Subir limite mensal para US$ 450?", "recommendation": "Sim (teto de US$ 450)", "stakes": "high"],
+                    ["id": "D4", "title": "Construir direto dos protótipos?", "recommendation": "Sim", "stakes": "normal"]
+                ]
+            ]
+        ]
+        let sheetData = try JSONSerialization.data(withJSONObject: sheetBody)
+        let sheetResp = handler.handle(TickerHTTPRequest(method: "POST", path: "/api/interactions", body: sheetData))
+        #expect(sheetResp.statusCode == 201)
+        let sheetJSON = try #require(try JSONSerialization.jsonObject(with: sheetResp.body) as? [String: Any])
+        #expect(sheetJSON["contract_warning"] == nil)
+        let ixID = try #require(sheetJSON["interaction_id"] as? String)
+        let item = try #require(store.item(interactionID: ixID))
+
+        // Draft pre-selects normal D1/D2/D4, NEVER high-stakes D3.
+        let draft = store.decisions.draft(for: item)
+        #expect(draft.decisionAnswers["D1"]?.choice == .accept)
+        #expect(draft.decisionAnswers["D2"]?.choice == .accept)
+        #expect(draft.decisionAnswers["D3"] == nil)
+        #expect(draft.decisionAnswers["D4"]?.choice == .accept)
+
+        // Commit blocked while D3 is pending.
+        #expect(store.decisions.commit(draft, actionID: "submit_decisions", explicitClick: true, store: store) == nil)
+        #expect(draft.commitFeedback?.contains("D3") == true)
+
+        // Setting D3 to change without note still blocks; adding note succeeds and returns decision_answers!
+        draft.decisionAnswers["D3"] = TickerDecisionItemAnswer(choice: .change, note: "   ")
+        #expect(store.decisions.commit(draft, actionID: "submit_decisions", explicitClick: true, store: store) == nil)
+        draft.decisionAnswers["D3"] = TickerDecisionItemAnswer(choice: .change, note: "Subir para US$ 400 primeiro")
+
+        let commit = store.decisions.commit(draft, actionID: "submit_decisions", explicitClick: true, store: store)
+        guard case .committed(let response) = commit else {
+            Issue.record("Expected committed response")
+            return
+        }
+        #expect(response.decisionAnswers["D1"]?.choice == .accept)
+        #expect(response.decisionAnswers["D3"]?.choice == .change)
+        #expect(response.decisionAnswers["D3"]?.note == "Subir para US$ 400 primeiro")
+        let responseDict = response.toDictionary()
+        let serializedAnswers = try #require(responseDict["decision_answers"] as? [String: [String: Any]])
+        #expect(serializedAnswers["D3"]?["choice"] as? String == "change")
+        #expect(serializedAnswers["D3"]?["note"] as? String == "Subir para US$ 400 primeiro")
     }
 }

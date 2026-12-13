@@ -170,7 +170,9 @@ private struct TickerTheaterStageView: View {
             Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
 
             Group {
-                if let mock = sandboxMock {
+                if let parsedSheet = item.interaction?.decisionSheet {
+                    decisionSheetTheaterBody(item: item, parsedSheet: parsedSheet, draft: draft)
+                } else if let mock = sandboxMock {
                     visualMockTheaterBody(item: item, mock: mock, draft: draft)
                 } else if !localLinks.isEmpty {
                     localPrototypeTheaterBody(item: item, links: localLinks)
@@ -236,6 +238,74 @@ private struct TickerTheaterStageView: View {
         .frame(height: metrics.controlHeight(44))
         .background(palette.card)
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
+    }
+
+    private func decisionSheetTheaterBody(
+        item: TickerItem,
+        parsedSheet: TickerParsedDecisionSheet,
+        draft: TickerDecisionSession.Draft
+    ) -> some View {
+        let sheet = TickerReadingView.decisionSheet(from: parsedSheet)
+        let canAnswer = item.isAnswerablePendingInteraction
+        return GeometryReader { proxy in
+            let wide = proxy.size.width >= 960
+            if wide {
+                HStack(spacing: 0) {
+                    ScrollView {
+                        MiniBoxDecisionSheetView(
+                            sheet: sheet,
+                            answers: TickerReadingView.decisionAnswersBinding(for: draft),
+                            isTheaterMode: true,
+                            accent: controller.config.accentSwatch.color
+                        )
+                        .disabled(!canAnswer)
+                        .opacity(canAnswer ? 1.0 : 0.85)
+                        .padding(metrics.space(22))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(width: 1)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: metrics.space(16)) {
+                            TickerReadingView(
+                                item: item,
+                                controller: controller,
+                                palette: palette,
+                                suppressDecisionSheet: true,
+                                calmAntiSlop: false
+                            )
+                            TickerConversationView(controller: controller, palette: palette, item: item)
+                        }
+                        .padding(metrics.space(20))
+                    }
+                    .frame(width: max(340, (proxy.size.width * 0.35).rounded()))
+                    .background(palette.card.opacity(0.65))
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: metrics.space(18)) {
+                        MiniBoxDecisionSheetView(
+                            sheet: sheet,
+                            answers: TickerReadingView.decisionAnswersBinding(for: draft),
+                            isTheaterMode: true,
+                            accent: controller.config.accentSwatch.color
+                        )
+                        .disabled(!canAnswer)
+                        .opacity(canAnswer ? 1.0 : 0.85)
+                        TickerReadingView(
+                            item: item,
+                            controller: controller,
+                            palette: palette,
+                            suppressDecisionSheet: true,
+                            calmAntiSlop: false
+                        )
+                        TickerConversationView(controller: controller, palette: palette, item: item)
+                    }
+                    .padding(metrics.space(20))
+                }
+            }
+        }
     }
 
     private func visualMockTheaterBody(
