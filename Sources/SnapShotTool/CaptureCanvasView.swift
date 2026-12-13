@@ -5,13 +5,21 @@ import SwiftUI
 
 @MainActor
 public protocol CaptureCanvasDelegate: AnyObject {
-    func canvasDidActivateSelection(_ canvas: CaptureCanvasView)
+    func canvasDidActivateSelection(_ canvas: CaptureCanvasView, stitchPreserveOthers: Bool)
     func canvasDidReceivePointer(_ canvas: CaptureCanvasView)
     func canvas(_ canvas: CaptureCanvasView, didRequestCopy image: CGImage, pixelSize: CGSize)
     func canvas(_ canvas: CaptureCanvasView, didRequestSave image: CGImage)
     func canvas(_ canvas: CaptureCanvasView, didRequestPin image: CGImage, screenRect: NSRect)
-    func canvas(_ canvas: CaptureCanvasView, didRequestAskPrism image: CGImage, pixelSize: CGSize)
+    func canvas(
+        _ canvas: CaptureCanvasView,
+        didRequestAskPrism image: CGImage,
+        pixelSize: CGSize,
+        initialInstruction: String?
+    )
     func canvas(_ canvas: CaptureCanvasView, didSendToTicker image: CGImage)
+    func canvas(_ canvas: CaptureCanvasView, didStageStitchSegment segment: CaptureStripSegment)
+    func canvasDidClearStitch(_ canvas: CaptureCanvasView)
+    func canvas(_ canvas: CaptureCanvasView, didRequestStartWatch spec: WatchedRegionSpec, baseline: CGImage)
     func canvasDidCancel(_ canvas: CaptureCanvasView)
 }
 
@@ -24,10 +32,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         case resizingSelection(handle: SelectionHandle, initialRect: CGRect)
         case drawingAnnotation(startPoint: CGPoint, filled: Bool)
         case movingAnnotation(id: UUID, lastPoint: CGPoint, snapshotBeforeMove: [Annotation])
+        case relocatingElement(sourceRect: CGRect, grabOffset: CGPoint, elementLabel: String?)
     }
 
     public weak var delegate: CaptureCanvasDelegate?
     public let capturedDisplay: CapturedDisplay
+    public var sourceAppName: String?
 
     public var selectionRect: CGRect? {
         didSet {
@@ -48,6 +58,18 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     var currentMousePoint: CGPoint = .zero
     private var hoveredHandle: SelectionHandle?
     private var trackingArea: NSTrackingArea?
+
+    // Frontier superpowers state
+    private var visionGuideMap: SnapshotVisionGuideMap?
+    private var visionAnalyzeTask: Task<Void, Never>?
+    private var activeSnapGuides: [SnapGuideLine] = []
+    private var holdSnapTask: Task<Void, Never>?
+    private var relocations: [VisualRelocationProposal] = []
+    private var liveRelocation: VisualRelocationProposal?
+    private var ghostHeldByKey: Bool = false
+    private var ghostReport: CaptureDiffReport?
+    private var ghostSplitFraction: CGFloat = 0.5
+    private var activeProbePoint: CGPoint?
     /// Guides and instructions belong to the monitor with the pointer, not to all of them.
     var hasPointer = false {
         didSet { if hasPointer != oldValue, selectionRect == nil { needsDisplay = true } }
@@ -80,18 +102,56 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     public func clearSelectionFromOtherDisplay() {
         commitActiveTextIfNeeded()
+        holdSnapTask?.cancel()
+        visionAnalyzeTask?.cancel()
         selectionRect = nil
         selectedAnnotationID = nil
         liveAnnotation = nil
+        activeSnapGuides = []
+        relocations = []
+        liveRelocation = nil
+        ghostHeldByKey = false
+        ghostReport = nil
+        toolbarState.ghostActive = false
+        toolbarState.probeSnapshot = nil
+        activeProbePoint = nil
         history = AnnotationHistory()
         syncToolbarState()
+    }
+
+    public func updateStitchedCount(_ count: Int) {
+        toolbarState.stitchedCount = count
+        layoutToolbar()
+        needsDisplay = true
+    }
+
+    public func captureCurrentStitchSegment() -> CaptureStripSegment? {
+        guard let (image, sel) = exportSelectionImage() else { return nil }
+        return CaptureStripSegment(
+            image: image,
+            sourceAppName: sourceAppName,
+            displayName: capturedDisplay.screen.localizedName,
+            capturedSizePt: sel.size
+        )
+    }
+
+    public func currentSelectionScreenRect() -> NSRect? {
+        guard let sel = selectionRect?.standardized, sel.width >= 2, sel.height >= 2 else { return nil }
+        let screenFrame = capturedDisplay.screen.frame
+        return NSRect(
+            x: screenFrame.minX + sel.minX,
+            y: screenFrame.maxY - sel.maxY,
+            width: sel.width,
+            height: sel.height
+        )
     }
 
     public func selectFullScreen() {
         commitActiveTextIfNeeded()
         selectionRect = bounds
-        delegate?.canvasDidActivateSelection(self)
+        delegate?.canvasDidActivateSelection(self, stitchPreserveOthers: false)
         syncToolbarState()
+        scheduleVisionGuideAnalysis()
     }
 
     // MARK: - Toolbar Setup
@@ -138,6 +198,45 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             guard let self else { return }
             self.window?.makeFirstResponder(self)
         }
+        toolbarState.onToggleSmartGeometry = { [weak self] _ in
+            guard let self else { return }
+            self.activeSnapGuides = []
+            self.window?.makeFirstResponder(self)
+            self.needsDisplay = true
+        }
+        toolbarState.onAutoFrame = { [weak self] in self?.triggerAutoFrame() }
+        toolbarState.onExtractStructured = { [weak self] mode in self?.triggerExtractStructured(mode: mode) }
+        toolbarState.onCopyStepReview = { [weak self] in self?.triggerCopyStepReview() }
+        toolbarState.onStitchAdd = { [weak self] in self?.triggerStageStitchSegment() }
+        toolbarState.onStitchClear = { [weak self] in
+            guard let self else { return }
+            self.delegate?.canvasDidClearStitch(self)
+            self.window?.makeFirstResponder(self)
+        }
+        toolbarState.onToggleGhost = { [weak self] in self?.toggleGhostOverlay(fromKeyHold: false) }
+        toolbarState.onStartWatch = { [weak self] in self?.triggerStartWatch() }
+        toolbarState.onStopWatch = { [weak self] in
+            RegionWatcherService.shared.stopWatching()
+            self?.syncToolbarState()
+            ToastHUD.shared.show(title: "Vigia encerrado", symbolName: "eye.slash", accent: MiniBoxTheme.signalAmber, duration: 1.8)
+            self?.window?.makeFirstResponder(self)
+        }
+        toolbarState.onProbeElement = { [weak self] in self?.triggerProbeElement() }
+        toolbarState.onCopyProbeReport = { [weak self] in self?.triggerCopyProbeReport() }
+        toolbarState.onToggleRelocateMode = { [weak self] in
+            guard let self else { return }
+            self.toolbarState.isRelocateMode.toggle()
+            self.window?.makeFirstResponder(self)
+            self.needsDisplay = true
+        }
+        toolbarState.onClearRelocations = { [weak self] in
+            guard let self else { return }
+            self.relocations.removeAll()
+            self.liveRelocation = nil
+            self.syncToolbarState()
+            self.needsDisplay = true
+            self.window?.makeFirstResponder(self)
+        }
         toolbarState.onUndo = { [weak self] in self?.performUndo() }
         toolbarState.onRedo = { [weak self] in self?.performRedo() }
         toolbarState.onClear = { [weak self] in self?.clearAnnotations() }
@@ -145,13 +244,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onSave = { [weak self] in self?.triggerSave() }
         toolbarState.onPin = { [weak self] in self?.triggerPin() }
         toolbarState.onAskPrism = { [weak self] in self?.triggerAskPrism() }
-        toolbarState.onSendToTicker = { [weak self] in
-            guard let self, let (image, _) = self.exportSelectionImage() else { return }
-            self.toolbarState.tickerDraft = SnapShotTickerDraft(image: image) { [weak self] in
-                guard let self else { return }
-                self.delegate?.canvas(self, didSendToTicker: image)
-            }
-        }
+        toolbarState.onSendToTicker = { [weak self] in self?.triggerSendToTicker() }
         toolbarState.onCancel = { [weak self] in self?.triggerCancel() }
 
         let host = NSHostingView(rootView: FloatingToolbarView(state: toolbarState, compact: true))
@@ -167,7 +260,14 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private func syncToolbarState() {
         toolbarState.canUndo = history.canUndo
         toolbarState.canRedo = history.canRedo
-        toolbarState.annotationCount = history.items.count
+        toolbarState.annotationCount = history.items.count + relocations.count
+        toolbarState.relocationCount = relocations.count
+        toolbarState.stepBadgeCount = history.items.reduce(0) { count, item in
+            if case .stepBadge = item.kind { return count + 1 }
+            return count
+        }
+        toolbarState.hasGhostReference = SnapshotReferenceStore.shared.latest != nil
+        toolbarState.isWatchingRegion = RegionWatcherService.shared.isWatching
         toolbarState.hasSelection = selectionRect != nil
         layoutToolbar()
     }
@@ -256,10 +356,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         ctx.restoreGState()
 
-        // 3. Draw committed + live annotations clipped inside the selection
+        // 3. Draw committed + live annotations + relocations + ghost diff clipped inside the selection
         if let sel = selectionRect?.standardized, sel.width >= 2, sel.height >= 2 {
             ctx.saveGState()
             ctx.clip(to: sel)
+
+            if toolbarState.ghostActive {
+                drawGhostOverlay(in: sel, ctx: ctx)
+            }
+
             for item in history.items {
                 AnnotationRenderer.draw(
                     item,
@@ -278,9 +383,32 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     isSelected: false
                 )
             }
+            for proposal in relocations {
+                CaptureRelocationRenderer.draw(
+                    proposal,
+                    sourceImage: capturedDisplay.image,
+                    logicalBounds: bounds,
+                    in: ctx
+                )
+            }
+            if let liveRelocation {
+                CaptureRelocationRenderer.draw(
+                    liveRelocation,
+                    sourceImage: capturedDisplay.image,
+                    logicalBounds: bounds,
+                    in: ctx
+                )
+            }
+            if !activeSnapGuides.isEmpty {
+                drawSnapGuides(activeSnapGuides, in: ctx)
+            }
             ctx.restoreGState()
 
             drawSelectionChrome(sel, in: ctx)
+
+            if let probe = toolbarState.probeSnapshot, let pt = activeProbePoint {
+                drawProbeCard(probe, near: pt, in: ctx)
+            }
         } else if hasPointer {
             drawPreSelectionCrosshair(in: ctx)
         }
@@ -302,7 +430,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.restoreGState()
 
         // Compact instruction pill near top-center
-        let text = "Arraste para escolher  •  ⌘A tela inteira  •  Esc sai"
+        let text = toolbarState.stitchedCount > 0
+            ? "Costura (\(toolbarState.stitchedCount) guardado\(toolbarState.stitchedCount == 1 ? "" : "s"))  •  Arraste o próximo recorte  •  Esc sai"
+            : "Arraste para escolher  •  ⌘+arrastar costura  •  ⌘A tela inteira  •  Esc sai"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
             .foregroundColor: NSColor.white
@@ -420,6 +550,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             hoveredHandle = newHovered
             needsDisplay = true
         }
+        if toolbarState.ghostActive, let sel = selectionRect?.standardized, sel.width > 4 {
+            ghostSplitFraction = max(0, min(1, (currentMousePoint.x - sel.minX) / sel.width))
+            needsDisplay = true
+        }
         updateCursor(at: currentMousePoint)
         if selectionRect == nil {
             needsDisplay = true
@@ -453,21 +587,49 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // No selection yet -> start dragging a new selection rectangle
+        // No selection yet -> start dragging a new selection rectangle (⌘ preserves & stitches selection on another monitor)
         guard let sel = selectionRect?.standardized else {
-            delegate?.canvasDidActivateSelection(self)
+            let stitch = event.modifierFlags.contains(.command)
+            delegate?.canvasDidActivateSelection(self, stitchPreserveOthers: stitch)
             dragMode = .creatingSelection(anchor: pt)
             selectionRect = CGRect(origin: pt, size: .zero)
             return
         }
 
-        // Click outside selection -> start a fresh selection (only if no annotations yet, or holding Option)
+        // Click outside selection -> ⌘ stages current crop for Costura; otherwise start a fresh selection
         if !sel.contains(pt) {
-            if history.items.isEmpty || event.modifierFlags.contains(.option) {
+            if event.modifierFlags.contains(.command) {
+                if let seg = captureCurrentStitchSegment() {
+                    delegate?.canvas(self, didStageStitchSegment: seg)
+                }
+                history = AnnotationHistory()
+                relocations.removeAll()
+                selectedAnnotationID = nil
+                dragMode = .creatingSelection(anchor: pt)
+                selectionRect = CGRect(origin: pt, size: .zero)
+                syncToolbarState()
+                return
+            }
+            if history.items.isEmpty && relocations.isEmpty || event.modifierFlags.contains(.option) {
                 selectedAnnotationID = nil
                 dragMode = .creatingSelection(anchor: pt)
                 selectionRect = CGRect(origin: pt, size: .zero)
             }
+            return
+        }
+
+        // 2j · Arraste a Correção: ⌘⇧ + drag (or active Relocate Mode) grabs the element under pointer
+        let isCommandShift = event.modifierFlags.contains(.command) && event.modifierFlags.contains(.shift)
+        if isCommandShift || toolbarState.isRelocateMode {
+            let grabbed = pickRelocationSourceRect(at: pt, within: sel)
+            let grabOffset = CGPoint(x: pt.x - grabbed.rect.minX, y: pt.y - grabbed.rect.minY)
+            dragMode = .relocatingElement(sourceRect: grabbed.rect, grabOffset: grabOffset, elementLabel: grabbed.label)
+            liveRelocation = VisualRelocationProposal(
+                sourceRect: grabbed.rect,
+                targetRect: grabbed.rect,
+                elementLabel: grabbed.label
+            )
+            needsDisplay = true
             return
         }
 
@@ -487,8 +649,14 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         case .stepBadge:
             let radius = max(13, toolbarState.strokeWidth * 2.8)
             let num = history.nextStepNumber
+            let snappedPt: CGPoint
+            if toolbarState.smartGeometryEnabled, let guideMap = visionGuideMap {
+                snappedPt = guideMap.snapPoint(pt, threshold: 8.0).point
+            } else {
+                snappedPt = pt
+            }
             let badge = Annotation(
-                kind: .stepBadge(center: pt, number: num, radius: radius),
+                kind: .stepBadge(center: snappedPt, number: num, radius: radius),
                 color: toolbarState.activeColor,
                 strokeWidth: toolbarState.strokeWidth
             )
@@ -549,7 +717,44 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         case .drawingAnnotation(let startPoint, let filled):
             let shiftHeld = event.modifierFlags.contains(.shift)
-            updateLiveAnnotation(startPoint: startPoint, currentPoint: pt, shiftHeld: shiftHeld, filled: filled)
+            let controlHeld = event.modifierFlags.contains(.control)
+            updateLiveAnnotation(
+                startPoint: startPoint,
+                currentPoint: pt,
+                shiftHeld: shiftHeld,
+                controlHeld: controlHeld,
+                filled: filled
+            )
+            needsDisplay = true
+
+        case .relocatingElement(let sourceRect, let grabOffset, let elementLabel):
+            var rawTarget = CGRect(
+                x: pt.x - grabOffset.x,
+                y: pt.y - grabOffset.y,
+                width: sourceRect.width,
+                height: sourceRect.height
+            )
+            var alignmentHint: String?
+            if toolbarState.smartGeometryEnabled, !event.modifierFlags.contains(.control), let guideMap = visionGuideMap {
+                let snap = guideMap.snapRect(rawTarget, threshold: 8.0)
+                rawTarget = snap.rect
+                activeSnapGuides = snap.guides
+                if let aligned = snap.snappedElement?.text, !aligned.isEmpty {
+                    alignmentHint = "Alinhar com \"\(aligned)\""
+                } else if !snap.guides.isEmpty {
+                    alignmentHint = snap.guides.contains(where: { $0.axis == .vertical })
+                        ? "Alinhar verticalmente ao elemento próximo"
+                        : "Alinhar horizontalmente ao elemento próximo"
+                }
+            } else {
+                activeSnapGuides = []
+            }
+            liveRelocation = VisualRelocationProposal(
+                sourceRect: sourceRect,
+                targetRect: rawTarget,
+                elementLabel: elementLabel,
+                alignmentHint: alignmentHint
+            )
             needsDisplay = true
         }
     }
@@ -557,6 +762,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     public override func mouseUp(with event: NSEvent) {
         defer {
             dragMode = .none
+            holdSnapTask?.cancel()
+            activeSnapGuides = []
             layoutToolbar()
             needsDisplay = true
         }
@@ -565,8 +772,13 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         case .creatingSelection:
             if let sel = selectionRect, sel.width < 8 || sel.height < 8 {
                 selectionRect = nil
+            } else {
+                scheduleVisionGuideAnalysis()
             }
             syncToolbarState()
+
+        case .movingSelection, .resizingSelection:
+            scheduleVisionGuideAnalysis()
 
         case .movingAnnotation(_, _, let snapshot):
             if history.items != snapshot {
@@ -575,13 +787,22 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
 
         case .drawingAnnotation:
-            if let finished = liveAnnotation, isMeaningful(finished) {
+            if var finished = liveAnnotation, isMeaningful(finished) {
+                finished = finalizeSmartAnnotation(finished)
                 history.commit { $0.append(finished) }
                 syncToolbarState()
             }
             liveAnnotation = nil
 
-        case .none, .movingSelection, .resizingSelection:
+        case .relocatingElement:
+            if let proposal = liveRelocation,
+               hypot(proposal.deltaX, proposal.deltaY) >= 4 {
+                relocations.append(proposal)
+                syncToolbarState()
+            }
+            liveRelocation = nil
+
+        case .none:
             break
         }
     }
@@ -659,7 +880,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
         }
 
-        // Single-key tool shortcuts (when no modifiers)
+        // Single-key tool & superpower shortcuts (when no modifiers)
         if flags.isEmpty || flags == .shift {
             if chars == "[" {
                 adjustStrokeWidth(by: -1.5)
@@ -669,7 +890,26 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 adjustStrokeWidth(by: 1.5)
                 return
             }
+            switch chars.lowercased() {
+            case "f":
+                if selectionRect != nil { triggerAutoFrame() }
+                return
+            case "d":
+                if selectionRect != nil && !event.isARepeat {
+                    toggleGhostOverlay(fromKeyHold: true)
+                }
+                return
+            case "w":
+                if selectionRect != nil { triggerStartWatch() }
+                return
+            case "x":
+                if selectionRect != nil { triggerProbeElement() }
+                return
+            default:
+                break
+            }
             if let tool = AnnotationTool.from(character: chars) {
+                toolbarState.isRelocateMode = false
                 toolbarState.activeTool = tool
                 if tool != .select {
                     selectedAnnotationID = nil
@@ -677,6 +917,17 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 needsDisplay = true
                 return
             }
+        }
+    }
+
+    public override func keyUp(with event: NSEvent) {
+        let chars = event.charactersIgnoringModifiers ?? ""
+        if chars.lowercased() == "d", ghostHeldByKey {
+            ghostHeldByKey = false
+            toolbarState.ghostActive = false
+            ghostReport = nil
+            toolbarState.ghostSummary = nil
+            needsDisplay = true
         }
     }
 
@@ -771,7 +1022,11 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private func clearAnnotations() {
         commitActiveTextIfNeeded()
         history.clear()
+        relocations.removeAll()
+        liveRelocation = nil
         selectedAnnotationID = nil
+        activeProbePoint = nil
+        toolbarState.probeSnapshot = nil
         syncToolbarState()
         needsDisplay = true
         window?.makeFirstResponder(self)
@@ -791,7 +1046,23 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             sourceImage: capturedDisplay.image,
             logicalBounds: bounds,
             selectionRect: sel,
-            annotations: history.items
+            annotations: history.items,
+            relocations: relocations
+        ) else {
+            return nil
+        }
+        return (rendered, sel)
+    }
+
+    private func exportRawSelectionImage() -> (CGImage, CGRect)? {
+        guard let sel = selectionRect?.standardized, sel.width >= 2, sel.height >= 2 else {
+            return nil
+        }
+        guard let rendered = AnnotationRenderer.renderComposite(
+            sourceImage: capturedDisplay.image,
+            logicalBounds: bounds,
+            selectionRect: sel,
+            annotations: []
         ) else {
             return nil
         }
@@ -826,12 +1097,532 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func triggerAskPrism() {
-        guard let (image, _) = exportSelectionImage() else { return }
-        delegate?.canvas(
-            self,
-            didRequestAskPrism: image,
-            pixelSize: CGSize(width: image.width, height: image.height)
+        guard let (image, sel) = exportSelectionImage() else { return }
+        let annotations = history.items
+        let relocList = relocations
+        let probe = toolbarState.probeSnapshot
+        let sourceApp = sourceAppName
+        let rawImage = capturedDisplay.image
+        let logicalBounds = bounds
+
+        // Fast path when no markup/relocation/probe needs structured OCR enrichment
+        if annotations.isEmpty && relocList.isEmpty && probe == nil {
+            delegate?.canvas(
+                self,
+                didRequestAskPrism: image,
+                pixelSize: CGSize(width: image.width, height: image.height),
+                initialInstruction: nil
+            )
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ocrLines = await SnapshotOCREngine.recognizeLines(
+                in: rawImage,
+                logicalBounds: logicalBounds,
+                selectionRect: sel,
+                accurate: true
+            )
+            let instruction = self.composeRichAgentMarkdown(
+                selectionRect: sel,
+                annotations: annotations,
+                ocrLines: ocrLines,
+                relocations: relocList,
+                probe: probe,
+                sourceAppName: sourceApp
+            ).markdown
+            self.delegate?.canvas(
+                self,
+                didRequestAskPrism: image,
+                pixelSize: CGSize(width: image.width, height: image.height),
+                initialInstruction: instruction
+            )
+        }
+    }
+
+    private func triggerSendToTicker() {
+        guard let (image, sel) = exportSelectionImage() else { return }
+        let annotations = history.items
+        let relocList = relocations
+        let probe = toolbarState.probeSnapshot
+        let sourceApp = sourceAppName
+        let rawImage = capturedDisplay.image
+        let logicalBounds = bounds
+
+        if annotations.isEmpty && relocList.isEmpty && probe == nil {
+            toolbarState.tickerDraft = SnapShotTickerDraft(image: image) { [weak self] in
+                guard let self else { return }
+                self.delegate?.canvas(self, didSendToTicker: image)
+            }
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ocrLines = await SnapshotOCREngine.recognizeLines(
+                in: rawImage,
+                logicalBounds: logicalBounds,
+                selectionRect: sel,
+                accurate: true
+            )
+            let composed = self.composeRichAgentMarkdown(
+                selectionRect: sel,
+                annotations: annotations,
+                ocrLines: ocrLines,
+                relocations: relocList,
+                probe: probe,
+                sourceAppName: sourceApp
+            )
+            self.toolbarState.tickerDraft = SnapShotTickerDraft(
+                image: image,
+                initialText: composed.markdown,
+                titleOverride: composed.title
+            ) { [weak self] in
+                guard let self else { return }
+                self.delegate?.canvas(self, didSendToTicker: image)
+            }
+        }
+    }
+
+    private func composeRichAgentMarkdown(
+        selectionRect: CGRect,
+        annotations: [Annotation],
+        ocrLines: [SnapshotOCRLine],
+        relocations: [VisualRelocationProposal],
+        probe: ElementProbeSnapshot?,
+        sourceAppName: String?
+    ) -> (title: String, markdown: String) {
+        let brief = SnapshotAgentActionBuilder.buildBrief(
+            selectionRect: selectionRect,
+            annotations: annotations,
+            ocrLines: ocrLines,
+            sourceAppName: sourceAppName,
+            windowTitle: probe?.windowTitle
         )
+        var sections = [brief.promptMarkdown]
+        if !relocations.isEmpty {
+            let relocMD = CaptureRelocationRenderer.buildAgentMarkdown(for: relocations)
+            if !relocMD.isEmpty {
+                sections.append("### Ajustes de posição propostos\n\(relocMD)")
+            }
+        }
+        if let probe {
+            sections.append("### Raio-X do elemento\n```text\n\(probe.formattedReportPTBR)\n```")
+        }
+        return (brief.title, sections.joined(separator: "\n\n"))
+    }
+
+    // MARK: - Frontier Superpowers Actions
+
+    private func scheduleVisionGuideAnalysis() {
+        visionAnalyzeTask?.cancel()
+        guard let sel = selectionRect?.standardized, sel.width >= 16, sel.height >= 16 else {
+            visionGuideMap = nil
+            return
+        }
+        let image = capturedDisplay.image
+        let logicalBounds = bounds
+        visionAnalyzeTask = Task { @MainActor [weak self] in
+            let map = await SnapshotVisionGuideMap.analyze(
+                cgImage: image,
+                logicalBounds: logicalBounds,
+                selectionRect: sel
+            )
+            guard !Task.isCancelled, let self else { return }
+            self.visionGuideMap = map
+        }
+    }
+
+    private func triggerAutoFrame() {
+        guard let sel = selectionRect?.standardized, sel.width >= 16, sel.height >= 16 else { return }
+        let apply: @MainActor (SnapshotVisionGuideMap) -> Void = { [weak self] map in
+            guard let self else { return }
+            if let framed = map.smartAutoFrame(currentSelection: sel, logicalBounds: self.bounds, padding: 16.0) {
+                self.selectionRect = framed.rect
+                self.syncToolbarState()
+                ToastHUD.shared.show(
+                    title: "Auto-enquadramento aplicado",
+                    subtitle: "\(framed.matchedElements) elemento\(framed.matchedElements == 1 ? "" : "s") · margem \(Int(framed.paddingApplied)) pt",
+                    symbolName: "viewfinder.rectangular",
+                    accent: Color(red: 0.44, green: 0.86, blue: 1.0),
+                    duration: 1.8
+                )
+            } else {
+                ToastHUD.shared.show(
+                    title: "Nenhum bloco principal detectado",
+                    subtitle: "Ajuste a seleção manualmente",
+                    symbolName: "viewfinder.rectangular",
+                    accent: MiniBoxTheme.signalAmber,
+                    duration: 1.8
+                )
+            }
+        }
+        if let map = visionGuideMap {
+            apply(map)
+        } else {
+            let image = capturedDisplay.image
+            let logicalBounds = bounds
+            Task { @MainActor [weak self] in
+                let map = await SnapshotVisionGuideMap.analyze(
+                    cgImage: image,
+                    logicalBounds: logicalBounds,
+                    selectionRect: sel
+                )
+                guard let self else { return }
+                self.visionGuideMap = map
+                apply(map)
+            }
+        }
+    }
+
+    private func triggerExtractStructured(mode: SnapshotExtractMode) {
+        guard let sel = selectionRect?.standardized, sel.width >= 8, sel.height >= 8 else { return }
+        let rawImage = capturedDisplay.image
+        let logicalBounds = bounds
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await SnapshotStructuredExtractor.extract(
+                from: rawImage,
+                logicalBounds: logicalBounds,
+                selectionRect: sel,
+                mode: mode
+            )
+            let cleaned = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else {
+                ToastHUD.shared.show(
+                    title: "Nenhum texto reconhecido",
+                    symbolName: "text.magnifyingglass",
+                    accent: MiniBoxTheme.signalAmber,
+                    duration: 2.0
+                )
+                return
+            }
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(cleaned, forType: .string)
+            self.delegate?.canvasDidCancel(self)
+            ToastHUD.shared.show(
+                title: "\(mode.title) copiado",
+                subtitle: "\(result.lineCount) linha\(result.lineCount == 1 ? "" : "s") extraída\(result.lineCount == 1 ? "" : "s")",
+                symbolName: mode.symbolName,
+                accent: MiniBoxTheme.signalGreen,
+                duration: 2.2
+            )
+        }
+    }
+
+    private func triggerCopyStepReview() {
+        guard let sel = selectionRect?.standardized else { return }
+        let annotations = history.items
+        let hasBadges = annotations.contains {
+            if case .stepBadge = $0.kind { return true }
+            return false
+        }
+        guard hasBadges else {
+            ToastHUD.shared.show(
+                title: "Adicione números (N) primeiro",
+                subtitle: "Marque pontos 1, 2, 3 para gerar a legenda automática",
+                symbolName: "1.circle.fill",
+                accent: MiniBoxTheme.signalAmber,
+                duration: 2.2
+            )
+            return
+        }
+        let rawImage = capturedDisplay.image
+        let logicalBounds = bounds
+        let sourceApp = sourceAppName
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ocrLines = await SnapshotOCREngine.recognizeLines(
+                in: rawImage,
+                logicalBounds: logicalBounds,
+                selectionRect: sel,
+                accurate: true
+            )
+            let report = SnapshotStepCalloutBuilder.buildReview(
+                annotations: annotations,
+                ocrLines: ocrLines,
+                sourceAppName: sourceApp,
+                windowTitle: self.toolbarState.probeSnapshot?.windowTitle,
+                extraNote: nil
+            )
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(report.markdown, forType: .string)
+            ToastHUD.shared.show(
+                title: "Legenda copiada",
+                subtitle: report.summary,
+                symbolName: "list.number",
+                accent: MiniBoxTheme.signalGreen,
+                duration: 2.4
+            )
+        }
+    }
+
+    private func triggerStageStitchSegment() {
+        guard let seg = captureCurrentStitchSegment() else { return }
+        delegate?.canvas(self, didStageStitchSegment: seg)
+        clearSelectionFromOtherDisplay()
+    }
+
+    private func toggleGhostOverlay(fromKeyHold: Bool) {
+        guard let ref = SnapshotReferenceStore.shared.latest else {
+            ToastHUD.shared.show(
+                title: "Sem referência para Fantasma",
+                subtitle: "Copie ou fixe (⌘P) um print antes para comparar",
+                symbolName: "square.on.square.intersection.dashed",
+                accent: MiniBoxTheme.signalAmber,
+                duration: 2.2
+            )
+            return
+        }
+        if !fromKeyHold && toolbarState.ghostActive {
+            toolbarState.ghostActive = false
+            ghostHeldByKey = false
+            ghostReport = nil
+            toolbarState.ghostSummary = nil
+            needsDisplay = true
+            return
+        }
+        guard let (currentRaw, sel) = exportRawSelectionImage() else { return }
+        ghostHeldByKey = fromKeyHold
+        toolbarState.ghostActive = true
+        ghostSplitFraction = max(0, min(1, (currentMousePoint.x - sel.minX) / max(1, sel.width)))
+        let report = CaptureDiffEngine.analyze(reference: ref.image, current: currentRaw)
+        ghostReport = report
+        toolbarState.ghostSummary = report.summaryPTBR
+        needsDisplay = true
+    }
+
+    private func triggerStartWatch() {
+        guard let (baseline, sel) = exportRawSelectionImage(),
+              let screenRect = currentSelectionScreenRect() else { return }
+        let label = sourceAppName.map { "\($0) (\(Int(sel.width))×\(Int(sel.height)))" }
+            ?? "Região \(Int(sel.width))×\(Int(sel.height))"
+        let spec = WatchedRegionSpec(
+            displayID: capturedDisplay.displayID,
+            screenRect: screenRect,
+            label: label
+        )
+        delegate?.canvas(self, didRequestStartWatch: spec, baseline: baseline)
+    }
+
+    private func triggerProbeElement() {
+        let pt = currentMousePoint
+        let screenFrame = capturedDisplay.screen.frame
+        let appKitPoint = CGPoint(
+            x: screenFrame.minX + pt.x,
+            y: screenFrame.maxY - pt.y
+        )
+        let quartzPt = CaptureElementProbe.quartzPoint(fromAppKit: appKitPoint)
+        let localOCR = visionGuideMap?.elements.first(where: {
+            $0.kind == .textLine && $0.rect.insetBy(dx: -8, dy: -6).contains(pt)
+        })?.text
+        activeProbePoint = pt
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let snapshot = await CaptureElementProbe.probe(at: quartzPt, visibleOCRText: localOCR)
+            self.toolbarState.probeSnapshot = snapshot
+            self.needsDisplay = true
+        }
+    }
+
+    private func triggerCopyProbeReport() {
+        guard let probe = toolbarState.probeSnapshot else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(probe.formattedReportPTBR, forType: .string)
+        ToastHUD.shared.show(
+            title: "Ficha Raio-X copiada",
+            subtitle: probe.axRole ?? probe.appName ?? "Elemento inspecionado",
+            symbolName: "scope",
+            accent: MiniBoxTheme.signalGreen,
+            duration: 2.0
+        )
+    }
+
+    private func pickRelocationSourceRect(at pt: CGPoint, within sel: CGRect) -> (rect: CGRect, label: String?) {
+        if let guideMap = visionGuideMap {
+            let candidates = guideMap.elements
+                .filter { $0.rect.insetBy(dx: -4, dy: -4).contains(pt) }
+                .sorted { ($0.rect.width * $0.rect.height) < ($1.rect.width * $1.rect.height) }
+            if let hit = candidates.first {
+                return (hit.rect.intersection(sel), hit.text)
+            }
+        }
+        let fallbackW: CGFloat = min(132, max(44, sel.width * 0.25))
+        let fallbackH: CGFloat = min(40, max(28, sel.height * 0.14))
+        var rect = CGRect(
+            x: pt.x - fallbackW / 2,
+            y: pt.y - fallbackH / 2,
+            width: fallbackW,
+            height: fallbackH
+        )
+        rect.origin.x = max(sel.minX, min(sel.maxX - rect.width, rect.origin.x))
+        rect.origin.y = max(sel.minY, min(sel.maxY - rect.height, rect.origin.y))
+        return (rect, nil)
+    }
+
+    private func drawSnapGuides(_ guides: [SnapGuideLine], in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setStrokeColor(CGColor(red: 0.28, green: 0.90, blue: 0.85, alpha: 0.92))
+        ctx.setLineWidth(1.0)
+        ctx.setLineDash(phase: 0, lengths: [4, 3])
+        for guide in guides {
+            ctx.beginPath()
+            switch guide.axis {
+            case .vertical:
+                ctx.move(to: CGPoint(x: guide.position, y: guide.spanStart))
+                ctx.addLine(to: CGPoint(x: guide.position, y: guide.spanEnd))
+            case .horizontal:
+                ctx.move(to: CGPoint(x: guide.spanStart, y: guide.position))
+                ctx.addLine(to: CGPoint(x: guide.spanEnd, y: guide.position))
+            }
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
+    private func drawGhostOverlay(in sel: CGRect, ctx: CGContext) {
+        guard let ref = SnapshotReferenceStore.shared.latest,
+              let (currentRaw, _) = exportRawSelectionImage() else { return }
+
+        if let report = ghostReport, report.compatibleGeometry,
+           let curtain = CaptureDiffEngine.renderSplitCurtain(
+               reference: ref.image,
+               current: currentRaw,
+               splitFraction: ghostSplitFraction,
+               highlightRegions: report.changedRegions
+           ) {
+            ctx.saveGState()
+            ctx.translateBy(x: sel.minX, y: sel.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(curtain, in: CGRect(origin: .zero, size: sel.size))
+            ctx.restoreGState()
+        } else {
+            // Incompatible geometry: still render honest translucent overlay on left half
+            let splitX = sel.minX + sel.width * ghostSplitFraction
+            let leftClip = CGRect(x: sel.minX, y: sel.minY, width: max(0, splitX - sel.minX), height: sel.height)
+            ctx.saveGState()
+            ctx.clip(to: leftClip)
+            ctx.setAlpha(0.75)
+            ctx.translateBy(x: sel.minX, y: sel.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(ref.image, in: CGRect(origin: .zero, size: sel.size))
+            ctx.restoreGState()
+
+            ctx.saveGState()
+            ctx.setStrokeColor(CGColor(red: 1.0, green: 0.72, blue: 0.24, alpha: 0.95))
+            ctx.setLineWidth(1.5)
+            ctx.beginPath()
+            ctx.move(to: CGPoint(x: splitX, y: sel.minY))
+            ctx.addLine(to: CGPoint(x: splitX, y: sel.maxY))
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // Honest Fantasma status pill at top-center of selection
+        let label = "Fantasma · \(ghostReport?.summaryPTBR ?? "Comparando")"
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ]
+        let attrStr = NSAttributedString(string: label, attributes: attrs)
+        let sz = attrStr.size()
+        let pill = CGRect(
+            x: sel.midX - (sz.width + 20) / 2,
+            y: sel.minY + 10,
+            width: sz.width + 20,
+            height: sz.height + 8
+        )
+        let path = CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.setFillColor(CGColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 0.90))
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(CGColor(red: 1.0, green: 0.72, blue: 0.24, alpha: 0.65))
+        ctx.setLineWidth(1)
+        ctx.strokePath()
+        ctx.restoreGState()
+        attrStr.draw(at: CGPoint(x: pill.minX + 10, y: pill.minY + 4))
+    }
+
+    private func drawProbeCard(_ probe: ElementProbeSnapshot, near pt: CGPoint, in ctx: CGContext) {
+        let text = probe.formattedReportPTBR
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.white
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let maxW: CGFloat = 340
+        let bounding = attrStr.boundingRect(
+            with: CGSize(width: maxW, height: 320),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        let cardW = ceil(bounding.width) + 22
+        let cardH = ceil(bounding.height) + 18
+        let x = min(max(12, pt.x + 16), bounds.width - cardW - 12)
+        let y = min(max(12, pt.y + 16), bounds.height - cardH - 12)
+        let cardRect = CGRect(x: x, y: y, width: cardW, height: cardH)
+        let path = CGPath(roundedRect: cardRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
+
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.setFillColor(CGColor(red: 0.07, green: 0.08, blue: 0.11, alpha: 0.94))
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(CGColor(red: 0.68, green: 0.58, blue: 1.0, alpha: 0.65))
+        ctx.setLineWidth(1.1)
+        ctx.strokePath()
+
+        // Crosshair dot at probed point
+        let dotRect = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
+        ctx.setFillColor(CGColor(red: 0.68, green: 0.58, blue: 1.0, alpha: 0.95))
+        ctx.fillEllipse(in: dotRect)
+        ctx.restoreGState()
+
+        attrStr.draw(in: CGRect(x: cardRect.minX + 11, y: cardRect.minY + 9, width: maxW, height: cardH - 18))
+    }
+
+    private func scheduleHoldToSnap(filled: Bool) {
+        holdSnapTask?.cancel()
+        guard toolbarState.smartGeometryEnabled else { return }
+        holdSnapTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self,
+                  case .drawingAnnotation = self.dragMode,
+                  var live = self.liveAnnotation,
+                  case .freehand(let points, let isHighlighter) = live.kind,
+                  !isHighlighter,
+                  let recognized = SnapshotShapeRecognizer.recognize(from: points, snapAngles: true) else {
+                return
+            }
+            live.kind = recognized.annotationKind(filled: filled)
+            self.liveAnnotation = live
+            self.needsDisplay = true
+        }
+    }
+
+    private func finalizeSmartAnnotation(_ annotation: Annotation) -> Annotation {
+        guard toolbarState.smartGeometryEnabled else { return annotation }
+        var result = annotation
+        switch result.kind {
+        case .freehand(let points, let isHighlighter):
+            if isHighlighter {
+                if let guideMap = visionGuideMap {
+                    let locked = guideMap.lockHighlighterStroke(points, threshold: 14.0)
+                    result.kind = .freehand(points: locked.points, isHighlighter: true)
+                }
+            } else if points.count >= 4 {
+                let smoothed = SnapshotInkSmoother.smoothFreehand(points, epsilon: 1.8)
+                result.kind = .freehand(points: smoothed, isHighlighter: false)
+            }
+        default:
+            break
+        }
+        return result
     }
 
     private func triggerCancel() {
@@ -868,30 +1659,66 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         startPoint: CGPoint,
         currentPoint: CGPoint,
         shiftHeld: Bool,
+        controlHeld: Bool,
         filled: Bool
     ) {
         guard var live = liveAnnotation else { return }
+        let smartOn = toolbarState.smartGeometryEnabled && !controlHeld
+        activeSnapGuides = []
+
         switch live.kind {
         case .freehand(var points, let isHighlighter):
             if let last = points.last, hypot(currentPoint.x - last.x, currentPoint.y - last.y) >= 1.5 {
                 points.append(currentPoint)
-                live.kind = .freehand(points: points, isHighlighter: isHighlighter)
+                if isHighlighter && smartOn, let guideMap = visionGuideMap {
+                    let locked = guideMap.lockHighlighterStroke(points, threshold: 14.0)
+                    live.kind = .freehand(points: locked.points, isHighlighter: true)
+                } else {
+                    live.kind = .freehand(points: points, isHighlighter: isHighlighter)
+                    if !isHighlighter && smartOn {
+                        scheduleHoldToSnap(filled: filled)
+                    }
+                }
             }
 
         case .arrow(let start, _):
-            let end = shiftHeld ? snapAngle(from: start, to: currentPoint) : currentPoint
+            var end = shiftHeld
+                ? snapAngle(from: start, to: currentPoint)
+                : (smartOn ? SnapshotShapeRecognizer.snapAngle(from: start, to: currentPoint, thresholdDegrees: 7.0) : currentPoint)
+            if smartOn, let guideMap = visionGuideMap {
+                let snap = guideMap.snapPoint(end, threshold: 8.0)
+                end = snap.point
+                activeSnapGuides = snap.guides
+            }
             live.kind = .arrow(start: start, end: end)
 
         case .line(let start, _):
-            let end = shiftHeld ? snapAngle(from: start, to: currentPoint) : currentPoint
+            var end = shiftHeld
+                ? snapAngle(from: start, to: currentPoint)
+                : (smartOn ? SnapshotShapeRecognizer.snapAngle(from: start, to: currentPoint, thresholdDegrees: 7.0) : currentPoint)
+            if smartOn, let guideMap = visionGuideMap {
+                let snap = guideMap.snapPoint(end, threshold: 8.0)
+                end = snap.point
+                activeSnapGuides = snap.guides
+            }
             live.kind = .line(start: start, end: end)
 
         case .rectangle:
-            let rect = shiftHeld ? squareRect(from: startPoint, to: currentPoint) : normalizedRect(from: startPoint, to: currentPoint)
+            var rect = shiftHeld ? squareRect(from: startPoint, to: currentPoint) : normalizedRect(from: startPoint, to: currentPoint)
+            if smartOn, let guideMap = visionGuideMap {
+                let snap = guideMap.snapRect(rect, threshold: 8.0)
+                rect = snap.rect
+                activeSnapGuides = snap.guides
+            }
             live.kind = .rectangle(rect: rect, filled: filled)
 
         case .ellipse:
-            let rect = shiftHeld ? squareRect(from: startPoint, to: currentPoint) : normalizedRect(from: startPoint, to: currentPoint)
+            var rect = shiftHeld ? squareRect(from: startPoint, to: currentPoint) : normalizedRect(from: startPoint, to: currentPoint)
+            if smartOn, let guideMap = visionGuideMap {
+                let snap = guideMap.snapRect(rect, threshold: 8.0)
+                rect = snap.rect
+                activeSnapGuides = snap.guides
+            }
             live.kind = .ellipse(rect: rect, filled: filled)
 
         case .pixelate(_, let blockSize):

@@ -12,6 +12,11 @@ public final class PinnedImageManager {
 
     public func pin(image: CGImage, initialScreenRect: NSRect) {
         let id = UUID()
+        let hostScreen = NSScreen.screens.first(where: { $0.frame.intersects(initialScreenRect) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let displayID = hostScreen?.displayID ?? CGMainDisplayID()
+        SnapshotReferenceStore.shared.record(image: image, sourceRect: initialScreenRect, displayID: displayID)
         let maxW = max(120, min(initialScreenRect.width, 1200))
         let maxH = max(80, min(initialScreenRect.height, 900))
         let rect = NSRect(

@@ -15,10 +15,35 @@ public final class CaptureToolbarState {
     public var hasSelection: Bool = false
     public var annotationCount: Int = 0
 
+    // Frontier Snapshot superpower state
+    public var smartGeometryEnabled: Bool = true
+    public var isRelocateMode: Bool = false
+    public var relocationCount: Int = 0
+    public var stepBadgeCount: Int = 0
+    public var stitchedCount: Int = 0
+    public var ghostActive: Bool = false
+    public var hasGhostReference: Bool = false
+    public var ghostSummary: String?
+    public var isWatchingRegion: Bool = false
+    public var probeSnapshot: ElementProbeSnapshot?
+
     public var onSelectTool: (@MainActor (AnnotationTool) -> Void)?
     public var onSelectColor: (@MainActor (AnnotationColor) -> Void)?
     public var onChangeStrokeWidth: (@MainActor (CGFloat) -> Void)?
     public var onToggleFilled: (@MainActor (Bool) -> Void)?
+    public var onToggleSmartGeometry: (@MainActor (Bool) -> Void)?
+    public var onAutoFrame: (@MainActor () -> Void)?
+    public var onExtractStructured: (@MainActor (SnapshotExtractMode) -> Void)?
+    public var onCopyStepReview: (@MainActor () -> Void)?
+    public var onStitchAdd: (@MainActor () -> Void)?
+    public var onStitchClear: (@MainActor () -> Void)?
+    public var onToggleGhost: (@MainActor () -> Void)?
+    public var onStartWatch: (@MainActor () -> Void)?
+    public var onStopWatch: (@MainActor () -> Void)?
+    public var onProbeElement: (@MainActor () -> Void)?
+    public var onCopyProbeReport: (@MainActor () -> Void)?
+    public var onToggleRelocateMode: (@MainActor () -> Void)?
+    public var onClearRelocations: (@MainActor () -> Void)?
     public var onUndo: (@MainActor () -> Void)?
     public var onRedo: (@MainActor () -> Void)?
     public var onClear: (@MainActor () -> Void)?
@@ -84,6 +109,29 @@ struct FloatingToolbarView: View {
                     ) {
                         state.onClear?()
                     }
+
+                    divider
+
+                    HUDActionButton(
+                        symbol: "wand.and.stars",
+                        tooltip: state.smartGeometryEnabled
+                            ? "Traço smooth + alinhamento Vision ativo (clique para desligar)"
+                            : "Ativar traço smooth + alinhamento Vision",
+                        tint: state.smartGeometryEnabled ? .mint : .white.opacity(0.62)
+                    ) {
+                        state.smartGeometryEnabled.toggle()
+                        state.onToggleSmartGeometry?(state.smartGeometryEnabled)
+                    }
+
+                    HUDActionButton(
+                        symbol: "viewfinder.rectangular",
+                        tooltip: "Auto-enquadrar conteúdo (F)",
+                        tint: Color(red: 0.44, green: 0.86, blue: 1.0)
+                    ) {
+                        state.onAutoFrame?()
+                    }
+
+                    superpowersMenu
 
                     divider
 
@@ -182,6 +230,19 @@ struct FloatingToolbarView: View {
 
                 if !compact {
                     Spacer(minLength: 6)
+                    if state.stitchedCount > 0 {
+                        statusChip("Costura · \(state.stitchedCount + 1)", tint: Color(red: 0.42, green: 0.86, blue: 1.0))
+                    }
+                    if state.ghostActive {
+                        statusChip("Fantasma (D)", tint: .orange)
+                    }
+                    if state.isRelocateMode || state.relocationCount > 0 {
+                        let label = state.relocationCount > 0 ? "Mover · \(state.relocationCount)" : "Mover (⌘⇧)"
+                        statusChip(label, tint: .mint)
+                    }
+                    if state.probeSnapshot != nil {
+                        statusChip("Raio-X (X)", tint: Color(red: 0.72, green: 0.64, blue: 1.0))
+                    }
                     hudShortcutHint("↵", label: "Copiar")
                     hudShortcutHint("⌘I", label: "Chat")
                 }
@@ -198,6 +259,140 @@ struct FloatingToolbarView: View {
         .sheet(item: $state.tickerDraft) { draft in
             SnapShotTickerPreview(draft: draft)
         }
+    }
+
+    private var superpowersMenu: some View {
+        Menu {
+            Section("Extrair estruturado") {
+                ForEach(SnapshotExtractMode.allCases) { mode in
+                    Button {
+                        state.onExtractStructured?(mode)
+                    } label: {
+                        Label(mode.title, systemImage: mode.symbolName)
+                    }
+                }
+            }
+
+            Section("Anotações & Revisão") {
+                Button {
+                    state.onCopyStepReview?()
+                } label: {
+                    let suffix = state.stepBadgeCount > 0 ? " (\(state.stepBadgeCount))" : ""
+                    Label("Legenda automática 1, 2, 3\(suffix)", systemImage: "list.number")
+                }
+
+                Button {
+                    state.onToggleRelocateMode?()
+                } label: {
+                    Label(
+                        state.isRelocateMode ? "Sair de Arraste a Correção (⌘⇧)" : "Arraste a Correção (⌘⇧+arrastar)",
+                        systemImage: "arrow.up.and.down.and.arrow.left.and.right"
+                    )
+                }
+
+                if state.relocationCount > 0 {
+                    Button(role: .destructive) {
+                        state.onClearRelocations?()
+                    } label: {
+                        Label("Limpar realocações (\(state.relocationCount))", systemImage: "trash")
+                    }
+                }
+            }
+
+            Section("Superpoderes de Captura") {
+                Button {
+                    state.onStitchAdd?()
+                } label: {
+                    Label("Costura · + outro recorte (⌘+arrastar)", systemImage: "rectangle.stack.badge.plus")
+                }
+
+                if state.stitchedCount > 0 {
+                    Button(role: .destructive) {
+                        state.onStitchClear?()
+                    } label: {
+                        Label("Limpar costura (\(state.stitchedCount))", systemImage: "xmark.rectangle")
+                    }
+                }
+
+                Button {
+                    state.onToggleGhost?()
+                } label: {
+                    Label(
+                        state.ghostActive ? "Desligar Fantasma (D)" : "Fantasma · comparar antes/depois (D)",
+                        systemImage: "square.on.square.intersection.dashed"
+                    )
+                }
+                .disabled(!state.hasGhostReference && !state.ghostActive)
+
+                if state.isWatchingRegion {
+                    Button {
+                        state.onStopWatch?()
+                    } label: {
+                        Label("Parar Vigia ativo", systemImage: "eye.slash")
+                    }
+                } else {
+                    Button {
+                        state.onStartWatch?()
+                    } label: {
+                        Label("Vigia · alertar Radar ao mudar (W)", systemImage: "eye.trianglebadge.exclamationmark")
+                    }
+                }
+
+                Button {
+                    state.onProbeElement?()
+                } label: {
+                    Label("Raio-X · inspecionar elemento AX (X)", systemImage: "scope")
+                }
+
+                if state.probeSnapshot != nil {
+                    Button {
+                        state.onCopyProbeReport?()
+                    } label: {
+                        Label("Copiar ficha Raio-X", systemImage: "doc.on.clipboard")
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "sparkles.rectangle.stack")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(hasActiveSuperpower ? Color.mint : Color(red: 0.72, green: 0.66, blue: 1.0))
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                        .fill(hasActiveSuperpower ? Color.mint.opacity(0.16) : Color.white.opacity(0.065))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
+                        .strokeBorder(
+                            hasActiveSuperpower ? Color.mint.opacity(0.45) : Color.white.opacity(0.12),
+                            lineWidth: 0.75
+                        )
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 28, height: 28)
+        .help("Superpoderes: Extrair, Costura (⌘), Fantasma (D), Vigia (W), Raio-X (X), Mover (⌘⇧)")
+    }
+
+    private var hasActiveSuperpower: Bool {
+        state.stitchedCount > 0 || state.ghostActive || state.isRelocateMode || state.relocationCount > 0 || state.probeSnapshot != nil || state.isWatchingRegion
+    }
+
+    private func statusChip(_ label: String, tint: Color) -> some View {
+        Text(label)
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(tint.opacity(0.15))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(tint.opacity(0.35), lineWidth: 0.75)
+            )
     }
 
     private func hudShortcutHint(_ key: String, label: String) -> some View {
@@ -423,6 +618,8 @@ private struct HUDFillToggleButton: View {
 struct SnapShotTickerDraft: Identifiable {
     let id = UUID()
     let image: CGImage
+    var initialText: String? = nil
+    var titleOverride: String? = nil
     let onSent: @MainActor () -> Void
 }
 
@@ -441,14 +638,14 @@ struct SnapShotTickerPreview: View {
             if reading {
                 ProgressView("Lendo no dispositivo… Você já pode digitar.").controlSize(.small)
             } else {
-                Text(text.isEmpty ? "Digite o texto que deseja enviar." : "Revise o texto antes de enviar. A imagem fica neste Mac.")
+                Text(text.isEmpty ? "Digite o texto que deseja enviar." : "Revise o resumo estruturado antes de enviar.")
                     .foregroundStyle(.secondary)
             }
             TextEditor(text: $text)
                 .font(.body)
                 .focused($editing)
                 .onChange(of: text) { reading = false }
-                .frame(height: 160)
+                .frame(height: 180)
                 .padding(6)
                 .background(.background, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
@@ -460,7 +657,7 @@ struct SnapShotTickerPreview: View {
                 Button("Cancelar") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Enviar") {
-                    guard SnapShotHandoff.sendToTicker(confirmedText: text) else {
+                    guard sendStructuredOrPlain() else {
                         unavailable = true
                         return
                     }
@@ -472,15 +669,41 @@ struct SnapShotTickerPreview: View {
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 480)
         .task {
             editing = true
+            if let prefilled = draft.initialText?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !prefilled.isEmpty {
+                text = prefilled
+                reading = false
+                return
+            }
             let recognized = await Self.recognize(draft.image)
             // A slow Vision startup must never replace text entered by hand.
             guard !Task.isCancelled, reading, text.isEmpty else { return }
             text = recognized
             reading = false
         }
+    }
+
+    private func sendStructuredOrPlain() -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if let titleOverride = draft.titleOverride, !titleOverride.isEmpty {
+            let brief = SnapshotAnnotatedBrief(
+                title: titleOverride,
+                promptMarkdown: trimmed,
+                focusedOCR: [],
+                stepCalloutCount: 0,
+                sourceContext: "SnapShot"
+            )
+            return SnapshotAgentActionBuilder.dispatch(
+                compositeImage: draft.image,
+                brief: brief,
+                target: .vetoRadar
+            )
+        }
+        return SnapShotHandoff.sendToTicker(confirmedText: trimmed)
     }
 
     nonisolated private static func recognize(_ image: CGImage) async -> String {

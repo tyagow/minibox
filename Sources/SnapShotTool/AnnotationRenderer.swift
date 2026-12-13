@@ -108,12 +108,13 @@ public enum AnnotationRenderer {
         }
     }
 
-    /// Renders the final Retina-resolution cropped CGImage with all annotations composited.
+    /// Renders the final Retina-resolution cropped CGImage with all annotations and relocation ghosts composited.
     public static func renderComposite(
         sourceImage: CGImage,
         logicalBounds: CGRect,
         selectionRect: CGRect,
-        annotations: [Annotation]
+        annotations: [Annotation],
+        relocations: [VisualRelocationProposal] = []
     ) -> CGImage? {
         let clamped = selectionRect.standardized.intersection(logicalBounds)
         guard clamped.width >= 2, clamped.height >= 2 else { return nil }
@@ -166,6 +167,14 @@ public enum AnnotationRenderer {
                 sourceImage: sourceImage,
                 logicalBounds: logicalBounds,
                 isSelected: false
+            )
+        }
+        for proposal in relocations {
+            CaptureRelocationRenderer.draw(
+                proposal,
+                sourceImage: sourceImage,
+                logicalBounds: logicalBounds,
+                in: ctx
             )
         }
         ctx.restoreGState()

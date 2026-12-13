@@ -1,11 +1,14 @@
 import AppKit
 import MiniBoxCore
+import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
 public final class CaptureOverlayController: CaptureCanvasDelegate {
     private var panels: [OverlayPanel] = []
     private var canvases: [CaptureCanvasView] = []
+    private var stitchedSegments: [CaptureStripSegment] = []
+    private var sourceAppNameAtCapture: String?
     private var isActive: Bool = false
 
     public var onCaptureCompleted: (@MainActor (CGImage) -> Void)?
@@ -22,6 +25,13 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             return
         }
         isActive = true
+        stitchedSegments.removeAll()
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        if frontApp?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            sourceAppNameAtCapture = frontApp?.localizedName
+        } else {
+            sourceAppNameAtCapture = nil
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -118,6 +128,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         }
         panels.removeAll()
         canvases.removeAll()
+        stitchedSegments.removeAll()
         isActive = false
         NSCursor.arrow.set()
     }
@@ -153,6 +164,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
                 capturedDisplay: display,
                 preselectFullScreen: preselectFullScreen && isMouseScreen
             )
+            canvas.sourceAppName = sourceAppNameAtCapture
             if let initialSelection {
                 canvas.selectionRect = initialSelection
             }
@@ -191,9 +203,19 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         NSCursor.crosshair.set()
     }
 
-    public func canvasDidActivateSelection(_ canvas: CaptureCanvasView) {
-        for other in canvases where other !== canvas {
-            other.clearSelectionFromOtherDisplay()
+    public func canvasDidActivateSelection(_ canvas: CaptureCanvasView, stitchPreserveOthers: Bool) {
+        if stitchPreserveOthers {
+            for other in canvases where other !== canvas {
+                if let seg = other.captureCurrentStitchSegment() {
+                    stitchedSegments.append(seg)
+                }
+                other.clearSelectionFromOtherDisplay()
+            }
+            syncStitchedCount()
+        } else {
+            for other in canvases where other !== canvas {
+                other.clearSelectionFromOtherDisplay()
+            }
         }
         if let window = canvas.window {
             window.makeKeyAndOrderFront(nil)
@@ -201,10 +223,75 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         }
     }
 
+    public func canvas(_ canvas: CaptureCanvasView, didStageStitchSegment segment: CaptureStripSegment) {
+        stitchedSegments.append(segment)
+        syncStitchedCount()
+        ToastHUD.shared.show(
+            title: "Costura · \(stitchedSegments.count) recorte\(stitchedSegments.count == 1 ? "" : "s") guardado\(stitchedSegments.count == 1 ? "" : "s")",
+            subtitle: "Selecione outra região (em qualquer monitor) e aperte Enter",
+            symbolName: "rectangle.stack.badge.plus",
+            accent: Color(red: 0.42, green: 0.86, blue: 1.0),
+            duration: 2.2
+        )
+    }
+
+    public func canvasDidClearStitch(_ canvas: CaptureCanvasView) {
+        stitchedSegments.removeAll()
+        syncStitchedCount()
+        ToastHUD.shared.show(
+            title: "Costura limpa",
+            symbolName: "xmark.rectangle",
+            accent: MiniBoxTheme.signalAmber,
+            duration: 1.6
+        )
+    }
+
+    public func canvas(_ canvas: CaptureCanvasView, didRequestStartWatch spec: WatchedRegionSpec, baseline: CGImage) {
+        dismissAll()
+        RegionWatcherService.shared.startWatching(spec: spec, baselineImage: baseline)
+        ToastHUD.shared.show(
+            title: "Vigia ativo",
+            subtitle: "Observando \(spec.label) · alerta no Radar se mudar",
+            symbolName: "eye.trianglebadge.exclamationmark",
+            accent: MiniBoxTheme.signalGreen,
+            duration: 2.8
+        )
+    }
+
+    private func syncStitchedCount() {
+        let count = stitchedSegments.count
+        for canvas in canvases {
+            canvas.updateStitchedCount(count)
+        }
+    }
+
+    private func finalizeImage(from canvas: CaptureCanvasView, currentImage: CGImage) -> CGImage {
+        if let screenRect = canvas.currentSelectionScreenRect() {
+            SnapshotReferenceStore.shared.record(
+                image: currentImage,
+                sourceRect: screenRect,
+                displayID: canvas.capturedDisplay.displayID
+            )
+        }
+        guard !stitchedSegments.isEmpty else { return currentImage }
+        var segments = stitchedSegments
+        let currentSegment = CaptureStripSegment(
+            image: currentImage,
+            sourceAppName: canvas.sourceAppName,
+            displayName: canvas.capturedDisplay.screen.localizedName,
+            capturedSizePt: canvas.selectionRect?.standardized.size ?? CGSize(width: currentImage.width, height: currentImage.height)
+        )
+        segments.append(currentSegment)
+        return CaptureStripCompositor.compose(segments)?.image ?? currentImage
+    }
+
     public func canvas(_ canvas: CaptureCanvasView, didRequestCopy image: CGImage, pixelSize: CGSize) {
-        let copied = ScreenCaptureService.copyToClipboard(image)
-        let saved = SnapShotStorage.shared.autoSaveIfEnabled(image)
-        onCaptureCompleted?(image)
+        let stitchedCount = stitchedSegments.count
+        let finalImage = finalizeImage(from: canvas, currentImage: image)
+        let finalSize = CGSize(width: finalImage.width, height: finalImage.height)
+        let copied = ScreenCaptureService.copyToClipboard(finalImage)
+        let saved = SnapShotStorage.shared.autoSaveIfEnabled(finalImage)
+        onCaptureCompleted?(finalImage)
         dismissAll()
 
         if playSoundOnCopy {
@@ -212,16 +299,17 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         }
 
         if copied {
+            let stitchTag = stitchedCount > 0 ? " · \(stitchedCount + 1) recortes costurados" : ""
             let subtitle: String
             if saved != nil {
-                subtitle = "\(Int(pixelSize.width)) × \(Int(pixelSize.height)) px · guardada na galeria"
+                subtitle = "\(Int(finalSize.width)) × \(Int(finalSize.height)) px\(stitchTag) · guardada"
             } else {
-                subtitle = "\(Int(pixelSize.width)) × \(Int(pixelSize.height)) px"
+                subtitle = "\(Int(finalSize.width)) × \(Int(finalSize.height)) px\(stitchTag)"
             }
             ToastHUD.shared.show(
-                title: "Captura copiada",
+                title: stitchedCount > 0 ? "Costura copiada" : "Captura copiada",
                 subtitle: subtitle,
-                symbolName: "doc.on.clipboard.fill",
+                symbolName: stitchedCount > 0 ? "rectangle.stack.fill" : "doc.on.clipboard.fill",
                 accent: .green
             )
         } else {
@@ -234,7 +322,8 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
     }
 
     public func canvas(_ canvas: CaptureCanvasView, didRequestSave image: CGImage) {
-        onCaptureCompleted?(image)
+        let finalImage = finalizeImage(from: canvas, currentImage: image)
+        onCaptureCompleted?(finalImage)
         dismissAll()
 
         let savePanel = NSSavePanel()
@@ -247,18 +336,18 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
         savePanel.showHere()
         if savePanel.runModal() == .OK, let url = savePanel.url {
             do {
-                try ScreenCaptureService.savePNG(image, to: url)
+                try ScreenCaptureService.savePNG(finalImage, to: url)
                 // If user saved outside the library folder, also keep a copy in the auto-save library
                 let chosenDir = url.deletingLastPathComponent().standardizedFileURL
                 let libraryDir = SnapShotStorage.shared.folderURL.standardizedFileURL
                 if chosenDir == libraryDir {
                     SnapShotStorage.shared.reload()
                 } else {
-                    _ = SnapShotStorage.shared.autoSaveIfEnabled(image)
+                    _ = SnapShotStorage.shared.autoSaveIfEnabled(finalImage)
                 }
 
                 if UserDefaults.standard.bool(forKey: SnapShotPreferences.alsoCopyOnSaveKey) {
-                    ScreenCaptureService.copyToClipboard(image)
+                    ScreenCaptureService.copyToClipboard(finalImage)
                 }
                 ToastHUD.shared.show(
                     title: "Captura salva",
@@ -279,28 +368,36 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
     }
 
     public func canvas(_ canvas: CaptureCanvasView, didRequestPin image: CGImage, screenRect: NSRect) {
-        let saved = SnapShotStorage.shared.autoSaveIfEnabled(image)
-        onCaptureCompleted?(image)
+        let finalImage = finalizeImage(from: canvas, currentImage: image)
+        let saved = SnapShotStorage.shared.autoSaveIfEnabled(finalImage)
+        onCaptureCompleted?(finalImage)
         dismissAll()
-        PinnedImageManager.shared.pin(image: image, initialScreenRect: screenRect)
+        PinnedImageManager.shared.pin(image: finalImage, initialScreenRect: screenRect)
         ToastHUD.shared.show(
             title: saved == nil ? "Fixada na tela" : "Fixada na tela e guardada",
-            subtitle: "Arraste para mover. Passe o mouse para ver as ações",
+            subtitle: "Arraste para mover · use D no próximo print para Fantasma",
             symbolName: "pin.fill",
             accent: .orange
         )
     }
 
-    public func canvas(_ canvas: CaptureCanvasView, didRequestAskPrism image: CGImage, pixelSize: CGSize) {
-        _ = SnapShotStorage.shared.autoSaveIfEnabled(image)
-        onCaptureCompleted?(image)
+    public func canvas(
+        _ canvas: CaptureCanvasView,
+        didRequestAskPrism image: CGImage,
+        pixelSize: CGSize,
+        initialInstruction: String?
+    ) {
+        let finalImage = finalizeImage(from: canvas, currentImage: image)
+        _ = SnapShotStorage.shared.autoSaveIfEnabled(finalImage)
+        onCaptureCompleted?(finalImage)
         dismissAll()
-        SnapShotHandoff.askPrism(image)
+        SnapShotHandoff.askPrism(finalImage, initialInstruction: initialInstruction)
     }
 
     public func canvas(_ canvas: CaptureCanvasView, didSendToTicker image: CGImage) {
-        _ = SnapShotStorage.shared.autoSaveIfEnabled(image)
-        onCaptureCompleted?(image)
+        let finalImage = finalizeImage(from: canvas, currentImage: image)
+        _ = SnapShotStorage.shared.autoSaveIfEnabled(finalImage)
+        onCaptureCompleted?(finalImage)
         dismissAll()
     }
 
@@ -319,7 +416,7 @@ enum SnapShotHandoff {
         )
     }
 
-    static func askPrism(_ image: CGImage) {
+    static func askPrism(_ image: CGImage, initialInstruction: String? = nil) {
         guard let pngData = AnnotationRenderer.pngData(from: image) else {
             ToastHUD.shared.show(
                 title: "Não consegui preparar a captura",
@@ -334,13 +431,14 @@ enum SnapShotHandoff {
             pngData: pngData,
             pixelWidth: image.width,
             pixelHeight: image.height,
-            sourceName: "SnapShot"
+            sourceName: "SnapShot",
+            initialInstruction: initialInstruction
         )
         let handled = MiniBoxHandoff.shared.sendImageForAnalysis(payload)
         if !handled {
             ToastHUD.shared.show(
                 title: "O Chat está desligado",
-                subtitle: "Ligue nos ajustes do MiniBox",
+                subtitle: "Ligue nos ajustes do Veto",
                 symbolName: "exclamationmark.triangle.fill",
                 accent: MiniBoxTheme.signalAmber,
                 duration: 2.5
