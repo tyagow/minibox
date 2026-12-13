@@ -15,6 +15,7 @@ struct TickerDynamicCardView: View {
     let style: TickerVisualStyle
     let store: TickerStore
     var section: Section = .all
+    var suppressDetachedLens: FluidLensKind? = nil
     /// Blocks found in the original text. They are read-only.
     var inferredBlocks: [TickerAILayerEngine.Block]?
     private let accent = Color.mint
@@ -27,6 +28,7 @@ struct TickerDynamicCardView: View {
         style: TickerVisualStyle,
         store: TickerStore,
         section: Section = .all,
+        suppressDetachedLens: FluidLensKind? = nil,
         inferredBlocks: [TickerAILayerEngine.Block]? = nil
     ) {
         draft = store.decisions.draft(for: item)
@@ -34,6 +36,7 @@ struct TickerDynamicCardView: View {
         self.style = style
         self.store = store
         self.section = section
+        self.suppressDetachedLens = suppressDetachedLens
         self.inferredBlocks = inferredBlocks
     }
 
@@ -53,15 +56,22 @@ struct TickerDynamicCardView: View {
             let blocks = item.interaction?.blocks ?? []
             let isOpen = item.hasPendingInteraction && item.streamID == nil
             let showVisual = section != .inputsOnly && item.visual != nil
-            let visibleBlocks: [TickerWidgetBlock] = switch section {
-            case .all: blocks.filter { !$0.isInput } + blocks.filter(\.isInput)
-            case .evidenceOnly: blocks.filter { !$0.isInput }
-            case .inputsOnly: blocks.filter(\.isInput)
-            }
+            let visibleBlocks: [TickerWidgetBlock] = {
+                let raw: [TickerWidgetBlock] = switch section {
+                case .all: blocks.filter { !$0.isInput } + blocks.filter(\.isInput)
+                case .evidenceOnly: blocks.filter { !$0.isInput }
+                case .inputsOnly: blocks.filter(\.isInput)
+                }
+                guard suppressDetachedLens == .codeDiff else { return raw }
+                return raw.filter { block in
+                    if case .codeDiff = block { return false }
+                    return true
+                }
+            }()
             if showVisual || !visibleBlocks.isEmpty {
                 VStack(alignment: .leading, spacing: metrics.space(12)) {
                     if showVisual, let visual = item.visual {
-                        TickerVisualEvidence(visual: visual, style: style, accent: accent)
+                        TickerVisualEvidence(visual: visual, style: style, accent: accent, suppressKind: suppressDetachedLens)
                     }
                     ForEach(visibleBlocks) { block in
                         widgetBlockView(block, isInteractive: isOpen, accent: accent)

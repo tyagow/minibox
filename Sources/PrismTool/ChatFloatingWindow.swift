@@ -99,6 +99,19 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
     }
 
     private func announce(_ session: PrismCardSession, in place: ChatPlace) {
+        if MiniBoxPresentationModeStore.shared.isFluid,
+           let lastTurn = session.turns.last,
+           !lastTurn.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            PrismFluidAnswerPresenter.shared.present(
+                title: session.title,
+                answerText: lastTurn.markdown,
+                modelLabel: lastTurn.speedLabel
+            ) { [weak self, weak session] in
+                guard let self, let session else { return }
+                if place == .main, let onOpenMainWindow { onOpenMainWindow() } else { present(session) }
+            }
+            return
+        }
         ToastHUD.shared.show(title: "Resposta pronta", subtitle: String(session.title.prefix(56)), symbolName: "bubble.left.fill",
                              accent: prismAccent, actionTitle: "Abrir") { [weak self, weak session] in
             guard let self, let session else { return }

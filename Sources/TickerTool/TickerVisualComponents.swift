@@ -402,9 +402,10 @@ struct TickerVisualEvidence: View {
     let visual: TickerVisualPayload
     let style: TickerVisualStyle
     let accent: Color
+    var suppressKind: FluidLensKind? = nil
 
     var body: some View {
-        if !visual.metrics.isEmpty {
+        if suppressKind != .metrics, !visual.metrics.isEmpty {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 8)], spacing: 8) {
                 ForEach(Array(visual.metrics.enumerated()), id: \.offset) { _, metric in
                     detailMetricTile(metric)
@@ -412,10 +413,10 @@ struct TickerVisualEvidence: View {
             }
             .textSelection(.enabled)
         }
-        if let series = visual.series, !series.points.isEmpty {
+        if suppressKind != .chart, let series = visual.series, !series.points.isEmpty {
             TickerVisualChartView(series: series, accent: accent, height: 112, style: style)
         }
-        if let diagram = visual.diagramMermaid, !diagram.isEmpty {
+        if suppressKind != .diagram, let diagram = visual.diagramMermaid, !diagram.isEmpty {
             TickerDiagram(source: diagram, accent: accent)
         }
     }

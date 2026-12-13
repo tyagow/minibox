@@ -59,6 +59,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     public var onOpenAISettings: (@MainActor () -> Void)?
     private var hudPanel: TickerHUDPanel?
     private var quickPostPanel: TickerQuickPostPanel?
+    public let presentationMode: MiniBoxPresentationModeStore
+    @ObservationIgnored var fluid: TickerFluidCoordinator!
     private var expiryTimer: Timer?
     private var frameBeforeGesture: NSRect?
     private var frameBeforeTemporaryExpand: NSRect?
@@ -106,7 +108,14 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         self.place = place
         state = MiniBoxSurfaceState(defaults: defaults)
         layout = .load(place, from: defaults)
+        let isShared = (defaults === UserDefaults.standard)
+        presentationMode = isShared ? .shared : MiniBoxPresentationModeStore(defaults: defaults)
         super.init()
+        fluid = TickerFluidCoordinator(
+            controller: self,
+            defaults: defaults,
+            scene: isShared ? .shared : FluidSceneCoordinator()
+        )
         if let value = defaults.string(forKey: Self.frameKey) {
             savedFrame = NSRectFromString(value)
         }
@@ -205,7 +214,55 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         restoreArchive(lastArchiveIDs)
     }
 
-    public var isVisible: Bool { hudPanel?.isVisible == true }
+    public var isVisible: Bool {
+        if place == .floating && presentationMode.isFluid {
+            return fluid.isVisible
+        }
+        return hudPanel?.isVisible == true
+    }
+
+    public func togglePresentationMode() {
+        setPresentationMode(presentationMode.isFluid ? .classic : .fluid)
+    }
+
+    /// Switches between Modo Livre (independent floating silhouettes) and Modo Clássico without dropping selection, draft, or in-flight sends.
+    public func setPresentationMode(_ target: MiniBoxPresentationMode) {
+        guard presentationMode.mode != target else { return }
+        let wasVisible = isVisible
+        let selectedID = state.selectedItemID
+        let openItem = selectedID.flatMap { id in
+            (frozenItems ?? visibleItems).first(where: { $0.id == id })
+                ?? store.items.first(where: { $0.id == id })
+        }
+
+        // Tear down the outgoing floating host cleanly without calling endEditing() or clearing drafts.
+        if place == .floating {
+            if presentationMode.isFluid {
+                fluid.hideAll(immediate: true)
+            } else if let panel = hudPanel {
+                hudPanel = nil
+                MiniBoxUnifiedSurfaceBus.shared.notifySurfaceHidden(window: panel)
+                panel.orderOut(nil)
+                panel.contentView = nil
+                panel.close()
+            }
+        }
+
+        presentationMode.mode = target
+        guard place == .floating, wasVisible else { return }
+        config.isHUDVisible = true
+        if target == .fluid {
+            fluid.showStrip(userInitiated: true)
+            if let openItem {
+                fluid.openReading(for: openItem)
+            }
+        } else {
+            presentFloating(clamped(savedFrame ?? frame(for: openItem != nil ? layout.view : .bar)))
+            if openItem != nil {
+                expandTemporarily()
+            }
+        }
+    }
 
     /// The bar is a thin window. Every other view is a choice that stays when the window becomes thin.
     public var presentation: TickerHUDPresentation {
@@ -279,6 +336,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         if state.selectedItemID != item.id { incomingDecisionID = item.id }
         guard !isVisible else { return }
         wokeItself = true
+        if place == .floating && presentationMode.isFluid {
+            config.isHUDVisible = true
+            store.pruneExpired()
+            startExpiryTimer()
+            fluid.showStrip(userInitiated: false)
+            return
+        }
         presentFloating(frame(for: .bar))
     }
 
@@ -296,6 +360,19 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func showHUD(userInitiated: Bool = false) {
+        if place == .floating && presentationMode.isFluid {
+            if userInitiated { wokeItself = false }
+            else if isProtected { return }
+            config.isHUDVisible = true
+            store.pruneExpired()
+            startExpiryTimer()
+            fluid.showStrip(userInitiated: userInitiated)
+            if let id = state.selectedItemID,
+               let item = (frozenItems ?? visibleItems).first(where: { $0.id == id }) ?? store.items.first(where: { $0.id == id }) {
+                fluid.openReading(for: item)
+            }
+            return
+        }
         if userInitiated {
             wokeItself = false
             presentFloating(clamped(savedFrame ?? frame(for: layout.view)))
@@ -349,6 +426,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     public func hideHUD() {
         config.isHUDVisible = false
         stopExpiryTimer()
+        if place == .floating {
+            fluid.hideAll(immediate: true)
+        }
         if let panel = hudPanel {
             hudPanel = nil
             MiniBoxUnifiedSurfaceBus.shared.notifySurfaceHidden(window: panel)
@@ -398,6 +478,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         temporaryFrame = nil
         frameBeforeMaximize = nil
         layout.sizes = [:]
+        if place == .floating && presentationMode.isFluid {
+            fluid.resetPosition()
+            return
+        }
         let size = frame(for: layout.view).size
         let visible = visibleFrame
         hudPanel?.setFrame(NSRect(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 12,
@@ -480,6 +564,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// Back to the thin bar, where the window is now.
     func collapse() {
         closeDetail()
+        if place == .floating && presentationMode.isFluid {
+            fluid.showStrip(userInitiated: true)
+            return
+        }
         present(.bar)
     }
 

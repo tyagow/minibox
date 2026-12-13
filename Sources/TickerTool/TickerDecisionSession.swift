@@ -37,6 +37,7 @@ final class TickerDecisionSession {
         var selectedChoices: [String: [String]] = [:]
         var pendingInputActionID: String?
         var hasUnconfirmedObserverDraft = false
+        var isSendingRemote = false
         var commitFeedback: String?
         var focusedField: Field?
         var selection: NSRange?
