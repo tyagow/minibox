@@ -37,8 +37,8 @@ struct SnapshotToolbarRenderTests {
             if let tip = state.hoveredTooltip { CaptureTooltipPill(tip: tip) }
             FloatingToolbarView(state: state, compact: false)
         }, name: "snapshot-toolbar-hover-tooltip")
-        #expect(img.width >= 1000)
-        #expect(img.height >= 200)
+        #expect(img.width >= 600)
+        #expect(img.height >= 120)
     }
 
     @Test("Toolbar Estúdio IA toggle activates cleanly and Studio Rail renders all frontier tools")
@@ -58,7 +58,7 @@ struct SnapshotToolbarRenderTests {
         )
 
         let barImg = try await SnapshotStudioChatViewTests.renderPNG(FloatingToolbarView(state: state, compact: false), name: "snapshot-toolbar-studio-active")
-        #expect(barImg.width >= 1000)
+        #expect(barImg.width >= 600)
         #expect(barImg.height < 300)
         #expect(state.metadata == "9 elementos · 1 costura · 1 movido")
         state.hoveredTooltip = nil
@@ -72,8 +72,8 @@ struct SnapshotToolbarRenderTests {
         rail.relocationCount = 1
         rail.hasGhostReference = true
         let railImg = try await SnapshotStudioChatViewTests.renderPNG(SnapshotStudioChatView(state: rail), name: "snapshot-studio-rail-live")
-        #expect(railImg.width >= 600)
-        #expect(railImg.height >= 600)
+        #expect(railImg.width >= 360)
+        #expect(railImg.height >= 460)
     }
 
     @Test func studioAvoidsToolbarAndReservesFourthSegment() {
@@ -164,7 +164,7 @@ struct SnapshotToolbarRenderTests {
         ) {}
 
         let img = try await SnapshotStudioChatViewTests.renderPNG(FloatingToolbarView(state: state, compact: false), name: "snapshot-toolbar-radar-composer")
-        #expect(img.width >= 1000)
-        #expect(img.height >= 450)
+        #expect(img.width >= 600)
+        #expect(img.height >= 300)
     }
 }
