@@ -1,0 +1,156 @@
+# XcodeGen spec for MiniBox Mobile (iPhone + iPad, iOS/iPadOS 17+).
+#   cd Mobile && xcodegen generate && open MiniBoxMobile.xcodeproj
+#
+# The app links ONLY the pure `MiniBoxSharedCore` product from the repository's SwiftPM package (`..`),
+# so no AppKit, Carbon or ScreenCaptureKit code enters the iOS binary. The Live Activity attributes file
+# is compiled into both the app and the widget extension (shared target membership).
+
+name: MiniBoxMobile
+
+options:
+  bundleIdPrefix: com.tiago.minibox
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: pt-BR
+  createIntermediateGroups: true
+  groupSortPosition: top
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    # Set your Apple Developer team in Xcode (Signing & Capabilities) or here before archiving.
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: true
+    DEAD_CODE_STRIPPING: true
+    SUPPORTS_MACCATALYST: false
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: false
+    SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: false
+    LOCALIZATION_PREFERS_STRING_CATALOGS: true
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      SWIFT_COMPILATION_MODE: wholemodule
+
+packages:
+  MiniBox:
+    path: ..
+
+targets:
+  MiniBoxMobile:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MiniBoxMobile
+        excludes:
+          - "**/.DS_Store"
+      - path: MiniBoxMobileWidgets/RadarActivityAttributes.swift
+        group: MiniBoxMobileWidgets
+    dependencies:
+      - package: MiniBox
+        product: MiniBoxSharedCore
+      - target: MiniBoxMobileWidgets
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tiago.minibox.mobile
+        PRODUCT_NAME: MiniBoxMobile
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_KEY_CFBundleDisplayName: MiniBox
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+    info:
+      path: MiniBoxMobile/Info.plist
+      properties:
+        CFBundleDisplayName: MiniBox
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UIUserInterfaceStyle: Dark
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Privacy strings (pt-BR, shown by iOS at first use).
+        NSFaceIDUsageDescription: O MiniBox usa o Face ID para assinar no aparelho cada resposta que você envia ao seu Mac.
+        NSCameraUsageDescription: A câmera lê o QR de pareamento exibido no seu Mac. Nenhuma imagem é salva.
+        NSMicrophoneUsageDescription: O microfone é usado só enquanto você segura o botão de voz para trocar a lente ou ditar um comentário.
+        NSSpeechRecognitionUsageDescription: A fala é transcrita no próprio iPhone, em português, para comandos de lente e comentários. Nada vai para a nuvem.
+        # Live Activity (aggregate counts only) and background refresh.
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: false
+        UIBackgroundModes:
+          - fetch
+          - remote-notification
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.tiago.minibox.mobile.refresh
+        # Fixed deep link used by the Live Activity. It carries no capability or item identifier.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.tiago.minibox.mobile
+            CFBundleURLSchemes:
+              - minibox-mobile
+        # Tailscale Serve provides real TLS: no ATS exceptions.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: false
+    # Push (the week-3 Mac APNs wake sender) adds `aps-environment` here once the Hub sends wakes:
+    # entitlements:
+    #   path: MiniBoxMobile/MiniBoxMobile.entitlements
+    #   properties:
+    #     aps-environment: production
+
+  MiniBoxMobileWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MiniBoxMobileWidgets
+        excludes:
+          - "**/.DS_Store"
+      # Obsidian tokens are SwiftUI-only and shared with the app.
+      - path: MiniBoxMobile/Design/MobileObsidianTheme.swift
+        group: MiniBoxMobileWidgets/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tiago.minibox.mobile.widgets
+        PRODUCT_NAME: MiniBoxMobileWidgets
+        SKIP_INSTALL: true
+        APPLICATION_EXTENSION_API_ONLY: true
+        INFOPLIST_KEY_CFBundleDisplayName: MiniBox Radar
+    info:
+      path: MiniBoxMobileWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: MiniBox Radar
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+schemes:
+  MiniBoxMobile:
+    build:
+      targets:
+        MiniBoxMobile: all
+        MiniBoxMobileWidgets: all
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -1,0 +1,321 @@
+import MiniBoxSharedCore
+import SwiftUI
+
+// Z1 · understand the change in 3 s: one identity/status line, one dominant verified change,
+// one reserved warning line, the lens carousel and the decision cue.
+// Z2 · verify in 15 s: the proof sheet with the literal quote first.
+
+/// What the proof sheet should open on.
+struct MobileProofFocus: Identifiable, Equatable {
+    let id = UUID()
+    let cardID: UUID
+    let spans: [SpanRef]
+}
+
+struct MobileCardStageView: View {
+    enum Layout { case phone, pad }
+
+    let card: MobileRadarCard
+    let layout: Layout
+    let onProof: (MobileProofFocus) -> Void
+    var onDecide: () -> Void = {}
+
+    @Environment(MobileRadarStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+            identityLine
+            dominantChange
+            warningLine
+            if let history = store.scenes[card.id] {
+                MobileLensCarousel(spec: history.current.spec, active: history.current.activeLens,
+                                   canUndo: history.canUndo,
+                                   onSelect: { lens in Task { await store.selectLens(lens, for: card.id) } },
+                                   onUndo: { store.undoLens(for: card.id) })
+                MobileVisualSceneView(spec: history.current.spec) { spans in
+                    onProof(MobileProofFocus(cardID: card.id, spans: spans))
+                }
+                if history.current.tier == .tier1SemanticReframe {
+                    MobilePill("Lente da sua IA · Inferido · verificada nas linhas", systemImage: "sparkles", role: .warning)
+                }
+            } else if let error = store.evidenceErrors[card.id] {
+                Label(error, systemImage: "icloud.slash")
+                    .font(.subheadline)
+                    .foregroundStyle(MobileObsidian.amber)
+                if let summary = card.summary {
+                    Text(summary).font(.body).foregroundStyle(MobileObsidian.ink)
+                }
+            } else {
+                HStack(spacing: MobileObsidian.Spacing.sm) {
+                    ProgressView().tint(MobileObsidian.muted)
+                    Text("Lendo a prova…").font(.subheadline).foregroundStyle(MobileObsidian.muted)
+                }
+            }
+            if let sheet = card.decisionSheet {
+                if layout == .pad {
+                    MobileDecisionSheetSection(card: card, sheet: sheet)
+                } else {
+                    // Phone: the cue; the sheet itself opens from the thumb dock within reach.
+                    Button(action: onDecide) {
+                        Label("\(sheet.items.count) decisões · \(sheet.items.filter(\.isHighStakes).count) de alto impacto",
+                              systemImage: "checklist")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(MobileActionButtonStyle(.warning, fillWidth: true))
+                }
+            }
+            if let mock = card.visualMock {
+                MobileVisualMockDeckView(card: card, mock: mock)
+            }
+            if let receipt = store.receipts[card.id] ?? card.receiptPhase {
+                MobileReceiptTrack(phase: receipt)
+            }
+        }
+        .padding(MobileObsidian.Spacing.lg)
+        .frame(maxWidth: layout == .pad ? 900 : .infinity, alignment: .leading)
+        .task(id: "\(card.id)|\(card.revision)") { await store.loadEvidence(for: card) }
+    }
+
+    private var identityLine: some View {
+        HStack(spacing: MobileObsidian.Spacing.xs) {
+            Text(card.source)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(MobileObsidian.ink)
+                .lineLimit(1)
+            Text("· \(MobileStatusLine.age(from: card.updatedAt, now: .now))")
+                .font(.subheadline)
+                .foregroundStyle(MobileObsidian.muted)
+            Spacer(minLength: MobileObsidian.Spacing.xs)
+            if card.isPendingDecision {
+                MobilePill(card.isAnswerable(at: .now) ? "Decisão" : "Expirada",
+                           systemImage: card.isAnswerable(at: .now) ? "hand.raised.fill" : "clock.badge.xmark",
+                           role: card.isAnswerable(at: .now) ? .warning : .secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var dominantChange: some View {
+        let headline = store.scenes[card.id]?.current.spec.headline
+        return Text(headline?.isEmpty == false ? headline! : card.title)
+            .font(layout == .pad ? .title.weight(.semibold) : .title2.weight(.semibold))
+            .foregroundStyle(MobileObsidian.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Always reserved, so the layout does not jump when a warning arrives.
+    private var warningLine: some View {
+        let spec = store.scenes[card.id]?.current.spec
+        let warning: String? = {
+            if let expires = card.expiresAt, card.isPendingDecision {
+                let minutes = Int(expires.timeIntervalSinceNow / 60)
+                if minutes <= 0 { return "Rodada expirada" }
+                if minutes < 15 { return "Expira em \(minutes) min" }
+            }
+            if let spec, !spec.contradictions.isEmpty { return "\(spec.contradictions.count) conflito(s) entre valores" }
+            if let spec, !spec.partialWarnings.isEmpty { return "Lista incompleta" }
+            return nil
+        }()
+        return Text(warning ?? " ")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(MobileObsidian.amber)
+            .accessibilityHidden(warning == nil)
+    }
+}
+
+// MARK: - Lens carousel
+
+/// Lens chips from `spec.suggestedLenses` only: no phantom pages. The strip owns swipes in its band.
+struct MobileLensCarousel: View {
+    let spec: VisualSceneSpec
+    let active: VisualLensID
+    let canUndo: Bool
+    let onSelect: (VisualLensID) -> Void
+    let onUndo: () -> Void
+
+    var body: some View {
+        let lenses = spec.suggestedLenses
+        HStack(spacing: MobileObsidian.Spacing.xs) {
+            Button { step(-1, lenses) } label: {
+                Image(systemName: "chevron.left").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+            }
+            .disabled(lenses.firstIndex { $0.id == active } ?? 0 == 0)
+            .accessibilityLabel("Lente anterior")
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: MobileObsidian.Spacing.xs) {
+                        ForEach(lenses, id: \.id) { lens in
+                            Button { onSelect(lens.id) } label: {
+                                Text(lens.label.isEmpty ? Self.name(lens.id) : lens.label)
+                                    .font(.subheadline.weight(lens.id == active ? .semibold : .regular))
+                                    .foregroundStyle(lens.id == active ? MobileObsidian.obsidianInk : MobileObsidian.ink)
+                                    .padding(.horizontal, MobileObsidian.Spacing.md)
+                                    .frame(minHeight: MobileObsidian.minTouch)
+                                    .background(lens.id == active ? MobileObsidian.ActionRole.primaryMint.surface
+                                                                  : MobileObsidian.inset, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .id(lens.id)
+                            .accessibilityAddTraits(lens.id == active ? .isSelected : [])
+                        }
+                    }
+                }
+                .onChange(of: active) { _, lens in proxy.scrollTo(lens, anchor: .center) }
+            }
+            Button { step(1, lenses) } label: {
+                Image(systemName: "chevron.right").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+            }
+            .disabled((lenses.firstIndex { $0.id == active } ?? 0) >= lenses.count - 1)
+            .accessibilityLabel("Próxima lente")
+            if canUndo {
+                Button(action: onUndo) {
+                    Image(systemName: "arrow.uturn.backward").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                }
+                .accessibilityLabel("Desfazer lente")
+                .keyboardShortcut("z", modifiers: .command)
+            }
+        }
+        .foregroundStyle(MobileObsidian.ink)
+        .accessibilityElement(children: .contain)
+        .accessibilityAdjustableAction { direction in
+            step(direction == .increment ? 1 : -1, lenses)
+        }
+    }
+
+    private func step(_ delta: Int, _ lenses: [LensOption]) {
+        guard let current = lenses.firstIndex(where: { $0.id == active }) else { return }
+        let next = min(max(current + delta, 0), lenses.count - 1)
+        if next != current { onSelect(lenses[next].id) }
+    }
+
+    static func name(_ lens: VisualLensID) -> String {
+        switch lens {
+        case .auto: "Automático"
+        case .compare: "Comparar"
+        case .bars: "Barras"
+        case .quadrant: "Duas dimensões"
+        case .matrix: "Só exceções"
+        case .spine: "Etapas"
+        case .claims: "Frases"
+        }
+    }
+}
+
+// MARK: - Z2 proof sheet
+
+/// Literal quote first, then source, time, revision, line range and epistemic badge,
+/// then the full selectable dossier with the focused lines marked.
+struct MobileProofSheet: View {
+    let card: MobileRadarCard
+    let spans: [SpanRef]
+    @Environment(MobileRadarStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let evidence = store.evidence[card.id] {
+                    content(evidence)
+                } else {
+                    ContentUnavailableView("Prova indisponível offline",
+                                           systemImage: "icloud.slash",
+                                           description: Text("Ações de alto impacto ficam bloqueadas até a prova carregar."))
+                }
+            }
+            .background(MobileObsidian.canvas)
+            .navigationTitle("Prova")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Fechar") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(MobileObsidian.canvas)
+    }
+
+    private func content(_ evidence: MobileEvidence) -> some View {
+        let document = IndexedSourceDocument(text: evidence.body)
+        let lines = document.messages.first?.lines ?? []
+        let focused = Set(spans.flatMap { span in Array(span.startLine...max(span.startLine, span.endLine)) })
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+                    ForEach(Array(spans.enumerated()), id: \.offset) { _, span in
+                        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+                            Text(document.slice(for: span).map { "“\($0)”" } ?? "Trecho não encontrado nesta revisão.")
+                                .font(.body)
+                                .foregroundStyle(MobileObsidian.ink)
+                                .textSelection(.enabled)
+                            HStack(spacing: MobileObsidian.Spacing.xs) {
+                                MobilePill(EpistemicTag.observed.label, role: EpistemicTag.observed.role)
+                                Text(span.lineLabel).font(.caption.monospacedDigit()).foregroundStyle(MobileObsidian.muted)
+                            }
+                        }
+                        .padding(MobileObsidian.Spacing.md)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .mobileCardSurface()
+                    }
+                    if spans.count == 2 {
+                        Label("A diferença entre os dois trechos é Derivada: calculada aqui, não escrita na fonte.",
+                              systemImage: "function")
+                            .font(.footnote)
+                            .foregroundStyle(MobileObsidian.muted)
+                    }
+                    metadata(evidence)
+                    Text("Dossiê completo")
+                        .font(.headline)
+                        .foregroundStyle(MobileObsidian.ink)
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { offset, line in
+                            let number = offset + 1
+                            HStack(alignment: .firstTextBaseline, spacing: MobileObsidian.Spacing.sm) {
+                                Text("\(number)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(MobileObsidian.muted)
+                                    .frame(minWidth: 32, alignment: .trailing)
+                                    .accessibilityHidden(true)
+                                Text(line.isEmpty ? " " : line)
+                                    .font(.callout.monospaced())
+                                    .foregroundStyle(MobileObsidian.ink)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.vertical, 2)
+                            .background(focused.contains(number) ? MobileObsidian.ActionRole.warning.surface : Color.clear)
+                            .id(number)
+                        }
+                    }
+                    .padding(MobileObsidian.Spacing.sm)
+                    .mobileInsetSurface()
+                }
+                .padding(MobileObsidian.Spacing.lg)
+            }
+            .onAppear {
+                if let first = spans.first?.startLine { proxy.scrollTo(first, anchor: .center) }
+            }
+        }
+    }
+
+    private func metadata(_ evidence: MobileEvidence) -> some View {
+        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xxs) {
+            row("Fonte", evidence.sourceLabel)
+            if let captured = evidence.capturedAt {
+                row("Hora", captured.formatted(date: .abbreviated, time: .shortened))
+            }
+            row("Revisão", evidence.revision)
+            row("Digest", String(evidence.digest.prefix(12)))
+        }
+        .font(.footnote)
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).foregroundStyle(MobileObsidian.muted).frame(width: 72, alignment: .leading)
+            Text(value).foregroundStyle(MobileObsidian.ink).textSelection(.enabled)
+        }
+    }
+}

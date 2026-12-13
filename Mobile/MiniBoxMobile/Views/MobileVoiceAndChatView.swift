@@ -1,0 +1,371 @@
+import AVFoundation
+import MiniBoxSharedCore
+import Observation
+import Speech
+import SwiftUI
+
+// Voice-to-Lens, AudioBrief Whisper and Quick Chat (plan §5).
+// - Recognition is on-device pt-BR only. No silent switch to network transcription.
+// - Intents map locally to lenses, undo and pin dictation. No voice intent can approve, archive or send.
+// - The brief is opt-in, ≤ 6 s, never auto-plays, and stops on tap, card change or interruption.
+// - Quick Chat streams from the paired M5 Max only: no tools, no fetching, no cloud fallback.
+
+// MARK: - Push-to-talk
+
+@MainActor
+@Observable
+final class MobileVoiceController {
+    enum State: Equatable {
+        case idle
+        case listening
+        case unavailable(String)
+    }
+
+    private(set) var state: State = .idle
+    private(set) var transcript = ""
+
+    @ObservationIgnored private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "pt-BR"))
+    @ObservationIgnored private let engine = AVAudioEngine()
+    @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
+    @ObservationIgnored private var task: SFSpeechRecognitionTask?
+
+    /// `SFSpeechAudioBufferRecognitionRequest.append` is designed to be fed from the audio tap thread.
+    private struct RequestBox: @unchecked Sendable { let request: SFSpeechAudioBufferRecognitionRequest }
+
+    func start(stopping brief: MobileAudioBriefPlayer?) async {
+        brief?.stop()   // stop synthesis before recording
+        guard let recognizer, recognizer.supportsOnDeviceRecognition else {
+            state = .unavailable("Reconhecimento de voz no aparelho indisponível em português. Use os botões de lente.")
+            return
+        }
+        guard await Self.authorize() else {
+            state = .unavailable("Sem permissão de microfone ou fala. Libere em Ajustes ou use os botões.")
+            return
+        }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.requiresOnDeviceRecognition = true
+            request.shouldReportPartialResults = true
+            request.taskHint = .confirmation
+            self.request = request
+            transcript = ""
+
+            let box = RequestBox(request: request)
+            let input = engine.inputNode
+            input.removeTap(onBus: 0)
+            input.installTap(onBus: 0, bufferSize: 1_024, format: input.outputFormat(forBus: 0)) { @Sendable buffer, _ in
+                box.request.append(buffer)
+            }
+            engine.prepare()
+            try engine.start()
+            state = .listening
+            task = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, _ in
+                guard let text = result?.bestTranscription.formattedString, let owner = self else { return }
+                Task { @MainActor in owner.transcript = text }
+            }
+        } catch {
+            stopEngine()
+            state = .unavailable("Não foi possível usar o microfone agora.")
+        }
+    }
+
+    /// Ends listening and returns the final transcript. Raw audio is never stored.
+    func finish() async -> String {
+        guard state == .listening else { return transcript }
+        request?.endAudio()
+        try? await Task.sleep(for: .milliseconds(350))   // let the last partial result land
+        stopEngine()
+        state = .idle
+        return transcript
+    }
+
+    func cancel() {
+        task?.cancel()
+        stopEngine()
+        if state == .listening { state = .idle }
+    }
+
+    private func stopEngine() {
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
+        task?.finish()
+        task = nil
+        request = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    nonisolated private static func authorize() async -> Bool {
+        let speech = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status == .authorized) }
+        }
+        guard speech else { return false }
+        return await AVAudioApplication.requestRecordPermission()
+    }
+}
+
+/// Press and hold to talk. Routes deterministic intents; an unmatched phrase stays an editable question.
+struct MobileVoiceButton: View {
+    let pinMode: Bool
+    let brief: MobileAudioBriefPlayer?
+    let onIntent: (MobileVoiceIntent) -> Void
+
+    @State private var voice = MobileVoiceController()
+    @State private var pressing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+            Label(pressing ? "Ouvindo…" : "Segure para falar", systemImage: pressing ? "waveform" : "mic")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(pressing ? MobileObsidian.obsidianInk : MobileObsidian.ink)
+                .frame(maxWidth: .infinity, minHeight: MobileObsidian.minTouch)
+                .background(pressing ? MobileObsidian.ActionRole.primaryMint.surface : MobileObsidian.ActionRole.secondary.surface,
+                            in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous))
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard !pressing else { return }
+                            pressing = true
+                            Task { await voice.start(stopping: brief) }
+                        }
+                        .onEnded { _ in
+                            pressing = false
+                            Task {
+                                let text = await voice.finish()
+                                guard !text.isEmpty else { return }
+                                onIntent(MobileVoiceIntent.classify(text, pinModeActive: pinMode))
+                            }
+                        }
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Falar")
+                .accessibilityHint("Diga compare, barras, só exceções, etapas, frases ou desfazer. Voz nunca aprova nada.")
+            if !voice.transcript.isEmpty {
+                Text("“\(voice.transcript)”").font(.footnote).foregroundStyle(MobileObsidian.muted)
+            }
+            if case .unavailable(let message) = voice.state {
+                Text(message).font(.footnote).foregroundStyle(MobileObsidian.amber)
+            }
+        }
+        .onDisappear { voice.cancel() }
+    }
+}
+
+extension MobileVoiceIntent {
+    /// The lens a voice intent selects, if any.
+    var lens: VisualLensID? {
+        if case .lens(let raw) = self { return VisualLensID(rawValue: raw) }
+        return nil
+    }
+}
+
+// MARK: - AudioBrief Whisper
+
+@MainActor
+@Observable
+final class MobileAudioBriefPlayer: NSObject, AVSpeechSynthesizerDelegate {
+    static let enabledKey = "minibox.mobile.audio-brief.enabled"
+
+    private(set) var speakingCardID: UUID?
+    @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
+    @ObservationIgnored private var cutoff: Task<Void, Never>?
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    var isEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.enabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.enabledKey) }
+    }
+
+    /// One safe consequence from verified state; no raw labels, identifiers or model claims.
+    static func brief(for card: MobileRadarCard, spec: VisualSceneSpec?) -> String {
+        var sentences: [String] = []
+        if let spec, !spec.contradictions.isEmpty {
+            sentences.append(spec.contradictions.count == 1 ? "Há uma medição conflitante." : "Há medições conflitantes.")
+            sentences.append("Confira a origem antes de decidir.")
+        } else if let spec, !spec.partialWarnings.isEmpty {
+            sentences.append("A lista está incompleta.")
+            sentences.append("Veja o que não foi listado.")
+        }
+        if card.isAnswerable(at: .now) {
+            sentences.append(card.decisionSheet.map { "\($0.items.count) decisões aguardam você." } ?? "Uma decisão aguarda você.")
+        } else if sentences.isEmpty {
+            sentences.append("Atualização sem decisão pendente.")
+        }
+        return MobileAudioBrief.fit(sentences)
+    }
+
+    func toggle(card: MobileRadarCard, spec: VisualSceneSpec?) {
+        if speakingCardID == card.id {
+            stop()
+            return
+        }
+        stop()
+        let text = Self.brief(for: card, spec: spec)
+        guard !text.isEmpty else { return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            return
+        }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "pt-BR")
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        speakingCardID = card.id
+        synthesizer.speak(utterance)
+        cutoff = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(MobileAudioBrief.maxSeconds + 0.2))
+            guard !Task.isCancelled else { return }
+            self?.stop()
+        }
+    }
+
+    /// Immediate stop: tap, card change, interruption or headphone removal.
+    func stop() {
+        cutoff?.cancel()
+        cutoff = nil
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        speakingCardID = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.stop() }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.speakingCardID = nil }
+    }
+}
+
+// MARK: - Quick Chat ("Perguntar à minha IA")
+
+struct MobileQuickChatSheet: View {
+    let card: MobileRadarCard
+    var initialQuestion: String = ""
+
+    @Environment(MobileRadarStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var question = ""
+    @State private var answer = ""
+    @State private var status: String?
+    @State private var streaming: Task<Void, Never>?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+                    Text("Sobre: \(card.title)")
+                        .font(.subheadline)
+                        .foregroundStyle(MobileObsidian.muted)
+                        .lineLimit(2)
+                    if !store.hasInference {
+                        Label("Pareie sua IA do M5 Max em Ajustes para perguntar. Nenhuma IA na nuvem é usada.",
+                              systemImage: "cpu")
+                            .font(.subheadline)
+                            .foregroundStyle(MobileObsidian.amber)
+                    }
+                    TextField("Perguntar à minha IA", text: $question, axis: .vertical)
+                        .lineLimit(1...5)
+                        .focused($focused)
+                        .padding(MobileObsidian.Spacing.sm)
+                        .frame(minHeight: MobileObsidian.minTouch)
+                        .mobileInsetSurface()
+                        .foregroundStyle(MobileObsidian.ink)
+                        .submitLabel(.send)
+                        .onSubmit(ask)
+                    HStack(spacing: MobileObsidian.Spacing.sm) {
+                        Button(action: ask) {
+                            Label(streaming == nil ? "Perguntar" : "Parar", systemImage: streaming == nil ? "paperplane" : "stop.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(MobileActionButtonStyle(.primaryMint, fillWidth: true))
+                        .disabled(!store.hasInference || (question.trimmingCharacters(in: .whitespaces).isEmpty && streaming == nil))
+                        Button {
+                            Task { status = await store.semanticLens(instruction: question, for: card.id) ?? "Lente aplicada e verificada." }
+                        } label: {
+                            Label("Virar lente", systemImage: "eye")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(MobileActionButtonStyle(.secondary, fillWidth: true))
+                        .disabled(!store.hasInference || question.isEmpty || streaming != nil)
+                    }
+                    MobileVoiceButton(pinMode: false, brief: nil) { intent in
+                        switch intent {
+                        case .question(let text), .pinDictation(let text): question = text
+                        case .lens(let raw):
+                            if let lens = VisualLensID(rawValue: raw) { Task { await store.selectLens(lens, for: card.id) } }
+                        case .undo: store.undoLens(for: card.id)
+                        }
+                    }
+                    if let status {
+                        Text(status).font(.footnote).foregroundStyle(MobileObsidian.muted)
+                    }
+                    if !answer.isEmpty {
+                        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+                            MobilePill("Inferido · sua IA", systemImage: "cpu", role: .warning)
+                            Text(answer)
+                                .font(.body)
+                                .foregroundStyle(MobileObsidian.ink)
+                                .textSelection(.enabled)
+                        }
+                        .padding(MobileObsidian.Spacing.md)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .mobileCardSurface()
+                        Text("A resposta é só leitura. Nada é enviado ao agente nem aprovado por aqui.")
+                            .font(.footnote)
+                            .foregroundStyle(MobileObsidian.muted)
+                    }
+                }
+                .padding(MobileObsidian.Spacing.lg)
+            }
+            .background(MobileObsidian.canvas)
+            .navigationTitle("Perguntar")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Fechar") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(MobileObsidian.canvas)
+        .onAppear {
+            question = initialQuestion
+            focused = initialQuestion.isEmpty
+        }
+        .onDisappear { streaming?.cancel() }
+    }
+
+    private func ask() {
+        if let running = streaming {
+            running.cancel()
+            streaming = nil
+            return
+        }
+        guard let stream = store.askMyAI(question: question, about: card) else { return }
+        answer = ""
+        status = "Pensando no M5 Max…"
+        streaming = Task {
+            do {
+                for try await delta in stream {
+                    answer += delta
+                    status = nil
+                }
+            } catch let error as MobileHubError {
+                status = error.message
+            } catch is CancellationError {
+                status = "Parado."
+            } catch {
+                status = "Sua IA não respondeu. Tente de novo."
+            }
+            streaming = nil
+        }
+    }
+}
