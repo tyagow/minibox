@@ -401,7 +401,7 @@ public enum SnapshotStudioCompositor {
 
     /// CIContext is thread safe and expensive to create, so one instance is shared.
     /// The sRGB working space makes invert a direct `1 - value` flip of the stored pixels.
-    static let ciContext = CIContext(options: [
+    nonisolated(unsafe) static let ciContext = CIContext(options: [
         .workingColorSpace: sRGB,
         .cacheIntermediates: false
     ])
