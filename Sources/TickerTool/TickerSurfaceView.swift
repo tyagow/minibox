@@ -22,6 +22,7 @@ private struct TickerSurfaceContent: View {
     let floatingRadar: TickerHUDController?
     @State private var showArchive = false
     @State private var showOptions = false
+    @State private var showMoreMenu = false
     @State private var restoreFailed = false
     @State private var copiedInstruction = false
     @State private var host = TickerHostWindowBox()
@@ -321,12 +322,10 @@ private struct TickerSurfaceContent: View {
                     controller.urgency.dndEnabled.toggle()
                 }
             }
-            Menu { menu } label: {
-                Image(systemName: "ellipsis").font(.system(size: metrics.icon(13), weight: .semibold))
-                    .frame(width: 28, height: 28).contentShape(Rectangle())
+            MiniBoxBarButton(icon: "ellipsis", "Mais opções do Radar", isOn: showMoreMenu) {
+                showMoreMenu.toggle()
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            .help("Mais opções do Radar").accessibilityLabel("Mais opções do Radar")
+            .popover(isPresented: $showMoreMenu) { moreMenuPopover }
         }
     }
 
@@ -403,27 +402,87 @@ private struct TickerSurfaceContent: View {
         MiniBoxBarButton(icon: symbol, label, color: MiniBoxTheme.signalAmber, isOn: true, action: action)
     }
 
-    @ViewBuilder private var menu: some View {
+    private var moreMenuPopover: some View {
         let active = store.activeItems
-        Menu("Por origem") { filterButtons(Set(active.map(\.source)).sorted().map(MiniBoxSurfaceFilter.source)) }
-        Menu("Por canal") { filterButtons(Set(active.map(\.channel)).sorted().map(MiniBoxSurfaceFilter.channel)) }
-        Divider()
+        let sources = Set(active.map(\.source)).sorted()
+        let channels = Set(active.map(\.channel)).sorted()
         let done = active.filter { !$0.hasPendingInteraction }.count
-        Button("Arquivar tudo que não espera resposta (\(done))") { controller.archiveCompleted() }.disabled(done == 0)
-        Divider()
-        Button("Comando…", action: controller.openCommand)
-        if controller.commandUndo != nil { Button("Desfazer comando", action: controller.undoCommand) }
-        Divider()
-        if let selected { Button("Perguntar ao Chat sobre esta mensagem") { openTickerItemInPiQuickChat(selected) } }
-        if floating {
-            Button(controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Maximizar (⌘⇧F)", action: controller.toggleMaximize)
+        return MiniBoxPopoverShell(size: .compact) {
+            MiniBoxPopoverHeader(icon: "ellipsis.circle", accent: TickerTheme.radar, title: "Mais opções", subtitle: "Radar")
+            VStack(alignment: .leading, spacing: 6) {
+                moreMenuButton("Arquivar tudo que não espera resposta (\(done))", icon: "archivebox", disabled: done == 0) {
+                    controller.archiveCompleted()
+                    showMoreMenu = false
+                }
+                moreMenuButton("Comando…", icon: "terminal") {
+                    showMoreMenu = false
+                    controller.openCommand()
+                }
+                if controller.commandUndo != nil {
+                    moreMenuButton("Desfazer comando", icon: "arrow.uturn.backward") {
+                        controller.undoCommand()
+                        showMoreMenu = false
+                    }
+                }
+                if let selected {
+                    moreMenuButton("Perguntar ao Chat sobre esta mensagem", icon: "sparkles") {
+                        showMoreMenu = false
+                        openTickerItemInPiQuickChat(selected)
+                    }
+                }
+                if floating {
+                    moreMenuButton(
+                        controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Maximizar (⌘⇧F)",
+                        icon: controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                    ) {
+                        showMoreMenu = false
+                        controller.toggleMaximize()
+                    }
+                }
+                if !sources.isEmpty {
+                    Divider()
+                    Text("Por origem").font(metrics.font(.caption).weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(sources, id: \.self) { source in
+                        let filter = MiniBoxSurfaceFilter.source(source)
+                        moreMenuButton(filter.label, icon: "person.wave.2") {
+                            controller.changeFilters([filter])
+                            showMoreMenu = false
+                        }
+                    }
+                }
+                if !channels.isEmpty {
+                    Divider()
+                    Text("Por canal").font(metrics.font(.caption).weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(channels, id: \.self) { channel in
+                        let filter = MiniBoxSurfaceFilter.channel(channel)
+                        moreMenuButton(filter.label, icon: "number") {
+                            controller.changeFilters([filter])
+                            showMoreMenu = false
+                        }
+                    }
+                }
+            }
         }
     }
 
-    private func filterButtons(_ filters: [MiniBoxSurfaceFilter]) -> some View {
-        ForEach(filters, id: \.self) { filter in
-            Button(filter.label) { controller.changeFilters([filter]) }
+    private func moreMenuButton(_ title: String, icon: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 16)
+                Text(title)
+                    .font(metrics.font(.callout))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
     }
 
     private var archiveDrawer: some View {
