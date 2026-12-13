@@ -92,10 +92,9 @@ struct TickerFluidStripView: View {
                     Text(controller.archiveNoticeCount == 1 ? "Arquivado" : "\(controller.archiveNoticeCount) arquivadas")
                         .font(metrics.font(13, weight: .semibold))
                         .lineLimit(1)
-                    Button("Desfazer") { _ = controller.undoArchive() }
-                        .font(metrics.font(12, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
-                        .fixedSize()
+                    MiniBoxBarButton(icon: "arrow.uturn.backward", "Desfazer arquivamento") {
+                        _ = controller.undoArchive()
+                    }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
@@ -120,10 +119,10 @@ struct TickerFluidStripView: View {
             }
 
             HStack(spacing: metrics.space(2)) {
-                stripIcon("macwindow", "Usar modo Clássico") {
+                MiniBoxBarButton(icon: "macwindow", "Usar modo Clássico") {
                     controller.setPresentationMode(.classic)
                 }
-                stripIcon("xmark", "Esconder") {
+                MiniBoxBarButton(icon: "xmark", "Esconder o Radar") {
                     controller.hideHUD()
                 }
             }
@@ -231,7 +230,8 @@ struct TickerFluidStripView: View {
                 .contentShape(Rectangle())
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .help(lead?.text ?? "Abrir o Radar")
+            .help(lead?.text ?? answered?.text ?? "Abrir o Radar")
+            .accessibilityLabel(lead?.text ?? answered?.text ?? "Abrir o Radar")
 
             if showQuickAnswers, let lead {
                 TickerQuickAnswers(controller: controller, item: lead)
@@ -249,19 +249,6 @@ struct TickerFluidStripView: View {
                     .help("Outras esperando você")
             }
         }
-    }
-
-    private func stripIcon(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        let side = min(metrics.controlHeight(28), 32)
-        return Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: min(metrics.icon(12.5), 15), weight: .semibold))
-                .foregroundStyle(palette.secondaryText)
-                .frame(width: side, height: side)
-                .contentShape(Rectangle())
-        }
-        .help(help)
-        .accessibilityLabel(help)
     }
 }
 
@@ -400,122 +387,85 @@ struct TickerFluidReadingView: View {
         let queue = controller.queue
         let currentIndex = queue.firstIndex { $0.id == itemID }
         let isRecent = item.map { Date().timeIntervalSince($0.updatedAt) < 180 } ?? false
-        return HStack(spacing: metrics.space(8)) {
+        return HStack(spacing: metrics.space(4)) {
             Circle()
                 .fill(item?.hasPendingInteraction == true ? TickerTheme.radar : MiniBoxTheme.signalGreen)
                 .frame(width: metrics.icon(8), height: metrics.icon(8))
             if let item {
-                Text(item.source + " · " + TickerRelativeAge.format(item.updatedAt))
-                    .font(metrics.font(12, weight: .semibold))
-                    .foregroundStyle(palette.secondaryText)
-                    .lineLimit(1)
-                if isRecent {
-                    Text("NOVO")
-                        .font(metrics.font(9.5, weight: .bold))
-                        .tracking(0.5)
-                        .foregroundStyle(item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen)
-                        .padding(.horizontal, metrics.space(6))
-                        .padding(.vertical, metrics.space(2))
-                        .background((item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen).opacity(0.16), in: Capsule())
-                        .fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.space(4)) {
+                        Text(item.source + " · " + TickerRelativeAge.format(item.updatedAt))
+                            .font(metrics.font(12, weight: .semibold))
+                            .foregroundStyle(palette.secondaryText)
+                            .lineLimit(1)
+                        if isRecent {
+                            Text("NOVO")
+                                .font(metrics.font(9.5, weight: .bold))
+                                .tracking(0.5)
+                                .foregroundStyle(item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen)
+                                .padding(.horizontal, metrics.space(6))
+                                .padding(.vertical, metrics.space(2))
+                                .background((item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen).opacity(0.16), in: Capsule())
+                                .fixedSize()
+                        }
+                        if item.streamID != nil, item.isAnswerablePendingInteraction {
+                            Text("Pede confirmação")
+                                .font(metrics.font(10, weight: .semibold))
+                                .foregroundStyle(MiniBoxTheme.signalGreen)
+                                .padding(.horizontal, metrics.space(6))
+                                .padding(.vertical, metrics.space(2))
+                                .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    Text(item.source).lineLimit(1)
+                        .font(metrics.font(12, weight: .semibold))
+                        .foregroundStyle(palette.secondaryText)
                 }
-                if item.streamID != nil, item.isAnswerablePendingInteraction {
-                    Text("Pede confirmação")
-                        .font(metrics.font(10, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
-                        .padding(.horizontal, metrics.space(6))
-                        .padding(.vertical, metrics.space(2))
-                        .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
-                }
+                .layoutPriority(-1)
             }
             Spacer(minLength: 0)
             if queue.count > 1, let idx = currentIndex {
                 HStack(spacing: metrics.space(2)) {
-                    headerIcon("chevron.left", "Card anterior (K)") {
+                    MiniBoxBarButton(icon: "chevron.left", "Card anterior", keycap: "K") {
                         controller.moveSelection(by: -1)
                     }
-                    Text("\(idx + 1)/\(queue.count)")
+                    Text("\(idx + 1)/\(queue.count)").lineLimit(1)
                         .font(metrics.font(11, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(palette.tertiaryText)
-                    headerIcon("chevron.right", "Próximo card (J)") {
+                    MiniBoxBarButton(icon: "chevron.right", "Próximo card", keycap: "J") {
                         controller.moveSelection(by: 1)
                     }
                 }
             }
             if let item {
-                Button {
+                MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", keycap: "⌘⇧T") {
                     TickerTheaterWindowController.shared.open(item: item, controller: controller)
-                } label: {
-                    HStack(spacing: metrics.space(4)) {
-                        Image(systemName: "rectangle.expand.vertical")
-                            .font(.system(size: metrics.icon(10.5), weight: .semibold))
-                        Text("Teatro")
-                            .font(metrics.font(11, weight: .semibold))
-                    }
-                    .foregroundStyle(MiniBoxTheme.signalGreen)
-                    .padding(.horizontal, metrics.space(8))
-                    .padding(.vertical, metrics.space(3.5))
-                    .background(MiniBoxTheme.signalGreen.opacity(0.13), in: Capsule())
                 }
-                .help("Abrir em Teatro Adaptativo (⌘⇧T)")
             }
-            headerIcon(
-                isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                isMaximized ? "Restaurar tamanho (⌘⇧F)" : "Maximizar card (⌘⇧F)",
-                action: onToggleMaximize
-            )
+            MiniBoxBarButton(icon: isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                             isMaximized ? "Restaurar tamanho do card" : "Maximizar card", keycap: "⌘⇧F", action: onToggleMaximize)
             if canDetachLens {
-                Button(action: onToggleLens) {
-                    HStack(spacing: metrics.space(4)) {
-                        Image(systemName: detachedLensKind != nil ? "rectangle.inset.filled" : "rectangle.split.2x1")
-                            .font(.system(size: metrics.icon(11), weight: .semibold))
-                        Text(detachedLensKind != nil ? "Acoplar" : "Lente")
-                            .font(metrics.font(11, weight: .semibold))
-                    }
-                    .foregroundStyle(detachedLensKind != nil ? MiniBoxTheme.signalGreen : palette.secondaryText)
-                    .padding(.horizontal, metrics.space(8))
-                    .padding(.vertical, metrics.space(3.5))
-                    .background(Color.white.opacity(0.07), in: Capsule())
-                }
-                .help(detachedLensKind != nil ? "Trazer evidência para dentro do card" : "Destacar evidência em janela própria")
+                MiniBoxBarButton(icon: detachedLensKind != nil ? "rectangle.inset.filled" : "rectangle.split.2x1",
+                                 detachedLensKind != nil ? "Acoplar lente ao card" : "Abrir lente em outra janela",
+                                 color: MiniBoxTheme.signalGreen, isOn: detachedLensKind != nil, action: onToggleLens)
             }
-            Button {
+            MiniBoxBarButton(icon: kept ? "pin.fill" : "pin", kept ? "Desafixar card" : "Fixar card após responder",
+                             color: MiniBoxTheme.signalGreen, isOn: kept) {
                 controller.toggleKeepOpen(itemID)
-            } label: {
-                Image(systemName: kept ? "pin.fill" : "pin")
-                    .font(.system(size: metrics.icon(12), weight: .semibold))
-                    .foregroundStyle(kept ? MiniBoxTheme.signalGreen : palette.tertiaryText)
-                    .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
-                    .contentShape(Rectangle())
             }
-            .help(kept ? "Fixado: continua aberto após responder" : "Manter aberto após responder")
-            .accessibilityLabel(kept ? "Desafixar card" : "Manter aberto após responder")
             if let item {
-                headerIcon("archivebox", "Arquivar (E)") {
+                MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
                     controller.archiveItem(item)
                 }
             }
-            headerIcon("xmark", "Recolher (Esc)", action: onClose)
+            MiniBoxBarButton(icon: "xmark", "Recolher card", keycap: "Esc", action: onClose)
         }
-        .padding(.leading, metrics.space(18))
-        .padding(.trailing, metrics.space(10))
+        .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
         .frame(height: metrics.controlHeight(38))
         .background(palette.card)
         .miniBoxWindowDragHandle()
-    }
-
-    private func headerIcon(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: metrics.icon(12.5), weight: .semibold))
-                .foregroundStyle(palette.secondaryText)
-                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
-                .contentShape(Rectangle())
-        }
-        .help(help)
-        .accessibilityLabel(help)
     }
 }
 
@@ -600,7 +550,7 @@ struct TickerFluidLensView: View {
             Image(systemName: payload.kind.symbolName)
                 .font(.system(size: metrics.icon(12.5), weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.signalGreen)
-            Text(payload.kind.title)
+            Text(payload.kind.title).lineLimit(1)
                 .font(metrics.font(12.5, weight: .semibold))
                 .foregroundStyle(palette.primaryText)
             Text("· " + sourceLabel)
@@ -609,48 +559,16 @@ struct TickerFluidLensView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             if let onOpenTheater {
-                Button(action: onOpenTheater) {
-                    HStack(spacing: metrics.space(4)) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: metrics.icon(10.5), weight: .semibold))
-                        Text("Teatro")
-                            .font(metrics.font(11, weight: .semibold))
-                    }
-                    .foregroundStyle(MiniBoxTheme.signalGreen)
-                    .padding(.horizontal, metrics.space(7))
-                    .padding(.vertical, metrics.space(3))
-                    .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
-                }
-                .help("Expandir em Teatro Fullscreen")
+                MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", action: onOpenTheater)
             }
             if let controller,
                let itemID,
                let liveItem = controller.store.items.first(where: { $0.id == itemID }) {
-                Button {
+                MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
                     controller.archiveItem(liveItem)
-                } label: {
-                    Image(systemName: "archivebox")
-                        .font(.system(size: metrics.icon(12), weight: .semibold))
-                        .foregroundStyle(palette.secondaryText)
-                        .frame(width: metrics.controlHeight(26), height: metrics.controlHeight(26))
-                        .background(Color.white.opacity(0.07), in: Circle())
                 }
-                .help("Arquivar card (E)")
-                .accessibilityLabel("Arquivar card")
             }
-            Button(action: onDockInline) {
-                HStack(spacing: metrics.space(4)) {
-                    Image(systemName: "arrow.down.left.and.arrow.up.right")
-                        .font(.system(size: metrics.icon(10.5), weight: .semibold))
-                    Text("Acoplar")
-                        .font(metrics.font(11, weight: .semibold))
-                }
-                .foregroundStyle(palette.secondaryText)
-                .padding(.horizontal, metrics.space(7))
-                .padding(.vertical, metrics.space(3))
-                .background(Color.white.opacity(0.07), in: Capsule())
-            }
-            .help("Voltar para dentro da leitura")
+            MiniBoxBarButton(icon: "rectangle.inset.filled", "Acoplar lente ao card", action: onDockInline)
         }
         .padding(.horizontal, metrics.space(14))
         .frame(maxWidth: .infinity)

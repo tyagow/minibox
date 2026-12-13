@@ -681,7 +681,7 @@ public final class PrismMiniApp: MiniApp {
             if !AXIsProcessTrusted() {
                 ToastHUD.shared.show(
                     title: "Sem acesso ao texto selecionado",
-                    subtitle: "Ative o MiniBox em Ajustes › Privacidade › Acessibilidade",
+                    subtitle: "Ative o Veto em Ajustes › Privacidade › Acessibilidade",
                     symbolName: "hand.raised",
                     accent: MiniBoxTheme.signalAmber
                 )
@@ -708,7 +708,7 @@ public final class PrismMiniApp: MiniApp {
         guard MiniBoxHandoff.shared.canBroadcastToTicker else {
             ToastHUD.shared.show(
                 title: "O Radar está desligado",
-                subtitle: "Ligue nos ajustes do MiniBox",
+                subtitle: "Ligue nos ajustes do Veto",
                 symbolName: "dot.radiowaves.left.and.right",
                 accent: MiniBoxTheme.signalAmber
             )
@@ -813,7 +813,7 @@ public final class PrismMiniApp: MiniApp {
         return "\(minutes)m"
     }
 
-    public func presentCard(for text: String, source: String = "MiniBox") {
+    public func presentCard(for text: String, source: String = "Veto") {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         presentSmartIngested(IngestedText(text: trimmed, sourceAppName: source, method: "Direct"))
@@ -995,7 +995,7 @@ public final class PrismMiniApp: MiniApp {
 
     public func briefText(
         _ text: String,
-        source: String = "MiniBox",
+        source: String = "Veto",
         directRead: Bool = false,
         sessionID: UUID? = nil
     ) {

@@ -355,7 +355,7 @@ struct TickerRadarOptions: View {
         let scale = controller.config.displayScale
         MiniBoxPopoverShell(size: .compact) {
             MiniBoxPopoverHeader(icon: "slider.horizontal.3", accent: accent, title: "Personalizar",
-                                 subtitle: controller.place == .floating ? "Só a janela flutuante" : "Só o Radar dentro do MiniBox")
+                                 subtitle: controller.place == .floating ? "Só a janela flutuante" : "Só o Radar dentro do Veto")
             switch controller.layout.view {
             case .list: grouping("Separar a lista por", $controller.layout.listGrouping)
             case .columns: grouping("Uma coluna para cada", $controller.layout.columnGrouping)
@@ -370,7 +370,7 @@ struct TickerRadarOptions: View {
                     }
                 }
             }
-            MiniBoxPopoverSection(title: "Espaço, em todo o MiniBox") {
+            MiniBoxPopoverSection(title: "Espaço, em todo o Veto") {
                 HStack(spacing: metrics.space(6)) {
                     ForEach(MiniBoxVisualDensity.allCases, id: \.self) { density in
                         MiniBoxPopoverSegment(density.label, selected: scale.preference.density == density, accent: accent) {
@@ -379,7 +379,7 @@ struct TickerRadarOptions: View {
                     }
                 }
             }
-            MiniBoxPopoverSection(title: "Texto, em todo o MiniBox") {
+            MiniBoxPopoverSection(title: "Texto, em todo o Veto") {
                 HStack(spacing: metrics.space(6)) {
                     MiniBoxPopoverSegment("A −", selected: false, accent: accent) { scale.set(readingScale: scale.metrics.text - 0.1) }
                     Text("\(Int((scale.metrics.text * 100).rounded()))%").monospacedDigit().frame(minWidth: metrics.space(52))

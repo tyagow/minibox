@@ -58,7 +58,7 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
 
     private func row(showsPhrase: Bool) -> some View {
         HStack(spacing: metrics.space(10)) {
-            if let onBack { MiniBoxBarButton("Voltar", symbol: "chevron.backward", isIconOnly: true, action: onBack) }
+            if let onBack { MiniBoxBarButton(icon: "chevron.backward", "Voltar", action: onBack) }
             Image(systemName: symbol).font(.system(size: metrics.icon(17), weight: .semibold)).foregroundStyle(color)
                 .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
             Text(name).font(metrics.font(16, weight: .bold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
@@ -70,6 +70,7 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
             Spacer(minLength: metrics.space(8))
             tools.fixedSize()
             MiniBoxScaleButton()
+                .accessibilityLabel("Tamanho do texto e dos controles")
         }
     }
 }
@@ -114,6 +115,12 @@ public struct MiniBoxBarButton: View {
         self.action = action
     }
 
+    /// The name stays available to VoiceOver and in the tooltip at every window width.
+    public init(icon symbol: String, _ title: String, keycap: String = "", color: Color = MiniBoxTheme.Obsidian.ink,
+                isOn: Bool = false, action: @escaping () -> Void) {
+        self.init(title, symbol: symbol, keycap: keycap, color: color, isOn: isOn, isIconOnly: true, action: action)
+    }
+
     private var showsTitle: Bool { !isIconOnly && !isTight }
     private var ink: Color { isPrimary ? MiniBoxTheme.Obsidian.darkInk : isOn ? color : MiniBoxTheme.Obsidian.ink }
     private var fill: Color {
@@ -137,7 +144,7 @@ public struct MiniBoxBarButton: View {
             .frame(minWidth: side, minHeight: side)
             .background(fill, in: shape)
             .overlay(shape.strokeBorder(isOn ? color.opacity(0.45) : .white.opacity(isPrimary ? 0 : 0.10)))
-            .contentShape(shape)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(([help.isEmpty ? title : help, keycap].filter { !$0.isEmpty }).joined(separator: " · "))
@@ -149,6 +156,8 @@ public struct MiniBoxBarButton: View {
         }
     }
 
-    private var side: CGFloat { metrics.controlHeight(32) }
+    private var side: CGFloat {
+        isIconOnly ? (metrics.density.factor > 1 ? 32 : 28) : metrics.controlHeight(32)
+    }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous) }
 }

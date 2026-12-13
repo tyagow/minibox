@@ -41,7 +41,7 @@ final class MainWindowController {
         )
         let window = NSWindow(contentRect: NSRect(origin: origin, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "MiniBox"
+        window.title = "Veto"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false

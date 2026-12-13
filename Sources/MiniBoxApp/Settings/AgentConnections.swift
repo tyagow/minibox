@@ -36,9 +36,9 @@ final class AgentConnections {
     static func link(isHere: Bool, skill: MiniBoxAgentSkillInstaller.Status,
                      server: MiniBoxAgentSkillInstaller.MCPRegistrationStatus) -> Link {
         switch (skill, server) {
-        case (.unmanagedConflict, _): .blocked("Já existe uma instrução sua com o mesmo nome. O MiniBox não mexe nela.")
-        case (.symlinkRefused, _), (_, .symlinkRefused): .blocked("A pasta dele é um atalho para outro lugar. O MiniBox não grava ali.")
-        case (.inaccessible, _): .blocked("O MiniBox não consegue abrir a pasta dele.")
+        case (.unmanagedConflict, _): .blocked("Já existe uma instrução sua com o mesmo nome. O Veto não mexe nela.")
+        case (.symlinkRefused, _), (_, .symlinkRefused): .blocked("A pasta dele é um atalho para outro lugar. O Veto não grava ali.")
+        case (.inaccessible, _): .blocked("O Veto não consegue abrir a pasta dele.")
         case (.installedCurrent, .configured), (.installedCurrent, .unsupported): .connected
         case (.installedCurrent, _), (.needsUpdate, _): .outdated
         case (.notInstalled, _): isHere ? .available : .missing
@@ -109,7 +109,7 @@ final class AgentConnections {
                 return roundTrip = .failed("Outro programa está usando a porta \(port).")
             }
         } catch {
-            return roundTrip = .failed("O MiniBox não responde na porta \(port).")
+            return roundTrip = .failed("O Veto não responde na porta \(port).")
         }
         do {
             let reply = try await ask("/api/v1/verify-2way", nonce: nonce)

@@ -130,7 +130,7 @@ public struct MiniBoxReleaseInfo: Codable, Equatable, Sendable {
     ) {
         self.version = version
         self.tagName = tagName
-        self.title = title
+        self.title = title.hasPrefix("MiniBox ") ? "Veto" + title.dropFirst("MiniBox".count) : title
         self.releaseNotes = releaseNotes
         self.htmlURL = htmlURL
         self.publishedAt = publishedAt
@@ -272,7 +272,7 @@ public enum GitHubReleaseParser {
 
         let cleanTitle = (wire.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
             $0.isEmpty ? nil : $0
-        } ?? "MiniBox \(version.displayTag)"
+        } ?? "Veto \(version.displayTag)"
 
         return MiniBoxReleaseInfo(
             version: version,
@@ -420,7 +420,7 @@ public enum GitHubReleasesAtomParser {
                 MiniBoxReleaseInfo(
                     version: version,
                     tagName: tag,
-                    title: cleanTitle.isEmpty ? "MiniBox \(version.displayTag)" : cleanTitle,
+                    title: cleanTitle.isEmpty ? "Veto \(version.displayTag)" : cleanTitle,
                     releaseNotes: notes,
                     htmlURL: htmlURL,
                     publishedAt: published,
@@ -794,8 +794,8 @@ public final class MiniBoxUpdater {
                 state = .upToDate(current: currentVersion, checkedAt: now)
                 if userInitiated {
                     ToastHUD.shared.show(
-                        title: "MiniBox \(currentVersion.displayTag) is Up to Date",
-                        subtitle: "No newer GitHub releases published yet",
+                        title: "Veto \(currentVersion.displayTag) está atualizado",
+                        subtitle: "Nenhuma versão mais recente no GitHub",
                         symbolName: "checkmark.circle.fill",
                         accent: MiniBoxTheme.signalGreen
                     )
@@ -817,7 +817,7 @@ public final class MiniBoxUpdater {
                 if notifiedTagInSession != release.tagName || userInitiated {
                     notifiedTagInSession = release.tagName
                     ToastHUD.shared.show(
-                        title: "MiniBox \(release.version.displayTag) Available",
+                        title: "Veto \(release.version.displayTag) disponível",
                         subtitle: release.shortSummary,
                         symbolName: "arrow.down.circle.fill",
                         accent: MiniBoxTheme.signalGreen,
@@ -832,8 +832,8 @@ public final class MiniBoxUpdater {
                 state = .upToDate(current: currentVersion, checkedAt: now)
                 if userInitiated {
                     ToastHUD.shared.show(
-                        title: "MiniBox \(currentVersion.displayTag) is Up to Date",
-                        subtitle: "Latest release is \(release.version.displayTag)",
+                        title: "Veto \(currentVersion.displayTag) está atualizado",
+                        subtitle: "Versão mais recente: \(release.version.displayTag)",
                         symbolName: "checkmark.circle.fill",
                         accent: MiniBoxTheme.signalGreen
                     )
@@ -1012,8 +1012,8 @@ public final class MiniBoxUpdater {
             state = .readyToRelaunch(release: release)
 
             ToastHUD.shared.show(
-                title: "Installing MiniBox \(release.version.displayTag)…",
-                subtitle: "Relaunching automatically in a moment",
+                title: "Instalando Veto \(release.version.displayTag)…",
+                subtitle: "O Veto vai reabrir em instantes",
                 symbolName: "arrow.triangle.2.circlepath.circle.fill",
                 accent: MiniBoxTheme.signalGreen,
                 duration: 2.5
