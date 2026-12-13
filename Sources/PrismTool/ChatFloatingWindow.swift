@@ -298,18 +298,26 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
     }
 
     /// Moves an existing Prism panel onto the monitor containing the mouse cursor when triggered
-    /// from a different screen so Quick Chat / Prism never appears silently off on another display.
+    /// from a different screen, and clamps any partially off-screen frame cleanly inside `activeVisible`.
     private func movePanelToActiveScreenIfNeeded(_ window: NSWindow) {
         let activeVisible = activeCursorScreenVisibleFrame()
         let current = window.frame
-        if activeVisible.intersects(current) {
+        if activeVisible.contains(current) {
             return
         }
-        let w = min(current.width, max(740, activeVisible.width - 32))
-        let h = min(current.height, max(480, activeVisible.height - 32))
-        let x = activeVisible.midX - w / 2
-        let y = activeVisible.midY - h / 2
-        window.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true, animate: false)
+        let inset = activeVisible.insetBy(dx: 16, dy: 16)
+        let w = min(current.width, max(560, inset.width))
+        let h = min(current.height, max(440, inset.height))
+        let x: CGFloat
+        let y: CGFloat
+        if activeVisible.intersects(current) {
+            x = max(inset.minX, min(inset.maxX - w, current.origin.x))
+            y = max(inset.minY, min(inset.maxY - h, current.origin.y))
+        } else {
+            x = inset.midX - w / 2
+            y = inset.midY - h / 2
+        }
+        window.setFrame(NSRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded()), display: true, animate: false)
     }
 
     private func applyPinLevel(to window: NSWindow?, pinned: Bool) {
@@ -357,7 +365,7 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
                 let target = min(visible.width, frame.width + extra)
                 guard target > frame.width else { return }
                 frame.size.width = target
-                frame.origin.x = min(frame.minX, visible.maxX - target)
+                frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - target))
                 window.setFrame(frame, display: true, animate: true)
             },
             onPin: { [weak self, weak window] in self?.applyPinLevel(to: window, pinned: $0) },

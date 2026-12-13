@@ -3,7 +3,7 @@ import SwiftUI
 /// The one bar above a place of the main window: its name, one line about it, and its tools. All of it moves the window.
 /// When the bar is too narrow the line leaves first, then the names of the buttons.
 public struct MiniBoxPlaceBar<Tools: View>: View {
-    public static var height: CGFloat { 52 }
+    nonisolated public static var height: CGFloat { 52 }
 
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

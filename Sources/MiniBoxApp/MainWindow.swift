@@ -23,11 +23,20 @@ final class MainWindowController {
 
     func show(_ place: MainPlace? = nil) {
         if let place { navigation.open(place) }
+        let wasVisible = window?.isVisible == true
         let window = window ?? makeWindow()
         self.window = window
-        let frame = Self.recovered(window.frame, screens: NSScreen.screens.map(\.visibleFrame))
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let pointerScreen: NSRect? = {
+            guard !wasVisible else { return nil }
+            let pointer = NSEvent.mouseLocation
+            return (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main)?.visibleFrame
+        }()
+        let frame = Self.recovered(window.frame, screens: screens, preferredScreen: pointerScreen)
         if frame != window.frame { window.setFrame(frame, display: true) }
         window.showHere()
+        let postShow = Self.recovered(window.frame, screens: screens)
+        if postShow != window.frame { window.setFrame(postShow, display: true) }
     }
 
     private func makeWindow() -> NSWindow {
@@ -56,10 +65,34 @@ final class MainWindowController {
         return window
     }
 
-    /// Keeps the window cleanly inside a visible screen (never half off-screen), preferring the screen with the most overlap.
-    nonisolated static func recovered(_ frame: NSRect, screens: [NSRect], minimum: NSSize = minimum) -> NSRect {
+    /// Keeps the window cleanly inside a visible screen (never half off-screen), preferring `preferredScreen`
+    /// when summoning from another monitor or the screen with the largest overlap otherwise.
+    nonisolated static func recovered(
+        _ frame: NSRect,
+        screens: [NSRect],
+        minimum: NSSize = minimum,
+        preferredScreen: NSRect? = nil
+    ) -> NSRect {
         guard !screens.isEmpty else { return frame }
         var size = NSSize(width: max(frame.width, minimum.width), height: max(frame.height, minimum.height))
+        if let preferredScreen {
+            if preferredScreen.contains(frame), size == frame.size {
+                return frame
+            }
+            let inset = (preferredScreen.width > 1040 && preferredScreen.height > 700)
+                ? preferredScreen.insetBy(dx: 16, dy: 16)
+                : preferredScreen
+            let fitSize = NSSize(width: min(size.width, inset.width), height: min(size.height, inset.height))
+            if preferredScreen.intersects(frame) {
+                let clampedX = min(max(frame.minX, inset.minX), inset.maxX - fitSize.width)
+                let clampedY = min(max(frame.maxY - fitSize.height, inset.minY), inset.maxY - fitSize.height)
+                return NSRect(x: clampedX.rounded(), y: clampedY.rounded(), width: fitSize.width.rounded(), height: fitSize.height.rounded())
+            }
+            let centeredX = (inset.midX - fitSize.width / 2).rounded()
+            let centeredY = (inset.midY - fitSize.height / 2).rounded()
+            return NSRect(x: centeredX, y: centeredY, width: fitSize.width.rounded(), height: fitSize.height.rounded())
+        }
+
         let fitsCleanly = screens.contains { screen in
             screen.contains(frame)
         }

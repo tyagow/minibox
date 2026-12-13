@@ -110,7 +110,7 @@ public enum FluidSpatialLayout {
     /// Minimum manual resize dimensions per role.
     public static func minSize(for role: FluidSatelliteRole) -> CGSize {
         switch role {
-        case .strip: CGSize(width: 340, height: 48)
+        case .strip: CGSize(width: 340, height: 40)
         case .reading: CGSize(width: 360, height: 200)
         case .lens: CGSize(width: 248, height: 150)
         case .answer: CGSize(width: 300, height: 132)
@@ -213,7 +213,7 @@ public enum FluidSpatialLayout {
         let heightBoost = min(1.22, 1 + max(0, scale.text - 1) * 0.50)
         switch role {
         case .strip:
-            let height = min(62, max(50, ceil(scale.controlHeight(44) + 6)))
+            let height = min(54, max(42, ceil(scale.controlHeight(38) + 4)))
             return CGSize(width: min(640, (532 * widthBoost).rounded()), height: height)
         case .reading:
             return CGSize(width: (496 * widthBoost).rounded(), height: (576 * heightBoost).rounded())
