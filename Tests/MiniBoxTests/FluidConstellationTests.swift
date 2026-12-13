@@ -781,4 +781,54 @@ struct FluidConstellationTests {
         ]
         #expect(draft.visualPins.map(\.number) == [2, 3])
     }
+
+    @Test("Ultrawide multi-monitor cohesive diptych keeps Leitura and Lente top-aligned with 12pt gutter and supports >1120pt maximize")
+    func ultrawideCohesiveDiptychAndMaximize() {
+        // Exact coordinates of an ultrawide display positioned above a Retina laptop display (negative X origin).
+        let ultrawide = CGRect(x: -524, y: 982, width: 2560, height: 1080)
+        let stripNearRight = CGRect(x: 1377, y: 1968, width: 532, height: 50)
+        let readingSize = CGSize(width: 480, height: 520)
+        let lensSize = CGSize(width: 820, height: 580)
+
+        let pair = FluidSpatialLayout.solveReadingAndLensPair(
+            anchor: stripNearRight,
+            readingSize: readingSize,
+            lensSize: lensSize,
+            lensKind: .visualMock,
+            in: ultrawide
+        )
+        #expect(pair.lens != nil)
+        if let lens = pair.lens {
+            #expect(ultrawide.contains(pair.reading))
+            #expect(ultrawide.contains(lens))
+            #expect(abs(lens.minX - (pair.reading.maxX + FluidSpatialLayout.defaultGutter)) <= 1)
+            #expect(abs(pair.reading.maxY - lens.maxY) <= 1)
+            #expect(abs(pair.reading.height - lens.height) <= 1)
+        }
+
+        // Maximize & maxSize must scale freely with ultrawide monitors (no artificial 1120pt cap).
+        let maxReading = FluidSpatialLayout.maxSize(for: .reading, in: ultrawide)
+        let maximized = FluidSpatialLayout.maximizedFrame(in: ultrawide)
+        #expect(maxReading.width > 2400)
+        #expect(maximized.width > 2400)
+        #expect(ultrawide.contains(maximized))
+    }
+
+    @MainActor
+    @Test("Direct chat with Sua IA never silently drops replies on empty model output or archived items")
+    func chatDirectNeverDropsSilently() async throws {
+        let engine = TickerAILayerEngine(infer: { _, _ in "   " })
+        let store = TickerStore()
+        let item = try #require(store.post(text: "Arquitetura visual", details: "Diagrama do fluxo 2-way", source: "MiniBox"))
+        let draft = store.decisions.draft(for: item)
+        _ = store.archive(id: item.id)
+        let consent = TickerInferenceConsent(draft: draft, store: store, expectedContext: "")
+
+        await engine.chatDirect("nao entendi bem me explica", about: item, context: "", consent: consent)
+        let turns = engine.talks[item.id] ?? []
+        #expect(turns.count == 2)
+        #expect(turns[0].role == .human)
+        #expect(turns[1].role == .agent)
+        #expect(!turns[1].text.isEmpty)
+    }
 }

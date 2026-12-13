@@ -13,18 +13,18 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var currentItemID: UUID?
-    private var closeAfterExitFullScreen = false
+    private var frameBeforeEdgeToEdge: NSRect?
 
     func open(item: TickerItem, controller: TickerHUDController) {
         guard NSApp != nil else { return }
         currentItemID = item.id
-        closeAfterExitFullScreen = false
+        frameBeforeEdgeToEdge = nil
 
         let root = TickerTheaterStageView(
             itemID: item.id,
             controller: controller,
             onToggleNativeFullScreen: { [weak self] in
-                self?.window?.toggleFullScreen(nil)
+                self?.toggleEdgeToEdgeFill()
             },
             onClose: { [weak self] in
                 self?.close()
@@ -35,11 +35,14 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         .environment(\.colorScheme, .dark)
 
         let pointer = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        let screen = controller.anchorScreen
+            ?? NSScreen.screens.first { $0.frame.contains(pointer) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(
-            width: max(980, (visible.width * 0.92).rounded()),
-            height: max(660, (visible.height * 0.90).rounded())
+            width: min(visible.width - 28, max(980, (visible.width * 0.94).rounded())),
+            height: min(visible.height - 24, max(660, (visible.height * 0.92).rounded()))
         )
         let origin = NSPoint(
             x: (visible.midX - size.width / 2).rounded(),
@@ -48,9 +51,10 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
 
         if let existing = window {
             existing.title = "Teatro · \(item.source)"
-            if !existing.styleMask.contains(.fullScreen) {
-                existing.setFrame(NSRect(origin: origin, size: size), display: false)
+            if existing.styleMask.contains(.fullScreen) {
+                existing.toggleFullScreen(nil)
             }
+            existing.setFrame(NSRect(origin: origin, size: size), display: false)
             if let host = existing.contentView as? NSHostingView<AnyView> {
                 host.rootView = AnyView(root)
             } else {
@@ -58,8 +62,11 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
                 host.sizingOptions = []
                 existing.contentView = host
             }
-            existing.showHere()
-            existing.collectionBehavior.insert(.fullScreenPrimary)
+            // Never create a separate macOS Fullscreen Space that yanks the user to another desktop.
+            existing.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            if existing.isMiniaturized { existing.deminiaturize(nil) }
+            existing.orderFrontRegardless()
+            existing.makeKeyAndOrderFront(nil)
             return
         }
 
@@ -76,30 +83,45 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
         win.minSize = NSSize(width: 900, height: 600)
-        win.collectionBehavior = [.fullScreenPrimary, .moveToActiveSpace]
+        // Stay on the current Space (even over other fullscreen apps) and never yank the user between Spaces.
+        win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))
         host.sizingOptions = []
         win.contentView = host
         MiniBoxWindowDragInstaller.install(on: win)
         window = win
-        win.showHere()
-        win.collectionBehavior.insert(.fullScreenPrimary)
+        win.orderFrontRegardless()
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    /// Instant edge-to-edge fill on the current monitor & Space (no macOS Fullscreen Space switch!).
+    private func toggleEdgeToEdgeFill() {
+        guard let win = window else { return }
+        if win.styleMask.contains(.fullScreen) {
+            win.toggleFullScreen(nil)
+            frameBeforeEdgeToEdge = nil
+            return
+        }
+        let screen = win.screen
+            ?? NSScreen.screens.first { $0.frame.contains(NSPoint(x: win.frame.midX, y: win.frame.midY)) }
+            ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        if let restored = frameBeforeEdgeToEdge {
+            frameBeforeEdgeToEdge = nil
+            win.setFrame(restored, display: true, animate: true)
+        } else {
+            frameBeforeEdgeToEdge = win.frame
+            win.setFrame(visible, display: true, animate: true)
+        }
     }
 
     func close() {
         guard let win = window else { return }
+        frameBeforeEdgeToEdge = nil
         if win.styleMask.contains(.fullScreen) {
-            closeAfterExitFullScreen = true
             win.toggleFullScreen(nil)
-            return
         }
-        teardownWindow(win)
-    }
-
-    func windowDidExitFullScreen(_ notification: Notification) {
-        guard closeAfterExitFullScreen, let win = window else { return }
-        closeAfterExitFullScreen = false
         teardownWindow(win)
     }
 
@@ -107,12 +129,14 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         if let win = window {
             win.contentView = nil
         }
+        frameBeforeEdgeToEdge = nil
         currentItemID = nil
     }
 
     private func teardownWindow(_ win: NSWindow) {
         win.orderOut(nil)
         win.contentView = nil
+        frameBeforeEdgeToEdge = nil
         currentItemID = nil
     }
 }
@@ -126,6 +150,15 @@ private struct TickerTheaterStageView: View {
 
     @State private var sceneHistory: VisualSceneReframeHistory?
     @State private var compiledKey: String = ""
+    @State private var showChatRail: Bool = false
+
+    private static let talkEnd = "theater-talk-end"
+
+    private func isChatRailVisible(for item: TickerItem) -> Bool {
+        showChatRail
+            || !controller.conversation(item).isEmpty
+            || controller.engine.thinking.contains(item.id)
+    }
 
     private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
     private var item: TickerItem? {
@@ -188,11 +221,14 @@ private struct TickerTheaterStageView: View {
                 palette: palette,
                 item: item,
                 draft: draft,
-                progressiveHoverComposer: true
+                progressiveHoverComposer: false
             )
             .padding(.horizontal, metrics.space(22))
             .padding(.vertical, metrics.space(12))
             .background(palette.card)
+        }
+        .onAppear {
+            controller.talkTarget = .localAI
         }
         .task(id: TickerReader.key(item)) {
             compileSceneIfNeeded(for: item)
@@ -213,6 +249,26 @@ private struct TickerTheaterStageView: View {
                 .font(metrics.font(12, weight: .medium))
                 .foregroundStyle(palette.tertiaryText)
             Spacer(minLength: 0)
+            if item.visual?.visualMock != nil {
+                let turns = controller.conversation(item).count
+                let chatOpen = isChatRailVisible(for: item)
+                Button {
+                    showChatRail.toggle()
+                } label: {
+                    HStack(spacing: metrics.space(5)) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: metrics.icon(11), weight: .semibold))
+                        Text(turns > 0 ? "Chat · \(turns)" : "Chat com IA")
+                            .font(metrics.font(12, weight: .semibold))
+                    }
+                    .foregroundStyle(chatOpen ? MiniBoxTheme.signalGreen : palette.secondaryText)
+                    .padding(.horizontal, metrics.space(10))
+                    .padding(.vertical, metrics.space(5))
+                    .background(chatOpen ? MiniBoxTheme.signalGreen.opacity(0.15) : Color.white.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Mostrar ou recolher a conversa com sua IA ao lado do protótipo")
+            }
             Button(action: onToggleNativeFullScreen) {
                 Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right")
                     .font(metrics.font(12, weight: .semibold))
@@ -223,6 +279,22 @@ private struct TickerTheaterStageView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut("f", modifiers: [.command, .shift])
+
+            if controller.store.items.contains(where: { $0.id == item.id }) {
+                Button {
+                    controller.archiveItem(item)
+                    onClose()
+                } label: {
+                    Label("Arquivar", systemImage: "archivebox")
+                        .font(metrics.font(12, weight: .semibold))
+                        .foregroundStyle(palette.secondaryText)
+                        .padding(.horizontal, metrics.space(10))
+                        .padding(.vertical, metrics.space(5))
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Arquivar esta página e fechar Teatro")
+            }
 
             Button(action: onClose) {
                 Label("Sair (Esc)", systemImage: "xmark")
@@ -266,8 +338,43 @@ private struct TickerTheaterStageView: View {
 
                     Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(width: 1)
 
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: metrics.space(16)) {
+                                TickerReadingView(
+                                    item: item,
+                                    controller: controller,
+                                    palette: palette,
+                                    suppressDecisionSheet: true,
+                                    calmAntiSlop: false
+                                )
+                                TickerConversationView(controller: controller, palette: palette, item: item)
+                                    .id(Self.talkEnd)
+                            }
+                            .padding(metrics.space(20))
+                        }
+                        .task(id: controller.talkSize(item)) {
+                            guard controller.talkSize(item) > 0 else { return }
+                            try? await Task.sleep(for: .milliseconds(70))
+                            guard !Task.isCancelled else { return }
+                            proxy.scrollTo(Self.talkEnd, anchor: .bottom)
+                        }
+                    }
+                    .frame(width: max(340, (proxy.size.width * 0.35).rounded()))
+                    .background(palette.card.opacity(0.65))
+                }
+            } else {
+                ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: metrics.space(16)) {
+                        VStack(alignment: .leading, spacing: metrics.space(18)) {
+                            MiniBoxDecisionSheetView(
+                                sheet: sheet,
+                                answers: TickerReadingView.decisionAnswersBinding(for: draft),
+                                isTheaterMode: true,
+                                accent: controller.config.accentSwatch.color
+                            )
+                            .disabled(!canAnswer)
+                            .opacity(canAnswer ? 1.0 : 0.85)
                             TickerReadingView(
                                 item: item,
                                 controller: controller,
@@ -276,33 +383,16 @@ private struct TickerTheaterStageView: View {
                                 calmAntiSlop: false
                             )
                             TickerConversationView(controller: controller, palette: palette, item: item)
+                                .id(Self.talkEnd)
                         }
                         .padding(metrics.space(20))
                     }
-                    .frame(width: max(340, (proxy.size.width * 0.35).rounded()))
-                    .background(palette.card.opacity(0.65))
-                }
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: metrics.space(18)) {
-                        MiniBoxDecisionSheetView(
-                            sheet: sheet,
-                            answers: TickerReadingView.decisionAnswersBinding(for: draft),
-                            isTheaterMode: true,
-                            accent: controller.config.accentSwatch.color
-                        )
-                        .disabled(!canAnswer)
-                        .opacity(canAnswer ? 1.0 : 0.85)
-                        TickerReadingView(
-                            item: item,
-                            controller: controller,
-                            palette: palette,
-                            suppressDecisionSheet: true,
-                            calmAntiSlop: false
-                        )
-                        TickerConversationView(controller: controller, palette: palette, item: item)
+                    .task(id: controller.talkSize(item)) {
+                        guard controller.talkSize(item) > 0 else { return }
+                        try? await Task.sleep(for: .milliseconds(70))
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo(Self.talkEnd, anchor: .bottom)
                     }
-                    .padding(metrics.space(20))
                 }
             }
         }
@@ -318,24 +408,85 @@ private struct TickerTheaterStageView: View {
             set: { draft.selectedVisualVariantID = $0 }
         )
         let pinsBinding = TickerReadingView.pinsBinding(for: draft, mock: mock)
-        return VStack(alignment: .leading, spacing: metrics.space(10)) {
-            if let details = item.details, !details.isEmpty {
-                Text(details)
-                    .font(metrics.font(13, weight: .medium))
-                    .foregroundStyle(palette.secondaryText)
-                    .padding(.horizontal, metrics.space(22))
-                    .padding(.top, metrics.space(12))
+        let chatVisible = isChatRailVisible(for: item)
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: metrics.space(10)) {
+                if let details = item.details, !details.isEmpty {
+                    Text(details)
+                        .font(metrics.font(13, weight: .medium))
+                        .foregroundStyle(palette.secondaryText)
+                        .padding(.horizontal, metrics.space(22))
+                        .padding(.top, metrics.space(12))
+                }
+                MiniBoxVisualMockReviewView(
+                    mock: mock,
+                    selectedVariantID: selectedBinding,
+                    pins: pinsBinding,
+                    isStageMode: true,
+                    onToggleTheater: nil
+                )
+                .padding(.horizontal, metrics.space(18))
+                .padding(.bottom, metrics.space(14))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            MiniBoxVisualMockReviewView(
-                mock: mock,
-                selectedVariantID: selectedBinding,
-                pins: pinsBinding,
-                isStageMode: true,
-                onToggleTheater: nil
-            )
-            .padding(.horizontal, metrics.space(18))
-            .padding(.bottom, metrics.space(14))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if chatVisible {
+                Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(width: 1)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: metrics.space(8)) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: metrics.icon(12), weight: .semibold))
+                            .foregroundStyle(MiniBoxTheme.signalGreen)
+                        Text("Conversa sobre este card")
+                            .font(metrics.font(12.5, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                        Spacer(minLength: 0)
+                        if controller.conversation(item).isEmpty && !controller.engine.thinking.contains(item.id) {
+                            Button {
+                                showChatRail = false
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: metrics.icon(11), weight: .semibold))
+                                    .foregroundStyle(palette.tertiaryText)
+                                    .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Recolher painel de conversa")
+                        }
+                    }
+                    .padding(.horizontal, metrics.space(16))
+                    .frame(height: metrics.controlHeight(38))
+                    .background(palette.card)
+
+                    Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
+
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: metrics.space(14)) {
+                                if controller.conversation(item).isEmpty && !controller.engine.thinking.contains(item.id) {
+                                    Text("Escreva abaixo para trocar ideia com sua IA enquanto olha o protótipo ao lado.")
+                                        .font(metrics.font(.callout))
+                                        .foregroundStyle(palette.tertiaryText)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                TickerConversationView(controller: controller, palette: palette, item: item)
+                                    .id(Self.talkEnd)
+                            }
+                            .padding(metrics.space(16))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .task(id: controller.talkSize(item)) {
+                            guard controller.talkSize(item) > 0 else { return }
+                            try? await Task.sleep(for: .milliseconds(70))
+                            guard !Task.isCancelled else { return }
+                            proxy.scrollTo(Self.talkEnd, anchor: .bottom)
+                        }
+                    }
+                }
+                .frame(width: 360)
+                .background(palette.card.opacity(0.70))
+            }
         }
     }
 
@@ -354,18 +505,27 @@ private struct TickerTheaterStageView: View {
 
             Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(width: 1)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: metrics.space(14)) {
-                    TickerReadingView(
-                        item: item,
-                        controller: controller,
-                        palette: palette,
-                        suppressDetachedLens: .localPrototype,
-                        calmAntiSlop: true
-                    )
-                    TickerConversationView(controller: controller, palette: palette, item: item)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: metrics.space(14)) {
+                        TickerReadingView(
+                            item: item,
+                            controller: controller,
+                            palette: palette,
+                            suppressDetachedLens: .localPrototype,
+                            calmAntiSlop: true
+                        )
+                        TickerConversationView(controller: controller, palette: palette, item: item)
+                            .id(Self.talkEnd)
+                    }
+                    .padding(metrics.space(18))
                 }
-                .padding(metrics.space(18))
+                .task(id: controller.talkSize(item)) {
+                    guard controller.talkSize(item) > 0 else { return }
+                    try? await Task.sleep(for: .milliseconds(70))
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(Self.talkEnd, anchor: .bottom)
+                }
             }
             .frame(width: 390)
             .background(palette.card.opacity(0.65))
@@ -380,54 +540,63 @@ private struct TickerTheaterStageView: View {
             title: controller.engine.cleanLayer1Title(for: item, followsThread: false),
             body: combinedBody(for: item)
         )
-        return ScrollView {
-            VStack(alignment: .leading, spacing: metrics.space(18)) {
-                MiniBoxVisualCanvasView(
-                    spec: current.spec,
-                    document: current.document,
-                    activeLens: current.activeLens,
-                    canUndoReframe: sceneHistory?.canUndo == true,
-                    isTheaterMode: true,
-                    accent: controller.config.accentSwatch.color,
-                    onSelectLens: { lens in
-                        var history = sceneHistory ?? VisualSceneReframeHistory(current: current)
-                        history.selectLens(lens)
-                        sceneHistory = history
-                    },
-                    onUndoReframe: {
-                        var history = sceneHistory ?? VisualSceneReframeHistory(current: current)
-                        _ = history.undo()
-                        sceneHistory = history
-                    },
-                    onToggleTheater: nil,
-                    onAskFollowUp: { excerpt in
-                        let prefix = draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let quote = "Sobre este trecho: \"\(excerpt)\" — "
-                        draft.inputText = prefix.isEmpty ? quote : (prefix + "\n" + quote)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: metrics.space(18)) {
+                    MiniBoxVisualCanvasView(
+                        spec: current.spec,
+                        document: current.document,
+                        activeLens: current.activeLens,
+                        canUndoReframe: sceneHistory?.canUndo == true,
+                        isTheaterMode: true,
+                        accent: controller.config.accentSwatch.color,
+                        onSelectLens: { lens in
+                            var history = sceneHistory ?? VisualSceneReframeHistory(current: current)
+                            history.selectLens(lens)
+                            sceneHistory = history
+                        },
+                        onUndoReframe: {
+                            var history = sceneHistory ?? VisualSceneReframeHistory(current: current)
+                            _ = history.undo()
+                            sceneHistory = history
+                        },
+                        onToggleTheater: nil,
+                        onAskFollowUp: { excerpt in
+                            let prefix = draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let quote = "Sobre este trecho: \"\(excerpt)\" — "
+                            draft.inputText = prefix.isEmpty ? quote : (prefix + "\n" + quote)
+                        }
+                    )
+                    if item.visual != nil || item.interaction?.blocks.contains(where: { !$0.isInput }) == true {
+                        TickerDynamicCardView(
+                            item: item,
+                            style: palette.visualStyle,
+                            store: controller.store,
+                            section: .evidenceOnly
+                        )
+                        .padding(.horizontal, metrics.space(6))
                     }
-                )
-                if item.visual != nil || item.interaction?.blocks.contains(where: { !$0.isInput }) == true {
-                    TickerDynamicCardView(
-                        item: item,
-                        style: palette.visualStyle,
-                        store: controller.store,
-                        section: .evidenceOnly
-                    )
-                    .padding(.horizontal, metrics.space(6))
+                    if item.interaction?.blocks.contains(where: \.isInput) == true {
+                        TickerDynamicCardView(
+                            item: item,
+                            style: palette.visualStyle,
+                            store: controller.store,
+                            section: .inputsOnly
+                        )
+                        .padding(.horizontal, metrics.space(6))
+                    }
+                    TickerConversationView(controller: controller, palette: palette, item: item)
+                        .padding(.horizontal, metrics.space(6))
+                        .id(Self.talkEnd)
                 }
-                if item.interaction?.blocks.contains(where: \.isInput) == true {
-                    TickerDynamicCardView(
-                        item: item,
-                        style: palette.visualStyle,
-                        store: controller.store,
-                        section: .inputsOnly
-                    )
-                    .padding(.horizontal, metrics.space(6))
-                }
-                TickerConversationView(controller: controller, palette: palette, item: item)
-                    .padding(.horizontal, metrics.space(6))
+                .padding(metrics.space(18))
             }
-            .padding(metrics.space(18))
+            .task(id: controller.talkSize(item)) {
+                guard controller.talkSize(item) > 0 else { return }
+                try? await Task.sleep(for: .milliseconds(70))
+                guard !Task.isCancelled else { return }
+                proxy.scrollTo(Self.talkEnd, anchor: .bottom)
+            }
         }
     }
 

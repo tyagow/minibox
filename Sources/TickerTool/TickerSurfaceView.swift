@@ -199,17 +199,18 @@ private struct TickerSurfaceContent: View {
                 .font(metrics.font(14, weight: .semibold)).foregroundStyle(palette.primaryText).lineLimit(1)
             notices
             Spacer(minLength: 0)
-            // An open message has no list to filter, so the tools of the list leave.
-            if isCard {
-                if let selected {
-                    icon("rectangle.expand.vertical", "Abrir em Teatro Adaptativo (⌘⇧T)") {
-                        TickerTheaterWindowController.shared.open(item: selected, controller: controller)
-                    }
-                    .keyboardShortcut("t", modifiers: [.command, .shift])
+            if let selected {
+                icon("archivebox", "Arquivar card (E)") {
+                    controller.archiveItem(selected)
                 }
-                icon(controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                     controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Aumentar (⌘⇧F)", action: controller.toggleMaximize)
-            } else { listTools }
+                icon("rectangle.expand.vertical", "Abrir em Teatro Adaptativo (⌘⇧T)") {
+                    TickerTheaterWindowController.shared.open(item: selected, controller: controller)
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+            }
+            if !isCard { listTools }
+            icon(controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                 controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Maximizar (⌘⇧F)", action: controller.toggleMaximize)
             icon(controller.presentationMode.mode.symbolName, controller.presentationMode.mode.toggleLabel) {
                 controller.togglePresentationMode()
             }
@@ -230,11 +231,20 @@ private struct TickerSurfaceContent: View {
             HStack(spacing: metrics.space(8)) {
                 notices
                 if let selected {
-                    MiniBoxBarButton("Teatro", symbol: "arrow.up.left.and.arrow.down.right", help: "Abrir em Teatro Adaptativo", color: MiniBoxTheme.signalGreen) {
+                    MiniBoxBarButton("Arquivar", symbol: "archivebox", help: "Arquivar card (E)", color: palette.secondaryText) {
+                        controller.archiveItem(selected)
+                    }
+                    MiniBoxBarButton("Teatro", symbol: "rectangle.expand.vertical", help: "Abrir em Teatro Adaptativo (⌘⇧T)", color: MiniBoxTheme.signalGreen) {
                         TickerTheaterWindowController.shared.open(item: selected, controller: controller)
                     }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
                 }
                 if !isCard { listTools }
+                if let win = host.window {
+                    MiniBoxBarButton("Maximizar", symbol: "arrow.up.left.and.arrow.down.right", help: "Maximizar janela do MiniBox", color: palette.secondaryText) {
+                        win.zoom(nil)
+                    }
+                }
                 floatButton
             }
         }

@@ -20,6 +20,16 @@ final class TickerFluidCoordinator {
     private var drawerOpen = false
     private var originalExpanded = false
     private var manualItemSizes: [UUID: CGSize] = [:]
+    private var readingFrameBeforeMaximize: CGRect?
+
+    var isReadingMaximized: Bool {
+        readingFrameBeforeMaximize != nil
+    }
+
+    /// Screen rect of the currently open Fluid card or strip so Teatro opens on the exact same monitor.
+    var activeAnchorFrame: CGRect? {
+        scene.frame(for: .reading) ?? scene.frame(for: .strip)
+    }
 
     init(controller: TickerHUDController, defaults: UserDefaults, scene: FluidSceneCoordinator) {
         self.controller = controller
@@ -50,12 +60,20 @@ final class TickerFluidCoordinator {
 
     func showStrip(userInitiated: Bool) {
         guard let controller, controller.place == .floating, NSApp != nil else { return }
-        let visible = activeVisibleFrame()
+        let existingOrSavedAnchor: CGRect? = scene.frame(for: .strip)
+            ?? savedStripOrigin.map { CGRect(origin: $0, size: CGSize(width: savedStripWidth ?? 532, height: 50)) }
+        let visible = visibleFrame(anchoredTo: existingOrSavedAnchor)
         var size = FluidSpatialLayout.preferredSize(for: .strip, scale: controller.config.displayScale.metrics)
         if let savedStripWidth {
             size.width = min(FluidSpatialLayout.maxSize(for: .strip, in: visible).width, max(340, savedStripWidth))
         }
-        let origin = savedStripOrigin ?? CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())
+        let origin: CGPoint
+        if let saved = savedStripOrigin,
+           NSScreen.screens.contains(where: { $0.frame.contains(CGPoint(x: saved.x + size.width * 0.5, y: saved.y + size.height * 0.5)) }) {
+            origin = saved
+        } else {
+            origin = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())
+        }
         let target = FluidSpatialLayout.clamp(CGRect(origin: origin, size: size), to: visible)
 
         scene.upsert(
@@ -142,31 +160,44 @@ final class TickerFluidCoordinator {
         if isNewItem {
             drawerOpen = false
             originalExpanded = false
+            readingFrameBeforeMaximize = nil
         }
 
-        let visible = activeVisibleFrame()
-        let anchor = scene.frame(for: .strip) ?? CGRect(x: visible.midX - 240, y: visible.maxY - 64, width: 480, height: 50)
+        // Always solve Leitura & Lente on the SAME monitor as Faixa — never teleport across displays when cursor moves.
+        let stripAnchor = scene.frame(for: .strip)
+        let visible = visibleFrame(anchoredTo: stripAnchor)
+        let anchor = stripAnchor ?? CGRect(x: visible.midX - 240, y: visible.maxY - 64, width: 480, height: 50)
         let scale = controller.config.displayScale.metrics
 
         let extracted = TickerFluidLensPayload.extract(from: item)
-        let wantsLens = extracted != nil && !lensDockedInlineIDs.contains(item.id)
+        let wantsLens = extracted != nil && !lensDockedInlineIDs.contains(item.id) && readingFrameBeforeMaximize == nil
 
         let profile = contentProfile(for: item, drawerOpen: drawerOpen, originalExpanded: originalExpanded, detachedLens: wantsLens ? extracted?.kind : nil)
         let autoReadingSize = FluidSpatialLayout.preferredReadingSize(profile: profile, scale: scale, in: visible)
         let readingSize = manualItemSizes[item.id] ?? autoReadingSize
-        let readingRect = FluidSpatialLayout.solveReadingFrame(anchor: anchor, preferredSize: readingSize, in: visible)
 
-        let lensRect: CGRect? = wantsLens ? extracted.flatMap { payload in
+        let readingRect: CGRect
+        let lensRect: CGRect?
+        if let maximized = readingFrameBeforeMaximize != nil ? FluidSpatialLayout.maximizedFrame(in: visible) : nil {
+            readingRect = maximized
+            lensRect = nil
+        } else if wantsLens, let payload = extracted {
             let lensSize = FluidSpatialLayout.preferredSize(for: .lens, lensKind: payload.kind, scale: scale)
             let occupied = scene.occupiedFrames(excluding: [.strip, .reading, .lens])
-            return FluidSpatialLayout.solveLensFrame(
-                reading: readingRect,
+            let pair = FluidSpatialLayout.solveReadingAndLensPair(
                 anchor: anchor,
-                preferredSize: lensSize,
+                readingSize: readingSize,
+                lensSize: lensSize,
+                lensKind: payload.kind,
                 occupied: occupied,
                 in: visible
             )
-        } : nil
+            readingRect = pair.reading
+            lensRect = pair.lens
+        } else {
+            readingRect = FluidSpatialLayout.solveReadingFrame(anchor: anchor, preferredSize: readingSize, in: visible)
+            lensRect = nil
+        }
 
         let detachedKind = (lensRect != nil) ? extracted?.kind : nil
         activeLensKind = detachedKind
@@ -176,8 +207,12 @@ final class TickerFluidCoordinator {
             itemID: item.id,
             detachedLensKind: detachedKind,
             canDetachLens: extracted != nil,
+            isMaximized: readingFrameBeforeMaximize != nil,
             onToggleLens: { [weak self] in
                 self?.toggleLens(for: item)
+            },
+            onToggleMaximize: { [weak self] in
+                self?.toggleMaximizeReading()
             },
             onClose: { [weak controller] in
                 controller?.closeDetail()
@@ -191,6 +226,7 @@ final class TickerFluidCoordinator {
             onResizeBegin: { [weak self] in self?.scene.beginResize(role: .reading) },
             onResize: { [weak self] frame in self?.scene.continueResize(role: .reading, frame: frame) },
             onResizeEnd: { [weak self] frame in
+                self?.readingFrameBeforeMaximize = nil
                 self?.manualItemSizes[item.id] = frame.size
                 self?.scene.endResize(role: .reading, frame: frame)
             },
@@ -259,10 +295,10 @@ final class TickerFluidCoordinator {
     }
 
     private func handleDynamicExpansion(item: TickerItem, drawer: Bool?, original: Bool?) {
-        guard let controller, readingItemID == item.id else { return }
+        guard let controller, readingItemID == item.id, readingFrameBeforeMaximize == nil else { return }
         if let drawer { drawerOpen = drawer }
         if let original { originalExpanded = original }
-        let visible = activeVisibleFrame()
+        let visible = visibleFrame(anchoredTo: scene.frame(for: .reading) ?? scene.frame(for: .strip))
         let profile = contentProfile(for: item, drawerOpen: drawerOpen, originalExpanded: originalExpanded, detachedLens: activeLensKind)
         var targetSize = FluidSpatialLayout.preferredReadingSize(profile: profile, scale: controller.config.displayScale.metrics, in: visible)
         if let manual = manualItemSizes[item.id] {
@@ -273,7 +309,22 @@ final class TickerFluidCoordinator {
         scene.updateContentSize(role: .reading, size: targetSize, respectManualResize: false)
     }
 
+    func toggleMaximizeReading() {
+        guard let controller,
+              let id = readingItemID,
+              let item = (controller.frozenItems ?? controller.visibleItems).first(where: { $0.id == id })
+                  ?? controller.store.items.first(where: { $0.id == id }) else { return }
+        if readingFrameBeforeMaximize != nil {
+            readingFrameBeforeMaximize = nil
+        } else {
+            readingFrameBeforeMaximize = scene.frame(for: .reading)
+                ?? CGRect(x: 0, y: 0, width: 520, height: 560)
+        }
+        openReading(for: item)
+    }
+
     private func resetReadingAutoSize(for item: TickerItem) {
+        readingFrameBeforeMaximize = nil
         manualItemSizes.removeValue(forKey: item.id)
         scene.clearManualResize(.reading)
         handleDynamicExpansion(item: item, drawer: nil, original: nil)
@@ -284,6 +335,7 @@ final class TickerFluidCoordinator {
         let readingAnchor = scene.frame(for: .reading) ?? anchor
         readingItemID = nil
         activeLensKind = nil
+        readingFrameBeforeMaximize = nil
         scene.dismiss(role: .lens, retractTo: readingAnchor, immediate: immediate)
         scene.dismiss(role: .reading, retractTo: anchor, immediate: immediate)
     }
@@ -291,6 +343,7 @@ final class TickerFluidCoordinator {
     func hideAll(immediate: Bool = true) {
         readingItemID = nil
         activeLensKind = nil
+        readingFrameBeforeMaximize = nil
         scene.dismiss(role: .lens, immediate: immediate)
         scene.dismiss(role: .reading, immediate: immediate)
         scene.dismiss(role: .strip, immediate: immediate)
@@ -333,7 +386,11 @@ final class TickerFluidCoordinator {
         if mods == .command, key == "z" {
             return controller.undoArchive()
         }
-        if mods == [.command, .shift], (key == "t" || key == "f"),
+        if mods == [.command, .shift], key == "f" {
+            toggleMaximizeReading()
+            return true
+        }
+        if mods == [.command, .shift], key == "t",
            let item = controller.store.items.first(where: { $0.id == controller.state.selectedItemID }) {
             TickerTheaterWindowController.shared.open(item: item, controller: controller)
             return true
@@ -373,6 +430,23 @@ final class TickerFluidCoordinator {
     private func saveStripWidth(_ width: CGFloat) {
         savedStripWidth = width
         defaults.set(Double(width), forKey: Self.stripWidthKey)
+    }
+
+    private func visibleFrame(anchoredTo rect: CGRect?) -> CGRect {
+        guard NSApp != nil else { return CGRect(x: 0, y: 0, width: 1440, height: 900) }
+        if let rect {
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            if let match = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
+                return match.visibleFrame
+            }
+            if let bestOverlap = NSScreen.screens
+                .map({ ($0, $0.frame.intersection(rect)) })
+                .filter({ !$0.1.isNull && !$0.1.isEmpty })
+                .max(by: { ($0.1.width * $0.1.height) < ($1.1.width * $1.1.height) })?.0 {
+                return bestOverlap.visibleFrame
+            }
+        }
+        return activeVisibleFrame()
     }
 
     private func activeVisibleFrame() -> CGRect {

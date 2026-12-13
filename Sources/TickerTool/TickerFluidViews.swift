@@ -275,7 +275,9 @@ struct TickerFluidReadingView: View {
     let itemID: UUID
     let detachedLensKind: FluidLensKind?
     let canDetachLens: Bool
+    var isMaximized: Bool = false
     let onToggleLens: () -> Void
+    var onToggleMaximize: () -> Void = {}
     let onClose: () -> Void
     var onDrawerExpandedChange: ((Bool) -> Void)? = nil
     var onOriginalExpandedChange: ((Bool) -> Void)? = nil
@@ -367,7 +369,7 @@ struct TickerFluidReadingView: View {
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .reading),
-            maxSize: CGSize(width: 1120, height: 920),
+            maxSize: CGSize(width: 3200, height: 1800),
             showCornerGrip: true,
             onBegin: onResizeBegin,
             onResize: onResize,
@@ -446,18 +448,23 @@ struct TickerFluidReadingView: View {
                     TickerTheaterWindowController.shared.open(item: item, controller: controller)
                 } label: {
                     HStack(spacing: metrics.space(4)) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        Image(systemName: "rectangle.expand.vertical")
                             .font(.system(size: metrics.icon(10.5), weight: .semibold))
                         Text("Teatro")
                             .font(metrics.font(11, weight: .semibold))
                     }
-                    .foregroundStyle(palette.secondaryText)
+                    .foregroundStyle(MiniBoxTheme.signalGreen)
                     .padding(.horizontal, metrics.space(8))
                     .padding(.vertical, metrics.space(3.5))
-                    .background(Color.white.opacity(0.07), in: Capsule())
+                    .background(MiniBoxTheme.signalGreen.opacity(0.13), in: Capsule())
                 }
                 .help("Abrir em Teatro Adaptativo (⌘⇧T)")
             }
+            headerIcon(
+                isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                isMaximized ? "Restaurar tamanho (⌘⇧F)" : "Maximizar card (⌘⇧F)",
+                action: onToggleMaximize
+            )
             if canDetachLens {
                 Button(action: onToggleLens) {
                     HStack(spacing: metrics.space(4)) {
@@ -564,7 +571,7 @@ struct TickerFluidLensView: View {
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .lens),
-            maxSize: CGSize(width: 1320, height: 920),
+            maxSize: CGSize(width: 3200, height: 1800),
             showCornerGrip: true,
             onBegin: onResizeBegin,
             onResize: onResize,
@@ -615,6 +622,21 @@ struct TickerFluidLensView: View {
                     .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
                 }
                 .help("Expandir em Teatro Fullscreen")
+            }
+            if let controller,
+               let itemID,
+               let liveItem = controller.store.items.first(where: { $0.id == itemID }) {
+                Button {
+                    controller.archiveItem(liveItem)
+                } label: {
+                    Image(systemName: "archivebox")
+                        .font(.system(size: metrics.icon(12), weight: .semibold))
+                        .foregroundStyle(palette.secondaryText)
+                        .frame(width: metrics.controlHeight(26), height: metrics.controlHeight(26))
+                        .background(Color.white.opacity(0.07), in: Circle())
+                }
+                .help("Arquivar card (E)")
+                .accessibilityLabel("Arquivar card")
             }
             Button(action: onDockInline) {
                 HStack(spacing: metrics.space(4)) {

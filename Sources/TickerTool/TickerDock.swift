@@ -18,8 +18,6 @@ struct TickerDock: View {
     @State private var copied = false
     @State private var drawerRevealed = false
     @State private var drawerPinnedOpen = false
-    @State private var hoverOpenTask: Task<Void, Never>?
-    @State private var hoverCloseTask: Task<Void, Never>?
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
 
     private var store: TickerStore { controller.store }
@@ -57,6 +55,7 @@ struct TickerDock: View {
         return drawerRevealed || drawerPinnedOpen || !draft.inputText.isEmpty
             || draft.pendingInputActionID != nil || replyAction != nil
             || voice.state.isListening || focused == .note
+            || !controller.conversation(item).isEmpty || controller.engine.thinking.contains(item.id)
     }
 
     private var dock: some View {
@@ -72,7 +71,8 @@ struct TickerDock: View {
         .modifier(TickerDraftFocus(draft: draft, focused: $focused, owns: { $0 == .note }))
         .onChange(of: draft.inputText) { draft.commitFeedback = nil }
         .onChange(of: item.id) { _, _ in
-            if !item.canReachSender { controller.talkTarget = .localAI }
+            // Always default back to private AI on card change so messages never accidentally route to a worker.
+            controller.talkTarget = .localAI
             drawerRevealed = false
             drawerPinnedOpen = false
         }
@@ -157,21 +157,6 @@ struct TickerDock: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: shouldShowComposerDrawer)
-        .onHover { hovering in
-            if hovering {
-                hoverCloseTask?.cancel()
-            } else if !drawerPinnedOpen && draft.inputText.isEmpty && focused != .note && !voice.state.isListening {
-                hoverOpenTask?.cancel()
-                hoverCloseTask?.cancel()
-                hoverCloseTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(360))
-                    guard !Task.isCancelled else { return }
-                    if !drawerPinnedOpen && draft.inputText.isEmpty && focused != .note && !voice.state.isListening {
-                        drawerRevealed = false
-                    }
-                }
-            }
-        }
     }
 
     private var calmActionRow: some View {
@@ -206,8 +191,6 @@ struct TickerDock: View {
 
             if !shouldShowComposerDrawer {
                 Button {
-                    hoverOpenTask?.cancel()
-                    hoverCloseTask?.cancel()
                     drawerPinnedOpen = true
                     drawerRevealed = true
                     host.window?.makeKeyAndOrderFront(nil)
@@ -228,29 +211,19 @@ struct TickerDock: View {
                     .background(Color.white.opacity(0.08), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.13), lineWidth: 0.75))
                 }
-                .help("Passe o mouse ou clique para trocar ideia com sua IA ou responder ao agente")
-                .onHover { hovering in
-                    hoverOpenTask?.cancel()
-                    if hovering {
-                        hoverCloseTask?.cancel()
-                        hoverOpenTask = Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(180))
-                            guard !Task.isCancelled else { return }
-                            drawerRevealed = true
-                        }
-                    }
-                }
+                .help("Clique para trocar ideia com sua IA ou responder ao agente")
             }
         }
     }
 
     private func calmDecisionButton(_ action: TickerCardAction) -> some View {
-        let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : .primaryMint)
+        let sheetMeta = decisionSheetLabel(for: action)
+        let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : (sheetMeta.isIncomplete ? .warning : .primaryMint))
         let isPlain = action.style == .secondary
         return Button {
             send(action)
         } label: {
-            Text(action.label)
+            Text(sheetMeta.label)
                 .font(metrics.font(13.5, weight: .semibold))
                 .lineLimit(1)
                 .fixedSize()
@@ -572,7 +545,9 @@ struct TickerDock: View {
         guard !text.isEmpty else { return }
         if prepared != nil {
             draft.commitFeedback = "Clique em Enviar para confirmar."
-        } else if item.streamID == nil, let action = draft.keyboardAction(in: actions, command: false) {
+        } else if item.streamID == nil,
+                  draft.pendingInputActionID != nil || effectiveTarget == .worker,
+                  let action = draft.keyboardAction(in: actions, command: false) {
             send(action)
         } else if effectiveTarget == .worker, item.canReachSender {
             let words = text
