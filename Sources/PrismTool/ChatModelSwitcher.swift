@@ -131,7 +131,7 @@ struct PrismModelCommandOverlay: View {
     private var results: [Search.Row] {
         let providers: [MiniBoxAIBackend] = [
             .openAICompatible, .splashLocal, .ollama, .lmStudio, .codexCLI, .claudeCLI, .piCLI, .customCLI,
-            .openAI, .anthropic, .gemini, .openRouter
+            .openAI, .anthropic, .gemini, .grok, .openRouter
         ]
         var rows = MiniBoxSplashTier.allCases.filter { splash.installedTiers.contains($0) }.map(Search.Row.init(tier:))
         for backend in providers {

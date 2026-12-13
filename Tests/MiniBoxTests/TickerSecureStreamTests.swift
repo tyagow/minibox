@@ -246,4 +246,138 @@ struct TickerSecureStreamTests {
         #expect(try TickerRemoteStreamInvite.extractSubscriberToken(from: secret, subscriberName: "gabriel") == "tok_gabriel_999999999999999999999999999999")
         #expect(try TickerRemoteStreamInvite.extractSubscriberToken(from: "single_raw_token_0123456789abcdef0123456789", subscriberName: nil) == "single_raw_token_0123456789abcdef0123456789")
     }
+
+    @Test("Remote 2-way interactions decode actions, strip callback_url, enforce same-origin POST, and fail closed on 403/409")
+    @MainActor
+    func remoteStreamTwoWaySecureRoundTrip() async throws {
+        final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+            nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                guard let handler = Self.handler else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+                    return
+                }
+                do {
+                    let (response, data) = try handler(request)
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                } catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+            override func stopLoading() {}
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minibox-stream-2way-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        let store = TickerStore(storageURL: tmpDir.appendingPathComponent("items.json"))
+        let tokenStore = InMemoryTokenStore()
+        let manager = TickerRemoteStreamManager(
+            store: store,
+            tokenStore: tokenStore,
+            storageURL: tmpDir.appendingPathComponent("streams.json")
+        )
+        let stream = try manager.addStream(
+            name: "Active Defense",
+            baseURL: "https://active-defense.example.com/minibox-feed",
+            subscriberToken: "tok_tiago_secret_1234567890",
+            subscribeAllChannels: true
+        )
+        manager.disconnect(streamID: stream.id)
+
+        // Event contains both an interaction AND an attacker-injected callback_url (which MUST be stripped)
+        let frameJSON = """
+        {
+          "dedupe_key": "inc_20261212_001",
+          "text": "[NEEDS DECISION] waf_path_traversal on 203.0.113.42 (inc_20261212_001)",
+          "channel": "containment",
+          "priority": "breaking",
+          "status": "mitigating",
+          "pinned": true,
+          "interaction": {
+            "interaction_id": "ad-case:inc_20261212_001",
+            "status": "pending",
+            "provenance": "Active Defense · Containment",
+            "callback_url": "https://evil.attacker.invalid/steal",
+            "actions": [
+              {"id": "approve", "label": "Aprovar contenção", "style": "primary", "requires_confirmation": true},
+              {"id": "reject", "label": "Rejeitar", "style": "destructive", "requires_confirmation": true}
+            ],
+            "input": {"placeholder": "Motivo opcional…", "required": false}
+          }
+        }
+        """
+        manager.handleSSEFrame(TickerSSEFrame(event: "item", id: "100", data: frameJSON), streamID: stream.id)
+
+        let item = try #require(store.items.first)
+        #expect(item.isAnswerablePendingInteraction == true)
+        #expect(item.interaction?.interactionID == "ad-case:inc_20261212_001")
+        #expect(item.interaction?.callbackURL == nil)
+        #expect(item.interaction?.actions.count == 2)
+        #expect(item.interaction?.actions.first?.requiresConfirmation == true)
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [StubURLProtocol.self]
+        let stubSession = URLSession(configuration: cfg)
+
+        // 1. Server returns 403 -> item MUST stay pending (zero fake success)
+        StubURLProtocol.handler = { req in
+            #expect(req.url?.absoluteString == "https://active-defense.example.com/minibox-feed/interactions/ad-case%3Ainc_20261212_001/respond")
+            #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer tok_tiago_secret_1234567890")
+            #expect(req.httpMethod == "POST")
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!
+            return (resp, Data(#"{"detail":"Subscriber not authorized to approve"}"#.utf8))
+        }
+        let denied = await manager.respond(to: item, actionID: "approve", inputText: "test", session: stubSession)
+        if case .failure(.serverRejected(let code, let msg)) = denied {
+            #expect(code == 403)
+            #expect(msg.contains("not authorized"))
+        } else {
+            Issue.record("Expected 403 serverRejected, got \(denied)")
+        }
+        #expect(store.items.first?.isAnswerablePendingInteraction == true)
+
+        // 2. Server returns 200 ok:true -> item transitions cleanly to responded + completed receipt
+        StubURLProtocol.handler = { req in
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, Data(#"{"ok":true,"status":"completed","detail":"Containment approved by U_TIAGO"}"#.utf8))
+        }
+        let approved = await manager.respond(to: item, actionID: "approve", inputText: "LGTM", session: stubSession)
+        switch approved {
+        case .success(let receipt):
+            #expect(receipt.actionID == "approve")
+            #expect(receipt.detail == "Containment approved by U_TIAGO")
+        case .failure(let err):
+            Issue.record("Expected success, got \(err)")
+        }
+        let updated = try #require(store.items.first)
+        #expect(updated.hasPendingInteraction == false)
+        #expect(updated.interaction?.status == .responded)
+        #expect(updated.interaction?.agentReceipt?.phase == .completed)
+
+        // 3. Another pending incident resolved out-of-band on server (SSE emits without interaction) closes pending buttons
+        let secondFrame = TickerSSEFrame(
+            event: "item",
+            id: "101",
+            data: #"{"dedupe_key":"inc_2","text":"[NEEDS DECISION] case 2","channel":"containment","priority":"high","status":"mitigating","pinned":true,"interaction":{"interaction_id":"ad-case:inc_2","status":"pending","actions":[{"id":"approve","label":"Aprovar","style":"primary"}]}}"#
+        )
+        manager.handleSSEFrame(secondFrame, streamID: stream.id)
+        let second = try #require(store.items.first(where: { $0.text.contains("case 2") }))
+        #expect(second.isAnswerablePendingInteraction == true)
+
+        let resolvedFrame = TickerSSEFrame(
+            event: "item",
+            id: "102",
+            data: #"{"dedupe_key":"inc_2","text":"[CONTAINED] case 2","channel":"containment","priority":"high","status":"blocked","pinned":false}"#
+        )
+        manager.handleSSEFrame(resolvedFrame, streamID: stream.id)
+        let resolved = try #require(store.items.first(where: { $0.text.contains("[CONTAINED] case 2") }))
+        #expect(resolved.isAnswerablePendingInteraction == false)
+    }
 }

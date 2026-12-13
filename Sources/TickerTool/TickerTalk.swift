@@ -121,9 +121,10 @@ extension TickerHUDController {
         let draft = store.decisions.draft(for: item)
         let context = context(for: item).text
         let consent = TickerInferenceConsent(draft: draft, store: store, expectedContext: context)
+        let chosenModel = selectedTalkModel
         draft.inputText = ""
         return Task {
-            switch await engine.talk(words, about: item, context: context, consent: consent) {
+            switch await engine.talk(words, about: item, context: context, consent: consent, modelOverride: chosenModel) {
             case .sender: askSender(words, about: item)
             case .choose(let id): store.decisions.draft(for: item).prepare(.init(actionID: id, note: "", confidenceLabel: ""), for: item)
             case .answer, nil: break

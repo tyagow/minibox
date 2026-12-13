@@ -983,7 +983,7 @@ public actor PrismHarnessRunner {
 
         let (raw, ttftMs): (String, Int)
         switch effectiveProfile.backend {
-        case .splashLocal, .ollama, .lmStudio, .openAI, .gemini, .openRouter, .openAICompatible:
+        case .splashLocal, .ollama, .lmStudio, .openAI, .gemini, .grok, .openRouter, .openAICompatible:
             let messages = PrismMultimodalPayloadBuilder.openAIMultiTurnMessages(
                 system: system,
                 selectedText: effectiveSelectedText,

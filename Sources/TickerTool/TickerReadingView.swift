@@ -2,32 +2,53 @@ import AppKit
 import MiniBoxCore
 import SwiftUI
 
-/// One message, from the answer to the proof: the sentence, the facts, what is missing, the card, the original text.
+/// One message, from the headline to the rendered Markdown proof and structured cards.
 /// The conversation about it comes after, in `TickerConversationView`.
 struct TickerReadingView: View {
     @Environment(\.miniboxScale) private var metrics
     let item: TickerItem
     let controller: TickerHUDController
     let palette: TickerHUDPalette
-    @State private var showOriginal = false
+    @State private var showRawSource = false
     @State private var copied = false
 
     private var store: TickerStore { controller.store }
     private var reader: TickerReader { controller.reader }
     private var reading: MiniBoxReading? { reader.reading(for: item) }
-    private var canAnswer: Bool { item.hasPendingInteraction && item.streamID == nil }
+    private var canAnswer: Bool { item.isAnswerablePendingInteraction }
+
+    private var richBody: String {
+        let title = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let details = item.details?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let full = item.fullContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var parts: [String] = []
+        if !details.isEmpty, details != title, !full.contains(details) {
+            parts.append(details)
+        }
+        if !full.isEmpty, full != title {
+            parts.append(full)
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
     private var original: String {
         [item.text, item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n\n")
     }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(16)) {
+        VStack(alignment: .leading, spacing: metrics.space(14)) {
             summary
-            if let facts = reading?.facts, !facts.isEmpty { factGrid(facts) }
+            if richBody.isEmpty, let facts = reading?.facts, !facts.isEmpty {
+                factGrid(facts)
+            }
             if canAnswer { missing }
             if item.visual != nil || item.interaction?.blocks.isEmpty == false {
                 TickerDynamicCardView(item: item, style: palette.visualStyle, store: store)
             }
-            originalText
+            if !richBody.isEmpty {
+                renderedBody
+            }
+            footerTools
         }
         .foregroundStyle(palette.primaryText)
         .task(id: TickerReader.key(item)) { reader.read(item) }
@@ -37,13 +58,28 @@ struct TickerReadingView: View {
 
     private var summary: some View {
         let title = controller.engine.cleanLayer1Title(for: item, followsThread: false)
-        // A question keeps the sender's own words, also after the answer. Everything else leads with the reading.
         let isQuestion = item.interaction != nil
-        let headline = isQuestion ? title : reading?.sentence ?? title
+        let hasBody = !richBody.isEmpty
+        // Keep the sender's headline whenever there is a real body or a decision; use the AI reading for bare updates.
+        let headline = (isQuestion || hasBody) ? title : (reading?.sentence ?? title)
+        let showQuickDigest: Bool = {
+            guard let sentence = reading?.sentence.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !sentence.isEmpty,
+                  sentence.lowercased() != headline.lowercased() else { return false }
+            return isQuestion || richBody.count > 260
+        }()
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
             HStack(spacing: metrics.space(8)) {
                 (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).lineLimit(1)
                     .foregroundStyle(palette.secondaryText).help("#" + item.channel)
+                if item.streamID != nil, item.isAnswerablePendingInteraction {
+                    Text("2-Way seguro")
+                        .font(metrics.font(10.5, weight: .semibold))
+                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .padding(.horizontal, metrics.space(7))
+                        .padding(.vertical, metrics.space(2))
+                        .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
+                }
                 Spacer(minLength: 0)
                 if !isQuestion && reader.placement(item) == .goodToKnow {
                     Button {
@@ -67,16 +103,25 @@ struct TickerReadingView: View {
             Text(headline)
                 .font(metrics.font(20, weight: .bold, design: controller.config.fontStyle.fontDesign))
                 .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            if isQuestion, let reading {
-                Text(reading.sentence).font(metrics.font(.body)).foregroundStyle(palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if showQuickDigest, let reading {
+                Text(reading.sentence)
+                    .font(metrics.font(.callout))
+                    .foregroundStyle(palette.secondaryText)
+                    .padding(.leading, metrics.space(10))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(.mint.opacity(0.7)).frame(width: 2.5)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
             if reader.placement(item) == .filtered {
                 HStack(spacing: metrics.space(8)) {
                     Text("Filtrada: " + (reading?.reason ?? "rotina"))
                     Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint)
                 }.font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
-            } else if let note { Text(note).font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText) }
+            } else if let note, !hasBody {
+                Text(note).font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText)
+            }
         }
     }
 
@@ -85,7 +130,7 @@ struct TickerReadingView: View {
             return reading.isPartial ? "Mensagem muito longa: sua IA leu só o começo e o fim." : nil
         }
         if reader.isReading(item) { return "Sua IA local está lendo…" }
-        return reader.hasFailed(item) ? "Sua IA local não respondeu. Veja o texto original abaixo." : nil
+        return reader.hasFailed(item) ? "Sua IA local não respondeu." : nil
     }
 
     private func factGrid(_ facts: [MiniBoxReading.Fact]) -> some View {
@@ -111,42 +156,55 @@ struct TickerReadingView: View {
         }
     }
 
-    // MARK: - The proof
+    // MARK: - Rendered Markdown body
 
-    @ViewBuilder private var originalText: some View {
+    private var renderedBody: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
+        return MiniBoxMarkdownView(markdown: richBody, accent: .mint)
+            .padding(metrics.space(14))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.card, in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 1))
+    }
+
+    // MARK: - Quiet utilities (copy + optional raw source)
+
+    @ViewBuilder private var footerTools: some View {
         let text = original
         let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
-        // Without a reading, the original is the only truth on screen.
-        let open = showOriginal || (reading == nil && !controller.isBare(item) && !reader.isReading(item))
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
-            Button { showOriginal = !open } label: {
-                HStack(spacing: metrics.space(6)) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small)
-                    Text(lines == 1 ? "Ver original" : "Ver original (\(lines) linhas)")
-                }.foregroundStyle(palette.secondaryText).contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            HStack(spacing: metrics.space(12)) {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(text, forType: .string)
+                } label: {
+                    Label(copied ? "Copiado" : "Copiar", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                .foregroundStyle(.mint)
+
+                if !richBody.isEmpty {
+                    Button { showRawSource.toggle() } label: {
+                        HStack(spacing: metrics.space(5)) {
+                            Image(systemName: showRawSource ? "chevron.down" : "chevron.right").imageScale(.small)
+                            Text(lines == 1 ? "Texto bruto" : "Texto bruto (\(lines) linhas)")
+                        }
+                        .foregroundStyle(palette.tertiaryText)
+                    }
+                }
+                Spacer(minLength: 0)
             }
-            if open {
-                if let quote = reading?.quote {
-                    Text("“\(quote)”").italic().textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, metrics.space(12))
-                        .overlay(alignment: .leading) { Capsule().fill(.mint).frame(width: 3) }
-                        .help("Trecho que prova a leitura")
-                }
-                let blocks = controller.engine.blocks(for: item)
-                if !blocks.isEmpty {
-                    TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, inferredBlocks: blocks)
-                }
-                VStack(alignment: .leading, spacing: metrics.space(8)) {
-                    Text(verbatim: text).font(metrics.font(.mono)).foregroundStyle(palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(copied ? "Copiado" : "Copiar") {
-                        NSPasteboard.general.clearContents()
-                        copied = NSPasteboard.general.setString(text, forType: .string)
-                    }.font(metrics.font(.caption)).foregroundStyle(.mint)
-                }
-                .padding(metrics.space(12)).background(palette.card, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
+            .font(metrics.font(.caption))
+
+            if showRawSource {
+                Text(verbatim: text)
+                    .font(metrics.font(.mono))
+                    .foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(metrics.space(12))
+                    .background(palette.card, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
             }
-        }.font(metrics.font(.callout))
+        }
     }
 }

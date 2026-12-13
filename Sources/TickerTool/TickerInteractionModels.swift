@@ -780,6 +780,7 @@ public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
     public var style: TickerActionStyle
     public var hotkey: String?
     public var requiresInput: Bool
+    public var requiresConfirmation: Bool
     public var closesCard: Bool
 
     public init(
@@ -789,6 +790,7 @@ public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
         style: TickerActionStyle = .secondary,
         hotkey: String? = nil,
         requiresInput: Bool = false,
+        requiresConfirmation: Bool = false,
         closesCard: Bool = true
     ) {
         let cleanedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -803,12 +805,14 @@ public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
         let cleanedHotkey = hotkey?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.hotkey = (cleanedHotkey?.isEmpty == false) ? String(cleanedHotkey!.prefix(2)) : nil
         self.requiresInput = requiresInput
+        self.requiresConfirmation = requiresConfirmation
         self.closesCard = closesCard
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, label, title, symbol, icon, style, hotkey
         case requiresInput, requires_input
+        case requiresConfirmation, requires_confirmation
         case closesCard, closes_card
     }
 
@@ -825,6 +829,9 @@ public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
         let requiresInput = try c.decodeIfPresent(Bool.self, forKey: .requires_input)
             ?? c.decodeIfPresent(Bool.self, forKey: .requiresInput)
             ?? false
+        let requiresConfirmation = try c.decodeIfPresent(Bool.self, forKey: .requires_confirmation)
+            ?? c.decodeIfPresent(Bool.self, forKey: .requiresConfirmation)
+            ?? false
         let closesCard = try c.decodeIfPresent(Bool.self, forKey: .closes_card)
             ?? c.decodeIfPresent(Bool.self, forKey: .closesCard)
             ?? true
@@ -835,6 +842,7 @@ public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
             style: TickerActionStyle.normalized(from: rawStyle),
             hotkey: hotkey,
             requiresInput: requiresInput,
+            requiresConfirmation: requiresConfirmation,
             closesCard: closesCard
         )
     }
@@ -847,6 +855,9 @@ public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
         try c.encode(style, forKey: .style)
         try c.encodeIfPresent(hotkey, forKey: .hotkey)
         try c.encode(requiresInput, forKey: .requires_input)
+        if requiresConfirmation {
+            try c.encode(requiresConfirmation, forKey: .requires_confirmation)
+        }
         try c.encode(closesCard, forKey: .closes_card)
     }
 
@@ -863,6 +874,9 @@ public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
         let requiresInput = TickerInteractionRuntime.parseBool(dict["requires_input"])
             ?? TickerInteractionRuntime.parseBool(dict["requiresInput"])
             ?? false
+        let requiresConfirmation = TickerInteractionRuntime.parseBool(dict["requires_confirmation"])
+            ?? TickerInteractionRuntime.parseBool(dict["requiresConfirmation"])
+            ?? false
         let closesCard = TickerInteractionRuntime.parseBool(dict["closes_card"])
             ?? TickerInteractionRuntime.parseBool(dict["closesCard"])
             ?? true
@@ -873,6 +887,7 @@ public struct TickerCardAction: Identifiable, Codable, Equatable, Sendable {
             style: style,
             hotkey: hotkey,
             requiresInput: requiresInput,
+            requiresConfirmation: requiresConfirmation,
             closesCard: closesCard
         )
     }

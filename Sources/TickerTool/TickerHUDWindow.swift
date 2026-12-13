@@ -50,6 +50,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// The window was hidden and an arrival opened it. It may hide again by itself.
     private var wokeItself = false
     public var routeCommand: ((String, TickerItem?, UInt64) async -> Void)?
+    public var onOpenAISettings: (@MainActor () -> Void)?
     private var hudPanel: TickerHUDPanel?
     private var quickPostPanel: TickerQuickPostPanel?
     private var expiryTimer: Timer?
@@ -63,7 +64,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     private let defaults: UserDefaults
     /// The view and its options, kept for this place only.
     var layout: TickerRadarLayout { didSet { if layout != oldValue { layout.save(place, to: defaults) } } }
+    /// Optional explicit AI model chosen in the Radar card composer (`nil` = private M5 Max / local Mac).
+    var selectedTalkModel: MiniBoxAIProfile? {
+        didSet { saveTalkModel() }
+    }
     private static let frameKey = "minibox.ticker.surfaceFrame"
+    private static let talkModelKey = "minibox.ticker.talkModelProfile"
 
     /// 1 to 7, in the order of the icons.
     func presentView(key: String) -> Bool {
@@ -96,7 +102,23 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         if let value = defaults.string(forKey: Self.frameKey) {
             savedFrame = NSRectFromString(value)
         }
+        if let data = defaults.data(forKey: Self.talkModelKey),
+           let decoded = try? JSONDecoder().decode(MiniBoxAIProfile.self, from: data) {
+            selectedTalkModel = decoded
+        }
         voice.onTranscript = { [weak self] text, _ in self?.command = text }
+    }
+
+    private func saveTalkModel() {
+        guard let selectedTalkModel else {
+            defaults.removeObject(forKey: Self.talkModelKey)
+            return
+        }
+        var sanitized = selectedTalkModel
+        sanitized.apiKey = ""
+        if let data = try? JSONEncoder().encode(sanitized) {
+            defaults.set(data, forKey: Self.talkModelKey)
+        }
     }
 
     /// The order on screen. J and K never stop on a row that is not visible.

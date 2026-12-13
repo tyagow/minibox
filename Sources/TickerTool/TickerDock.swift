@@ -2,8 +2,8 @@ import AppKit
 import MiniBoxCore
 import SwiftUI
 
-/// The bottom of an open message: one line of status, one field, and the sender's buttons.
-/// Return always does something: the private AI answers, or the words go to the sender. Only a button decides.
+/// The bottom of an open message: one line of status, one field with model selector, and the sender's buttons.
+/// Return always does something: the selected AI answers, or the words go to the sender. Only a button decides.
 struct TickerDock: View {
     @Environment(\.miniboxScale) private var metrics
     let controller: TickerHUDController
@@ -12,11 +12,12 @@ struct TickerDock: View {
     @Bindable var draft: TickerDecisionSession.Draft
     @State private var host = TickerHostWindowBox()
     @State private var copied = false
+    @State private var isSendingRemote = false
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
 
     private var store: TickerStore { controller.store }
     private var voice: TickerVoiceInputController { controller.decisionVoice }
-    private var isOpen: Bool { item.hasPendingInteraction && item.streamID == nil }
+    private var isOpen: Bool { item.isAnswerablePendingInteraction }
     private var text: String { draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// The open question stays frozen, but receipts advance in place.
     private var live: TickerItem {
@@ -47,14 +48,25 @@ struct TickerDock: View {
     private var dock: some View {
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             status
-            if let prepared { confirmation(prepared) }
-            else if draft.inputText.isEmpty { suggestions }
-            else { TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item)) }
+            if isSendingRemote {
+                HStack(spacing: metrics.space(8)) {
+                    ProgressView().controlSize(.small)
+                    Text("Enviando decisão segura para \(item.source)…")
+                        .font(metrics.font(.callout))
+                        .foregroundStyle(palette.secondaryText)
+                }
+            } else if let prepared {
+                confirmation(prepared)
+            } else if draft.inputText.isEmpty {
+                suggestions
+            } else {
+                TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item))
+            }
             field
             if let error = voice.state.errorMessage ?? draft.commitFeedback {
                 Text(error).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.signalAmber).fixedSize(horizontal: false, vertical: true)
             }
-            if isOpen, prepared == nil { buttons }
+            if isOpen, prepared == nil, !isSendingRemote { buttons }
         }
         .foregroundStyle(palette.primaryText)
         .background(TickerHostWindowBinder(box: host))
@@ -71,7 +83,7 @@ struct TickerDock: View {
                 HStack(spacing: metrics.space(7)) {
                     Circle().fill(line.tone.color).frame(width: 7, height: 7)
                     Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
-                    if line.tone == .waiting, let state, let response = state.response {
+                    if line.tone == .waiting, item.streamID == nil, let state, let response = state.response {
                         Button(copied ? "Copiado" : "Copiar para a IA") { copy(response, of: state) }
                             .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
                     }
@@ -82,6 +94,12 @@ struct TickerDock: View {
 
     private func isListening(_ state: TickerInteractionState?) -> Bool {
         guard let state else { return false }
+        if let streamID = item.streamID {
+            if case .connected = TickerRemoteStreamManager.shared.connectionState(for: streamID) {
+                return true
+            }
+            return false
+        }
         let broker = TickerResponseBroker.shared
         return broker.hasLiveListener(for: state)
             || broker.hasActiveListeners(for: state.interactionID, ownerPrincipalID: state.ownerPrincipalID)
@@ -115,17 +133,20 @@ struct TickerDock: View {
         }
     }
 
-    // MARK: - The field
+    // MARK: - The field + Model Switcher
 
     private var placeholder: String {
         if voice.state.isListening { return "Ouvindo…" }
         if let id = draft.pendingInputActionID, let action = actions.first(where: { $0.id == id }) { return "Escreva e tecle Enter: “\(action.label)”" }
-        if prepared != nil { return "Recado junto (opcional)…" }
+        if prepared != nil { return "Motivo ou recado junto (opcional)…" }
         if replyAction != nil {
             let own = item.interaction?.input?.placeholder ?? ""
             return own.isEmpty ? "Responda para \(item.source)…" : own
         }
-        return item.canReachSender ? "Pergunte ou peça algo…" : "Pergunte à sua IA…"
+        if let customPrompt = item.interaction?.input?.placeholder, !customPrompt.isEmpty {
+            return customPrompt
+        }
+        return item.canReachSender ? "Pergunte ou peça algo…" : "Pergunte à IA sobre este card…"
     }
 
     private var field: some View {
@@ -133,20 +154,143 @@ struct TickerDock: View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(13), style: .continuous)
         let border: Color = listening ? MiniBoxTheme.vermilion : draft.pendingInputActionID != nil ? MiniBoxTheme.signalAmber
             : focused == .note ? .mint.opacity(0.6) : .white.opacity(0.14)
-        return HStack(alignment: .bottom, spacing: metrics.space(6)) {
+        return VStack(alignment: .leading, spacing: metrics.space(6)) {
             TextField(placeholder, text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
                 .textFieldStyle(.plain).font(metrics.font(.body)).lineLimit(1...5)
                 .focused($focused, equals: .note).onSubmit(submit)
-                .frame(minHeight: metrics.controlHeight(28))
-            round(listening ? "stop.fill" : "mic.fill", listening ? "Parar e mandar" : "Falar", isOn: listening, color: MiniBoxTheme.vermilion) {
-                controller.dictate(about: item)
+                .frame(minHeight: metrics.controlHeight(26))
+            HStack(spacing: metrics.space(6)) {
+                modelPicker
+                Spacer(minLength: 0)
+                round(listening ? "stop.fill" : "mic.fill", listening ? "Parar e mandar" : "Falar", isOn: listening, color: MiniBoxTheme.vermilion) {
+                    controller.dictate(about: item)
+                }
+                round("arrow.up", "Mandar (Enter)", isOn: !text.isEmpty, color: .mint, action: submit).disabled(text.isEmpty && !listening)
             }
-            round("arrow.up", "Mandar (Enter)", isOn: !text.isEmpty, color: .mint, action: submit).disabled(text.isEmpty && !listening)
         }
-        .padding(.leading, metrics.space(13)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
+        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
         .background(.white.opacity(0.06), in: shape)
         .overlay(shape.strokeBorder(border, lineWidth: 1))
         .contentShape(shape).onTapGesture { focused = .note }
+    }
+
+    private var activeModelDisplay: (symbol: String, label: String, isCloud: Bool) {
+        guard let selected = controller.selectedTalkModel else {
+            return ("lock.shield", "Privado · Auto", false)
+        }
+        let isPrivate = MiniBoxPrivateEndpoint.isPrivate(selected)
+        let symbol = isPrivate ? (MiniBoxPrivateEndpoint.isRemote(selected) ? "desktopcomputer" : "cpu")
+            : selected.backend.usesHTTP ? "cloud" : "terminal"
+        let modelName = MiniBoxAIProfile.shortName(selected.model)
+        let label = isPrivate
+            ? (MiniBoxPrivateEndpoint.isRemote(selected) ? "M5 Max · \(modelName)" : modelName)
+            : "\(selected.backend.shortName) · \(modelName)"
+        return (symbol, label, !isPrivate && selected.backend.usesHTTP)
+    }
+
+    private var modelPicker: some View {
+        let info = activeModelDisplay
+        let ownServer = MiniBoxPrivateEndpoint.preferredFlashProfile()
+        let splashTiers = MiniBoxSplashTier.allCases.filter { MiniBoxSplashTierState.shared.installedTiers.contains($0) }
+        let cloudBackends: [MiniBoxAIBackend] = [.grok, .anthropic, .gemini, .openAI, .openRouter]
+        let cliBackends: [MiniBoxAIBackend] = [.codexCLI, .claudeCLI, .piCLI]
+
+        return Menu {
+            Button {
+                controller.selectedTalkModel = nil
+            } label: {
+                if controller.selectedTalkModel == nil {
+                    Label("Automático (Sua rede privada)", systemImage: "checkmark")
+                } else {
+                    Text("Automático (Sua rede privada)")
+                }
+            }
+
+            Section("Sua rede (privado)") {
+                if let server = ownServer {
+                    let isSelected = controller.selectedTalkModel?.backend == server.backend
+                        && controller.selectedTalkModel?.model == server.model
+                    Button {
+                        controller.selectedTalkModel = server
+                    } label: {
+                        let name = "M5 Max · \(MiniBoxAIProfile.shortName(server.model))"
+                        if isSelected { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    }
+                }
+                ForEach(splashTiers) { tier in
+                    let profile = MiniBoxAIProfile(backend: .splashLocal, model: tier.defaultModelID, effort: .low, endpointURL: tier.endpointURL)
+                    let isSelected = controller.selectedTalkModel?.backend == .splashLocal
+                        && controller.selectedTalkModel?.model == tier.defaultModelID
+                    Button {
+                        controller.selectedTalkModel = profile
+                    } label: {
+                        let name = "Este Mac · \(tier.displayName)"
+                        if isSelected { Label(name, systemImage: "checkmark") } else { Text(name) }
+                    }
+                }
+            }
+
+            Section("Nuvem (API)") {
+                ForEach(cloudBackends, id: \.self) { backend in
+                    let hasKey = MiniBoxAIKeyVault.resolveKey(for: backend.vaultProvider) != nil
+                    if hasKey {
+                        let catalogModels = MiniBoxModelCatalog.shared.state(
+                            for: backend,
+                            endpointURL: backend.defaultEndpointURL,
+                            apiKey: "",
+                            apiKeyEnvVar: backend.defaultAPIKeyEnvVar
+                        ).models
+                        Menu(backend.shortName) {
+                            ForEach(catalogModels.prefix(8)) { option in
+                                let isSelected = controller.selectedTalkModel?.backend == backend
+                                    && controller.selectedTalkModel?.model == option.id
+                                Button {
+                                    controller.selectedTalkModel = MiniBoxAIProfile(backend: backend, model: option.id, effort: .low)
+                                } label: {
+                                    if isSelected { Label(option.displayName, systemImage: "checkmark") } else { Text(option.displayName) }
+                                }
+                            }
+                        }
+                    } else {
+                        Button("\(backend.shortName) — configurar chave…") {
+                            controller.onOpenAISettings?()
+                        }
+                    }
+                }
+            }
+
+            Section("CLI local") {
+                ForEach(cliBackends, id: \.self) { backend in
+                    let isSelected = controller.selectedTalkModel?.backend == backend
+                    Button {
+                        controller.selectedTalkModel = MiniBoxAIProfile(backend: backend, model: backend.defaultModel, effort: .low)
+                    } label: {
+                        if isSelected { Label(backend.shortName, systemImage: "checkmark") } else { Text(backend.shortName) }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: metrics.space(5)) {
+                Image(systemName: info.symbol)
+                    .font(.system(size: metrics.icon(11), weight: .semibold))
+                Text(info.label)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: metrics.icon(9), weight: .semibold))
+                    .opacity(0.65)
+            }
+            .font(metrics.font(11.5, weight: .medium))
+            .foregroundStyle(info.isCloud ? MiniBoxTheme.signalAmber : palette.secondaryText)
+            .padding(.horizontal, metrics.space(9))
+            .frame(minHeight: metrics.controlHeight(26))
+            .background(.white.opacity(0.07), in: Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(info.isCloud
+              ? "Modelo na nuvem selecionado para conversar sobre este card"
+              : "Escolha qual IA responde suas perguntas neste card")
     }
 
     private func round(_ symbol: String, _ help: String, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
@@ -163,7 +307,7 @@ struct TickerDock: View {
         guard !text.isEmpty else { return }
         if prepared != nil {
             draft.commitFeedback = "Clique em Enviar para confirmar."
-        } else if let action = draft.keyboardAction(in: actions, command: false) {
+        } else if item.streamID == nil, let action = draft.keyboardAction(in: actions, command: false) {
             send(action)
         } else {
             controller.talk(draft.inputText, about: item)
@@ -174,10 +318,10 @@ struct TickerDock: View {
 
     private func confirmation(_ action: TickerCardAction) -> some View {
         TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
-            Text("Enviar “\(action.label)” para \(item.source)?").font(metrics.font(.body).weight(.semibold))
+            Text("Confirmar “\(action.label)” em \(item.source)?").font(metrics.font(.body).weight(.semibold))
                 .frame(minHeight: metrics.controlHeight(28))
-            TickerPill(title: "Enviar", isPrimary: true) { send(action) }
-            TickerPill(title: "Não") { draft.discard() }
+            TickerPill(title: "Confirmar e enviar", isPrimary: true) { send(action, confirmed: true) }
+            TickerPill(title: "Cancelar") { draft.discard() }
         }
     }
 
@@ -204,8 +348,14 @@ struct TickerDock: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            Button("") { if let action = draft.keyboardAction(in: actions, command: true) { send(action) } else { submit() } }
-                .keyboardShortcut(.return, modifiers: .command).opacity(0).accessibilityHidden(true)
+            Button("") {
+                if item.streamID == nil, let action = draft.keyboardAction(in: actions, command: true) {
+                    send(action)
+                } else {
+                    submit()
+                }
+            }
+            .keyboardShortcut(.return, modifiers: .command).opacity(0).accessibilityHidden(true)
         }
     }
 
@@ -213,12 +363,20 @@ struct TickerDock: View {
         !text.isEmpty || draft.formValues.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    private func send(_ action: TickerCardAction) {
-        guard !draft.isSuperseded, !voice.state.isListening, voice.state != .requestingPermission else { return }
+    private func send(_ action: TickerCardAction, confirmed: Bool = false) {
+        guard !draft.isSuperseded, !isSendingRemote, !voice.state.isListening, voice.state != .requestingPermission else { return }
         if action.requiresInput, !hasInput {
             draft.pendingInputActionID = action.id
             host.window?.makeKeyAndOrderFront(nil)
             focused = .note
+            return
+        }
+        if (action.requiresConfirmation || item.streamID != nil), !confirmed, draft.preparedActionID != action.id {
+            draft.prepare(.init(actionID: action.id, note: draft.inputText, confidenceLabel: ""), for: item)
+            return
+        }
+        if item.streamID != nil {
+            sendRemote(action)
             return
         }
         guard let result = store.decisions.commit(draft, actionID: action.id, explicitClick: true, store: store) else { return }
@@ -228,6 +386,32 @@ struct TickerDock: View {
         case .closed(.expired): draft.commitFeedback = "Esta pergunta expirou."
         case .closed, .invalidAction, .notFound: draft.commitFeedback = "Esta pergunta já foi encerrada."
         case .persistenceFailed(let reason): draft.commitFeedback = "Não consegui salvar: \(reason)"
+        }
+    }
+
+    private func sendRemote(_ action: TickerCardAction) {
+        let noteText = text.isEmpty ? nil : text
+        isSendingRemote = true
+        draft.commitFeedback = nil
+        Task {
+            let result = await TickerRemoteStreamManager.shared.respond(
+                to: item,
+                actionID: action.id,
+                actionLabel: action.label,
+                inputText: noteText
+            )
+            isSendingRemote = false
+            switch result {
+            case .success:
+                draft.preparedActionID = nil
+                draft.hasUnconfirmedObserverDraft = false
+                draft.inputText = ""
+                controller.didRespond(to: item.id)
+            case .failure(let error):
+                draft.preparedActionID = nil
+                draft.hasUnconfirmedObserverDraft = false
+                draft.commitFeedback = error.localizedDescription
+            }
         }
     }
 }

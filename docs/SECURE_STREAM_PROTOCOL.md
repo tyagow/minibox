@@ -116,6 +116,31 @@ data: {"dedupe_key":"inc-waf-2026-884"}
 Auth: `Authorization: Bearer <publisher-write-token>` (NEVER give this token to normal subscriber clients).
 - Validates schema, records audit entry (`actor`, `timestamp`, `source_ip`, `dedupe_key`), stores latest state by `dedupe_key`, and fans out `event: item` to all connected SSE subscribers whose opted-in `channels` match.
 
+### E. `POST /interactions/{interaction_id}/respond` — Secure Same-Origin 2-Way Decisions
+Auth: `Authorization: Bearer <subscriber-token>` (server MUST additionally verify an explicit fail-closed approver allowlist such as `DEFENSE_FEED_APPROVER_SLACK_IDS` ∩ `ALLOWED_SLACK_USERS`).
+
+An event in `GET /events` or `GET /stream` may attach an optional `interaction` object:
+```json
+{
+  "interaction": {
+    "interaction_id": "ad-case:inc_20261212_001",
+    "status": "pending",
+    "provenance": "Active Defense · Containment",
+    "expires_at": "2026-12-12T22:15:00Z",
+    "actions": [
+      { "id": "approve", "label": "Aprovar contenção", "style": "primary", "requires_confirmation": true },
+      { "id": "reject", "label": "Rejeitar", "style": "destructive", "requires_confirmation": true }
+    ],
+    "input": { "placeholder": "Motivo opcional para auditoria…", "required": false }
+  }
+}
+```
+**Security invariants enforced by MiniBox:**
+- `callback_url` is NEVER decoded or honored on remote streams. Responses are sent **strictly** to `<stream.baseURL>/interactions/<percentEncodedInteractionID>/respond` (same scheme + host + port, HTTPS required).
+- HTTP redirects are disabled (`willPerformHTTPRedirection -> nil`) so Bearer tokens and approvals can never leak cross-origin.
+- Remote decisions ALWAYS require explicit confirmation in the open card before sending (never 1-click from collapsed rows).
+- Zero fake success: MiniBox marks the decision completed **only** on HTTP `2xx` with `ok != false`; `401`/`403`/`409`/`5xx` leave the card open with the exact server error message.
+
 ---
 
 ## 3. Drop-In Reference Snippets

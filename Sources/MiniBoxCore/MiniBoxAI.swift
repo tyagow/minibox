@@ -14,6 +14,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
     case openAI = "openai"
     case anthropic = "anthropic"
     case gemini = "gemini"
+    case grok = "grok"
     case openRouter = "openrouter"
     // Local Servers
     case splashLocal = "splash"
@@ -34,6 +35,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .openAI: return "OpenAI API"
         case .anthropic: return "Anthropic API (Claude)"
         case .gemini: return "Google Gemini API"
+        case .grok: return "xAI Grok API"
         case .openRouter: return "OpenRouter API"
         case .splashLocal: return "Splash Local"
         case .ollama: return "Ollama Local (127.0.0.1:11434)"
@@ -51,6 +53,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .openAI: return "OpenAI"
         case .anthropic: return "Anthropic"
         case .gemini: return "Gemini"
+        case .grok: return "Grok"
         case .openRouter: return "OpenRouter"
         case .splashLocal: return "Splash"
         case .ollama: return "Ollama"
@@ -68,6 +71,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .openAI: return "gpt-5.2-mini"
         case .anthropic: return "claude-sonnet-4-6"
         case .gemini: return "gemini-2.5-flash"
+        case .grok: return "grok-4"
         case .openRouter: return "anthropic/claude-sonnet-4.6"
         case .splashLocal: return "auto"
         case .ollama: return "qwen3:8b"
@@ -85,6 +89,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .openAI: return MiniBoxAIKeyProvider.openAI.defaultBaseURL
         case .anthropic: return MiniBoxAIKeyProvider.anthropic.defaultBaseURL
         case .gemini: return MiniBoxAIKeyProvider.gemini.defaultBaseURL
+        case .grok: return MiniBoxAIKeyProvider.grok.defaultBaseURL
         case .openRouter: return MiniBoxAIKeyProvider.openRouter.defaultBaseURL
         case .splashLocal: return MiniBoxSplashTier.fast.endpointURL
         case .ollama: return "http://127.0.0.1:11434/v1"
@@ -103,6 +108,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .openAI: return .openAI
         case .anthropic: return .anthropic
         case .gemini: return .gemini
+        case .grok: return .grok
         case .openRouter: return .openRouter
         default: return nil
         }
@@ -110,7 +116,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
 
     public var usesHTTP: Bool {
         switch self {
-        case .openAI, .anthropic, .gemini, .openRouter, .splashLocal, .ollama, .lmStudio, .openAICompatible:
+        case .openAI, .anthropic, .gemini, .grok, .openRouter, .splashLocal, .ollama, .lmStudio, .openAICompatible:
             return true
         case .codexCLI, .claudeCLI, .piCLI, .customCLI:
             return false
@@ -128,7 +134,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
 
     public var requiresAPIKey: Bool {
         switch self {
-        case .openAI, .anthropic, .gemini, .openRouter:
+        case .openAI, .anthropic, .gemini, .grok, .openRouter:
             return true
         default:
             return false
@@ -376,7 +382,7 @@ public final class MiniBoxAIFallbackStore {
         }
 
         // Auto-discover any configured cloud key in MiniBoxAIKeyVault as smart zero-config resilience
-        let autoOrder: [MiniBoxAIBackend] = [.gemini, .openAI, .anthropic, .openRouter]
+        let autoOrder: [MiniBoxAIBackend] = [.gemini, .grok, .openAI, .anthropic, .openRouter]
         for backend in autoOrder where backend != primaryBackend {
             if MiniBoxAIKeyVault.resolveKey(for: backend.vaultProvider, defaults: defaults, environment: environment) != nil {
                 return MiniBoxAIProfile(backend: backend, model: backend.defaultModel, effort: .low)
@@ -919,7 +925,7 @@ public actor MiniBoxAIRunner {
         let (raw, ttftMs): (String, Int)
 
         switch effective.backend {
-        case .splashLocal, .ollama, .lmStudio, .openAI, .gemini, .openRouter, .openAICompatible:
+        case .splashLocal, .ollama, .lmStudio, .openAI, .gemini, .grok, .openRouter, .openAICompatible:
             let messages: [[String: Any]] = [
                 ["role": "system", "content": systemPrompt],
                 ["role": "user", "content": userPrompt]

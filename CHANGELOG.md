@@ -5,6 +5,10 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
+- **Secure same-origin 2-way remote streams** — Remote defense/monitoring streams (such as Active Defense) can now send interactive approval cards with explicit confirmation; responses go strictly to `<stream.baseURL>/interactions/<id>/respond` over HTTPS with Keychain Bearer auth and no HTTP redirects, never trusting arbitrary `callback_url` values, with zero fake success on `401`/`403`/`409`.
+- **Native Obsidian Markdown Radar cards** — Rich cards open immediately with formatted headings, GFM tables, checklists, quotes, and copyable code blocks via `MiniBoxMarkdownView` instead of hiding behind a collapsed raw monospace dump.
+- **Model switcher inside Radar cards** — Every Radar card composer now includes a model selector pill (Automático Privado, M5 Max, Este Mac, xAI Grok, Claude, Gemini, OpenAI, OpenRouter, and local CLIs) so you can pick any configured AI when discussing a card.
+- **xAI Grok provider** — Added native xAI Grok (`https://api.x.ai/v1`, `XAI_API_KEY`, curated `grok-4`, `grok-4-fast`, `grok-3`, `grok-3-mini` + live `/models` discovery) across Key Vault, Settings → IA, Chat, and Radar.
 - **Crisper screen reading & native Vision in the Center (`⌥⇧Space`)** — Switched screen OCR from `.fast` (no language correction) to `.accurate` with language correction and row-preserving table grouping (` | ` between columns), and passes the captured window image directly to Vision models (M5 Max Qwen3.8-Flash) when you click a suggestion so benchmark charts and tables are read directly without OCR distortion.
 - **Adaptive Radar filter (learns from use + voice/personal rules)** — Rescuing a filtered item or quickly archiving 3 unread routine updates learns a visible, removable filter rule; say or type `"filtrar …"` / `"sempre mostrar …"` in the Radar bar (with 1-click Undo), click `"Filtrar parecidos"` on any update, or manage all rules and the live `X/10` usefulness metric in **Ajustes → Radar**. Open decisions are never hidden by any rule.
 

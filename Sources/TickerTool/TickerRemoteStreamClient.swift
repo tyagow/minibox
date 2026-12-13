@@ -334,6 +334,125 @@ public struct TickerSSEByteLineReader: Sendable {
 
 // MARK: - Wire Event Payloads (Safe Strict JSON Decoding)
 
+/// Optional 2-way interactive decision payload from a trusted same-origin remote stream.
+/// Security invariant: NEVER accepts or decodes `callback_url` or arbitrary outbound hosts;
+/// responses are sent strictly to `<stream.baseURL>/interactions/<id>/respond` with Keychain Bearer + no redirects.
+public struct TickerRemoteInteractionPayload: Decodable, Equatable, Sendable {
+    public let interactionID: String
+    public let status: TickerInteractionStatus
+    public let provenance: String?
+    public let expiresAt: Date?
+    public let actions: [TickerCardAction]
+    public let input: TickerCardInputSpec?
+    public let blocks: [TickerWidgetBlock]
+
+    private enum CodingKeys: String, CodingKey {
+        case interactionID, interaction_id, id
+        case status
+        case provenance
+        case expiresAt, expires_at
+        case actions
+        case input
+        case blocks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = (try c.decodeIfPresent(String.self, forKey: .interaction_id)
+            ?? c.decodeIfPresent(String.self, forKey: .interactionID)
+            ?? c.decodeIfPresent(String.self, forKey: .id)
+            ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.interactionID = rawID
+        let rawStatus = (try c.decodeIfPresent(String.self, forKey: .status) ?? "pending")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.status = TickerInteractionStatus(rawValue: rawStatus) ?? .pending
+        self.provenance = try c.decodeIfPresent(String.self, forKey: .provenance)
+        let rawExpires = try c.decodeIfPresent(String.self, forKey: .expires_at)
+            ?? c.decodeIfPresent(String.self, forKey: .expiresAt)
+        self.expiresAt = rawExpires.flatMap(Self.parseISO8601)
+        self.actions = (try? c.decodeIfPresent([TickerCardAction].self, forKey: .actions)) ?? []
+        self.input = try? c.decodeIfPresent(TickerCardInputSpec.self, forKey: .input)
+        let decodedBlocks = (try? c.decodeIfPresent([TickerWidgetBlock].self, forKey: .blocks)) ?? []
+        self.blocks = decodedBlocks.filter { block in
+            switch block {
+            case .callout, .keyValue, .codeDiff, .progress:
+                return true
+            case .checklist, .choiceGroup, .textInput:
+                return false
+            }
+        }
+    }
+
+    private static func parseISO8601(_ raw: String) -> Date? {
+        let frac = ISO8601DateFormatter()
+        frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = frac.date(from: raw) { return d }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: raw)
+    }
+}
+
+public struct TickerRemoteStreamResponseReceipt: Equatable, Sendable {
+    public let interactionID: String
+    public let responseID: String
+    public let actionID: String
+    public let status: String
+    public let detail: String?
+
+    public init(interactionID: String, responseID: String, actionID: String, status: String, detail: String?) {
+        self.interactionID = interactionID
+        self.responseID = responseID
+        self.actionID = actionID
+        self.status = status
+        self.detail = detail
+    }
+}
+
+public enum TickerRemoteStreamRespondError: Error, LocalizedError, Equatable, Sendable {
+    case missingStream
+    case missingInteraction
+    case invalidAction
+    case missingToken
+    case unsafeOrigin
+    case serverRejected(statusCode: Int, message: String)
+    case networkFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .missingStream:
+            return "Stream remoto não encontrado."
+        case .missingInteraction:
+            return "Esta decisão não está mais aberta."
+        case .invalidAction:
+            return "Ação inválida para esta decisão."
+        case .missingToken:
+            return "Token do stream ausente no Keychain. Reconecte em Ajustes → Radar."
+        case .unsafeOrigin:
+            return "Destino bloqueado: resposta só pode ir para a mesma origem HTTPS do stream."
+        case .serverRejected(let code, let message):
+            return message.isEmpty ? "Servidor recusou a resposta (HTTP \(code))." : "\(message) (HTTP \(code))"
+        case .networkFailed(let reason):
+            return "Falha de rede ao enviar resposta: \(reason)"
+        }
+    }
+}
+
+/// Blocks HTTP redirects on remote 2-way respond calls so Bearer tokens and decisions can never leak cross-origin.
+private final class TickerRemoteNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = TickerRemoteNoRedirectDelegate()
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
     public let text: String
     public let details: String?
@@ -350,8 +469,10 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
     public let visual: TickerVisualPayload?
     public let fullContent: String?
     /// Read-only informational blocks only (`callout`, `key_value`, `code_diff`, `progress`).
-    /// Security: read-only remote streams are never permitted to inject outbound webhooks or interactive exfiltration forms.
+    /// Security: remote streams are never permitted to inject outbound webhooks or interactive exfiltration forms.
     public let blocks: [TickerWidgetBlock]
+    /// Optional same-origin 2-way approval interaction (strictly no `callback_url`).
+    public let interaction: TickerRemoteInteractionPayload?
 
     private enum CodingKeys: String, CodingKey {
         case text, title, headline
@@ -367,6 +488,7 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
         case pinned
         case visual
         case blocks
+        case interaction
     }
 
     public init(from decoder: Decoder) throws {
@@ -414,6 +536,7 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
                 return false
             }
         }
+        self.interaction = try? c.decodeIfPresent(TickerRemoteInteractionPayload.self, forKey: .interaction)
     }
 
     private static func mapPriority(_ raw: String?) -> TickerPriority {
@@ -1129,19 +1252,35 @@ public final class TickerRemoteStreamManager {
         guard stream.accepts(channel: channel, priority: event.priority) else { return nil }
 
         let scopedDedupeKey = event.dedupeKey.map { "stream:\(streamID.uuidString):\($0)" }
-        // Read-only streams may supply rich `fullContent` and read-only informational `blocks`,
-        // NEVER outbound webhooks or interactive actions/forms.
-        let streamDisplayBlocksInteraction: TickerInteractionState? = !event.blocks.isEmpty
-            ? TickerInteractionState(
+        let streamOwner = "stream:\(streamID.uuidString)"
+        let resolvedInteraction: TickerInteractionState?
+        if let remoteIx = event.interaction, !remoteIx.interactionID.isEmpty, !remoteIx.actions.isEmpty {
+            let mergedBlocks = remoteIx.blocks.isEmpty ? event.blocks : remoteIx.blocks
+            resolvedInteraction = TickerInteractionState(
+                interactionID: remoteIx.interactionID,
+                status: remoteIx.status,
+                provenance: remoteIx.provenance ?? stream.name,
+                ownerPrincipalID: streamOwner,
+                expiresAt: remoteIx.expiresAt,
+                actions: remoteIx.actions,
+                blocks: mergedBlocks,
+                input: remoteIx.input,
+                callbackURL: nil
+            )
+        } else if !event.blocks.isEmpty {
+            // Informational read-only blocks only (no actions, no callbackURL).
+            resolvedInteraction = TickerInteractionState(
                 status: .pending,
                 provenance: stream.name,
-                ownerPrincipalID: "stream:\(streamID.uuidString)",
+                ownerPrincipalID: streamOwner,
                 expiresAt: nil,
                 actions: [],
                 blocks: event.blocks,
                 callbackURL: nil
             )
-            : nil
+        } else {
+            resolvedInteraction = nil
+        }
         let item = store.post(
             text: event.text,
             details: event.details,
@@ -1158,13 +1297,164 @@ public final class TickerRemoteStreamManager {
             symbolName: event.symbolName ?? event.status?.symbolName ?? "shield.lefthalf.filled",
             ttlMinutes: event.ttlMinutes,
             pinned: event.pinned,
-            interaction: streamDisplayBlocksInteraction
+            interaction: resolvedInteraction
         )
 
         if item != nil {
             receivedCountByStream[streamID, default: 0] += 1
         }
         return item
+    }
+
+    // MARK: - Secure Same-Origin 2-Way Response Delivery
+
+    /// Sends a user's explicit decision strictly to the stream's own validated origin
+    /// (`POST <stream.baseURL>/interactions/<interactionID>/respond`) with Keychain Bearer auth and no redirects.
+    /// Zero fake success: local store is updated ONLY when the origin returns HTTP 2xx with `ok != false`.
+    public func respond(
+        to item: TickerItem,
+        actionID: String,
+        actionLabel: String? = nil,
+        inputText: String? = nil,
+        responder: String = "Tiago",
+        session customSession: URLSession? = nil
+    ) async -> Result<TickerRemoteStreamResponseReceipt, TickerRemoteStreamRespondError> {
+        guard let streamID = item.streamID,
+              let stream = streams.first(where: { $0.id == streamID }) else {
+            return .failure(.missingStream)
+        }
+        guard let interaction = item.interaction,
+              interaction.ownerPrincipalID == "stream:\(streamID.uuidString)",
+              interaction.effectiveStatus.isOpen,
+              !interaction.actions.isEmpty else {
+            return .failure(.missingInteraction)
+        }
+        guard let action = interaction.action(id: actionID) else {
+            return .failure(.invalidAction)
+        }
+        guard let token = tokenStore.token(forStreamID: streamID),
+              !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .failure(.missingToken)
+        }
+        guard let baseURL = try? TickerRemoteStreamSecurity.validateBaseURL(
+            stream.baseURL,
+            allowInsecureLocalhost: stream.allowInsecureLocalhost
+        ) else {
+            return .failure(.unsafeOrigin)
+        }
+        let encodedID = interaction.interactionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? interaction.interactionID
+        guard !encodedID.isEmpty,
+              !interaction.interactionID.contains("/"),
+              !interaction.interactionID.contains(".."),
+              let url = URL(string: "\(baseURL.absoluteString)/interactions/\(encodedID)/respond"),
+              TickerRemoteStreamSecurity.shouldAttachBearerToken(imageURL: url, streamBaseURL: baseURL) else {
+            return .failure(.unsafeOrigin)
+        }
+
+        let responseUUID = UUID()
+        let cleanedInput = inputText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLabel = (actionLabel?.isEmpty == false ? actionLabel! : action.label)
+        let respondedAt = Date()
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+
+        var body: [String: Any] = [
+            "interaction_id": interaction.interactionID,
+            "response_id": responseUUID.uuidString,
+            "action_id": action.id,
+            "action_label": resolvedLabel,
+            "responder": responder,
+            "responded_at": iso.string(from: respondedAt)
+        ]
+        if let cleanedInput, !cleanedInput.isEmpty {
+            body["input_text"] = String(cleanedInput.prefix(500))
+        }
+        guard let payloadData = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
+            return .failure(.networkFailed("Falha ao serializar resposta."))
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = payloadData
+
+        let session: URLSession
+        if let customSession {
+            session = customSession
+        } else {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.httpShouldSetCookies = false
+            cfg.timeoutIntervalForRequest = 15
+            session = URLSession(configuration: cfg, delegate: TickerRemoteNoRedirectDelegate.shared, delegateQueue: nil)
+        }
+        defer {
+            if customSession == nil {
+                session.finishTasksAndInvalidate()
+            }
+        }
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return .failure(.networkFailed("Resposta HTTP inválida."))
+            }
+            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            let serverMessage = (json["detail"] as? String)
+                ?? (json["error"] as? String)
+                ?? (json["message"] as? String)
+                ?? ""
+
+            guard (200..<300).contains(http.statusCode) else {
+                let fallbackMsg: String
+                switch http.statusCode {
+                case 401: fallbackMsg = "Token do stream recusado."
+                case 403: fallbackMsg = "Sua conta não está autorizada a aprovar pelo MiniBox."
+                case 404: fallbackMsg = "Servidor ainda não suporta 2-Way neste endpoint."
+                case 409: fallbackMsg = "Esta decisão já foi resolvida ou expirou no servidor."
+                default: fallbackMsg = "Servidor recusou a resposta."
+                }
+                return .failure(.serverRejected(
+                    statusCode: http.statusCode,
+                    message: serverMessage.isEmpty ? fallbackMsg : serverMessage
+                ))
+            }
+
+            if let ok = json["ok"] as? Bool, ok == false {
+                return .failure(.serverRejected(
+                    statusCode: http.statusCode,
+                    message: serverMessage.isEmpty ? "Servidor não confirmou a ação." : serverMessage
+                ))
+            }
+
+            let status = (json["status"] as? String) ?? "completed"
+            let receipt = TickerRemoteStreamResponseReceipt(
+                interactionID: interaction.interactionID,
+                responseID: responseUUID.uuidString,
+                actionID: action.id,
+                status: status,
+                detail: serverMessage.isEmpty ? nil : serverMessage
+            )
+            let userResponse = TickerUserResponse(
+                id: responseUUID,
+                actionID: action.id,
+                actionLabel: resolvedLabel,
+                inputText: (cleanedInput?.isEmpty == false ? cleanedInput : nil),
+                respondedAt: respondedAt
+            )
+            store.recordRemoteStreamResponse(
+                itemID: item.id,
+                streamID: streamID,
+                interactionID: interaction.interactionID,
+                response: userResponse,
+                detail: receipt.detail ?? "\(resolvedLabel) confirmado"
+            )
+            return .success(receipt)
+        } catch {
+            return .failure(.networkFailed(error.localizedDescription))
+        }
     }
 
     // MARK: - Decoding Helpers

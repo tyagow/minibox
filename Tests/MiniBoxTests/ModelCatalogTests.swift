@@ -118,6 +118,53 @@ struct ModelCatalogTests {
         #expect(splashModels.first?.badge == "Local")
     }
 
+    @Test("xAI Grok backend & vault configuration are wired with curated models and API base")
+    func grokProviderConfiguration() {
+        #expect(MiniBoxAIBackend.grok.vaultProvider == .grok)
+        #expect(MiniBoxAIBackend.grok.defaultEndpointURL == "https://api.x.ai/v1")
+        #expect(MiniBoxAIBackend.grok.defaultAPIKeyEnvVar == "XAI_API_KEY")
+        #expect(MiniBoxAIBackend.grok.defaultModel == "grok-4")
+        #expect(MiniBoxAIBackend.grok.requiresAPIKey == true)
+        #expect(MiniBoxAIBackend.grok.usesHTTP == true)
+
+        let curated = MiniBoxModelCatalog.curatedModels(for: .grok).map(\.id)
+        #expect(curated.contains("grok-4"))
+        #expect(curated.contains("grok-4-fast"))
+        #expect(curated.contains("grok-3"))
+        #expect(MiniBoxAIKeyProvider.grok.alternateEnvVars.contains("GROK_API_KEY"))
+    }
+
+    @Test("MiniBoxMarkdownParser parses headings, GFM tables, checklists, lists, blockquotes and code blocks")
+    func markdownParserHandlesRichCards() {
+        let md = """
+        # Revisão do post @partiu
+
+        > Contexto curto do draft
+
+        | Métrica | Valor |
+        | --- | --- |
+        | Engajamento | 4.8% |
+        | Cliques | 312 |
+
+        - [x] Revisar tom
+        - [ ] Publicar agora
+
+        - Ponto A
+        - Ponto B
+
+        ```swift
+        let ok = true
+        ```
+        """
+        let blocks = MiniBoxMarkdownParser.parse(md)
+        #expect(blocks.contains(.heading(level: 1, text: "Revisão do post @partiu")))
+        #expect(blocks.contains(.quote("Contexto curto do draft")))
+        #expect(blocks.contains(.table(headers: ["Métrica", "Valor"], rows: [["Engajamento", "4.8%"], ["Cliques", "312"]])))
+        #expect(blocks.contains(.checklist([.init(checked: true, text: "Revisar tom"), .init(checked: false, text: "Publicar agora")])))
+        #expect(blocks.contains(.list(ordered: false, items: ["Ponto A", "Ponto B"])))
+        #expect(blocks.contains(.code(language: "swift", code: "let ok = true")))
+    }
+
     @Test("MiniBoxModelCatalog returns curated defaults immediately and handles CLI backends without HTTP")
     @MainActor
     func catalogCuratedAndCLIBehavior() async {

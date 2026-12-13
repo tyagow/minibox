@@ -31,6 +31,12 @@ public final class TickerMiniApp: MiniApp {
     public let mcpServer: TickerMCPServer
     /// The app shows where the user connects an AI.
     public var onOpenConnections: (@MainActor () -> Void)?
+    public var onOpenAISettings: (@MainActor () -> Void)? {
+        didSet {
+            hudController.onOpenAISettings = onOpenAISettings
+            mainRadar.onOpenAISettings = onOpenAISettings
+        }
+    }
 
     public init(
         store: TickerStore = .shared,
@@ -389,7 +395,7 @@ extension TickerHUDController {
     func receiveIncoming(_ item: TickerItem, patience: Double = 20) -> Task<Void, Never>? {
         reader.read(item)
         refreshAnswered(item)
-        guard !(item.hasPendingInteraction && item.streamID == nil) else {
+        guard !item.isAnswerablePendingInteraction else {
             alert(item, config.autoPromoteInteractiveToInbox ? true : nil)
             return nil
         }

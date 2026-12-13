@@ -67,7 +67,7 @@ final class TickerDecisionSession {
         }
 
         func prepare(_ reply: TickerDraftReply, for item: TickerItem) {
-            guard !isSuperseded, item.streamID == nil, item.hasPendingInteraction, key == Key(item),
+            guard !isSuperseded, item.isAnswerablePendingInteraction, key == Key(item),
                   item.interaction?.actions.contains(where: { $0.id == reply.actionID }) == true else { return }
             preparedActionID = reply.actionID
             inputText = reply.note

@@ -61,14 +61,35 @@ public final class TickerAILayerEngine {
     // MARK: - One line from the user
 
     /// The private AI answers what the message already says. What only the sender knows comes back as `.sender`.
-    func talk(_ words: String, about item: TickerItem, context: String, consent: TickerInferenceConsent) async -> TickerTalkRoute? {
+    /// When the user explicitly selects a model in the card composer (`modelOverride`), that model answers directly.
+    func talk(
+        _ words: String,
+        about item: TickerItem,
+        context: String,
+        consent: TickerInferenceConsent,
+        modelOverride: MiniBoxAIProfile? = nil
+    ) async -> TickerTalkRoute? {
         guard thinking.insert(item.id).inserted else { return nil }
         defer { thinking.remove(item.id) }
         let line = TickerCoPilotTurn(role: .human, text: words)
         append(line, to: item.id)
         let prompt = TickerTalkRoute.prompt(item, words: words, earlier: (talks[item.id] ?? []).dropLast().suffix(6), context: context)
         let system = TickerTalkRoute.instructions(sender: item.source)
-        let raw = await TickerLocalInferenceGate.shared.withPermit { consent.isCurrent ? await self.infer(system, prompt) : nil }
+        let raw: String?
+        if let override = modelOverride, !TickerInteractionRuntime.isRunningTests {
+            let result = await runTalkOverride(override, system: system, prompt: prompt, consent: consent)
+            switch result {
+            case .ok(let text):
+                raw = text
+            case .failed(let message):
+                if !message.isEmpty {
+                    append(.init(role: .agent, text: message), to: item.id)
+                }
+                return .answer(message)
+            }
+        } else {
+            raw = await TickerLocalInferenceGate.shared.withPermit { consent.isCurrent ? await self.infer(system, prompt) : nil }
+        }
         // Without a usable answer his words still reach someone who can answer.
         let route = TickerTalkRoute.parse(consent.isCurrent ? raw : nil, item: item, sources: prompt)
         switch route {
@@ -77,6 +98,41 @@ public final class TickerAILayerEngine {
         case .choose: break
         }
         return route
+    }
+
+    private enum TalkOverrideOutcome: Sendable {
+        case ok(String)
+        case failed(String)
+    }
+
+    private func runTalkOverride(
+        _ profile: MiniBoxAIProfile,
+        system: String,
+        prompt: String,
+        consent: TickerInferenceConsent
+    ) async -> TalkOverrideOutcome {
+        let execute: @Sendable () async -> TalkOverrideOutcome = {
+            do {
+                let res = try await MiniBoxAIRunner.shared.complete(
+                    profile: profile,
+                    systemPrompt: system,
+                    userPrompt: prompt,
+                    temperature: 0.2,
+                    allowFallback: false
+                )
+                return .ok(res.text)
+            } catch {
+                return .failed("Não consegui responder com \(profile.backend.shortName): \(error.localizedDescription)")
+            }
+        }
+        if MiniBoxPrivateEndpoint.isPrivate(profile) {
+            return await TickerLocalInferenceGate.shared.withPermit {
+                guard consent.isCurrent else { return .failed("") }
+                return await execute()
+            }
+        }
+        guard consent.isCurrent else { return .failed("") }
+        return await execute()
     }
 
     func note(_ text: String, about id: UUID) { append(.init(role: .agent, text: text), to: id) }
