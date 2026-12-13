@@ -143,9 +143,52 @@ struct TickerReadingView: View {
         return synth.hasStructuredBody ? synth : nil
     }
 
+    private var needsDecisionWithoutRemoteActions: Bool {
+        guard item.streamID != nil else { return false }
+        let hasInteractiveActions = item.interaction?.actions.isEmpty == false
+        guard !hasInteractiveActions else { return false }
+        let hay = [item.text, item.details ?? "", item.fullContent ?? ""].joined(separator: " ").uppercased()
+        if hay.contains("PENDING APPROVAL: NONE") || hay.contains("PENDING APPROVAL: 0") || hay.contains("AGUARDANDO APROVAÇÃO: 0") {
+            return false
+        }
+        return hay.contains("[NEEDS DECISION]")
+            || hay.contains("NEEDS DECISION")
+            || hay.contains("[ACTION NEEDED]")
+            || hay.contains("ACTION NEEDED")
+            || hay.contains("PENDING APPROVAL")
+            || hay.contains("PRECISA DE DECISÃO")
+            || hay.contains("AGUARDANDO APROVAÇÃO")
+    }
+
+    @ViewBuilder
+    private var missingRemote2WayNotice: some View {
+        if needsDecisionWithoutRemoteActions {
+            HStack(alignment: .top, spacing: metrics.space(8)) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: metrics.icon(12), weight: .semibold))
+                    .foregroundStyle(MiniBoxTheme.signalAmber)
+                    .padding(.top, 2)
+                Text("Este alerta de \(item.source) chegou só como aviso, sem botões de decisão.")
+                    .font(metrics.font(12, weight: .medium))
+                    .foregroundStyle(palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, metrics.space(12))
+            .padding(.vertical, metrics.space(9))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(MiniBoxTheme.signalAmber.opacity(0.10), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+                    .strokeBorder(MiniBoxTheme.signalAmber.opacity(0.32), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            )
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(calmAntiSlop ? 16 : 14)) {
             summary
+            missingRemote2WayNotice
             if calmAntiSlop {
                 if canAnswer { missing }
                 visualMockSection

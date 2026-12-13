@@ -448,4 +448,148 @@ struct SurfacePreviewTests {
             }
         }
     }
+
+    @Test func visualMockReviewInReading() async throws {
+        let svgVariantA = """
+        <svg xmlns="http://www.w3.org/2000/svg" width="840" height="520" viewBox="0 0 840 520">
+          <rect width="840" height="520" rx="14" fill="#0B0F17"/>
+          <rect x="24" y="24" width="792" height="54" rx="10" fill="#131926" stroke="#263147"/>
+          <text x="44" y="57" fill="#F2F5FA" font-family="-apple-system" font-size="18" font-weight="600">A · Praxis CPU &amp; Swap Delta (Contradiction Flagged)</text>
+          <rect x="24" y="96" width="384" height="190" rx="12" fill="#111622" stroke="#243049"/>
+          <text x="44" y="130" fill="#9FB0C9" font-family="-apple-system" font-size="14">Swap reportado vs calculado</text>
+          <text x="44" y="176" fill="#F87171" font-family="-apple-system" font-size="34" font-weight="700">84.4%</text>
+          <text x="168" y="176" fill="#FBBF24" font-family="-apple-system" font-size="14">texto dizia 96% (5187/6144 MB)</text>
+          <rect x="44" y="204" width="340" height="14" rx="7" fill="#1E293B"/>
+          <rect x="44" y="204" width="287" height="14" rx="7" fill="#F87171"/>
+          <rect x="432" y="96" width="384" height="190" rx="12" fill="#111622" stroke="#243049"/>
+          <text x="452" y="130" fill="#9FB0C9" font-family="-apple-system" font-size="14">VPS Proposto — Evidência faltando</text>
+          <text x="452" y="176" fill="#38BDF8" font-family="-apple-system" font-size="28" font-weight="700">desconhecido</text>
+          <text x="452" y="212" fill="#CBD5E1" font-family="-apple-system" font-size="14">Memória concorrente não medida no addendum</text>
+          <rect x="24" y="308" width="792" height="188" rx="12" fill="#111622" stroke="#243049"/>
+          <text x="44" y="346" fill="#F2F5FA" font-family="-apple-system" font-size="16" font-weight="600">Lentes 0ms disponíveis: [Comparar] [Contradições] [Gaps] [Frases]</text>
+          <rect x="44" y="370" width="220" height="86" rx="10" fill="#172033" stroke="#38BDF8"/>
+          <text x="64" y="405" fill="#38BDF8" font-family="-apple-system" font-size="14" font-weight="600">CPU local medido</text>
+          <text x="64" y="438" fill="#F8FAFC" font-family="-apple-system" font-size="22" font-weight="700">106–114%</text>
+        </svg>
+        """
+        let parsed = TickerParsedVisualMock(
+            mockID: "preview_visual_mock_q01",
+            title: "Preview Ao Vivo · MiniBoxVisualCanvas",
+            viewport: TickerParsedVisualMockViewport(width: 840, height: 520),
+            allowPins: true,
+            variants: [
+                TickerParsedVisualMockVariant(
+                    id: "A",
+                    label: "Praxis Delta",
+                    notes: "Contradição aritmética 96% vs 84.4%",
+                    payload: .svg(svgVariantA)
+                ),
+                TickerParsedVisualMockVariant(
+                    id: "B",
+                    label: "WebACL Coverage",
+                    notes: "30 origens desprotegidas",
+                    payload: .svg(svgVariantA)
+                ),
+                TickerParsedVisualMockVariant(
+                    id: "C",
+                    label: "Benchmark 2D",
+                    notes: "Custo x Latência",
+                    payload: .svg(svgVariantA)
+                )
+            ]
+        )
+
+        for (label, textScale, density, size) in [
+            ("100", 1.0, MiniBoxVisualDensity.balanced, NSSize(width: 820, height: 760)),
+            ("125", 1.25, MiniBoxVisualDensity.balanced, NSSize(width: 900, height: 820)),
+            ("144xl", 1.44, MiniBoxVisualDensity.xl, NSSize(width: 960, height: 880)),
+        ] {
+            let suite = "minibox.test.preview.mock.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: url)
+            }
+            let reader = TickerReader { _, _ in
+                Self.answer("precisa", "Valide o layout visual interativo de 3 variantes antes de aprovar.", "revisão visual")
+            }
+            let hud = TickerHUDController(
+                store: TickerStore(storageURL: url),
+                config: .init(defaults: defaults),
+                urgency: .init(defaults: defaults),
+                defaults: defaults,
+                reader: reader
+            )
+            hud.config.displayScale.set(readingScale: textScale, density: density, persist: false)
+            let item = try #require(hud.store.post(
+                text: "Preview Ao Vivo · MiniBoxVisualCanvas (3 Variantes)",
+                details: "Clique em qualquer ponto do mock para adicionar um pin numerado.",
+                source: "Antigravity",
+                priority: .urgent,
+                visual: TickerVisualPayload(visualMock: parsed),
+                interaction: TickerInteractionState(
+                    interactionID: "ix_preview_mock_q01",
+                    actions: [
+                        TickerCardAction(id: "approve", label: "Aprovar variante", style: .primary),
+                        TickerCardAction(id: "revise", label: "Pedir ajustes", style: .secondary),
+                    ]
+                )
+            ))
+            _ = await reader.waitForReading(item, seconds: 5)
+            let view = TickerFluidReadingView(
+                controller: hud,
+                itemID: item.id,
+                detachedLensKind: nil,
+                canDetachLens: false,
+                onToggleLens: {},
+                onClose: {}
+            )
+            .environment(\.miniboxScale, hud.config.displayScale.metrics)
+            try await Self.write(view, size, "visual-mock-reading-\(label)")
+        }
+    }
+
+    @Test func fluidStripMinimumWidth340() async throws {
+        for (label, textScale, density) in [
+            ("100", 1.0, MiniBoxVisualDensity.balanced),
+            ("125", 1.25, MiniBoxVisualDensity.balanced),
+            ("144xl", 1.44, MiniBoxVisualDensity.xl),
+        ] {
+            let suite = "minibox.test.preview.strip340.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: url)
+            }
+            let reader = TickerReader { _, _ in
+                Self.answer("precisa", "Publicar plano completo para a equipe hoje?", "espera você")
+            }
+            let hud = TickerHUDController(
+                store: TickerStore(storageURL: url),
+                config: .init(defaults: defaults),
+                urgency: .init(defaults: defaults),
+                defaults: defaults,
+                reader: reader
+            )
+            hud.config.displayScale.set(readingScale: textScale, density: density, persist: false)
+            let item = try #require(hud.store.post(
+                text: "Publicar plano completo para a equipe hoje?",
+                source: "Active Defense",
+                priority: .urgent,
+                interaction: TickerInteractionState(
+                    interactionID: "ix_strip340_\(label)",
+                    actions: [
+                        TickerCardAction(id: "a1", label: "Publicar plano completo para a equipe", style: .primary),
+                        TickerCardAction(id: "a2", label: "Agendar uma revisão para segunda", style: .secondary),
+                    ]
+                )
+            ))
+            _ = await reader.waitForReading(item, seconds: 5)
+            let strip = TickerFluidStripView(controller: hud)
+                .environment(\.miniboxScale, hud.config.displayScale.metrics)
+            try await Self.write(strip, NSSize(width: 340, height: 52), "fluid-strip-340-\(label)")
+        }
+    }
 }

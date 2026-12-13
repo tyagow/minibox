@@ -198,7 +198,7 @@ struct TickerDock: View {
                     .menuIndicator(.hidden)
                     .help("Mais opções")
                 }
-            } else {
+            } else if !shouldShowComposerDrawer {
                 status
             }
 
@@ -265,19 +265,29 @@ struct TickerDock: View {
 
     // MARK: - Status
 
+    @ViewBuilder
     private var status: some View {
-        TimelineView(.periodic(from: .now, by: 5)) { time in
-            let state = live.interaction
-            if let line = TickerReceiptLine.evaluate(for: state, sender: item.source, isListening: isListening(state), now: time.date) {
-                HStack(spacing: metrics.space(7)) {
-                    Circle().fill(line.tone.color).frame(width: 7, height: 7)
-                    Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
-                    if line.tone == .waiting, item.streamID == nil, let state, let response = state.response {
-                        Button(copied ? "Copiado" : "Copiar para a IA") { copy(response, of: state) }
-                            .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
-                    }
-                }.font(metrics.font(.callout))
+        let state = live.interaction
+        if TickerReceiptLine.needsPeriodicRefresh(for: state) {
+            TimelineView(.periodic(from: .now, by: 5)) { time in
+                statusContent(state: live.interaction, now: time.date)
             }
+        } else {
+            statusContent(state: state, now: Date())
+        }
+    }
+
+    @ViewBuilder
+    private func statusContent(state: TickerInteractionState?, now: Date) -> some View {
+        if let line = TickerReceiptLine.evaluate(for: state, sender: item.source, isListening: isListening(state), now: now) {
+            HStack(spacing: metrics.space(7)) {
+                Circle().fill(line.tone.color).frame(width: 7, height: 7)
+                Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                if line.tone == .waiting, item.streamID == nil, let state, let response = state.response {
+                    Button(copied ? "Copiado" : "Copiar para a IA") { copy(response, of: state) }
+                        .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
+                }
+            }.font(metrics.font(.callout))
         }
     }
 
@@ -741,6 +751,26 @@ struct TickerReceiptLine: Equatable {
     }
     let tone: Tone
     let text: String
+
+    /// Returns true only when the displayed receipt copy contains a live countdown or relative timestamp.
+    static func needsPeriodicRefresh(for state: TickerInteractionState?) -> Bool {
+        guard let state else { return false }
+        switch state.effectiveStatus {
+        case .pending, .viewed:
+            return state.expiresAt != nil
+        case .expired, .cancelled:
+            return false
+        case .responded:
+            switch state.agentReceipt?.phase {
+            case .completed, .failed:
+                return false
+            case .received where state.agentReceipt?.declaredByAgent == true:
+                return true
+            default:
+                return state.deliveredToAgentAt != nil || state.agentReceipt != nil
+            }
+        }
+    }
 
     /// Transport proves that the agent read the words. Only the agent itself can say that it is working or done.
     static func evaluate(for state: TickerInteractionState?, sender: String, isListening: Bool, now: Date = Date()) -> Self? {

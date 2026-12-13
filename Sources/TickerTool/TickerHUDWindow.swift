@@ -80,6 +80,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var talkTarget: TickerTalkTarget = .localAI
     /// Items the user explicitly pinned to stay open on screen even after answering (instead of auto-leaving in 850ms).
     var keepOpenItemIDs: Set<UUID> = []
+    private let archiveObserverID = UUID()
+    private var isLocallyArchiving = false
 
     func isKeptOpen(_ id: UUID) -> Bool {
         keepOpenItemIDs.contains(id)
@@ -138,6 +140,20 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             selectedTalkModel = decoded
         }
         voice.onTranscript = { [weak self] text, _ in self?.command = text }
+        store.registerArchiveObserver(id: archiveObserverID, owner: self) { [weak self] archivedIDs in
+            self?.reconcileArchivedExternally(archivedIDs)
+        }
+    }
+
+    private func reconcileArchivedExternally(_ ids: Set<UUID>) {
+        guard !isLocallyArchiving, !ids.isEmpty else { return }
+        keepOpenItemIDs.subtract(ids)
+        frozenItems?.removeAll { ids.contains($0.id) }
+        if let incomingDecisionID, ids.contains(incomingDecisionID) { self.incomingDecisionID = nil }
+        if let answeredID, ids.contains(answeredID) { self.answeredID = nil }
+        if let selectedID = state.selectedItemID, ids.contains(selectedID) {
+            closeDetail()
+        }
     }
 
     private func saveTalkModel() {
@@ -175,7 +191,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         let order = queueOrder
         let wasRead = item.isRead
         keepOpenItemIDs.remove(item.id)
-        guard let archived = store.archive(id: item.id) else {
+        isLocallyArchiving = true
+        let archivedItem = store.archive(id: item.id)
+        isLocallyArchiving = false
+        guard let archived = archivedItem else {
             // Even if already removed or expired from the store, immediately clear stale UI state so Archive never feels stuck.
             frozenItems?.removeAll { $0.id == item.id }
             if incomingDecisionID == item.id { incomingDecisionID = nil }
@@ -189,7 +208,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     func archiveCompleted(group: [UUID]? = nil) {
         let order = queueOrder
+        isLocallyArchiving = true
         let batch = group.map { store.archiveGroup(Set($0)) } ?? store.archiveCompletedAndRead()
+        isLocallyArchiving = false
         didArchive(batch, order: order)
     }
 

@@ -60,7 +60,7 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
         HStack(spacing: metrics.space(10)) {
             if let onBack { MiniBoxBarButton("Voltar", symbol: "chevron.backward", isIconOnly: true, action: onBack) }
             Image(systemName: symbol).font(.system(size: metrics.icon(17), weight: .semibold)).foregroundStyle(color)
-                .symbolEffect(.pulse, isActive: isCalling && !reduceMotion).accessibilityHidden(true)
+                .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
             Text(name).font(metrics.font(16, weight: .bold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
                 .accessibilityAddTraits(.isHeader)
             if showsPhrase {

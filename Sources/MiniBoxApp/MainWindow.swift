@@ -31,9 +31,15 @@ final class MainWindowController {
     }
 
     private func makeWindow() -> NSWindow {
-        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(width: min(1240, visible.width * 0.88), height: min(800, visible.height * 0.88))
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+        let origin = NSPoint(
+            x: (visible.midX - size.width / 2).rounded(),
+            y: (visible.midY - size.height / 2).rounded()
+        )
+        let window = NSWindow(contentRect: NSRect(origin: origin, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "MiniBox"
         window.titleVisibility = .hidden
@@ -42,7 +48,6 @@ final class MainWindowController {
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
         window.minSize = Self.minimum
-        window.center()
         window.setFrameAutosaveName(Self.frameName)
         let host = NSHostingView(rootView: makeView())
         host.sizingOptions = []
@@ -51,20 +56,30 @@ final class MainWindowController {
         return window
     }
 
-    /// The same frame while the user can reach its header. Otherwise the nearest place on a screen that exists.
+    /// Keeps the window cleanly inside a visible screen (never half off-screen), preferring the screen with the most overlap.
     nonisolated static func recovered(_ frame: NSRect, screens: [NSRect], minimum: NSSize = minimum) -> NSRect {
         guard !screens.isEmpty else { return frame }
         var size = NSSize(width: max(frame.width, minimum.width), height: max(frame.height, minimum.height))
-        let header = NSRect(x: frame.minX, y: frame.maxY - 44, width: frame.width, height: 44)
-        let isReachable = screens.contains { screen in
-            let seen = screen.intersection(header)
-            return seen.width >= 160 && seen.height >= 30
+        let fitsCleanly = screens.contains { screen in
+            screen.contains(frame)
         }
-        if isReachable, size == frame.size { return frame }
-        func distance(_ screen: NSRect) -> CGFloat { hypot(screen.midX - frame.midX, screen.midY - frame.midY) }
-        let home = screens.min { distance($0) < distance($1) } ?? screens[0]
+        if fitsCleanly, size == frame.size { return frame }
+
+        // Prefer the screen with the largest intersection area; fall back to nearest screen center.
+        let home = screens.max { lhs, rhs in
+            let la = lhs.intersection(frame)
+            let ra = rhs.intersection(frame)
+            let lArea = la.isNull ? 0 : la.width * la.height
+            let rArea = ra.isNull ? 0 : ra.width * ra.height
+            if lArea != rArea { return lArea < rArea }
+            let ld = hypot(lhs.midX - frame.midX, lhs.midY - frame.midY)
+            let rd = hypot(rhs.midX - frame.midX, rhs.midY - frame.midY)
+            return ld > rd
+        } ?? screens[0]
+
         size = NSSize(width: min(size.width, home.width), height: min(size.height, home.height))
-        return NSRect(x: min(max(frame.minX, home.minX), home.maxX - size.width),
-                      y: min(max(frame.maxY - size.height, home.minY), home.maxY - size.height), width: size.width, height: size.height)
+        let clampedX = min(max(frame.minX, home.minX), home.maxX - size.width)
+        let clampedY = min(max(frame.maxY - size.height, home.minY), home.maxY - size.height)
+        return NSRect(x: clampedX.rounded(), y: clampedY.rounded(), width: size.width.rounded(), height: size.height.rounded())
     }
 }

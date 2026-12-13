@@ -91,7 +91,7 @@ public struct MiniBoxToolDock: View {
                 Image(systemName: item.symbol)
                     .font(.system(size: metrics.icon(size * 0.44), weight: .semibold))
                     .symbolEffect(.bounce, value: bounces[item.id, default: 0])
-                    .symbolEffect(.pulse, isActive: item.isSuggested && !reduceMotion)
+                    .symbolEffect(.bounce, value: item.isSuggested && !reduceMotion)
                     .scaleEffect(magnification(item, in: group))
                     .offset(y: isHot && !reduceMotion ? (labelEdge == .top ? -2 : 2) : 0)
                 if showsTitle {

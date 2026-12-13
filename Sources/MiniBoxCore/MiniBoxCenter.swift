@@ -421,7 +421,7 @@ struct MiniBoxCenterBloom: View {
                 .foregroundStyle(isHot ? Ink.body : action.color)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: isHot)
-                .symbolEffect(.pulse, isActive: action.isWaiting && !reduceMotion)
+                .symbolEffect(.bounce, value: action.isWaiting && !reduceMotion)
         }
         .shadow(color: isHot ? action.color.opacity(0.55) : .clear, radius: 12 * layout.scale)
         .overlay(alignment: .topTrailing) {

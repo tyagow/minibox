@@ -315,12 +315,14 @@ public struct MiniBoxVisualMockReviewView: View {
             VStack(spacing: 0) {
                 toolbar
                 if let variant = selected {
+                    let canvasHeight = min(580, max(380, CGFloat(mock.viewportHeight) * 0.85))
                     GeometryReader { proxy in
                         ScrollView([.horizontal, .vertical]) {
                             canvas(variant, available: proxy.size)
                                 .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
                         }
                     }
+                    .frame(minHeight: canvasHeight, idealHeight: canvasHeight)
                     .background(Color(red: 11/255, green: 13/255, blue: 18/255))
                     .task(id: variant) {
                         editing = nil
@@ -334,6 +336,12 @@ public struct MiniBoxVisualMockReviewView: View {
                 }
             }
             .background(panel)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
             .environment(\.colorScheme, .dark)
             .font(scale.font(.callout))
         }
@@ -343,42 +351,64 @@ public struct MiniBoxVisualMockReviewView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
                 variants
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
                 controls
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) { variants; controls }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 38)
+
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    variants
+                }
+                HStack(spacing: 8) {
+                    controls
+                    Spacer(minLength: 0)
+                }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
-        .padding(.horizontal, 6)
-        .frame(height: 34)
-        .miniBoxWindowDragHandle()
     }
 
     private var variants: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             ForEach(Array(mock.variants.enumerated()), id: \.element.id) { index, variant in
                 let count = pins.filter { $0.variantID == variant.id }.count
                 let active = variant.id == selected?.id
+                let letter = ["A", "B", "C", "D"][min(index, 3)]
+                let trimmedLabel = variant.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let extraLabel = (trimmedLabel.isEmpty || trimmedLabel.caseInsensitiveCompare(letter) == .orderedSame)
+                    ? nil
+                    : trimmedLabel
                 Button {
                     selectedVariantID = variant.id
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(["A", "B", "C", "D"][index]).bold()
-                        if mock.allowPins || count > 0 {
+                    HStack(spacing: 5) {
+                        Text(letter)
+                            .font(scale.font(11.5, weight: .bold))
+                            .foregroundStyle(active ? mint.backgroundColor : MiniBoxTheme.actionToken(for: .secondary).foregroundColor)
+                        if let extraLabel {
+                            Text(extraLabel)
+                                .font(scale.font(12, weight: .semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: 118, alignment: .leading)
+                        }
+                        if count > 0 {
                             Text("\(count)").font(scale.font(.micro)).monospacedDigit()
-                                .padding(.horizontal, 4).background(active ? panel : inset, in: Capsule())
+                                .padding(.horizontal, 5).background(active ? panel : inset, in: Capsule())
                         }
                     }
-                    .padding(.horizontal, 6).frame(minWidth: 28, minHeight: 28)
+                    .padding(.horizontal, 9).frame(minWidth: 28, minHeight: 28)
                     .foregroundStyle(active ? mint.backgroundColor : MiniBoxTheme.actionToken(for: .secondary).foregroundColor)
-                    .background(active ? inset : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                    .background(active ? inset : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(variant.label), \(count) comentários")
+                .accessibilityLabel("\(letter) \(variant.label), \(count) comentários")
                 .accessibilityAddTraits(active ? .isSelected : [])
-                .help(variant.label)
+                .help("\(letter) · \(variant.label)")
             }
         }
         .fixedSize()
@@ -401,7 +431,9 @@ public struct MiniBoxVisualMockReviewView: View {
 
     @ViewBuilder
     private func canvas(_ variant: MiniBoxVisualMockVariant, available: CGSize) -> some View {
-        let zoom = fit ? min(available.width / viewport.width, available.height / viewport.height) : 1
+        let rawFit = min(available.width / viewport.width, available.height / viewport.height)
+        let readableFloor: CGFloat = viewport.width > 960 ? 0.55 : 0.45
+        let zoom = fit ? max(rawFit, min(1.0, readableFloor)) : 1.0
         let size = CGSize(width: viewport.width * zoom, height: viewport.height * zoom)
         if zoom > 0 {
             switch variant.kind {
@@ -437,8 +469,9 @@ public struct MiniBoxVisualMockReviewView: View {
                     ) { edit(pin) }
                 }
             }
+            let positions = Self.resolvedPinCenters(markers, in: size)
             ForEach(markers) { pin in
-                badge(pin, size: size)
+                badge(pin, size: size, center: positions[pin.id])
             }
         }
         .frame(width: size.width, height: size.height)
@@ -457,19 +490,98 @@ public struct MiniBoxVisualMockReviewView: View {
         }
     }
 
-    private func badge(_ pin: MiniBoxVisualPin, size: CGSize) -> some View {
-        let active = pin.id == highlighted
-        let x = CGFloat(pin.xPct) * size.width / 100
-        let y = CGFloat(pin.yPct) * size.height / 100
-        return Button { edit(pin) } label: {
-            Text("#\(pin.number)").font(scale.font(11, weight: .bold))
-                .padding(.horizontal, 5).frame(minWidth: 28, minHeight: 28)
-                .foregroundStyle(active ? mint.foregroundColor : coral.backgroundColor)
-                .background(active ? mint.backgroundColor : coral.foregroundColor, in: Capsule())
+    /// Deterministically separates colliding pin badges so overlapping pins retain distinct >= 28pt hit targets,
+    /// including coincident pins clamped near canvas corners.
+    static func resolvedPinCenters(_ markers: [MiniBoxVisualPin], in size: CGSize) -> [String: CGPoint] {
+        guard size.width > 0, size.height > 0 else { return [:] }
+        let margin: CGFloat = 14
+        let minDistance: CGFloat = 32
+        let clampX: (CGFloat) -> CGFloat = { max(margin, min(max(margin, size.width - margin), $0)) }
+        let clampY: (CGFloat) -> CGFloat = { max(margin, min(max(margin, size.height - margin), $0)) }
+
+        var centers: [(id: String, point: CGPoint)] = markers.enumerated().map { idx, pin in
+            let rawX = clampX(CGFloat(pin.xPct) * size.width / 100)
+            let rawY = clampY(CGFloat(pin.yPct) * size.height / 100)
+            // Deterministic micro-seed breaks exact coincidence toward the interior so corner clusters fan out cleanly.
+            let inwardX: CGFloat = rawX < size.width / 2 ? 1 : -1
+            let inwardY: CGFloat = rawY < size.height / 2 ? 1 : -1
+            let seed = CGFloat(idx) * 0.25
+            return (pin.id, CGPoint(x: clampX(rawX + inwardX * seed), y: clampY(rawY + inwardY * seed * 0.6)))
         }
-        .buttonStyle(.plain).help(pin.note)
-        .id(pin.id).zIndex(active ? 1 : 0)
-        .position(x: max(14, min(size.width - 14, x)), y: max(14, min(size.height - 14, y)))
+        for _ in 0..<12 {
+            var moved = false
+            for i in 0..<centers.count {
+                for j in (i + 1)..<centers.count {
+                    let dx = centers[j].point.x - centers[i].point.x
+                    let dy = centers[j].point.y - centers[i].point.y
+                    let dist = hypot(dx, dy)
+                    if dist < minDistance {
+                        moved = true
+                        let push = (minDistance - dist) / 2 + 1.0
+                        let ux: CGFloat
+                        let uy: CGFloat
+                        if dist > 0.01 {
+                            ux = dx / dist
+                            uy = dy / dist
+                        } else {
+                            let angle = CGFloat((i + j) % 6) * (.pi / 3)
+                            ux = cos(angle)
+                            uy = sin(angle)
+                        }
+                        let nextIX = clampX(centers[i].point.x - ux * push)
+                        let nextIY = clampY(centers[i].point.y - uy * push)
+                        let nextJX = clampX(centers[j].point.x + ux * push)
+                        let nextJY = clampY(centers[j].point.y + uy * push)
+                        // If one pin is pinned against an edge/corner, transfer remaining push to the freer pin.
+                        let blockedIX = abs((centers[i].point.x - ux * push) - nextIX) > 0.5
+                        let blockedIY = abs((centers[i].point.y - uy * push) - nextIY) > 0.5
+                        let blockedJX = abs((centers[j].point.x + ux * push) - nextJX) > 0.5
+                        let blockedJY = abs((centers[j].point.y + uy * push) - nextJY) > 0.5
+                        centers[i].point = CGPoint(x: nextIX, y: nextIY)
+                        centers[j].point = CGPoint(
+                            x: clampX(nextJX + (blockedIX ? (nextJX < size.width / 2 ? push : -push) : 0)),
+                            y: clampY(nextJY + (blockedIY ? (nextJY < size.height / 2 ? push : -push) : 0))
+                        )
+                        if blockedJX || blockedJY {
+                            let inwardX: CGFloat = centers[i].point.x < size.width / 2 ? 1 : -1
+                            let inwardY: CGFloat = centers[i].point.y < size.height / 2 ? 1 : -1
+                            centers[i].point = CGPoint(
+                                x: clampX(centers[i].point.x + (blockedJX ? inwardX * push : 0)),
+                                y: clampY(centers[i].point.y + (blockedJY ? inwardY * push : 0))
+                            )
+                        }
+                    }
+                }
+            }
+            if !moved { break }
+        }
+        return Dictionary(uniqueKeysWithValues: centers.map { ($0.id, $0.point) })
+    }
+
+    private func badge(_ pin: MiniBoxVisualPin, size: CGSize, center: CGPoint?) -> some View {
+        let active = pin.id == highlighted
+        let anchorX = max(14, min(size.width - 14, CGFloat(pin.xPct) * size.width / 100))
+        let anchorY = max(14, min(size.height - 14, CGFloat(pin.yPct) * size.height / 100))
+        let resolved = center ?? CGPoint(x: anchorX, y: anchorY)
+        let nudged = hypot(resolved.x - anchorX, resolved.y - anchorY) > 4
+        return ZStack {
+            if nudged {
+                Circle()
+                    .fill(active ? mint.backgroundColor : coral.foregroundColor)
+                    .frame(width: 6, height: 6)
+                    .position(x: anchorX, y: anchorY)
+                    .allowsHitTesting(false)
+            }
+            Button { edit(pin) } label: {
+                Text("#\(pin.number)").font(scale.font(11, weight: .bold))
+                    .padding(.horizontal, 5).frame(minWidth: 28, minHeight: 28)
+                    .foregroundStyle(active ? mint.foregroundColor : coral.backgroundColor)
+                    .background(active ? mint.backgroundColor : coral.foregroundColor, in: Capsule())
+            }
+            .buttonStyle(.plain).help(pin.note)
+            .id(pin.id).zIndex(active ? 2 : 1)
+            .position(x: resolved.x, y: resolved.y)
+        }
     }
 
     private func edit(_ pin: MiniBoxVisualPin) {
@@ -506,6 +618,7 @@ public struct MiniBoxVisualMockReviewView: View {
                             Button {
                                 highlighted = pin.id
                                 scroll.scrollTo(pin.id, anchor: .center)
+                                edit(pin)
                             } label: {
                                 Text("#\(pin.number)  \(pin.note)").lineLimit(1)
                                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)

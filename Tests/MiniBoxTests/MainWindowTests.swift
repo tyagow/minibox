@@ -83,9 +83,11 @@ struct MainWindowTests {
         let tooHigh = NSRect(x: 100, y: 400, width: 1000, height: 700)
         let lowered = MainWindowController.recovered(tooHigh, screens: [laptop])
         #expect(lowered.maxY == laptop.maxY)
-        // Half outside at the side is a choice of the user.
+        // Half outside at the side is pulled cleanly back inside the visible screen.
         let aside = NSRect(x: 900, y: 100, width: 1000, height: 700)
-        #expect(MainWindowController.recovered(aside, screens: [laptop]) == aside)
+        let clampedAside = MainWindowController.recovered(aside, screens: [laptop])
+        #expect(laptop.contains(clampedAside))
+        #expect(clampedAside.maxX == laptop.maxX)
         let tiny = MainWindowController.recovered(NSRect(x: 10, y: 10, width: 300, height: 200), screens: [laptop])
         #expect(tiny.size == MainWindowController.minimum)
         #expect(MainWindowController.recovered(onDesk, screens: []) == onDesk)
