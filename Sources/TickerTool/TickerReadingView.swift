@@ -35,6 +35,14 @@ struct TickerReadingView: View {
         [item.text, item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n\n")
     }
 
+    private var hasVisualOrReadOnlyBlocks: Bool {
+        item.visual != nil || (item.interaction?.blocks.contains(where: { !$0.isInput }) == true)
+    }
+
+    private var hasInputBlocks: Bool {
+        item.interaction?.blocks.contains(where: \.isInput) == true
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(14)) {
             summary
@@ -42,11 +50,15 @@ struct TickerReadingView: View {
                 factGrid(facts)
             }
             if canAnswer { missing }
-            if item.visual != nil || item.interaction?.blocks.isEmpty == false {
-                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store)
+            // Natural top-to-bottom page flow: visual evidence -> Markdown page -> interactive inputs above buttons.
+            if hasVisualOrReadOnlyBlocks {
+                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .evidenceOnly)
             }
             if !richBody.isEmpty {
                 renderedBody
+            }
+            if hasInputBlocks {
+                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
             }
             footerTools
         }
@@ -158,13 +170,23 @@ struct TickerReadingView: View {
 
     // MARK: - Rendered Markdown body
 
-    private var renderedBody: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
-        return MiniBoxMarkdownView(markdown: richBody, accent: .mint)
-            .padding(metrics.space(14))
+    @ViewBuilder private var renderedBody: some View {
+        if hasVisualOrReadOnlyBlocks || hasInputBlocks {
+            // Continuous page feel (avoid stacked box-in-box borders when visuals/forms are already present).
+            VStack(alignment: .leading, spacing: metrics.space(10)) {
+                Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
+                MiniBoxMarkdownView(markdown: richBody, accent: .mint)
+                    .padding(.vertical, metrics.space(2))
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.card, in: shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        } else {
+            let shape = RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
+            MiniBoxMarkdownView(markdown: richBody, accent: .mint)
+                .padding(metrics.space(14))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.card, in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        }
     }
 
     // MARK: - Quiet utilities (copy + optional raw source)

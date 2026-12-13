@@ -3,6 +3,12 @@ import MiniBoxCore
 import Observation
 import SwiftUI
 
+/// Where the bottom composer of a Radar card sends the user's message.
+public enum TickerTalkTarget: String, Equatable, Sendable {
+    case localAI
+    case worker
+}
+
 /// One Radar: what it shows and, for the floating one, its window. The Radar inside MiniBox is a second instance.
 /// Both read the same store, and nothing the user does in one changes the other.
 @MainActor @Observable
@@ -68,6 +74,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var selectedTalkModel: MiniBoxAIProfile? {
         didSet { saveTalkModel() }
     }
+    /// Explicit destination for the Radar card composer: seamless chat with the user's AI vs direct reply to the worker.
+    var talkTarget: TickerTalkTarget = .localAI
     private static let frameKey = "minibox.ticker.surfaceFrame"
     private static let talkModelKey = "minibox.ticker.talkModelProfile"
 

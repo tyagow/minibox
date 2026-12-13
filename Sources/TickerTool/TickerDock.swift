@@ -46,7 +46,7 @@ struct TickerDock: View {
     }
 
     private var dock: some View {
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
             status
             if isSendingRemote {
                 HStack(spacing: metrics.space(8)) {
@@ -72,6 +72,9 @@ struct TickerDock: View {
         .background(TickerHostWindowBinder(box: host))
         .modifier(TickerDraftFocus(draft: draft, focused: $focused, owns: { $0 == .note }))
         .onChange(of: draft.inputText) { draft.commitFeedback = nil }
+        .onChange(of: item.id) { _, _ in
+            if !item.canReachSender { controller.talkTarget = .localAI }
+        }
     }
 
     // MARK: - Status
@@ -119,7 +122,8 @@ struct TickerDock: View {
     // MARK: - One tap instead of typing
 
     @ViewBuilder private var suggestions: some View {
-        if isOpen, replyAction == nil, controller.conversation(item).isEmpty, !controller.engine.thinking.contains(item.id) {
+        let hasRichPage = (item.fullContent?.count ?? 0) > 400
+        if isOpen, replyAction == nil, !hasRichPage, controller.conversation(item).isEmpty, !controller.engine.thinking.contains(item.id) {
             let lacks = controller.lacksContext(item)
             TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
                 if lacks, item.canReachSender {
@@ -127,13 +131,23 @@ struct TickerDock: View {
                         .help("Manda para \(item.source): “\(controller.contextRequest(item))”")
                 }
                 ForEach(["O que muda para mim?", "E se eu não fizer nada?"], id: \.self) { question in
-                    TickerPill(title: question) { controller.talk(question, about: item) }
+                    TickerPill(title: question) { controller.chatWithAI(question, about: item) }
                 }
             }
         }
     }
 
-    // MARK: - The field + Model Switcher
+    // MARK: - The field + Target Toggle (Sua IA vs Worker) + Model Switcher
+
+    private var effectiveTarget: TickerTalkTarget {
+        item.canReachSender ? controller.talkTarget : .localAI
+    }
+
+    private var shortWorkerLabel: String {
+        let raw = item.source.split(separator: "·").first.map(String.init) ?? item.source
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > 14 ? String(trimmed.prefix(13)) + "…" : trimmed
+    }
 
     private var placeholder: String {
         if voice.state.isListening { return "Ouvindo…" }
@@ -143,35 +157,84 @@ struct TickerDock: View {
             let own = item.interaction?.input?.placeholder ?? ""
             return own.isEmpty ? "Responda para \(item.source)…" : own
         }
-        if let customPrompt = item.interaction?.input?.placeholder, !customPrompt.isEmpty {
-            return customPrompt
+        if effectiveTarget == .worker {
+            return "Enviar direto para \(item.source)…"
         }
-        return item.canReachSender ? "Pergunte ou peça algo…" : "Pergunte à IA sobre este card…"
+        return "Troque ideia com sua IA sobre este card…"
     }
 
     private var field: some View {
         let listening = voice.state.isListening
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(13), style: .continuous)
-        let border: Color = listening ? MiniBoxTheme.vermilion : draft.pendingInputActionID != nil ? MiniBoxTheme.signalAmber
-            : focused == .note ? .mint.opacity(0.6) : .white.opacity(0.14)
+        let isWorker = effectiveTarget == .worker
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
+        let border: Color = listening ? MiniBoxTheme.vermilion
+            : draft.pendingInputActionID != nil ? MiniBoxTheme.signalAmber
+            : focused == .note ? (isWorker ? TickerTheme.radar.opacity(0.75) : .mint.opacity(0.6))
+            : .white.opacity(0.14)
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
             TextField(placeholder, text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
                 .textFieldStyle(.plain).font(metrics.font(.body)).lineLimit(1...5)
                 .focused($focused, equals: .note).onSubmit(submit)
-                .frame(minHeight: metrics.controlHeight(26))
+                .frame(minHeight: metrics.controlHeight(24))
             HStack(spacing: metrics.space(6)) {
-                modelPicker
+                if item.canReachSender {
+                    targetSwitcher
+                }
+                if !isWorker {
+                    modelPicker
+                }
                 Spacer(minLength: 0)
                 round(listening ? "stop.fill" : "mic.fill", listening ? "Parar e mandar" : "Falar", isOn: listening, color: MiniBoxTheme.vermilion) {
                     controller.dictate(about: item)
                 }
-                round("arrow.up", "Mandar (Enter)", isOn: !text.isEmpty, color: .mint, action: submit).disabled(text.isEmpty && !listening)
+                round(
+                    isWorker ? "paperplane.fill" : "arrow.up",
+                    isWorker ? "Enviar direto para \(item.source) (Enter)" : "Conversar com sua IA (Enter)",
+                    isOn: !text.isEmpty,
+                    color: isWorker ? TickerTheme.radar : .mint,
+                    action: submit
+                ).disabled(text.isEmpty && !listening)
             }
         }
-        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
+        .padding(.horizontal, metrics.space(11)).padding(.vertical, metrics.space(7))
         .background(.white.opacity(0.06), in: shape)
         .overlay(shape.strokeBorder(border, lineWidth: 1))
         .contentShape(shape).onTapGesture { focused = .note }
+    }
+
+    private var targetSwitcher: some View {
+        let isWorker = effectiveTarget == .worker
+        return HStack(spacing: 2) {
+            targetSegment("Sua IA", symbol: "sparkles", selected: !isWorker, color: .mint) {
+                controller.talkTarget = .localAI
+                focused = .note
+            }
+            targetSegment(shortWorkerLabel, symbol: "paperplane.fill", selected: isWorker, color: TickerTheme.radar) {
+                controller.talkTarget = .worker
+                focused = .note
+            }
+        }
+        .padding(2)
+        .background(.white.opacity(0.06), in: Capsule())
+        .help("Escolha se a mensagem vai para sua IA (trocar ideia) ou direto para o worker (\(item.source))")
+    }
+
+    private func targetSegment(_ title: String, symbol: String, selected: Bool, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: metrics.space(4)) {
+                Image(systemName: symbol)
+                    .font(.system(size: metrics.icon(10), weight: .semibold))
+                Text(title).lineLimit(1)
+            }
+            .font(metrics.font(11, weight: .semibold))
+            .foregroundStyle(selected ? .black : palette.secondaryText)
+            .padding(.horizontal, metrics.space(8))
+            .frame(minHeight: metrics.controlHeight(22))
+            .background(selected ? color : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 
     private var activeModelDisplay: (symbol: String, label: String, isCloud: Bool) {
@@ -315,8 +378,12 @@ struct TickerDock: View {
             draft.commitFeedback = "Clique em Enviar para confirmar."
         } else if item.streamID == nil, let action = draft.keyboardAction(in: actions, command: false) {
             send(action)
+        } else if effectiveTarget == .worker, item.canReachSender {
+            let words = text
+            draft.inputText = ""
+            _ = controller.askSender(words, about: item)
         } else {
-            controller.talk(draft.inputText, about: item)
+            controller.chatWithAI(draft.inputText, about: item)
         }
     }
 

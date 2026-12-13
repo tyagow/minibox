@@ -8,10 +8,13 @@ import SwiftUI
 /// The evidence of one message: facts, code, diagrams and the fields the user fills in. The dock below sends the answer.
 @MainActor
 struct TickerDynamicCardView: View {
+    enum Section { case all, evidenceOnly, inputsOnly }
+
     @Environment(\.miniboxScale) private var metrics
     let item: TickerItem
     let style: TickerVisualStyle
     let store: TickerStore
+    var section: Section = .all
     /// Blocks found in the original text. They are read-only.
     var inferredBlocks: [TickerAILayerEngine.Block]?
     private let accent = Color.mint
@@ -19,11 +22,18 @@ struct TickerDynamicCardView: View {
     @State private var copiedBlockIDs: Set<String> = []
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
 
-    init(item: TickerItem, style: TickerVisualStyle, store: TickerStore, inferredBlocks: [TickerAILayerEngine.Block]? = nil) {
+    init(
+        item: TickerItem,
+        style: TickerVisualStyle,
+        store: TickerStore,
+        section: Section = .all,
+        inferredBlocks: [TickerAILayerEngine.Block]? = nil
+    ) {
         draft = store.decisions.draft(for: item)
         self.item = item
         self.style = style
         self.store = store
+        self.section = section
         self.inferredBlocks = inferredBlocks
     }
 
@@ -42,15 +52,24 @@ struct TickerDynamicCardView: View {
         } else {
             let blocks = item.interaction?.blocks ?? []
             let isOpen = item.hasPendingInteraction && item.streamID == nil
-            VStack(alignment: .leading, spacing: metrics.space(12)) {
-                if let visual = item.visual { TickerVisualEvidence(visual: visual, style: style, accent: accent) }
-                // Facts first, then the fields the user fills in.
-                ForEach(blocks.filter { !$0.isInput } + blocks.filter(\.isInput)) { block in
-                    widgetBlockView(block, isInteractive: isOpen, accent: accent)
-                }
+            let showVisual = section != .inputsOnly && item.visual != nil
+            let visibleBlocks: [TickerWidgetBlock] = switch section {
+            case .all: blocks.filter { !$0.isInput } + blocks.filter(\.isInput)
+            case .evidenceOnly: blocks.filter { !$0.isInput }
+            case .inputsOnly: blocks.filter(\.isInput)
             }
-            .disabled(draft.isSuperseded && isOpen)
-            .modifier(TickerDraftFocus(draft: draft, focused: $focused, owns: { $0 != .note }))
+            if showVisual || !visibleBlocks.isEmpty {
+                VStack(alignment: .leading, spacing: metrics.space(12)) {
+                    if showVisual, let visual = item.visual {
+                        TickerVisualEvidence(visual: visual, style: style, accent: accent)
+                    }
+                    ForEach(visibleBlocks) { block in
+                        widgetBlockView(block, isInteractive: isOpen, accent: accent)
+                    }
+                }
+                .disabled(draft.isSuperseded && isOpen)
+                .modifier(TickerDraftFocus(draft: draft, focused: $focused, owns: { $0 != .note }))
+            }
         }
     }
 
