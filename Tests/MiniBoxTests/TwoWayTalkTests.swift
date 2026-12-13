@@ -92,6 +92,21 @@ struct TwoWayTalkTests {
         }
     }
 
+    @Test("Direct AI chat brainstorms freely about a card without forwarding to the worker")
+    func directAIChatNeverForwardsToWorker() async throws {
+        try await world(answer: "Ótima pergunta — **eu manteria** o plano e ajustaria o ponto 2 antes de aprovar.") { w in
+            let item = try w.ask("Apagar a tabela?", [yes, no])
+            w.hud.open(item)
+            w.hud.talkTarget = .localAI
+            await w.hud.chatWithAI("O que você acha dessa ideia?", about: item)?.value
+            let lines = w.hud.conversation(item)
+            #expect(lines.map(\.speaker) == [.user, .privateAI])
+            #expect(lines.allSatisfy { !$0.isShared })
+            #expect(lines.last?.text.contains("ajustaria o ponto 2") == true)
+            #expect(try w.item(item.id).interaction?.response == nil)
+        }
+    }
+
     @Test("A clear choice waits for one click and never leaves alone")
     func choice() async throws {
         try await world(answer: "ESCOLHER approve") { w in

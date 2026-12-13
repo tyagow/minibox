@@ -10,12 +10,14 @@ public struct TickerCoPilotTurn: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let role: TickerThreadRole
     public let text: String
+    public let modelLabel: String?
     public let timestamp: Date
 
-    public init(id: UUID = UUID(), role: TickerThreadRole, text: String, timestamp: Date = Date()) {
+    public init(id: UUID = UUID(), role: TickerThreadRole, text: String, modelLabel: String? = nil, timestamp: Date = Date()) {
         self.id = id
         self.role = role
         self.text = text
+        self.modelLabel = modelLabel
         self.timestamp = timestamp
     }
 }
@@ -28,6 +30,8 @@ public final class TickerAILayerEngine {
 
     private(set) var talks: [UUID: [TickerCoPilotTurn]] = [:]
     private(set) var thinking: Set<UUID> = []
+    private(set) var streamingText: [UUID: String] = [:]
+    private(set) var streamingModelLabel: [UUID: String] = [:]
     @ObservationIgnored private var talkOrder: [UUID] = []
     @ObservationIgnored private let infer: TickerReader.Inference
 
@@ -133,6 +137,107 @@ public final class TickerAILayerEngine {
         }
         guard consent.isCurrent else { return .failed("") }
         return await execute()
+    }
+
+    /// Seamless direct conversation with the chosen AI (private M5 Max / local Mac or selected CLI/cloud model)
+    /// about a Radar card — streams live Markdown tokens and NEVER silently forwards the user's message to the worker.
+    func chatDirect(
+        _ words: String,
+        about item: TickerItem,
+        context: String,
+        consent: TickerInferenceConsent,
+        modelOverride: MiniBoxAIProfile? = nil
+    ) async {
+        guard thinking.insert(item.id).inserted else { return }
+        defer {
+            thinking.remove(item.id)
+            streamingText.removeValue(forKey: item.id)
+            streamingModelLabel.removeValue(forKey: item.id)
+        }
+        let line = TickerCoPilotTurn(role: .human, text: words)
+        append(line, to: item.id)
+        let prompt = TickerTalkRoute.conversationalPrompt(
+            item,
+            words: words,
+            earlier: (talks[item.id] ?? []).dropLast().suffix(8),
+            context: context
+        )
+        let system = TickerTalkRoute.conversationalInstructions(sender: item.source)
+
+        if TickerInteractionRuntime.isRunningTests {
+            let raw = await TickerLocalInferenceGate.shared.withPermit { consent.isCurrent ? await self.infer(system, prompt) : nil }
+            let answer = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            append(.init(role: .agent, text: answer.isEmpty ? TickerTalkRoute.silent : answer, modelLabel: "Sua IA"), to: item.id)
+            return
+        }
+
+        let route = TickerInferenceRoute.current()
+        let activeProfile = modelOverride ?? route.preferred ?? route.local
+        let privateFallback: MiniBoxAIProfile? = (modelOverride == nil && route.preferred != nil) ? route.local : nil
+        let displayLabel = Self.modelDisplayLabel(for: activeProfile, isAuto: modelOverride == nil)
+        streamingModelLabel[item.id] = displayLabel
+
+        let itemID = item.id
+        let onPartial: @Sendable (String) -> Void = { [weak self] partial in
+            Task { @MainActor [weak self] in
+                guard let self, self.thinking.contains(itemID) else { return }
+                self.streamingText[itemID] = partial
+            }
+        }
+
+        let execute: @Sendable () async -> TalkOverrideOutcome = {
+            do {
+                let res = try await MiniBoxAIRunner.shared.complete(
+                    profile: activeProfile,
+                    systemPrompt: system,
+                    userPrompt: prompt,
+                    temperature: 0.35,
+                    allowFallback: privateFallback != nil,
+                    allowCloudFallback: modelOverride != nil && !MiniBoxPrivateEndpoint.isPrivate(activeProfile),
+                    privateFallback: privateFallback,
+                    onPartial: onPartial
+                )
+                return .ok(res.text)
+            } catch {
+                return .failed("Não consegui responder com \(displayLabel): \(error.localizedDescription)")
+            }
+        }
+
+        let outcome: TalkOverrideOutcome
+        if MiniBoxPrivateEndpoint.isPrivate(activeProfile) {
+            outcome = await TickerLocalInferenceGate.shared.withPermit {
+                guard consent.isCurrent else { return .failed("") }
+                return await execute()
+            }
+        } else {
+            outcome = consent.isCurrent ? await execute() : .failed("")
+        }
+
+        switch outcome {
+        case .ok(let text):
+            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                append(.init(role: .agent, text: cleaned, modelLabel: displayLabel), to: item.id)
+            }
+        case .failed(let message):
+            if !message.isEmpty {
+                append(.init(role: .agent, text: message, modelLabel: displayLabel), to: item.id)
+            }
+        }
+    }
+
+    private nonisolated static func modelDisplayLabel(for profile: MiniBoxAIProfile, isAuto: Bool) -> String {
+        if MiniBoxPrivateEndpoint.isRemote(profile) {
+            return "M5 Max · \(MiniBoxAIProfile.shortName(profile.model))"
+        }
+        if isAuto { return "Sua IA" }
+        if profile.backend == .splashLocal {
+            return MiniBoxSplashTier.from(profile: profile)?.displayName ?? "Este Mac"
+        }
+        let short = MiniBoxAIProfile.shortName(profile.model)
+        return (short == "default" || short == "auto" || short.isEmpty)
+            ? profile.backend.shortName
+            : "\(profile.backend.shortName) · \(short)"
     }
 
     func note(_ text: String, about id: UUID) { append(.init(role: .agent, text: text), to: id) }
