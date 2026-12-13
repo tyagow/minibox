@@ -60,6 +60,18 @@ enum TickerFluidLensPayload: Equatable {
     }
 }
 
+// MARK: - Shared Modo Livre chrome
+
+/// One measure for the three Modo Livre surfaces (Faixa, Leitura, Lente): 40 pt header, 16 pt inset, 16 pt radius.
+enum TickerFluidChrome {
+    static let headerHeight: CGFloat = 40
+    static let horizontalInset: CGFloat = 16
+    static let trailingInset: CGFloat = 10
+    static let cornerRadius: CGFloat = 16
+    /// Dark Obsidian glass of the Faixa: `#0F1117` at 94 %.
+    static let pillGlass = Color(red: 15 / 255, green: 17 / 255, blue: 23 / 255).opacity(0.94)
+}
+
 // MARK: - 1. Faixa (Compact Ambient Pill)
 
 /// Independent capsule anchor (`Faixa`) showing who is waiting or the 120s sent receipt without taking focus.
@@ -83,7 +95,7 @@ struct TickerFluidStripView: View {
         let answered = lead == nil ? controller.store.items.first { $0.id == controller.answeredID } : nil
         let unread = items.filter { !$0.isRead && controller.reader.placement($0) == .goodToKnow }.count
         let urgent = lead.map { controller.reader.placement($0) == .needsYou || controller.reader.reading(for: $0) == nil } == true
-        let shape = Capsule(style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(TickerFluidChrome.cornerRadius), style: .continuous)
 
         HStack(spacing: metrics.space(6)) {
             if controller.archiveNoticeCount > 0 {
@@ -104,14 +116,14 @@ struct TickerFluidStripView: View {
                 ViewThatFits(in: .horizontal) {
                     if let lead {
                         stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
-                                  showQuickAnswers: true, showNovo: true, showSource: true, showExtraCount: true)
+                                  showQuickAnswers: true, showSource: true, showExtraCount: true)
                     }
                     stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
-                              showQuickAnswers: false, showNovo: true, showSource: true, showExtraCount: true)
+                              showQuickAnswers: false, showSource: true, showExtraCount: true)
                     stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
-                              showQuickAnswers: false, showNovo: false, showSource: true, showExtraCount: false)
+                              showQuickAnswers: false, showSource: true, showExtraCount: false)
                     stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
-                              showQuickAnswers: false, showNovo: false, showSource: false, showExtraCount: false)
+                              showQuickAnswers: false, showSource: false, showExtraCount: false)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .clipped()
@@ -129,11 +141,18 @@ struct TickerFluidStripView: View {
             .fixedSize()
             .layoutPriority(3)
         }
-        .padding(.leading, metrics.space(14))
-        .padding(.trailing, metrics.space(10))
+        .padding(.leading, metrics.space(TickerFluidChrome.horizontalInset))
+        .padding(.trailing, metrics.space(TickerFluidChrome.trailingInset))
+        // A calm 40 pt pill, centered in its panel (the panel keeps its own height and resize limits).
+        .frame(maxWidth: .infinity)
+        .frame(height: metrics.controlHeight(TickerFluidChrome.headerHeight))
+        .background(TickerFluidChrome.pillGlass, in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.12 : 0.07), lineWidth: 1).allowsHitTesting(false))
+        .overlay(alignment: .top) {
+            shape.strokeBorder(LinearGradient(colors: [palette.specular, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75)
+                .allowsHitTesting(false)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.card, in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.20 : 0.12), lineWidth: 1).allowsHitTesting(false))
         .fluidResizeHandles(
             edges: FluidResizeEdge.horizontalOnly,
             minSize: FluidSpatialLayout.minSize(for: .strip),
@@ -164,7 +183,6 @@ struct TickerFluidStripView: View {
         unread: Int,
         urgent: Bool,
         showQuickAnswers: Bool,
-        showNovo: Bool,
         showSource: Bool,
         showExtraCount: Bool
     ) -> some View {
@@ -192,17 +210,6 @@ struct TickerFluidStripView: View {
                         }
                         .frame(width: metrics.icon(15), height: metrics.icon(15))
                     if let item = lead ?? answered {
-                        let isFresh = answered == nil && (!item.isRead || controller.incomingDecisionID == item.id)
-                        if isFresh && showNovo {
-                            Text("NOVO")
-                                .font(metrics.font(9.5, weight: .bold))
-                                .tracking(0.5)
-                                .foregroundStyle(urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen)
-                                .padding(.horizontal, metrics.space(6))
-                                .padding(.vertical, metrics.space(2))
-                                .background((urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen).opacity(0.18), in: Capsule())
-                                .fixedSize()
-                        }
                         if showSource {
                             Text(item.source)
                                 .font(metrics.font(12.5, weight: .semibold))
@@ -231,7 +238,7 @@ struct TickerFluidStripView: View {
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .help(lead?.text ?? answered?.text ?? "Abrir o Radar")
-            .accessibilityLabel(lead?.text ?? answered?.text ?? "Abrir o Radar")
+            .accessibilityLabel(Self.accessibilityLabel(lead: lead, answered: answered, incomingID: controller.incomingDecisionID))
 
             if showQuickAnswers, let lead {
                 TickerQuickAnswers(controller: controller, item: lead)
@@ -239,16 +246,21 @@ struct TickerFluidStripView: View {
             }
             if showExtraCount && waitingCount > 1 {
                 Text("+\(waitingCount - 1)")
-                    .font(metrics.font(11.5, weight: .semibold))
+                    .font(metrics.font(12, weight: .medium, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(palette.primaryText)
-                    .padding(.horizontal, metrics.space(7))
-                    .padding(.vertical, metrics.space(2.5))
-                    .background(TickerTheme.radar.opacity(0.22), in: Capsule())
+                    .foregroundStyle(palette.tertiaryText)
                     .fixedSize()
                     .help("Outras esperando você")
+                    .accessibilityLabel("Mais \(waitingCount - 1) esperando você")
             }
         }
+    }
+
+    /// The pill shows no "novo" badge; VoiceOver still hears that the message is new.
+    static func accessibilityLabel(lead: TickerItem?, answered: TickerItem?, incomingID: UUID?) -> String {
+        guard let item = lead ?? answered else { return "Abrir o Radar" }
+        let isFresh = answered == nil && (!item.isRead || incomingID == item.id)
+        return isFresh ? item.text + ", nova" : item.text
     }
 }
 
@@ -285,13 +297,13 @@ struct TickerFluidReadingView: View {
     private static let talkEnd = "fluid-talk-end"
 
     var body: some View {
-        let radius = metrics.corner(16)
+        let radius = metrics.corner(TickerFluidChrome.cornerRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         VStack(spacing: 0) {
             header
                 .zIndex(20)
-            Rectangle().fill(palette.divider).frame(height: 0.75)
+            Rectangle().fill(palette.line).frame(height: 1)
 
             if let item {
                 let draft = controller.store.decisions.draft(for: item)
@@ -343,8 +355,8 @@ struct TickerFluidReadingView: View {
                 .padding(.horizontal, metrics.space(22))
                 .padding(.vertical, metrics.space(10))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.card)
-                .overlay(alignment: .top) { Rectangle().fill(palette.divider).frame(height: 0.75) }
+                .background(palette.elevated)
+                .overlay(alignment: .top) { Rectangle().fill(palette.specular).frame(height: 1) }
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
                 .disabled(stale)
@@ -353,7 +365,7 @@ struct TickerFluidReadingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.canvas, in: shape)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.19 : 0.11), lineWidth: 1).allowsHitTesting(false))
+        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.12 : 0.07), lineWidth: 1).allowsHitTesting(false))
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .reading),
@@ -392,40 +404,31 @@ struct TickerFluidReadingView: View {
             Circle()
                 .fill(item?.hasPendingInteraction == true ? TickerTheme.radar : MiniBoxTheme.signalGreen)
                 .frame(width: metrics.icon(8), height: metrics.icon(8))
+                .padding(.trailing, metrics.space(4))
             if let item {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: metrics.space(4)) {
                         Text(item.source + " · " + TickerRelativeAge.format(item.updatedAt))
-                            .font(metrics.font(12, weight: .semibold))
+                            .font(metrics.font(12.5, weight: .semibold))
                             .foregroundStyle(palette.secondaryText)
                             .lineLimit(1)
                         if isRecent {
-                            Text("NOVO")
-                                .font(metrics.font(9.5, weight: .bold))
-                                .tracking(0.5)
-                                .foregroundStyle(item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen)
-                                .padding(.horizontal, metrics.space(6))
-                                .padding(.vertical, metrics.space(2))
-                                .background((item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen).opacity(0.16), in: Capsule())
-                                .fixedSize()
+                            Text("· nova").font(metrics.font(12.5, weight: .medium)).foregroundStyle(TickerTheme.radar).fixedSize()
                         }
                         if item.streamID != nil, item.isAnswerablePendingInteraction {
-                            Text("Pede confirmação")
-                                .font(metrics.font(10, weight: .semibold))
-                                .foregroundStyle(MiniBoxTheme.signalGreen)
-                                .padding(.horizontal, metrics.space(6))
-                                .padding(.vertical, metrics.space(2))
-                                .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
+                            Text("· pede confirmação").font(metrics.font(12.5, weight: .medium))
+                                .foregroundStyle(MiniBoxTheme.signalGreen).lineLimit(1)
                         }
                     }
                     Text(item.source).lineLimit(1)
-                        .font(metrics.font(12, weight: .semibold))
+                        .font(metrics.font(12.5, weight: .semibold))
                         .foregroundStyle(palette.secondaryText)
                 }
                 .layoutPriority(-1)
             }
             Spacer(minLength: 0)
             if queue.count > 1, let idx = currentIndex {
+                fluidDivider
                 HStack(spacing: metrics.space(2)) {
                     MiniBoxBarButton(icon: "chevron.left", "Card anterior", keycap: "K") {
                         controller.moveSelection(by: -1)
@@ -439,6 +442,7 @@ struct TickerFluidReadingView: View {
                     }
                 }
             }
+            fluidDivider
             if let item {
                 MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", keycap: "⌘⇧T") {
                     TickerTheaterWindowController.shared.open(item: item, controller: controller)
@@ -455,6 +459,7 @@ struct TickerFluidReadingView: View {
                              color: MiniBoxTheme.signalGreen, isOn: kept) {
                 controller.toggleKeepOpen(itemID)
             }
+            fluidDivider
             if let item {
                 MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
                     controller.archiveItem(item)
@@ -462,11 +467,17 @@ struct TickerFluidReadingView: View {
             }
             MiniBoxBarButton(icon: "xmark", "Recolher card", keycap: "Esc", action: onClose)
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, metrics.space(TickerFluidChrome.horizontalInset))
+        .padding(.trailing, metrics.space(TickerFluidChrome.trailingInset))
         .frame(maxWidth: .infinity)
-        .frame(height: metrics.controlHeight(38))
-        .background(palette.card)
+        .frame(height: metrics.controlHeight(TickerFluidChrome.headerHeight))
+        .background(palette.elevated)
         .miniBoxWindowDragHandle()
+    }
+
+    private var fluidDivider: some View {
+        Rectangle().fill(palette.line).frame(width: 1, height: metrics.space(16))
+            .padding(.horizontal, metrics.space(4)).accessibilityHidden(true)
     }
 }
 
@@ -495,14 +506,14 @@ struct TickerFluidLensView: View {
     private var palette: TickerHUDPalette { .init(accent: accent) }
 
     var body: some View {
-        let radius = metrics.corner(16)
+        let radius = metrics.corner(TickerFluidChrome.cornerRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         let isInteractiveStage = payload.kind == .visualMock || payload.kind == .localPrototype
         VStack(alignment: .leading, spacing: 0) {
             header
                 .zIndex(20)
-            Rectangle().fill(palette.divider).frame(height: 0.75)
+            Rectangle().fill(palette.line).frame(height: 1)
             if isInteractiveStage {
                 content
                     .padding(metrics.space(10))
@@ -517,9 +528,9 @@ struct TickerFluidLensView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.card, in: shape)
+        .background(palette.canvas, in: shape)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.20 : 0.12), lineWidth: 1).allowsHitTesting(false))
+        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.12 : 0.07), lineWidth: 1).allowsHitTesting(false))
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .lens),
@@ -572,10 +583,11 @@ struct TickerFluidLensView: View {
             }
             MiniBoxBarButton(icon: "rectangle.inset.filled", "Acoplar lente ao card", action: onDockInline)
         }
-        .padding(.horizontal, metrics.space(14))
+        .padding(.leading, metrics.space(TickerFluidChrome.horizontalInset))
+        .padding(.trailing, metrics.space(TickerFluidChrome.trailingInset))
         .frame(maxWidth: .infinity)
-        .frame(height: metrics.controlHeight(36))
-        .background(palette.canvas.opacity(0.65))
+        .frame(height: metrics.controlHeight(TickerFluidChrome.headerHeight))
+        .background(palette.elevated)
         .miniBoxWindowDragHandle()
     }
 
@@ -672,31 +684,6 @@ struct TickerFluidLensView: View {
     }
 
     private func metricTile(_ metric: TickerMetricCard) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
-        return VStack(alignment: .leading, spacing: metrics.space(4)) {
-            Text(metric.label.uppercased())
-                .font(metrics.font(9.5, weight: .semibold))
-                .tracking(0.5)
-                .foregroundStyle(palette.tertiaryText)
-                .lineLimit(1)
-            Text(metric.value)
-                .font(metrics.font(22, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(metric.tone.color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            if let delta = metric.delta, !delta.isEmpty {
-                Text(delta)
-                    .font(metrics.font(11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.secondaryText)
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, metrics.space(12))
-        .padding(.vertical, metrics.space(10))
-        .background(palette.canvas, in: shape)
-        .overlay(shape.strokeBorder(palette.divider, lineWidth: 0.75))
+        TickerKPITile(metric: metric, style: palette.visualStyle)
     }
 }

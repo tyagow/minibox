@@ -2,7 +2,9 @@ import AppKit
 import MiniBoxCore
 import SwiftUI
 
-/// The bottom of an open message: one line of status, one field with model selector, and the sender's buttons.
+/// The bottom of an open message, in two crisp rows.
+/// Row 1: the field, the `Sua IA | agente` toggle, the private model lock, the mic and send.
+/// Row 2: the primary mint decision, the secondary ghost actions, and a quiet status caption.
 /// Return always does something: the selected AI answers, or the words go to the sender. Only a button decides.
 struct TickerDock: View {
     @Environment(\.miniboxScale) private var metrics
@@ -84,8 +86,12 @@ struct TickerDock: View {
     }
 
     private var classicDock: some View {
-        VStack(alignment: .leading, spacing: metrics.space(8)) {
-            status
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            // Context chips appear only while the user writes, so the dock stays two rows at rest.
+            if !draft.inputText.isEmpty, prepared == nil, !draft.isSendingRemote {
+                TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item))
+            }
+            field
             if draft.isSendingRemote {
                 HStack(spacing: metrics.space(8)) {
                     ProgressView().controlSize(.small)
@@ -95,16 +101,52 @@ struct TickerDock: View {
                 }
             } else if let prepared {
                 confirmation(prepared)
-            } else if draft.inputText.isEmpty {
-                suggestions
             } else {
-                TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item))
+                decisionRow
             }
-            field
-            if let error = voice.state.errorMessage ?? draft.commitFeedback {
-                Text(error).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.signalAmber).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Row 2: decisions lead, a quiet status caption trails. An error takes the caption's place, in amber.
+    @ViewBuilder private var decisionRow: some View {
+        let error = voice.state.errorMessage ?? draft.commitFeedback
+        if isOpen {
+            // The buttons view also carries ⌘Return, so it stays mounted even with no visible decision.
+            let trailing = !(shownActions.isEmpty && !showsSuggestions)
+            if trailing {
+                // The caption trails the decisions when both fit on one line; otherwise it sits under them, never squeezed.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: metrics.space(12)) {
+                        buttons.fixedSize()
+                        Spacer(minLength: metrics.space(12))
+                        caption(error: error, trailing: true).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: metrics.space(8)) {
+                        buttons
+                        caption(error: error, trailing: false)
+                    }
+                }
+            } else {
+                HStack(spacing: 0) {
+                    buttons
+                    caption(error: error, trailing: false)
+                }
             }
-            if isOpen, prepared == nil, !draft.isSendingRemote { buttons }
+        } else {
+            caption(error: error, trailing: false)
+        }
+    }
+
+    @ViewBuilder private func caption(error: String?, trailing: Bool) -> some View {
+        if let error {
+            Text(error).font(metrics.font(12, weight: .medium)).foregroundStyle(MiniBoxTheme.signalAmber)
+                .multilineTextAlignment(trailing ? .trailing : .leading)
+                .lineLimit(trailing ? 1 : nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
+        } else {
+            status.lineLimit(trailing ? 1 : nil)
+                .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         }
     }
 
@@ -162,27 +204,13 @@ struct TickerDock: View {
     private var calmActionRow: some View {
         HStack(spacing: metrics.space(8)) {
             if isOpen {
-                let primaryActions = Array(actions.prefix(2))
-                let overflowActions = Array(actions.dropFirst(2))
-                ForEach(primaryActions) { action in
-                    calmDecisionButton(action)
-                }
-                if !overflowActions.isEmpty {
-                    Menu {
-                        ForEach(overflowActions) { action in
-                            Button(action.label) { send(action) }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: metrics.icon(13), weight: .semibold))
-                            .foregroundStyle(palette.secondaryText)
-                            .frame(width: metrics.controlHeight(34), height: metrics.controlHeight(34))
-                            .background(Color.white.opacity(0.08), in: Circle())
+                // Every decision stays visible: none hides behind a … menu.
+                TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
+                    ForEach(actions) { action in
+                        calmDecisionButton(action)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .help("Mais opções")
                 }
+                .layoutPriority(1)
             } else if !shouldShowComposerDrawer {
                 status
             }
@@ -219,7 +247,7 @@ struct TickerDock: View {
     private func calmDecisionButton(_ action: TickerCardAction) -> some View {
         let sheetMeta = decisionSheetLabel(for: action)
         let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : (sheetMeta.isIncomplete ? .warning : .primaryMint))
-        let isPlain = action.style == .secondary
+        let isPlain = action.id != primaryActionID && action.style != .destructive
         return Button {
             send(action)
         } label: {
@@ -260,7 +288,7 @@ struct TickerDock: View {
                     Button(copied ? "Copiado" : "Copiar para a IA") { copy(response, of: state) }
                         .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
                 }
-            }.font(metrics.font(.callout))
+            }.font(metrics.font(12))
         }
     }
 
@@ -291,18 +319,21 @@ struct TickerDock: View {
     // MARK: - One tap instead of typing
 
     @ViewBuilder private var suggestions: some View {
-        let hasRichPage = (item.fullContent?.count ?? 0) > 400
-        if isOpen, replyAction == nil, !hasRichPage, controller.conversation(item).isEmpty, !controller.engine.thinking.contains(item.id) {
-            let lacks = controller.lacksContext(item)
+        if showsSuggestions {
             TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
-                if lacks, item.canReachSender {
-                    TickerPill(title: "Pedir o que falta") { controller.askForContext(item) }
-                        .help("Manda para \(item.source): “\(controller.contextRequest(item))”")
-                }
-                ForEach(["O que muda para mim?", "E se eu não fizer nada?"], id: \.self) { question in
-                    TickerPill(title: question) { controller.chatWithAI(question, about: item) }
-                }
+                suggestionPills
             }
+        }
+    }
+
+    /// One tap instead of typing, as quiet ghosts beside the decisions.
+    @ViewBuilder private var suggestionPills: some View {
+        if controller.lacksContext(item), item.canReachSender {
+            TickerPill(title: "Pedir o que falta", isGhost: true) { controller.askForContext(item) }
+                .help("Manda para \(item.source): “\(controller.contextRequest(item))”")
+        }
+        ForEach(["O que muda para mim?", "E se eu não fizer nada?"], id: \.self) { question in
+            TickerPill(title: question, isGhost: true) { controller.chatWithAI(question, about: item) }
         }
     }
 
@@ -332,6 +363,7 @@ struct TickerDock: View {
         return "Troque ideia com sua IA sobre este card…"
     }
 
+    /// Row 1: field, `Sua IA | agente` toggle, the private model lock, mic and send, on one line.
     private var field: some View {
         let listening = voice.state.isListening
         let isWorker = effectiveTarget == .worker
@@ -339,34 +371,33 @@ struct TickerDock: View {
         let border: Color = listening ? MiniBoxTheme.vermilion
             : draft.pendingInputActionID != nil ? MiniBoxTheme.signalAmber
             : focused == .note ? (isWorker ? TickerTheme.radar.opacity(0.75) : .mint.opacity(0.6))
-            : .white.opacity(0.14)
-        return VStack(alignment: .leading, spacing: metrics.space(6)) {
+            : palette.line
+        return HStack(alignment: .center, spacing: metrics.space(6)) {
             TextField(placeholder, text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
-                .textFieldStyle(.plain).font(metrics.font(.body)).lineLimit(1...5)
+                .textFieldStyle(.plain).font(metrics.font(14)).lineLimit(1...5)
                 .focused($focused, equals: .note).onSubmit(submit)
                 .frame(minHeight: metrics.controlHeight(24))
-            HStack(spacing: metrics.space(6)) {
-                if item.canReachSender {
-                    targetSwitcher
-                }
-                if !isWorker {
-                    modelPicker
-                }
-                Spacer(minLength: 0)
-                round(listening ? "stop.fill" : "mic.fill", listening ? "Parar e mandar" : "Falar", isOn: listening, color: MiniBoxTheme.vermilion) {
-                    controller.dictate(about: item)
-                }
-                round(
-                    isWorker ? "paperplane.fill" : "arrow.up",
-                    isWorker ? "Enviar direto para \(item.source) (Enter)" : "Conversar com sua IA (Enter)",
-                    isOn: !text.isEmpty,
-                    color: isWorker ? TickerTheme.radar : .mint,
-                    action: submit
-                ).disabled(text.isEmpty && !listening)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
+            if item.canReachSender {
+                targetSwitcher
             }
+            if !isWorker {
+                modelPicker
+            }
+            round(listening ? "stop.fill" : "mic.fill", listening ? "Parar e mandar" : "Falar", isOn: listening, color: MiniBoxTheme.vermilion) {
+                controller.dictate(about: item)
+            }
+            round(
+                isWorker ? "paperplane.fill" : "arrow.up",
+                isWorker ? "Enviar direto para \(item.source) (Enter)" : "Conversar com sua IA (Enter)",
+                isOn: !text.isEmpty,
+                color: isWorker ? TickerTheme.radar : .mint,
+                action: submit
+            ).disabled(text.isEmpty && !listening)
         }
-        .padding(.horizontal, metrics.space(11)).padding(.vertical, metrics.space(7))
-        .background(.white.opacity(0.06), in: shape)
+        .padding(.leading, metrics.space(12)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
+        .background(palette.canvas.opacity(0.55), in: shape)
         .overlay(shape.strokeBorder(border, lineWidth: 1))
         .contentShape(shape).onTapGesture { focused = .note }
     }
@@ -384,7 +415,7 @@ struct TickerDock: View {
             }
         }
         .padding(2)
-        .background(.white.opacity(0.06), in: Capsule())
+        .background(.white.opacity(0.04), in: Capsule())
         .help("Escolha se a mensagem vai para sua IA (trocar ideia) ou direto para o worker (\(item.source))")
     }
 
@@ -395,11 +426,15 @@ struct TickerDock: View {
                     .font(.system(size: metrics.icon(10), weight: .semibold))
                 Text(title).lineLimit(1)
             }
-            .font(metrics.font(11, weight: .semibold))
-            .foregroundStyle(selected ? .black : palette.secondaryText)
+            .font(metrics.font(11.5, weight: .semibold))
+            .foregroundStyle(selected ? palette.primaryText : palette.tertiaryText)
+            .symbolRenderingMode(.monochrome)
             .padding(.horizontal, metrics.space(8))
-            .frame(minHeight: metrics.controlHeight(22))
-            .background(selected ? color : .clear, in: Capsule())
+            .frame(minHeight: metrics.controlHeight(24))
+            .background(selected ? palette.raised : .clear, in: Capsule())
+            .overlay(alignment: .bottom) {
+                if selected { Capsule().fill(color).frame(height: 1.5).padding(.horizontal, metrics.space(8)) }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -508,27 +543,19 @@ struct TickerDock: View {
                 }
             }
         } label: {
-            HStack(spacing: metrics.space(5)) {
-                Image(systemName: info.symbol)
-                    .font(.system(size: metrics.icon(11), weight: .semibold))
-                Text(info.label)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: metrics.icon(9), weight: .semibold))
-                    .opacity(0.65)
-            }
-            .font(metrics.font(11.5, weight: .medium))
-            .foregroundStyle(info.isCloud ? MiniBoxTheme.signalAmber : palette.secondaryText)
-            .padding(.horizontal, metrics.space(9))
-            .frame(minHeight: metrics.controlHeight(26))
-            .background(.white.opacity(0.07), in: Capsule())
+            Image(systemName: info.symbol)
+                .font(.system(size: metrics.icon(12), weight: .semibold))
+                .foregroundStyle(info.isCloud ? MiniBoxTheme.signalAmber : palette.tertiaryText)
+                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
+                .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .accessibilityLabel("Modelo: \(info.label)")
         .help(info.isCloud
-              ? "Modelo na nuvem selecionado para conversar sobre este card"
-              : "Escolha qual IA responde suas perguntas neste card")
+              ? "Nuvem · \(info.label). Escolha qual IA responde neste card"
+              : "\(info.label). Escolha qual IA responde neste card")
     }
 
     private func round(_ symbol: String, _ help: String, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
@@ -586,14 +613,29 @@ struct TickerDock: View {
         return (n == 1 ? "Enviar 1 resposta" : "Enviar \(n) respostas", false)
     }
 
+    /// The field and its arrow already are the "reply" button.
+    private var shownActions: [TickerCardAction] {
+        actions.filter { $0.id != replyAction?.id || $0.id == draft.pendingInputActionID }
+    }
+
+    /// Solid mint is kept for one decision: the first non-secondary, non-destructive action.
+    private var primaryActionID: String? {
+        actions.first { $0.style == .primary }?.id ?? actions.first { $0.style != .destructive }?.id
+    }
+
+    private var showsSuggestions: Bool {
+        let hasRichPage = (item.fullContent?.count ?? 0) > 400
+        return isOpen && replyAction == nil && !hasRichPage && draft.inputText.isEmpty
+            && controller.conversation(item).isEmpty && !controller.engine.thinking.contains(item.id)
+    }
+
     private var buttons: some View {
-        // The field and its arrow already are the "reply" button.
-        let shown = actions.filter { $0.id != replyAction?.id || $0.id == draft.pendingInputActionID }
+        let shown = shownActions
         return TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
             ForEach(shown) { action in
                 let sheetMeta = decisionSheetLabel(for: action)
                 let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : (sheetMeta.isIncomplete ? .warning : .primaryMint))
-                let isPlain = action.style == .secondary
+                let isPlain = action.id != primaryActionID && action.style != .destructive
                 Button { send(action) } label: {
                     HStack(spacing: metrics.space(6)) {
                         if let symbol = action.symbol ?? (action.requiresInput && !hasInput ? "pencil" : nil) { Image(systemName: symbol) }
@@ -601,14 +643,14 @@ struct TickerDock: View {
                     }
                     .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(isPlain ? palette.primaryText : token.foregroundColor)
-                    .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(34))
-                    .background(isPlain ? .white.opacity(0.1) : token.backgroundColor, in: Capsule()).contentShape(Capsule())
+                    .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(32))
+                    .background(isPlain ? palette.line : token.backgroundColor, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .help(text.isEmpty ? sheetMeta.label : "“\(sheetMeta.label)”, junto com o que você escreveu")
             }
+            if showsSuggestions { suggestionPills }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             Button("") {
                 if item.streamID == nil, let action = draft.keyboardAction(in: actions, command: true) {

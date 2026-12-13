@@ -68,15 +68,18 @@ struct TickerPill: View {
     @Environment(\.miniboxScale) private var metrics
     let title: String
     var isPrimary = false
+    /// A calm ghost: `white 0.07` fill with ink text. Solid mint stays for the primary CTA of an open card.
+    var isGhost = false
     let action: () -> Void
 
     var body: some View {
         let token = MiniBoxTheme.actionToken(for: .primaryMint)
+        let solid = isPrimary && !isGhost
         Button(action: action) {
             Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
                 .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(28))
-                .foregroundStyle(isPrimary ? token.foregroundColor : .white.opacity(0.93))
-                .background(isPrimary ? token.backgroundColor : .white.opacity(0.1), in: Capsule()).contentShape(Capsule())
+                .foregroundStyle(solid ? token.foregroundColor : MiniBoxTheme.Obsidian.ink)
+                .background(solid ? token.backgroundColor : .white.opacity(isGhost ? 0.07 : 0.1), in: Capsule()).contentShape(Capsule())
         }.buttonStyle(.plain).fixedSize()
     }
 }
@@ -84,15 +87,17 @@ struct TickerPill: View {
 struct TickerQuickAnswers: View {
     let controller: TickerHUDController
     let item: TickerItem
+    /// Inside a calm list row every quick answer is a ghost secondary.
+    var calm = false
 
     var body: some View {
         if item.isAnswerablePendingInteraction {
             let actions = controller.quickActions(item)
             if actions.isEmpty {
-                TickerPill(title: "Responder", isPrimary: true) { controller.open(item) }
+                TickerPill(title: "Responder", isPrimary: true, isGhost: calm) { controller.open(item) }
             } else {
                 ForEach(actions) { action in
-                    TickerPill(title: action.label, isPrimary: action.id == actions[0].id) { answer(action) }
+                    TickerPill(title: action.label, isPrimary: action.id == actions[0].id, isGhost: calm) { answer(action) }
                 }
             }
         }
@@ -108,8 +113,11 @@ struct TickerQuickAnswers: View {
 }
 
 /// One message in the list, in a column or in the recap.
+/// Calm executive row: clear at rest, a `white 0.05` wash on hover, a raised `#191D26` surface when open.
+/// A fixed 14 pt gutter keeps every title on one edge: it holds the unread dot, and only `.needsYou` adds a 2 pt amber edge.
 struct TickerRadarRow: View {
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     let item: TickerItem
@@ -121,96 +129,100 @@ struct TickerRadarRow: View {
     private var reader: TickerReader { controller.reader }
     private var details: Set<TickerRadarDetail> { controller.layout.details }
 
+    static let gutterWidth: CGFloat = 14
+    static let unreadDot: CGFloat = 6
+    static let cornerRadius: CGFloat = 12
+
     var body: some View {
         let place = reader.placement(item)
         let current = store.items.first { $0.id == item.id } ?? item
         let isOpen = controller.state.selectedItemID == item.id
         let isUnread = !current.isRead && place != .filtered
-        let isJustArrived = controller.incomingDecisionID == item.id || isUnread
-        let accentColor: Color = place == .needsYou ? place.color : MiniBoxTheme.signalGreen
-        VStack(alignment: .leading, spacing: metrics.space(6)) {
-            headline(place, isRead: current.isRead, isOpen: isOpen, isJustArrived: isJustArrived, accentColor: accentColor)
-            if item.hasPendingInteraction { evidence }
-            HStack(spacing: metrics.space(8)) {
-                if details.contains(.origin) || place == .filtered { origin(place, current, isUnread: isUnread) }
-                Spacer(minLength: 0)
-                if place == .filtered {
-                    Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint).font(metrics.font(.caption))
-                } else if !isOpen, details.contains(.answers) { TickerQuickAnswers(controller: controller, item: item) }
+        let showsDot = place != .filtered && (isUnread || controller.incomingDecisionID == item.id)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(Self.cornerRadius), style: .continuous)
+        HStack(alignment: .top, spacing: 0) {
+            gutter(showsDot: showsDot)
+            VStack(alignment: .leading, spacing: metrics.space(5)) {
+                headline(place, isRead: current.isRead, isOpen: isOpen)
+                if item.hasPendingInteraction { evidence }
+                HStack(spacing: metrics.space(8)) {
+                    if details.contains(.origin) || place == .filtered || isUnread { origin(place, current, isUnread: isUnread) }
+                    Spacer(minLength: 0)
+                    if place == .filtered {
+                        Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint).font(metrics.font(.caption))
+                    } else if !isOpen, details.contains(.answers) { TickerQuickAnswers(controller: controller, item: item, calm: true) }
+                }
             }
         }
-        .padding(metrics.space(11))
-        .padding(.leading, (place == .needsYou || isUnread) ? metrics.space(4) : 0)
+        .padding(.leading, metrics.space(4)).padding(.trailing, metrics.space(10)).padding(.vertical, metrics.space(10))
         .overlay(alignment: .leading) {
-            if place == .needsYou || isUnread {
-                Capsule()
-                    .fill(accentColor)
-                    .frame(width: 3)
-                    .padding(.vertical, metrics.space(10))
+            if place == .needsYou {
+                Capsule().fill(MiniBoxTheme.signalAmber).frame(width: 2)
+                    .padding(.vertical, metrics.space(10)).accessibilityHidden(true)
             }
         }
-        .background(
-            isOpen
-                ? Color.white.opacity(0.11)
-                : (isUnread ? accentColor.opacity(isHovered ? 0.13 : 0.08) : Color.white.opacity(isHovered ? 0.05 : 0)),
-            in: RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
-                .strokeBorder(
-                    isOpen
-                        ? Color.white.opacity(0.18)
-                        : (isUnread ? accentColor.opacity(0.28) : Color.clear),
-                    lineWidth: 0.75
-                )
-                .allowsHitTesting(false)
-        )
+        .background {
+            if isOpen {
+                shape.fill(palette.raised)
+                    .overlay(shape.strokeBorder(LinearGradient(colors: [palette.specular, .clear], startPoint: .top, endPoint: .center),
+                                                lineWidth: 0.75))
+            } else {
+                shape.fill(isHovered ? palette.hover : Color.clear)
+            }
+        }
+        // The archive icon floats over a space the title always reserves, so the title never reflows on hover.
+        .overlay(alignment: .topTrailing) {
+            Button { controller.archiveItem(item) } label: {
+                Image(systemName: "archivebox").font(.system(size: metrics.icon(13), weight: .medium))
+                    .foregroundStyle(palette.secondaryText)
+                    .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Arquivar (E)").accessibilityLabel("Arquivar")
+            .padding(.top, metrics.space(7)).padding(.trailing, metrics.space(6))
+            .opacity(isHovered ? 1 : 0).allowsHitTesting(isHovered)
+            .accessibilityHidden(!isHovered)
+        }
         .contentShape(Rectangle())
         .onTapGesture { controller.open(item) }
         .accessibilityElement(children: .contain).accessibilityAction { controller.open(item) }
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { isHovered = hovering }
+        }
         .contextMenu { menu(current) }
     }
 
-    private func headline(_ place: TickerPlacement, isRead: Bool, isOpen: Bool, isJustArrived: Bool, accentColor: Color) -> some View {
-        let isStrong = place == .needsYou || (!isRead && place != .filtered)
-        return HStack(alignment: .top, spacing: metrics.space(7)) {
-            if isJustArrived && place != .filtered {
-                Circle()
-                    .fill(accentColor)
-                    .frame(width: metrics.icon(7.5), height: metrics.icon(7.5))
-                    .padding(.top, metrics.space(5))
+    /// Fixed-width gutter, so a read and an unread title start at the same x.
+    private func gutter(showsDot: Bool) -> some View {
+        ZStack(alignment: .top) {
+            if showsDot {
+                Circle().fill(TickerTheme.radar)
+                    .frame(width: metrics.icon(Self.unreadDot), height: metrics.icon(Self.unreadDot))
+                    .padding(.top, metrics.space(7))
                     .accessibilityLabel("Não lida")
             }
-            Text(controller.line(item))
-                .font(metrics.font(14, weight: isStrong ? .semibold : .regular, design: controller.config.fontStyle.fontDesign))
-                .foregroundStyle(isStrong || isOpen ? palette.primaryText : palette.secondaryText)
-                .lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-            if isJustArrived && !isOpen && place != .filtered {
-                Text("NOVO")
-                    .font(metrics.font(9.5, weight: .bold))
-                    .tracking(0.5)
-                    .foregroundStyle(accentColor)
-                    .padding(.horizontal, metrics.space(6))
-                    .padding(.vertical, metrics.space(2))
-                    .background(accentColor.opacity(0.16), in: Capsule())
-                    .fixedSize()
-            }
-            if isHovered {
-                Button { controller.archiveItem(item) } label: {
-                    Image(systemName: "archivebox").font(.system(size: metrics.icon(13), weight: .medium))
-                        .foregroundStyle(palette.secondaryText).contentShape(Rectangle())
-                }.help("Arquivar (E)").accessibilityLabel("Arquivar")
-            }
         }
+        .frame(width: metrics.space(Self.gutterWidth), alignment: .top)
+    }
+
+    private func headline(_ place: TickerPlacement, isRead: Bool, isOpen: Bool) -> some View {
+        let isStrong = place == .needsYou || (!isRead && place != .filtered)
+        return Text(controller.line(item))
+            .font(metrics.font(14, weight: isStrong ? .semibold : .regular, design: controller.config.fontStyle.fontDesign))
+            .foregroundStyle(isStrong || isOpen ? palette.primaryText : palette.secondaryText)
+            .lineLimit(2).multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, metrics.space(24))
     }
 
     @ViewBuilder private var evidence: some View {
         let reading = reader.reading(for: item)
         if let news = controller.news(item) {
-            Text(news).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(TickerTheme.radar).lineLimit(3)
+            Text(news).font(metrics.font(13, weight: .medium)).foregroundStyle(TickerTheme.radar).lineLimit(3).lineSpacing(metrics.space(2))
         } else if let reading, details.contains(.summary) {
-            Text(reading.sentence).font(metrics.font(.callout)).foregroundStyle(palette.secondaryText).lineLimit(2)
+            Text(reading.sentence).font(metrics.font(13, weight: .regular)).foregroundStyle(palette.secondaryText)
+                .lineLimit(2).lineSpacing(metrics.space(2))
         }
         if let gaps = reading?.missing, !gaps.isEmpty, details.contains(.missing) {
             Text("Falta: " + gaps.joined(separator: " · ")).font(metrics.font(.caption))
@@ -222,13 +234,14 @@ struct TickerRadarRow: View {
         HStack(spacing: metrics.space(5)) {
             if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
             Text((hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
+            if isUnread { Text("· nova").fontWeight(.medium).foregroundStyle(TickerTheme.radar) }
             if place == .filtered, let reason = reader.reading(for: item)?.reason { Text("· " + reason) }
             else if reader.isReading(item) { Text("· lendo…") }
             else if current.interaction?.response != nil { Text("· " + TickerAILayerEngine.statusLabel(for: current)) }
         }
         .lineLimit(1)
-        .font(metrics.font(.caption).weight(isUnread ? .medium : .regular))
-        .foregroundStyle(isUnread ? palette.secondaryText : palette.tertiaryText)
+        .font(metrics.font(.caption))
+        .foregroundStyle(palette.tertiaryText)
     }
 
     @ViewBuilder private func menu(_ current: TickerItem) -> some View {

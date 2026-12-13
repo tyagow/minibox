@@ -914,6 +914,15 @@ struct TickerHUDPalette {
     let secondaryText = Color(red: 182 / 255, green: 190 / 255, blue: 203 / 255)
     let tertiaryText = Color(red: 154 / 255, green: 163 / 255, blue: 178 / 255)
     let divider = Color.white.opacity(0.11)
+    /// Obsidian layers: canvas `#0B0D12` → elevated `#12151C` (docks, headers) → raised `#191D26` (selected rows and tabs).
+    let elevated = Color(red: 18 / 255, green: 21 / 255, blue: 28 / 255)
+    let raised = Color(red: 25 / 255, green: 29 / 255, blue: 38 / 255)
+    /// Hairline between groups and rows.
+    let line = Color.white.opacity(0.07)
+    /// Hover wash on a calm row or a ghost button.
+    let hover = Color.white.opacity(0.05)
+    /// Top specular edge of a raised or elevated surface.
+    let specular = Color.white.opacity(0.09)
 
     /// The same colors for charts, KPI tiles and tags.
     var visualStyle: TickerVisualStyle {
