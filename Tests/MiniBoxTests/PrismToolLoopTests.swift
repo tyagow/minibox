@@ -54,7 +54,7 @@ struct PrismToolLoopTests {
         var contexts: [String?] = [], steps: [String] = [], sources = 0
         let loop = PrismToolLoop(search: { Self.bundle($0) }, open: { _ in "Texto inteiro da página." },
                                  onStep: { steps.append($0) }, onSources: { sources += $0.count })
-        let answer = try await loop.run(context: nil) { context in
+        let answer = try await loop.run(context: nil) { context, _ in
             contexts.append(context)
             return Self.result(replies.removeFirst())
         }
@@ -66,27 +66,51 @@ struct PrismToolLoopTests {
         #expect(contexts[2]?.contains("Texto inteiro da página.") == true)
     }
 
-    @Test("A model that only asks gets a limited number of turns, then the user gets a clear error")
+    @Test("A model that only asks gets a limited number of turns, turns off tools on the final pass, then surfaces a clear error")
     func endless() async {
-        var asked = 0, last: String?
+        var asked = 0, last: String?, flags: [Bool] = []
         let loop = PrismToolLoop(search: { Self.bundle($0) }, open: { _ in nil })
         await #expect(throws: PrismToolLoop.NoAnswer.self) {
-            _ = try await loop.run(context: nil) { context in
+            _ = try await loop.run(context: nil) { context, allowTools in
                 asked += 1
                 last = context
+                flags.append(allowTools)
                 return Self.result("<tool_call>{\"name\":\"web_search\",\"arguments\":{\"query\":\"busca \(asked)\"}}</tool_call>")
             }
         }
         #expect(asked == PrismToolLoop.maxRounds + 1)
+        #expect(flags == [true, true, true, false])
         #expect(last?.contains("Answer the user now") == true)
     }
 
-    @Test("A private conversation never searches, and the model still answers")
+    @Test("Repeating the same query immediately flips tools off for the final answer instead of looping")
+    func duplicateSearchFlipsToolsOffImmediately() async throws {
+        var flags: [Bool] = []
+        var replies = [
+            "<tool_call>{\"name\":\"web_search\",\"arguments\":{\"query\":\"mesma busca\"}}</tool_call>",
+            "<tool_call>{\"name\":\"web_search\",\"arguments\":{\"query\":\"mesma busca\"}}</tool_call>",
+            "Resposta direta sem ferramentas."
+        ]
+        let loop = PrismToolLoop(search: { Self.bundle($0) }, open: { _ in nil })
+        let answer = try await loop.run(context: nil) { _, allowTools in
+            flags.append(allowTools)
+            return Self.result(replies.removeFirst())
+        }
+        #expect(flags == [true, true, false])
+        #expect(answer.text == "Resposta direta sem ferramentas.")
+    }
+
+    @Test("A private conversation never searches, disables tools immediately, and the model still answers")
     func privateConversation() async throws {
         var replies = [Self.qwen, "Não pude conferir na web."]
+        var flags: [Bool] = []
         let loop = PrismToolLoop(isAllowed: false, search: { _ in Issue.record("searched"); return Self.bundle("") },
                                  open: { _ in Issue.record("opened"); return nil })
-        let answer = try await loop.run(context: nil) { _ in Self.result(replies.removeFirst()) }
+        let answer = try await loop.run(context: nil) { _, allowTools in
+            flags.append(allowTools)
+            return Self.result(replies.removeFirst())
+        }
+        #expect(flags == [false, false])
         #expect(answer.text == "Não pude conferir na web.")
     }
 
@@ -96,7 +120,7 @@ struct PrismToolLoopTests {
             var replies = [#"<tool_call>{"name":"open_page","arguments":{"url":"\#(address)"}}</tool_call>"#, "ok"]
             let known: Set<String> = address.contains("evil") ? [] : [address]
             let loop = PrismToolLoop(knownPages: known, search: { Self.bundle($0) }, open: { _ in Issue.record("opened"); return nil })
-            _ = try await loop.run(context: nil) { _ in Self.result(replies.removeFirst()) }
+            _ = try await loop.run(context: nil) { _, _ in Self.result(replies.removeFirst()) }
         }
         #expect(PrismToolLoop.addresses(in: "leia https://example.com/a e resuma") == ["https://example.com/a"])
         #expect(PrismToolLoop.isPublic("https://example.com/a"))

@@ -5,6 +5,7 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
+- **Fixed Qwen3.8-Flash tool-call loop (`"O modelo só pediu buscas e não respondeu"`)** — `PrismToolLoop` now removes tool-call instructions from the system prompt and injects an explicit no-tools final-answer system directive on the final pass (and immediately when a search repeats or tools are disallowed), preventing Flash from obeying stale system `<tool_call>` instructions instead of answering.
 - **Antigravity CLI (`agy`) without API keys** — Added native `antigravityCLI` backend using your logged-in `agy` CLI (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5`) across Chat, Radar card model switcher (with full CLI model submenus for Codex, Claude Code, Antigravity, and Pi), and Settings → IA.
 - **Secure same-origin 2-way remote streams** — Remote defense/monitoring streams (such as Active Defense) can now send interactive approval cards with explicit confirmation; responses go strictly to `<stream.baseURL>/interactions/<id>/respond` over HTTPS with Keychain Bearer auth and no HTTP redirects, never trusting arbitrary `callback_url` values, with zero fake success on `401`/`403`/`409`.
 - **Native Obsidian Markdown Radar cards** — Rich cards open immediately with formatted headings, GFM tables, checklists, quotes, and copyable code blocks via `MiniBoxMarkdownView` instead of hiding behind a collapsed raw monospace dump.
