@@ -126,25 +126,33 @@ struct VisualCanvasRenderTests {
     }
 
     /// Lays the view out in a real hosting view and returns the size it asks for.
+    /// Rasterizing 80+ full-screen bitmaps synchronously on @MainActor starves concurrent
+    /// async @MainActor tests on 3-core CI VMs, so bitmap capture is opt-in and height-clamped.
     @discardableResult
-    static func layout(_ view: some View, width: CGFloat, height: CGFloat? = nil, metrics: MiniBoxScaleMetrics) throws -> CGSize {
+    static func layout(_ view: some View, width: CGFloat, height: CGFloat? = nil, metrics: MiniBoxScaleMetrics,
+                       rasterize: Bool = false) throws -> CGSize {
         _ = NSApplication.shared
         let root = view.frame(width: width, height: height).environment(\.miniboxScale, metrics).environment(\.colorScheme, .dark)
         let host = NSHostingView(rootView: root)
-        host.frame = NSRect(x: 0, y: 0, width: width, height: height ?? 2000)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: height ?? 1200)
         host.layoutSubtreeIfNeeded()
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
         #expect(size.width.isFinite && size.height.isFinite && size.height > 40)
-        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
+        if rasterize {
+            let paintHeight = min(height ?? max(ceil(size.height), 80), 900)
+            host.frame = NSRect(x: 0, y: 0, width: width, height: paintHeight)
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+        }
         return size
     }
 
     // MARK: Rendering
 
     @Test(arguments: [false, true])
-    func everyPrimitiveRendersAtEveryScale(theater: Bool) throws {
+    func everyPrimitiveRendersAtEveryScale(theater: Bool) async throws {
         for (name, block, doc) in try F.primitives() {
             for (scaleName, metrics) in F.scales {
                 let spec = VisualSceneSpec(headline: "Primitiva \(name)", layout: .single, blocks: [block],
@@ -152,23 +160,28 @@ struct VisualCanvasRenderTests {
                                            partialWarnings: EvidenceTable.extract(from: doc).partialWarnings,
                                            suggestedLenses: F.lenses)
                 let size = try Self.layout(Self.canvas(spec, doc, theater: theater), width: theater ? 1440 : 520,
-                                           height: theater ? 900 : nil, metrics: metrics)
+                                           height: theater ? 900 : nil, metrics: metrics,
+                                           rasterize: scaleName == "100")
                 #expect(size.height > 80, "\(name) at \(scaleName) is \(size.height)pt tall")
             }
+            await Task.yield()
         }
     }
 
     @Test(arguments: [MiniBoxCore.GridLayout.single, .heroPlusRail, .twoUp, .heroOverSplit])
-    func everyGridRendersInCardAndTheater(layout: MiniBoxCore.GridLayout) throws {
+    func everyGridRendersInCardAndTheater(layout: MiniBoxCore.GridLayout) async throws {
         let doc = F.praxis
         let blocks = [try F.block(doc, .bars), try F.block(doc, .claims), try F.block(doc, .bars)]
         var spec = try F.scene(doc, .bars)
         spec.layout = layout
         spec.blocks = blocks
-        for (_, metrics) in F.scales {
-            try Self.layout(Self.canvas(spec, doc, theater: false), width: 640, metrics: metrics)
-            try Self.layout(Self.canvas(spec, doc, theater: true), width: 1440, height: 900, metrics: metrics)
+        for (scaleName, metrics) in F.scales {
+            try Self.layout(Self.canvas(spec, doc, theater: false), width: 640, metrics: metrics,
+                            rasterize: scaleName == "100")
+            try Self.layout(Self.canvas(spec, doc, theater: true), width: 1440, height: 900, metrics: metrics,
+                            rasterize: scaleName == "144xl")
             try Self.layout(Self.canvas(spec, doc, theater: true), width: 820, height: 760, metrics: metrics)
+            await Task.yield()
         }
     }
 
