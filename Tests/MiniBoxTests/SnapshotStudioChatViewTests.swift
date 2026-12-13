@@ -29,7 +29,7 @@ struct SnapshotStudioChatViewTests {
                 displayName: "OpenAI",
                 shortName: "OpenAI",
                 model: "gpt-5.2",
-                availableModels: ["gpt-5.2", "gpt-4.1", "gpt-image-1"],
+                availableModels: ["gpt-5.2", "gpt-4.1"],
                 isConfigured: true,
                 isLocal: false,
                 supportsVision: true,
@@ -41,7 +41,7 @@ struct SnapshotStudioChatViewTests {
                 displayName: "Google Gemini",
                 shortName: "Gemini",
                 model: "2.5 Flash",
-                availableModels: ["2.5 Flash", "2.5 Pro", "Imagen 3"],
+                availableModels: ["2.5 Flash", "2.5 Pro"],
                 isConfigured: true,
                 isLocal: false,
                 supportsVision: true,
@@ -120,16 +120,17 @@ struct SnapshotStudioChatViewTests {
         return ctx.makeImage()!
     }
 
-    private func renderPNG<V: View>(_ view: V, size: NSSize, name: String) async throws -> CGImage {
+    static func renderPNG<V: View>(_ view: V, size: NSSize? = nil, name: String) async throws -> CGImage {
         _ = NSApplication.shared
         let wrapped = ZStack {
             Color(red: 0.08, green: 0.09, blue: 0.12)
             view.padding(20)
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: size?.width, height: size?.height)
         .environment(\.colorScheme, .dark)
 
         let host = NSHostingView(rootView: wrapped)
+        let size = size ?? host.fittingSize
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: .borderless,
@@ -206,7 +207,9 @@ struct SnapshotStudioChatViewTests {
         #expect(state.activeTab == .studioAI)
         state.isProviderPickerOpen = true
 
+        state.isEditingPrompt = true
         state.selectTab(.tools)
+        #expect(!state.isEditingPrompt && state.voice.state == .idle)
         #expect(state.activeTab == .tools)
         #expect(state.isProviderPickerOpen == false)
 
@@ -243,13 +246,23 @@ struct SnapshotStudioChatViewTests {
             isUser: false,
             text: "Apliquei spotlight no botão principal e destaquei com uma seta.",
             providerTag: "Gemini · 2.5 Flash",
-            appliedActionPills: ["✓ 1 seta", "🔦 Spotlight"],
+            appliedActionPills: ["1 seta", "Spotlight"],
             canUndo: true
         )
         state.appendMessage(userMsg)
         state.appendMessage(assistantMsg)
         #expect(state.messages.count == 2)
         #expect(state.messages[1].canUndo == true)
+
+        var exports = [String]()
+        state.onConfirmExport = { exports.append($0) }
+        let proposal = StudioMessage(isUser: false, text: "Salvar?", proposedExport: "save")
+        state.appendMessage(proposal)
+        #expect(!state.messages[1].canUndo)
+        #expect(exports.isEmpty)
+        state.confirmExport(proposal.id)
+        state.confirmExport(proposal.id)
+        #expect(exports == ["save"])
 
         // Preset runs immediately
         state.runPreset(SnapshotStudioRailState.defaultPresets[0])
@@ -282,6 +295,7 @@ struct SnapshotStudioChatViewTests {
             .appendingPathComponent("Sources/SnapShotTool/SnapshotStudioChatView.swift")
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
+        #expect(!source.unicodeScalars.contains { $0.properties.isEmojiPresentation })
         #expect(!source.contains("Menu {"))
         #expect(!source.contains("Menu("))
         #expect(!source.contains(".popover("))
@@ -305,7 +319,7 @@ struct SnapshotStudioChatViewTests {
 
         let view = SnapshotStudioChatView(state: state)
             .frame(height: 520)
-        let cg = try await renderPNG(view, size: NSSize(width: 408, height: 560), name: "studio-rail-empty-presets")
+        let cg = try await Self.renderPNG(view, size: NSSize(width: 408, height: 560), name: "studio-rail-empty-presets")
         #expect(cg.width >= 408)
         #expect(cg.height >= 560)
 
@@ -339,7 +353,7 @@ struct SnapshotStudioChatViewTests {
                 isUser: false,
                 text: "Fundo Obsidian e spotlight aplicados. Prévia e diagrama abaixo:",
                 providerTag: "Gemini · 2.5 Flash",
-                appliedActionPills: ["✓ 2 setas", "🔦 Spotlight", "✨ Fundo Obsidian"],
+                appliedActionPills: ["2 setas", "Spotlight", "Fundo Obsidian"],
                 artifacts: [
                     StudioArtifactPreview(
                         kind: "image",
@@ -352,13 +366,14 @@ struct SnapshotStudioChatViewTests {
                         content: mermaidSource
                     )
                 ],
-                canUndo: true
+                canUndo: true,
+                proposedExport: "save"
             )
         ]
 
         let view = SnapshotStudioChatView(state: state)
-            .frame(height: 640)
-        let cg = try await renderPNG(view, size: NSSize(width: 408, height: 680), name: "studio-rail-active-chat-artifacts")
+            .frame(height: 740)
+        let cg = try await Self.renderPNG(view, size: NSSize(width: 408, height: 780), name: "studio-rail-active-chat-artifacts")
         #expect(cg.width >= 408)
         #expect(cg.height >= 680)
     }
@@ -375,7 +390,7 @@ struct SnapshotStudioChatViewTests {
 
         let view = SnapshotStudioChatView(state: state)
             .frame(height: 620)
-        let cg = try await renderPNG(view, size: NSSize(width: 408, height: 660), name: "studio-rail-provider-picker-open")
+        let cg = try await Self.renderPNG(view, size: NSSize(width: 408, height: 660), name: "studio-rail-provider-picker-open")
         #expect(cg.width >= 408)
         #expect(cg.height >= 660)
     }
@@ -394,7 +409,7 @@ struct SnapshotStudioChatViewTests {
 
         let view = SnapshotStudioChatView(state: state)
             .frame(height: 500)
-        let cg = try await renderPNG(view, size: NSSize(width: 408, height: 540), name: "studio-rail-tools-tab")
+        let cg = try await Self.renderPNG(view, size: NSSize(width: 408, height: 540), name: "studio-rail-tools-tab")
         #expect(cg.width >= 408)
         #expect(cg.height >= 540)
     }

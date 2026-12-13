@@ -123,14 +123,15 @@ public enum AnnotationRenderer {
         let scaleY = CGFloat(sourceImage.height) / logicalBounds.height
 
         let pixelCropRect = CGRect(
-            x: (clamped.minX * scaleX).rounded(.down),
-            y: (clamped.minY * scaleY).rounded(.down),
+            x: ((clamped.minX - logicalBounds.minX) * scaleX).rounded(.down),
+            y: ((clamped.minY - logicalBounds.minY) * scaleY).rounded(.down),
             width: max(1, (clamped.width * scaleX).rounded(.up)),
             height: max(1, (clamped.height * scaleY).rounded(.up))
         )
 
         guard let cropped = sourceImage.cropping(to: pixelCropRect) else { return nil }
 
+        if annotations.isEmpty && relocations.isEmpty { return cropped }
         let outW = cropped.width
         let outH = cropped.height
         let colorSpace = sourceImage.colorSpace ?? CGColorSpaceCreateDeviceRGB()
@@ -143,7 +144,7 @@ public enum AnnotationRenderer {
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else {
-            return cropped
+            return nil
         }
 
         ctx.interpolationQuality = .high
@@ -169,13 +170,12 @@ public enum AnnotationRenderer {
                 isSelected: false
             )
         }
-        for proposal in relocations {
-            CaptureRelocationRenderer.draw(
-                proposal,
-                sourceImage: sourceImage,
-                logicalBounds: logicalBounds,
-                in: ctx
-            )
+        // Relocations must sample the marked-up crop so a moved region cannot reveal hidden text.
+        if !relocations.isEmpty {
+            guard let marked = ctx.makeImage() else { return nil }
+            for proposal in relocations {
+                CaptureRelocationRenderer.draw(proposal, sourceImage: marked, logicalBounds: clamped, in: ctx)
+            }
         }
         ctx.restoreGState()
 
@@ -328,22 +328,22 @@ public enum AnnotationRenderer {
         let clipped = rect.intersection(logicalBounds)
         guard clipped.width >= 2, clipped.height >= 2 else { return }
 
-        guard let sourceImage else {
-            ctx.setFillColor(CGColor(gray: 0.2, alpha: 0.9))
+        func obscure() {
+            ctx.setFillColor(CGColor(gray: 0.2, alpha: 1))
             ctx.fill(clipped)
-            return
         }
+        guard let sourceImage else { return obscure() }
 
         let scaleX = CGFloat(sourceImage.width) / logicalBounds.width
         let scaleY = CGFloat(sourceImage.height) / logicalBounds.height
         let cropPixels = CGRect(
-            x: (clipped.minX * scaleX).rounded(.down),
-            y: (clipped.minY * scaleY).rounded(.down),
+            x: ((clipped.minX - logicalBounds.minX) * scaleX).rounded(.down),
+            y: ((clipped.minY - logicalBounds.minY) * scaleY).rounded(.down),
             width: max(1, (clipped.width * scaleX).rounded(.up)),
             height: max(1, (clipped.height * scaleY).rounded(.up))
         )
 
-        guard let subImage = sourceImage.cropping(to: cropPixels) else { return }
+        guard let subImage = sourceImage.cropping(to: cropPixels) else { return obscure() }
 
         // Fast, deterministic nearest-neighbor mosaic redaction
         let effectiveBlock = max(6, blockSize)
@@ -359,11 +359,11 @@ public enum AnnotationRenderer {
             bytesPerRow: 0,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return }
+        ) else { return obscure() }
 
         smallCtx.interpolationQuality = .low
         smallCtx.draw(subImage, in: CGRect(x: 0, y: 0, width: smallW, height: smallH))
-        guard let tiny = smallCtx.makeImage() else { return }
+        guard let tiny = smallCtx.makeImage() else { return obscure() }
 
         // Draw nearest-neighbor upscaled back into flipped context
         ctx.saveGState()

@@ -371,6 +371,10 @@ struct SnapshotVisionGuideMapTests {
 
     @Test("Points snap to element centers and edge midpoints")
     func pointSnap() {
+        let tip = CGPoint(x: 405, y: 196)
+        #expect(map.snapArrowTip(from: CGPoint(x: 490, y: 200), to: tip).point == CGPoint(x: 400, y: 200))
+        #expect(map.snapArrowTip(from: CGPoint(x: 415, y: 196), to: tip).point == tip)
+        #expect(map.snapArrowTip(from: .zero, to: CGPoint(x: 250, y: 200)).snappedElement == nil)
         let center = map.snapPoint(CGPoint(x: 247, y: 204))
         #expect(center.point == CGPoint(x: 250, y: 200))
         #expect(center.snappedElement == card)
@@ -492,6 +496,15 @@ struct SnapshotVisionAnalyzeTests {
         // Baseline at context y 250 → logical text band centered near y 235.
         #expect(abs(textRect.midY - 236) <= 12)
         #expect(text?.text?.contains("Invoice") == true)
+
+        let crop = expectedCard.insetBy(dx: -12, dy: -12)
+        let mask = Annotation(kind: .pixelate(rect: textRect.insetBy(dx: -16, dy: -14), blockSize: 40),
+                              color: .black, strokeWidth: 2)
+        let rendered = try #require(SnapshotStudioCompositor.render(sourceImage: image, logicalBounds: map.logicalBounds,
+            selectionRect: crop, annotations: [mask], state: .init()))
+        let outgoing = await SnapshotVisionGuideMap.analyze(cgImage: rendered, logicalBounds: crop)
+        let prompt = SnapshotStudioAIDirector.userPrompt("Resuma", elements: outgoing.elements, selectionRect: crop)
+        #expect(!prompt.contains("Invoice") && !prompt.contains("4200"))
 
         // Retina capture: the same pixels shown on a 400×250 logical canvas.
         let retina = await SnapshotVisionGuideMap.analyze(cgImage: image, logicalBounds: CGRect(x: 0, y: 0, width: 400, height: 250))

@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
 import ImageIO
 import MiniBoxCore
@@ -6,7 +7,7 @@ import SwiftUI
 
 @MainActor
 public protocol CaptureCanvasDelegate: AnyObject {
-    func canvasDidActivateSelection(_ canvas: CaptureCanvasView, stitchPreserveOthers: Bool)
+    @discardableResult func canvasDidActivateSelection(_ canvas: CaptureCanvasView, stitchPreserveOthers: Bool) -> Bool
     func canvasDidReceivePointer(_ canvas: CaptureCanvasView)
     func canvas(_ canvas: CaptureCanvasView, didRequestCopy image: CGImage, pixelSize: CGSize)
     func canvas(_ canvas: CaptureCanvasView, didRequestSave image: CGImage)
@@ -18,7 +19,7 @@ public protocol CaptureCanvasDelegate: AnyObject {
         initialInstruction: String?
     )
     func canvas(_ canvas: CaptureCanvasView, didSendToTicker image: CGImage)
-    func canvas(_ canvas: CaptureCanvasView, didStageStitchSegment segment: CaptureStripSegment)
+    func canvas(_ canvas: CaptureCanvasView, didStageStitchSegment segment: CaptureStripSegment) -> Bool
     func canvasDidClearStitch(_ canvas: CaptureCanvasView)
     func canvas(_ canvas: CaptureCanvasView, didRequestStartWatch spec: WatchedRegionSpec, baseline: CGImage)
     func canvasDidCancel(_ canvas: CaptureCanvasView)
@@ -42,30 +43,55 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     public var selectionRect: CGRect? {
         didSet {
+            guard selectionRect != oldValue else { return }
+            previewTransform = .identity
+            comparisonRect = .zero
+            visionAnalyzeTask?.cancel()
+            visionGuideMap = nil
+            hoveredVisionElement = nil
+            toolbarState.visionElementCount = 0
+            studioRailState.visionElementCount = 0
+            ghostCurrentRawImage = nil
+            invalidateComposite()
             toolbarState.hasSelection = selectionRect != nil
             layoutToolbar()
             needsDisplay = true
         }
     }
 
-    private let toolbarState = CaptureToolbarState()
+    let toolbarState = CaptureToolbarState()
     private var toolbarHostView: FirstMouseHostingView<FloatingToolbarView>?
-    private let studioRailState = SnapshotStudioRailState()
+    let studioRailState = SnapshotStudioRailState()
     private var studioHostView: FirstMouseHostingView<SnapshotStudioChatView>?
     private var studioProviderOptions: [SnapshotStudioProviderOption] = []
-    private var studioState = SnapshotStudioState()
-    private var studioAdjustedImage: CGImage?
+    private var studioState = SnapshotStudioState() {
+        didSet {
+            var previous = oldValue
+            previous.showOriginalComparison = studioState.showOriginalComparison
+            if previous != studioState {
+                previewTransform = .identity
+                invalidateComposite()
+            }
+        }
+    }
+    private(set) var liveStudioComposite: CGImage?
+    private(set) var sessionGeneration = 0
+    private(set) var selectionRevision = 0
+    private var comparisonRect = CGRect.zero
+    private var previewTransform = CGAffineTransform.identity
+    private var isPeeking = false
+    private let tooltipHost = TooltipHost(rootView: CaptureTooltipPill(tip: .init("")))
     private var studioTask: Task<Void, Never>?
     private struct StudioTurnSnapshot {
-        let annotations: [Annotation]
+        let history: AnnotationHistory
         let relocations: [VisualRelocationProposal]
         let studioState: SnapshotStudioState
         let selectionRect: CGRect?
     }
-    private var studioUndoSnapshots: [UUID: StudioTurnSnapshot] = [:]
+    private var studioUndo: (id: UUID, checkpoint: StudioTurnSnapshot)?
     private var wideToolbarSize = CGSize.zero
     private var compactToolbarSize = CGSize.zero
-    private var history = AnnotationHistory()
+    private var history = AnnotationHistory() { didSet { invalidateComposite() } }
     private var liveAnnotation: Annotation?
     private var rawFreehandPoints: [CGPoint] = []
     private var selectedAnnotationID: UUID?
@@ -83,7 +109,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var smartFeedbackMessage: (text: String, anchor: CGPoint)?
     private var smartFeedbackTask: Task<Void, Never>?
     private var holdSnapTask: Task<Void, Never>?
-    private var relocations: [VisualRelocationProposal] = []
+    private var relocations: [VisualRelocationProposal] = [] { didSet { invalidateComposite() } }
     private var liveRelocation: VisualRelocationProposal?
     private var ghostHeldByKey: Bool = false
     private var ghostReport: CaptureDiffReport?
@@ -120,13 +146,49 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public func clearSelectionFromOtherDisplay() {
-        commitActiveTextIfNeeded()
+    private func invalidateComposite() {
+        selectionRevision += 1
+        if studioTask != nil {
+            studioTask?.cancel()
+            studioTask = nil
+            studioRailState.isThinking = false
+        }
+        liveStudioComposite = nil
+        studioUndo = nil
+        studioRailState.invalidateTurnActions()
+        needsDisplay = true
+    }
+
+    func isCurrent(_ generation: Int, _ revision: Int) -> Bool {
+        generation == sessionGeneration && revision == selectionRevision
+    }
+
+    private func cancelPendingWork() {
+        sessionGeneration += 1
         holdSnapTask?.cancel()
         visionAnalyzeTask?.cancel()
         smartFeedbackTask?.cancel()
         studioTask?.cancel()
+        studioTask = nil
         studioRailState.voice.stopListening(commitFinal: false)
+        studioRailState.isThinking = false
+        studioRailState.isEditingPrompt = false
+        toolbarState.hoveredTooltip = nil
+        isPeeking = false
+    }
+
+    func teardown() {
+        delegate = nil
+        cancelPendingWork()
+        studioRailState.voice.onTranscript = nil
+        studioRailState.invalidateTurnActions()
+        studioUndo = nil
+        liveStudioComposite = nil
+    }
+
+    public func clearSelectionFromOtherDisplay() {
+        cancelActiveText()
+        cancelPendingWork()
         selectionRect = nil
         selectedAnnotationID = nil
         liveAnnotation = nil
@@ -138,9 +200,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         relocations = []
         liveRelocation = nil
         studioState = SnapshotStudioState()
-        studioAdjustedImage = nil
-        studioUndoSnapshots.removeAll()
-        studioRailState.isThinking = false
+        studioRailState.messages.removeAll()
+        studioRailState.draftPrompt = ""
+        toolbarState.isRelocateMode = false
         studioRailState.isProviderPickerOpen = false
         ghostHeldByKey = false
         ghostReport = nil
@@ -158,6 +220,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     public func updateStitchedCount(_ count: Int) {
         toolbarState.stitchedCount = count
+        studioRailState.stitchedCount = count
         layoutToolbar()
         needsDisplay = true
     }
@@ -251,9 +314,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if open {
                 self.refreshStudioProviders()
             } else {
-                self.studioRailState.voice.stopListening(commitFinal: false)
-                self.studioRailState.isProviderPickerOpen = false
-                self.window?.makeFirstResponder(self)
+                self.studioRailState.onClose?()
+                return
             }
             self.layoutToolbar()
         }
@@ -266,7 +328,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onAutoFrame = { [weak self] in self?.triggerAutoFrame() }
         toolbarState.onExtractStructured = { [weak self] mode in self?.triggerExtractStructured(mode: mode) }
         toolbarState.onCopyStepReview = { [weak self] in self?.triggerCopyStepReview() }
-        toolbarState.onStitchAdd = { [weak self] in self?.triggerStageStitchSegment() }
+        toolbarState.onStitchAdd = { [weak self] in self?.stageCurrentSelection() }
         toolbarState.onStitchClear = { [weak self] in
             guard let self else { return }
             self.delegate?.canvasDidClearStitch(self)
@@ -316,6 +378,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         self.toolbarHostView = host
 
         setupStudioRail()
+        tooltipHost.isHidden = true
+        addSubview(tooltipHost)
+        toolbarState.onHoverTooltip = { [weak self] tip in self?.showTooltip(tip) }
     }
 
     private func setupStudioRail() {
@@ -326,6 +391,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             guard let self else { return }
             self.studioRailState.voice.stopListening(commitFinal: false)
             self.studioRailState.isProviderPickerOpen = false
+            self.studioRailState.isEditingPrompt = false
             self.toolbarState.isAIDeckOpen = false
             self.layoutToolbar()
             self.window?.makeFirstResponder(self)
@@ -342,14 +408,16 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         studioRailState.onRunPreset = { [weak self] prompt in
             self?.runStudioPrompt(prompt)
         }
+        studioRailState.onConfirmExport = { [weak self] in self?.performStudioExport($0) }
         studioRailState.onUndoTurn = { [weak self] messageID in
             self?.undoStudioTurn(messageID: messageID)
         }
         studioRailState.onApplyGeneratedImage = { [weak self] cgImage in
             guard let self else { return }
+            let before = self.studioCheckpoint()
             self.studioState.overrideImage = cgImage
             self.studioState.showOriginalComparison = false
-            self.rebuildStudioPreviewImage()
+            self.recordStudioEdit("Imagem aplicada na captura.", before: before)
             self.syncToolbarState()
             self.needsDisplay = true
             ToastHUD.shared.show(
@@ -381,8 +449,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         studioRailState.onResetStudioFX = { [weak self] in
             guard let self else { return }
+            let before = self.studioCheckpoint()
             self.studioState = SnapshotStudioState()
-            self.studioAdjustedImage = nil
+            self.recordStudioEdit("Efeitos removidos.", before: before)
             self.syncToolbarState()
             self.needsDisplay = true
             ToastHUD.shared.show(title: "Efeitos do Estúdio limpos", symbolName: "arrow.counterclockwise", accent: MiniBoxTheme.signalAmber, duration: 1.8)
@@ -392,7 +461,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         studioRailState.onExtractStructured = { [weak self] mode in self?.triggerExtractStructured(mode: mode) }
         studioRailState.onCopyStepReview = { [weak self] in self?.triggerCopyStepReview() }
         studioRailState.onAutoFrame = { [weak self] in self?.triggerAutoFrame() }
-        studioRailState.onStitchAdd = { [weak self] in self?.triggerStageStitchSegment() }
+        studioRailState.onStitchAdd = { [weak self] in self?.stageCurrentSelection() }
         studioRailState.onStitchClear = { [weak self] in
             guard let self else { return }
             self.delegate?.canvasDidClearStitch(self)
@@ -459,6 +528,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func layoutToolbar() {
         guard let host = toolbarHostView else { return }
+        switch dragMode {
+        case .movingSelection, .resizingSelection:
+            studioHostView?.alphaValue = 0.35
+            host.alphaValue = 0.35
+            return
+        default:
+            studioHostView?.alphaValue = 1
+            host.alphaValue = 1
+        }
         guard let sel = selectionRect, sel.width >= 8, sel.height >= 8 else {
             host.isHidden = true
             studioHostView?.isHidden = true
@@ -498,34 +576,53 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard let studioHost = studioHostView else { return }
         guard toolbarState.isAIDeckOpen else {
             studioHost.isHidden = true
+            toolbarState.hoveredTooltip = nil
             return
         }
         studioHost.isHidden = false
+        var rail = Self.studioRailFrame(selection: sel, toolbar: toolbarFrame, bounds: bounds)
         let safe = bounds.insetBy(dx: 14, dy: 14)
-        let w: CGFloat = min(368, safe.width)
-        let h: CGFloat = min(580, max(420, safe.height))
+        // On a short display shift the toolbar just enough to keep the full-height rail beside it.
+        if rail.height < min(safe.height - 28, SnapshotStudioChatView.maxRailHeight),
+           toolbarFrame.width + rail.width + 14 <= safe.width {
+            var shifted = toolbarFrame
+            shifted.origin.x = toolbarFrame.midX <= safe.midX ? safe.maxX - rail.width - 14 - shifted.width : safe.minX + rail.width + 14
+            toolbarHostView?.frame = shifted
+            rail = Self.studioRailFrame(selection: sel, toolbar: shifted, bounds: bounds)
+        }
+        studioHost.frame = rail
+    }
+
+    static func studioRailFrame(selection sel: CGRect, toolbar: CGRect, bounds: CGRect) -> CGRect {
+        let safe = bounds.insetBy(dx: 14, dy: 14)
+        let w = min(SnapshotStudioChatView.railWidth, safe.width)
+        let h = min(safe.height - 28, SnapshotStudioChatView.maxRailHeight)
         let gap: CGFloat = 14
-
-        // Prefer right of selection, then left of selection, otherwise cleanly docked at right edge.
-        let x: CGFloat
-        if sel.maxX + gap + w <= safe.maxX {
-            x = sel.maxX + gap
-        } else if sel.minX - gap - w >= safe.minX {
-            x = sel.minX - gap - w
-        } else {
-            x = safe.maxX - w
+        let y = max(safe.minY, min(sel.midY - h / 2, safe.maxY - h))
+        let avoid = toolbar.insetBy(dx: -gap, dy: -gap)
+        for x in [sel.maxX + gap, sel.minX - gap - w, avoid.maxX, avoid.minX - w] {
+            let frame = CGRect(x: x, y: y, width: w, height: h)
+            if safe.contains(frame), !frame.intersects(avoid) { return frame }
         }
+        // A centered, wide toolbar can span both edges. Dock in the larger vertical gap.
+        let above = avoid.minY - safe.minY
+        let below = safe.maxY - avoid.maxY
+        let height = min(h, max(above, below))
+        let top = above > below ? min(y, avoid.minY - height) : max(y, avoid.maxY)
+        return CGRect(x: safe.maxX - w, y: top, width: w, height: height)
+    }
 
-        var y = max(safe.minY, min(sel.midY - h / 2, safe.maxY - h))
-        let candidate = CGRect(x: x, y: y, width: w, height: h)
-        if candidate.intersects(toolbarFrame) {
-            if toolbarFrame.minY - gap - h >= safe.minY {
-                y = toolbarFrame.minY - gap - h
-            } else if toolbarFrame.maxY + gap + h <= safe.maxY {
-                y = toolbarFrame.maxY + gap
-            }
-        }
-        studioHost.frame = CGRect(x: x, y: y, width: w, height: h)
+    private func showTooltip(_ tip: CaptureHoverTooltip?) {
+        guard let tip else { tooltipHost.isHidden = true; return }
+        if let window { currentMousePoint = convert(window.mouseLocationOutsideOfEventStream, from: nil) }
+        tooltipHost.rootView = CaptureTooltipPill(tip: tip)
+        let size = tooltipHost.fittingSize
+        let safe = bounds.insetBy(dx: 8, dy: 8)
+        let x = min(safe.maxX - size.width, max(safe.minX, currentMousePoint.x - size.width / 2))
+        let above = currentMousePoint.y - 22 - size.height
+        let y = min(safe.maxY - size.height, max(safe.minY, above >= safe.minY ? above : currentMousePoint.y + 24))
+        tooltipHost.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+        tooltipHost.isHidden = false
     }
 
     static func toolbarFrame(size: CGSize, selection: CGRect, bounds: CGRect) -> CGRect {
@@ -596,33 +693,39 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             ctx.saveGState()
             ctx.clip(to: sel)
 
-            if let overrideImage = studioState.overrideImage, !studioState.showOriginalComparison {
-                ctx.saveGState()
-                ctx.translateBy(x: sel.minX, y: sel.maxY)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(overrideImage, in: CGRect(origin: .zero, size: sel.size))
-                ctx.restoreGState()
-            } else if !studioState.adjustments.isIdentity, let adjusted = studioAdjustedImage {
-                ctx.saveGState()
-                ctx.translateBy(x: sel.minX, y: sel.maxY)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(adjusted, in: CGRect(origin: .zero, size: sel.size))
-                ctx.restoreGState()
+            let comparing = isPeeking || studioState.showOriginalComparison
+            let dragging: Bool
+            switch dragMode {
+            case .movingSelection, .resizingSelection, .creatingSelection: dragging = true
+            default: dragging = false
             }
-
+            if !comparing && !dragging, hasStudioChanges, let image = studioComposite(for: sel) {
+                // Preserve the exported aspect ratio and hide the underlying, unredacted pixels.
+                ctx.setFillColor(CGColor(gray: 0.06, alpha: 1))
+                ctx.fill(sel)
+                let target = AVMakeRect(aspectRatio: CGSize(width: image.width, height: image.height), insideRect: sel)
+                ctx.saveGState()
+                ctx.translateBy(x: target.minX, y: target.maxY)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(image, in: CGRect(origin: .zero, size: target.size))
+                ctx.restoreGState()
+                ctx.concatenate(previewTransform)
+                if let selected = history.items.first(where: { $0.id == selectedAnnotationID }) {
+                    ctx.setStrokeColor(NSColor.systemBlue.cgColor)
+                    ctx.setLineDash(phase: 0, lengths: [5, 4])
+                    ctx.stroke(selected.boundingBox, width: 1.5)
+                    ctx.setLineDash(phase: 0, lengths: [])
+                }
+            } else if !comparing {
+                for item in history.items {
+                    AnnotationRenderer.draw(item, in: ctx, sourceImage: capturedDisplay.image,
+                                            logicalBounds: bounds, isSelected: item.id == selectedAnnotationID)
+                }
+            }
             if toolbarState.ghostActive {
                 drawGhostOverlay(in: sel, ctx: ctx)
             }
 
-            for item in history.items {
-                AnnotationRenderer.draw(
-                    item,
-                    in: ctx,
-                    sourceImage: capturedDisplay.image,
-                    logicalBounds: bounds,
-                    isSelected: item.id == selectedAnnotationID
-                )
-            }
             if let liveAnnotation {
                 AnnotationRenderer.draw(
                     liveAnnotation,
@@ -632,14 +735,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     isSelected: false
                 )
             }
-            for proposal in relocations {
-                CaptureRelocationRenderer.draw(
-                    proposal,
-                    sourceImage: capturedDisplay.image,
-                    logicalBounds: bounds,
-                    in: ctx
-                )
-            }
             if let liveRelocation {
                 CaptureRelocationRenderer.draw(
                     liveRelocation,
@@ -647,9 +742,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     logicalBounds: bounds,
                     in: ctx
                 )
-            }
-            if let spotlight = studioState.spotlight, spotlight.isActive {
-                SnapshotStudioCompositor.drawSpotlight(spotlight, in: sel, ctx: ctx)
             }
             if let hovered = hoveredVisionElement, toolbarState.smartGeometryEnabled {
                 drawVisionElementHighlight(hovered.rect, strong: false, in: ctx)
@@ -757,13 +849,16 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         // Pixel dimension badge (Retina pixels) + active Studio Frame tag
         let scale = capturedDisplay.scaleFactor
-        let pxW = Int((sel.width * scale).rounded())
-        let pxH = Int((sel.height * scale).rounded())
+        let comparing = studioState.showOriginalComparison || isPeeking
+        let preview = comparing ? nil : liveStudioComposite
+        let pxW = preview?.width ?? Int((sel.width * scale).rounded())
+        let pxH = preview?.height ?? Int((sel.height * scale).rounded())
         let studioTag: String = {
+            guard !comparing else { return "" }
             var tags: [String] = []
             if studioState.frame.isActive {
                 let ratio = studioState.frame.aspectRatio == .auto ? "" : " \(studioState.frame.aspectRatio.title)"
-                tags.append("✨ \(studioState.frame.backdrop == .none ? "Card" : studioState.frame.backdrop.title)\(ratio)")
+                tags.append("\(studioState.frame.backdrop == .none ? "Card" : studioState.frame.backdrop.title)\(ratio)")
             }
             if studioState.spotlight?.isActive == true { tags.append("Spotlight") }
             if studioState.overrideImage != nil && !studioState.showOriginalComparison { tags.append("IA Img") }
@@ -790,13 +885,35 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.restoreGState()
 
         attrStr.draw(at: CGPoint(x: badgeRect.minX + 7, y: badgeRect.minY + 3))
+        comparisonRect = .zero
+        guard hasStudioChanges else { return }
+        let x = min(bounds.maxX - 124, badgeRect.maxX + 8)
+        let y = x > badgeRect.maxX ? badgeY : badgeRect.maxY + 4
+        comparisonRect = CGRect(x: x, y: min(bounds.maxY - 32, y), width: 116, height: 26)
+        NSColor(calibratedWhite: 0.075, alpha: 0.98).setFill()
+        NSBezierPath(roundedRect: comparisonRect, xRadius: 9, yRadius: 9).fill()
+        for (i, label) in ["Antes", "Depois"].enumerated() {
+            let rect = CGRect(x: x + 2 + CGFloat(i) * 56, y: comparisonRect.minY + 2, width: 56, height: 22)
+            if comparing == (i == 0) {
+                NSColor(white: 1, alpha: 0.14).setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7).fill()
+            }
+            let text = NSAttributedString(string: label, attributes: attrs)
+            text.draw(at: CGPoint(x: rect.midX - text.size().width / 2, y: rect.midY - text.size().height / 2))
+        }
     }
 
     // MARK: - Mouse Events
 
+    private func controlHost(at point: CGPoint) -> NSView? {
+        if let rail = studioHostView, !rail.isHidden, rail.frame.contains(point) { return rail }
+        if let bar = toolbarHostView, !bar.isHidden, bar.frame.contains(point) { return bar }
+        return nil
+    }
+
     public override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        // Always let resize handles win clicks so the floating toolbar never blocks corners
+        if let host = controlHost(at: local) { return host.hitTest(local) ?? host }
         if let sel = selectionRect?.standardized,
            SelectionGeometry.hitTestHandle(at: local, in: sel) != nil {
             return self
@@ -807,14 +924,18 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     public override func mouseEntered(with event: NSEvent) { hasPointer = true }
-    public override func mouseExited(with event: NSEvent) { hasPointer = false }
+    public override func mouseExited(with event: NSEvent) {
+        hasPointer = false
+        toolbarState.hoveredTooltip = nil
+    }
 
     public override func mouseMoved(with event: NSEvent) {
         delegate?.canvasDidReceivePointer(self)
         currentMousePoint = convert(event.locationInWindow, from: nil)
+        let inkPoint = currentMousePoint.applying(previewTransform.inverted())
         let newHovered: SelectionHandle?
         if let sel = selectionRect?.standardized {
-            newHovered = SelectionGeometry.hitTestHandle(at: currentMousePoint, in: sel)
+            newHovered = controlHost(at: currentMousePoint) == nil ? SelectionGeometry.hitTestHandle(at: currentMousePoint, in: sel) : nil
         } else {
             newHovered = nil
         }
@@ -840,9 +961,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 ? guideMap.elements
                     .filter { el in
                         if toolbarState.activeTool == .highlighter {
-                            return el.kind == .textLine && el.rect.insetBy(dx: -8, dy: -6).contains(currentMousePoint)
+                            return el.kind == .textLine && el.rect.insetBy(dx: -8, dy: -6).contains(inkPoint)
                         }
-                        return el.rect.insetBy(dx: -4, dy: -4).contains(currentMousePoint)
+                        return el.rect.insetBy(dx: -4, dy: -4).contains(inkPoint)
                     }
                     .min(by: { ($0.rect.width * $0.rect.height) < ($1.rect.width * $1.rect.height) })
                 : nil
@@ -861,9 +982,16 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     public override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
         let pt = convert(event.locationInWindow, from: nil)
+        guard controlHost(at: pt) == nil else { return }
+        toolbarState.hoveredTooltip = nil
+        window?.makeFirstResponder(self)
         currentMousePoint = pt
+        if comparisonRect.contains(pt), hasStudioChanges {
+            studioState.showOriginalComparison = pt.x < comparisonRect.midX
+            needsDisplay = true
+            return
+        }
 
         // If typing inline text, commit it before handling the next click
         if activeTextField != nil {
@@ -871,7 +999,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // Always allow resizing via corner/edge handles first, regardless of active tool or toolbar proximity
+        // Resize handles take precedence over drawing tools outside the controls.
         if let sel = selectionRect?.standardized,
            let handle = SelectionGeometry.hitTestHandle(at: pt, in: sel) {
             hoveredHandle = handle
@@ -881,20 +1009,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // If user clicked inside toolbar or Studio Rail subview, let SwiftUI handle it
-        if let toolbar = toolbarHostView, !toolbar.isHidden, toolbar.frame.contains(pt) {
-            super.mouseDown(with: event)
-            return
-        }
-        if let studioHost = studioHostView, !studioHost.isHidden, studioHost.frame.contains(pt) {
-            super.mouseDown(with: event)
-            return
-        }
-
         // No selection yet -> start dragging a new selection rectangle (⌘ preserves & stitches selection on another monitor)
         guard let sel = selectionRect?.standardized else {
             let stitch = event.modifierFlags.contains(.command)
-            delegate?.canvasDidActivateSelection(self, stitchPreserveOthers: stitch)
+            guard delegate?.canvasDidActivateSelection(self, stitchPreserveOthers: stitch) != false else { return }
             dragMode = .creatingSelection(anchor: pt)
             selectionRect = CGRect(origin: pt, size: .zero)
             return
@@ -903,30 +1021,29 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         // Click outside selection -> ⌘ stages current crop for Costura; otherwise start a fresh selection
         if !sel.contains(pt) {
             if event.modifierFlags.contains(.command) {
-                if let seg = captureCurrentStitchSegment() {
-                    delegate?.canvas(self, didStageStitchSegment: seg)
-                }
-                history = AnnotationHistory()
-                relocations.removeAll()
-                selectedAnnotationID = nil
+                guard stageCurrentSelection() else { return }
                 dragMode = .creatingSelection(anchor: pt)
                 selectionRect = CGRect(origin: pt, size: .zero)
                 syncToolbarState()
                 return
             }
             if history.items.isEmpty && relocations.isEmpty || event.modifierFlags.contains(.option) {
-                selectedAnnotationID = nil
+                clearSelectionFromOtherDisplay()
                 dragMode = .creatingSelection(anchor: pt)
                 selectionRect = CGRect(origin: pt, size: .zero)
             }
             return
         }
 
+        if studioState.showOriginalComparison || isPeeking { return }
+        // A frame or an override can inset the image inside the selection.
+        let inkPoint = pt.applying(previewTransform.inverted())
+        guard sel.contains(inkPoint) || toolbarState.activeTool == .select else { return }
         // 2j · Arraste a Correção: ⌘⇧ + drag (or active Relocate Mode) grabs the element under pointer
         let isCommandShift = event.modifierFlags.contains(.command) && event.modifierFlags.contains(.shift)
         if isCommandShift || toolbarState.isRelocateMode {
-            let grabbed = pickRelocationSourceRect(at: pt, within: sel)
-            let grabOffset = CGPoint(x: pt.x - grabbed.rect.minX, y: pt.y - grabbed.rect.minY)
+            let grabbed = pickRelocationSourceRect(at: inkPoint, within: sel)
+            let grabOffset = CGPoint(x: inkPoint.x - grabbed.rect.minX, y: inkPoint.y - grabbed.rect.minY)
             dragMode = .relocatingElement(sourceRect: grabbed.rect, grabOffset: grabOffset, elementLabel: grabbed.label)
             liveRelocation = VisualRelocationProposal(
                 sourceRect: grabbed.rect,
@@ -940,9 +1057,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         // Inside selection! Handle according to active tool
         switch toolbarState.activeTool {
         case .select:
-            if let hit = history.items.last(where: { $0.hitTest(point: pt) }) {
+            if let hit = history.items.last(where: { $0.hitTest(point: inkPoint) }) {
                 selectedAnnotationID = hit.id
-                dragMode = .movingAnnotation(id: hit.id, lastPoint: pt, snapshotBeforeMove: history.items)
+                dragMode = .movingAnnotation(id: hit.id, lastPoint: inkPoint, snapshotBeforeMove: history.items)
                 needsDisplay = true
             } else {
                 selectedAnnotationID = nil
@@ -955,9 +1072,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             let num = history.nextStepNumber
             let snappedPt: CGPoint
             if toolbarState.smartGeometryEnabled, let guideMap = visionGuideMap {
-                snappedPt = guideMap.snapPoint(pt, threshold: 14.0).point
+                snappedPt = guideMap.snapPoint(inkPoint, threshold: 14.0).point
             } else {
-                snappedPt = pt
+                snappedPt = inkPoint
             }
             let badge = Annotation(
                 kind: .stepBadge(center: snappedPt, number: num, radius: radius),
@@ -969,21 +1086,27 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             needsDisplay = true
 
         case .text:
-            beginInlineText(at: pt)
+            beginInlineText(at: inkPoint)
 
         case .pen, .highlighter, .arrow, .line, .rectangle, .ellipse, .pixelate:
             selectedAnnotationID = nil
-            rawFreehandPoints = [pt]
+            rawFreehandPoints = [inkPoint]
             let filled = toolbarState.filledShapes || event.modifierFlags.contains(.option)
-            dragMode = .drawingAnnotation(startPoint: pt, filled: filled)
-            liveAnnotation = makeInitialAnnotation(tool: toolbarState.activeTool, at: pt, filled: filled)
+            dragMode = .drawingAnnotation(startPoint: inkPoint, filled: filled)
+            liveAnnotation = makeInitialAnnotation(tool: toolbarState.activeTool, at: inkPoint, filled: filled)
             needsDisplay = true
         }
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        currentMousePoint = pt
+        currentMousePoint = convert(event.locationInWindow, from: nil)
+        let pt: CGPoint
+        switch dragMode {
+        case .movingAnnotation, .drawingAnnotation, .relocatingElement:
+            pt = currentMousePoint.applying(previewTransform.inverted())
+        default:
+            pt = currentMousePoint
+        }
 
         switch dragMode {
         case .none:
@@ -1045,9 +1168,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 rawTarget = snap.rect
                 activeSnapGuides = snap.guides
                 snappedVisionElement = snap.snappedElement
-                if let aligned = snap.snappedElement?.text, !aligned.isEmpty {
-                    alignmentHint = "Alinhar com \"\(aligned)\""
-                } else if !snap.guides.isEmpty {
+                if !snap.guides.isEmpty {
                     alignmentHint = snap.guides.contains(where: { $0.axis == .vertical })
                         ? "Alinhar verticalmente ao elemento próximo"
                         : "Alinhar horizontalmente ao elemento próximo"
@@ -1126,39 +1247,43 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Keyboard Shortcuts
 
+    func handleEscape() {
+        if activeTextField != nil {
+            cancelActiveText()
+        } else if studioRailState.voice.state.isListening || studioRailState.voice.state == .requestingPermission {
+            studioRailState.voice.stopListening(commitFinal: false)
+        } else if studioRailState.isProviderPickerOpen {
+            studioRailState.isProviderPickerOpen = false
+        } else if toolbarState.tickerDraft != nil {
+            toolbarState.tickerDraft = nil
+            layoutToolbar()
+            window?.makeFirstResponder(self)
+        } else if toolbarState.isAIDeckOpen {
+            studioRailState.onClose?()
+        } else if toolbarState.probeSnapshot != nil {
+            toolbarState.probeSnapshot = nil
+            activeProbePoint = nil
+            needsDisplay = true
+        } else {
+            triggerCancel()
+        }
+    }
+
     public override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers ?? ""
 
-        // Escape cancels overlay (or closes inline Studio/Radar panels step by step)
-        if event.keyCode == 53 { // Esc
-            if activeTextField != nil {
-                cancelActiveText()
-            } else if studioRailState.isProviderPickerOpen {
-                studioRailState.isProviderPickerOpen = false
-            } else if studioRailState.voice.state.isListening {
-                studioRailState.voice.stopListening(commitFinal: false)
-            } else if toolbarState.tickerDraft != nil {
-                toolbarState.tickerDraft = nil
-                layoutToolbar()
-                window?.makeFirstResponder(self)
-            } else if toolbarState.isAIDeckOpen {
-                toolbarState.isAIDeckOpen = false
-                layoutToolbar()
-                window?.makeFirstResponder(self)
-            } else if toolbarState.probeSnapshot != nil {
-                toolbarState.probeSnapshot = nil
-                activeProbePoint = nil
-                needsDisplay = true
-            } else {
-                triggerCancel()
-            }
-            return
-        }
+        if event.keyCode == 53 { handleEscape(); return }
 
         // If the user is typing inside the Studio Rail prompt or Radar composer, let SwiftUI own keyboard events.
         if studioRailState.isEditingPrompt || toolbarState.isEditingAIPrompt || toolbarState.tickerDraft != nil {
             super.keyDown(with: event)
+            return
+        }
+
+        if event.keyCode == 49, flags.isEmpty, hasStudioChanges {
+            isPeeking = true
+            needsDisplay = true
             return
         }
 
@@ -1227,13 +1352,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             case "k":
                 if selectionRect != nil {
                     toolbarState.isAIDeckOpen.toggle()
-                    if toolbarState.isAIDeckOpen {
-                        refreshStudioProviders()
-                    } else {
-                        studioRailState.voice.stopListening(commitFinal: false)
-                        studioRailState.isProviderPickerOpen = false
-                    }
-                    layoutToolbar()
+                    toolbarState.onToggleAIDeck?(toolbarState.isAIDeckOpen)
                 }
                 return
             case "f":
@@ -1266,6 +1385,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     public override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 { isPeeking = false; needsDisplay = true; return }
         let chars = event.charactersIgnoringModifiers ?? ""
         if chars.lowercased() == "d", ghostHeldByKey {
             ghostHeldByKey = false
@@ -1282,7 +1402,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         commitActiveTextIfNeeded()
 
         let fontSize = max(16, toolbarState.strokeWidth * 4.2)
-        let field = NSTextField(frame: NSRect(x: point.x - 4, y: point.y - 4, width: 260, height: fontSize + 14))
+        let displayed = point.applying(previewTransform)
+        let field = NSTextField(frame: NSRect(x: displayed.x - 4, y: displayed.y - 4, width: 260, height: fontSize + 14))
         field.isBezeled = false
         field.drawsBackground = true
         field.backgroundColor = NSColor.black.withAlphaComponent(0.55)
@@ -1382,33 +1503,44 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.strokeWidth = clamped
     }
 
-    private func exportSelectionImage() -> (CGImage, CGRect)? {
-        commitActiveTextIfNeeded()
-        guard let sel = selectionRect?.standardized, sel.width >= 2, sel.height >= 2 else {
-            return nil
-        }
-        if studioState.hasActiveEffects {
-            guard let rendered = SnapshotStudioCompositor.render(
-                sourceImage: capturedDisplay.image,
-                logicalBounds: bounds,
-                selectionRect: sel,
-                annotations: history.items,
-                relocations: relocations,
-                state: studioState
-            ) else {
-                return nil
+    private var hasStudioChanges: Bool {
+        studioState.hasActiveEffects || studioState.overrideImage != nil || !history.items.isEmpty || !relocations.isEmpty
+    }
+
+    private func studioComposite(for sel: CGRect) -> CGImage? {
+        if let liveStudioComposite { return liveStudioComposite }
+        // Comparison is local only. Never export or send the unredacted peek.
+        var edited = studioState
+        edited.showOriginalComparison = false
+        liveStudioComposite = SnapshotStudioCompositor.render(
+            sourceImage: capturedDisplay.image, logicalBounds: bounds, selectionRect: sel,
+            annotations: history.items, relocations: relocations, state: edited
+        )
+        previewTransform = .identity
+        if let output = liveStudioComposite, edited.frame.isActive || edited.usesOverrideImage {
+            let target = AVMakeRect(aspectRatio: CGSize(width: output.width, height: output.height), insideRect: sel)
+            var content = target
+            if edited.frame.isActive {
+                let w = edited.overrideImage.map { CGFloat($0.width) } ?? ceil(sel.width * CGFloat(capturedDisplay.image.width) / bounds.width)
+                let h = edited.overrideImage.map { CGFloat($0.height) } ?? ceil(sel.height * CGFloat(capturedDisplay.image.height) / bounds.height)
+                let layout = SnapshotStudioCompositor.frameLayout(edited.frame, imageSize: CGSize(width: w, height: h), pointScale: w / sel.width)
+                if layout.canvasSize == CGSize(width: output.width, height: output.height) {
+                    let scale = target.width / CGFloat(output.width)
+                    content = layout.imageRect.applying(CGAffineTransform(scaleX: scale, y: scale))
+                        .offsetBy(dx: target.minX, dy: target.minY)
+                }
             }
-            return (rendered, sel)
+            previewTransform = CGAffineTransform(translationX: content.minX, y: content.minY)
+                .scaledBy(x: content.width / sel.width, y: content.height / sel.height)
+                .translatedBy(x: -sel.minX, y: -sel.minY)
         }
-        guard let rendered = AnnotationRenderer.renderComposite(
-            sourceImage: capturedDisplay.image,
-            logicalBounds: bounds,
-            selectionRect: sel,
-            annotations: history.items,
-            relocations: relocations
-        ) else {
-            return nil
-        }
+        return liveStudioComposite
+    }
+
+    func exportSelectionImage() -> (CGImage, CGRect)? {
+        commitActiveTextIfNeeded()
+        guard let sel = selectionRect?.standardized, sel.width >= 2, sel.height >= 2,
+              let rendered = studioComposite(for: sel) else { return nil }
         return (rendered, sel)
     }
 
@@ -1454,14 +1586,20 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         delegate?.canvas(self, didRequestPin: image, screenRect: screenRect)
     }
 
+    private var outgoingProbe: ElementProbeSnapshot? {
+        guard studioState.overrideImage == nil else { return nil }
+        for item in history.items {
+            if case .pixelate = item.kind { return nil }
+        }
+        return toolbarState.probeSnapshot
+    }
+
     private func triggerAskPrism() {
         guard let (image, sel) = exportSelectionImage() else { return }
         let annotations = history.items
         let relocList = relocations
-        let probe = toolbarState.probeSnapshot
+        let probe = outgoingProbe
         let sourceApp = sourceAppName
-        let rawImage = capturedDisplay.image
-        let logicalBounds = bounds
 
         let instructionText = toolbarState.aiInstructionText.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -1476,14 +1614,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, generation = sessionGeneration, revision = selectionRevision] in
             guard let self else { return }
             let ocrLines = await SnapshotOCREngine.recognizeLines(
-                in: rawImage,
-                logicalBounds: logicalBounds,
+                in: image,
+                logicalBounds: sel,
                 selectionRect: sel,
                 accurate: true
             )
+            guard self.isCurrent(generation, revision) else { return }
             let instruction = self.composeRichAgentMarkdown(
                 selectionRect: sel,
                 annotations: annotations,
@@ -1505,10 +1644,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard let (image, sel) = exportSelectionImage() else { return }
         let annotations = history.items
         let relocList = relocations
-        let probe = toolbarState.probeSnapshot
+        let probe = outgoingProbe
         let sourceApp = sourceAppName
-        let rawImage = capturedDisplay.image
-        let logicalBounds = bounds
 
         if annotations.isEmpty && relocList.isEmpty && probe == nil {
             toolbarState.tickerDraft = SnapShotTickerDraft(image: image) { [weak self] in
@@ -1518,14 +1655,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, generation = sessionGeneration, revision = selectionRevision] in
             guard let self else { return }
             let ocrLines = await SnapshotOCREngine.recognizeLines(
-                in: rawImage,
-                logicalBounds: logicalBounds,
+                in: image,
+                logicalBounds: sel,
                 selectionRect: sel,
                 accurate: true
             )
+            guard self.isCurrent(generation, revision) else { return }
             let composed = self.composeRichAgentMarkdown(
                 selectionRect: sel,
                 annotations: annotations,
@@ -1584,15 +1722,16 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         let image = capturedDisplay.image
         let logicalBounds = bounds
-        visionAnalyzeTask = Task { @MainActor [weak self] in
+        visionAnalyzeTask = Task { @MainActor [weak self, generation = sessionGeneration] in
             let map = await SnapshotVisionGuideMap.analyze(
                 cgImage: image,
                 logicalBounds: logicalBounds,
                 selectionRect: sel
             )
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.sessionGeneration == generation else { return }
             self.visionGuideMap = map
             self.toolbarState.visionElementCount = map.elements.count
+            self.studioRailState.visionElementCount = map.elements.count
             self.layoutToolbar()
         }
     }
@@ -1603,6 +1742,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             guard let self else { return }
             if let framed = map.smartAutoFrame(currentSelection: sel, logicalBounds: self.bounds, padding: 16.0) {
                 self.selectionRect = framed.rect
+                self.scheduleVisionGuideAnalysis()
                 self.syncToolbarState()
                 ToastHUD.shared.show(
                     title: "Auto-enquadramento aplicado",
@@ -1626,13 +1766,13 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         } else {
             let image = capturedDisplay.image
             let logicalBounds = bounds
-            Task { @MainActor [weak self] in
+            Task { @MainActor [weak self, generation = sessionGeneration, revision = selectionRevision] in
                 let map = await SnapshotVisionGuideMap.analyze(
                     cgImage: image,
                     logicalBounds: logicalBounds,
                     selectionRect: sel
                 )
-                guard let self else { return }
+                guard let self, self.isCurrent(generation, revision) else { return }
                 self.visionGuideMap = map
                 apply(map)
             }
@@ -1641,16 +1781,16 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func triggerExtractStructured(mode: SnapshotExtractMode) {
         guard let sel = selectionRect?.standardized, sel.width >= 8, sel.height >= 8 else { return }
-        let rawImage = capturedDisplay.image
-        let logicalBounds = bounds
-        Task { @MainActor [weak self] in
+        guard let (image, _) = exportSelectionImage() else { return }
+        Task { @MainActor [weak self, generation = sessionGeneration, revision = selectionRevision] in
             guard let self else { return }
             let result = await SnapshotStructuredExtractor.extract(
-                from: rawImage,
-                logicalBounds: logicalBounds,
+                from: image,
+                logicalBounds: sel,
                 selectionRect: sel,
                 mode: mode
             )
+            guard self.isCurrent(generation, revision) else { return }
             let cleaned = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleaned.isEmpty else {
                 ToastHUD.shared.show(
@@ -1692,17 +1832,17 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             )
             return
         }
-        let rawImage = capturedDisplay.image
-        let logicalBounds = bounds
+        guard let (image, _) = exportSelectionImage() else { return }
         let sourceApp = sourceAppName
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, generation = sessionGeneration, revision = selectionRevision] in
             guard let self else { return }
             let ocrLines = await SnapshotOCREngine.recognizeLines(
-                in: rawImage,
-                logicalBounds: logicalBounds,
+                in: image,
+                logicalBounds: sel,
                 selectionRect: sel,
                 accurate: true
             )
+            guard self.isCurrent(generation, revision) else { return }
             let report = SnapshotStepCalloutBuilder.buildReview(
                 annotations: annotations,
                 ocrLines: ocrLines,
@@ -1723,10 +1863,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
-    private func triggerStageStitchSegment() {
-        guard let seg = captureCurrentStitchSegment() else { return }
-        delegate?.canvas(self, didStageStitchSegment: seg)
+    @discardableResult
+    private func stageCurrentSelection() -> Bool {
+        guard let seg = captureCurrentStitchSegment(),
+              delegate?.canvas(self, didStageStitchSegment: seg) == true else { return false }
         clearSelectionFromOtherDisplay()
+        return true
     }
 
     private func toggleGhostOverlay(fromKeyHold: Bool) {
@@ -1781,13 +1923,11 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             y: screenFrame.maxY - pt.y
         )
         let quartzPt = CaptureElementProbe.quartzPoint(fromAppKit: appKitPoint)
-        let localOCR = visionGuideMap?.elements.first(where: {
-            $0.kind == .textLine && $0.rect.insetBy(dx: -8, dy: -6).contains(pt)
-        })?.text
         activeProbePoint = pt
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, generation = sessionGeneration, revision = selectionRevision] in
             guard let self else { return }
-            let snapshot = await CaptureElementProbe.probe(at: quartzPt, visibleOCRText: localOCR)
+            let snapshot = await CaptureElementProbe.probe(at: quartzPt, visibleOCRText: nil)
+            guard self.isCurrent(generation, revision) else { return }
             self.toolbarState.probeSnapshot = snapshot
             self.needsDisplay = true
         }
@@ -1813,7 +1953,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 .filter { $0.rect.insetBy(dx: -4, dy: -4).contains(pt) }
                 .sorted { ($0.rect.width * $0.rect.height) < ($1.rect.width * $1.rect.height) }
             if let hit = candidates.first {
-                return (hit.rect.intersection(sel), hit.text)
+                return (hit.rect.intersection(sel), nil)
             }
         }
         let fallbackW: CGFloat = min(132, max(44, sel.width * 0.25))
@@ -1894,9 +2034,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         smartFeedbackTask?.cancel()
         smartFeedbackMessage = (text, anchor)
         needsDisplay = true
-        smartFeedbackTask = Task { @MainActor [weak self] in
+        smartFeedbackTask = Task { @MainActor [weak self, generation = sessionGeneration] in
             try? await Task.sleep(nanoseconds: 1_400_000_000)
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.sessionGeneration == generation else { return }
             self.smartFeedbackMessage = nil
             self.needsDisplay = true
         }
@@ -2020,9 +2160,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private func scheduleHoldToSnap(filled: Bool) {
         holdSnapTask?.cancel()
         guard toolbarState.smartGeometryEnabled else { return }
-        holdSnapTask = Task { @MainActor [weak self] in
+        holdSnapTask = Task { @MainActor [weak self, generation = sessionGeneration, revision = selectionRevision] in
             try? await Task.sleep(nanoseconds: 320_000_000)
-            guard !Task.isCancelled, let self,
+            guard !Task.isCancelled, let self, self.isCurrent(generation, revision),
                   case .drawingAnnotation = self.dragMode,
                   var live = self.liveAnnotation,
                   case .freehand(_, let isHighlighter) = live.kind,
@@ -2067,7 +2207,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             var snappedEnd = end
             var label = "Seta alinhada"
             if let guideMap = visionGuideMap {
-                let snap = guideMap.snapPoint(end, threshold: 14.0)
+                let snap = guideMap.snapArrowTip(from: start, to: end)
                 snappedEnd = snap.point
                 if snap.snappedElement != nil { label = "Seta grudada no elemento" }
             }
@@ -2218,7 +2358,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 ? snapAngle(from: start, to: currentPoint)
                 : (smartOn ? SnapshotShapeRecognizer.snapAngle(from: start, to: currentPoint, thresholdDegrees: 7.0) : currentPoint)
             if smartOn, let guideMap = visionGuideMap {
-                let snap = guideMap.snapPoint(end, threshold: 14.0)
+                let snap = guideMap.snapArrowTip(from: start, to: end)
                 end = snap.point
                 activeSnapGuides = snap.guides
                 snappedVisionElement = snap.snappedElement
@@ -2318,17 +2458,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func updateCursor(at pt: CGPoint) {
+        if controlHost(at: pt) != nil { NSCursor.arrow.set(); return }
         if let sel = selectionRect?.standardized,
            let handle = SelectionGeometry.hitTestHandle(at: pt, in: sel) {
             ResizeCursors.cursor(for: handle).set()
-            return
-        }
-        if let toolbar = toolbarHostView, !toolbar.isHidden, toolbar.frame.contains(pt) {
-            NSCursor.arrow.set()
-            return
-        }
-        if let studioHost = studioHostView, !studioHost.isHidden, studioHost.frame.contains(pt) {
-            NSCursor.arrow.set()
             return
         }
         guard let sel = selectionRect?.standardized else {
@@ -2360,12 +2493,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if !modelIDs.contains(opt.model) && !opt.model.isEmpty {
                 modelIDs.insert(opt.model, at: 0)
             }
-            if opt.backend == .gemini && !modelIDs.contains("gemini-2.5-flash-image") {
-                modelIDs.append("gemini-2.5-flash-image")
-            }
-            if opt.backend == .openAI && !modelIDs.contains("gpt-image-1") {
-                modelIDs.append("gpt-image-1")
-            }
             return SnapshotStudioRailState.ProviderChoice(
                 id: opt.id,
                 displayName: opt.displayName,
@@ -2382,11 +2509,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         studioRailState.providers = choices
         let savedBackend = SnapshotStudioProviderCatalog.selectedBackend()
         if studioRailState.selectedProviderID.isEmpty {
-            if let saved = savedBackend,
-               let match = options.first(where: { $0.backend == saved && $0.isConfigured }) ?? options.first(where: { $0.backend == saved }) {
+            if let saved = savedBackend, let match = options.first(where: { $0.backend == saved }) {
                 studioRailState.selectedProviderID = match.id
                 studioRailState.selectedModel = match.model
-            } else if let first = choices.first {
+            } else if let first = choices.first(where: { $0.isLocal }) {
                 studioRailState.selectedProviderID = first.id
                 studioRailState.selectedModel = first.model
             }
@@ -2402,110 +2528,73 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         studioRailState.isProviderPickerOpen = false
         studioRailState.appendMessage(StudioMessage(isUser: true, text: trimmed))
         studioTask?.cancel()
+        studioTask = nil
+        studioRailState.isThinking = false
+        studioState.showOriginalComparison = false
+        needsDisplay = true
+        if let local = SnapshotStudioAIDirector.parseInstantLocalCommand(trimmed) {
+            if case let .export(target) = local.actions.first {
+                performStudioExport(target)
+            } else {
+                applyStudioPlan(local, elements: [], selectionRect: sel, providerTag: "Local")
+            }
+            return
+        }
 
-        let activeChoice = studioRailState.activeProvider
-        let activeOption = studioProviderOptions.first(where: { $0.id == activeChoice?.id })
-            ?? studioProviderOptions.first
-            ?? SnapshotStudioProviderCatalog.discoverProviders().first
-        let chosenModel = studioRailState.activeModelName.isEmpty
-            ? (activeOption?.model ?? MiniBoxAIBackend.splashLocal.defaultModel)
-            : studioRailState.activeModelName
-        let profile = MiniBoxAIProfile(
-            backend: activeOption?.backend ?? .splashLocal,
-            model: chosenModel,
-            endpointURL: activeOption?.endpointURL ?? MiniBoxAIBackend.splashLocal.defaultEndpointURL
+        guard let option = studioProviderOptions.first(where: { $0.id == studioRailState.selectedProviderID }),
+              option.isConfigured else {
+            studioRailState.appendMessage(.init(isUser: false, text: "Selecione um provedor configurado para continuar."))
+            return
+        }
+        let allowImageGen = option.allowsImageGeneration(
+            selected: SnapshotStudioProviderCatalog.selectedBackend(), input: trimmed
         )
-        let providerLabel = activeChoice.map { "\($0.shortName) · \(chosenModel)" } ?? profile.backend.shortName
-
+        if SnapshotStudioAIDirector.requestsImageEdit(trimmed), !allowImageGen {
+            studioRailState.appendMessage(.init(isUser: false, text: "Para editar imagens, selecione Gemini ou OpenAI com uma chave configurada."))
+            studioRailState.isProviderPickerOpen = true
+            return
+        }
+        guard let (screenshot, _) = exportSelectionImage() else { return }
+        let profile = MiniBoxAIProfile(backend: option.backend, model: studioRailState.activeModelName, endpointURL: option.endpointURL)
+        let providerLabel = "\(option.shortName) · \(profile.model)"
         studioRailState.isThinking = true
         studioRailState.thinkingStatus = "Analisando captura com \(providerLabel)…"
 
-        let rawImage = capturedDisplay.image
-        let logicalBounds = bounds
-        let currentComposite = exportSelectionImage()?.0 ?? exportRawSelectionImage()?.0
-        let existingGuideMap = visionGuideMap
-        let wantsImageGen = Self.promptRequestsImageGeneration(trimmed)
-        let allowImageGen = (activeOption?.supportsImageGen ?? false) || wantsImageGen
-
-        studioTask = Task { @MainActor [weak self] in
+        studioTask = Task { @MainActor [weak self, generation = sessionGeneration, revision = selectionRevision] in
             guard let self else { return }
             defer {
-                self.studioRailState.isThinking = false
-                self.studioRailState.thinkingStatus = ""
-            }
-            guard let screenshot = currentComposite else { return }
-
-            let guideMap: SnapshotVisionGuideMap
-            if let existing = existingGuideMap {
-                guideMap = existing
-            } else {
-                let analyzed = await SnapshotVisionGuideMap.analyze(
-                    cgImage: rawImage,
-                    logicalBounds: logicalBounds,
-                    selectionRect: sel
-                )
-                guard !Task.isCancelled else { return }
-                self.visionGuideMap = analyzed
-                self.toolbarState.visionElementCount = analyzed.elements.count
-                guideMap = analyzed
-            }
-
-            do {
-                var plan = try await SnapshotStudioAIDirector.plan(
-                    input: trimmed,
-                    screenshot: screenshot,
-                    elements: guideMap.elements,
-                    selectionRect: sel,
-                    profile: profile,
-                    allowImageGeneration: allowImageGen
-                )
-                guard !Task.isCancelled else { return }
-
-                // If the user explicitly asked for an image edit/generation while using a non-image-gen chat model,
-                // fulfill the `.generateImage` step via any configured Gemini/OpenAI key in MiniBoxAIKeyVault.
-                if plan.generatedImageData == nil,
-                   let genPrompt = Self.firstGenerateImagePrompt(in: plan.actions) {
-                    if let (imgBackend, imgKey) = Self.resolveAvailableImageGenCredentials(preferred: profile.backend) {
-                        self.studioRailState.thinkingStatus = "Gerando imagem com \(imgBackend.shortName)…"
-                        if let jpeg = try? Self.encodeJPEG(screenshot) {
-                            plan.generatedImageData = try? await SnapshotStudioImageGenerator.generateOrEdit(
-                                screenshotJPEG: jpeg,
-                                prompt: genPrompt,
-                                preferredBackend: imgBackend,
-                                apiKey: imgKey
-                            )
-                        }
-                    }
+                if !Task.isCancelled && self.sessionGeneration == generation {
+                    self.studioTask = nil
+                    self.studioRailState.isThinking = false
+                    self.studioRailState.thinkingStatus = ""
                 }
-                guard !Task.isCancelled else { return }
-
-                self.applyStudioPlan(plan, elements: guideMap.elements, selectionRect: sel, providerTag: providerLabel)
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.studioRailState.appendMessage(
-                    StudioMessage(
-                        isUser: false,
-                        text: "Não consegui concluir com \(providerLabel): \(error.localizedDescription)",
-                        providerTag: providerLabel
-                    )
+            }
+            // Both OCR and vision see the same flattened, redacted selection in canvas coordinates.
+            let map = await SnapshotVisionGuideMap.analyze(cgImage: screenshot, logicalBounds: sel, selectionRect: nil)
+            guard !Task.isCancelled, self.isCurrent(generation, revision) else { return }
+            do {
+                let plan = try await SnapshotStudioAIDirector.plan(
+                    input: trimmed, screenshot: screenshot, elements: map.elements,
+                    selectionRect: sel, profile: profile, allowImageGeneration: allowImageGen
                 )
+                guard !Task.isCancelled, self.isCurrent(generation, revision) else { return }
+                self.studioTask = nil
+                self.applyStudioPlan(plan, elements: map.elements, selectionRect: sel, providerTag: providerLabel)
+            } catch {
+                guard !Task.isCancelled, self.isCurrent(generation, revision) else { return }
+                self.studioRailState.appendMessage(.init(isUser: false,
+                    text: "Não consegui concluir com \(providerLabel): \(error.localizedDescription)", providerTag: providerLabel))
             }
         }
     }
 
-    private func applyStudioPlan(
+    func applyStudioPlan(
         _ plan: SnapshotStudioPlan,
         elements: [VisionUIElement],
         selectionRect sel: CGRect,
         providerTag: String
     ) {
-        let beforeSnapshot = StudioTurnSnapshot(
-            annotations: history.items,
-            relocations: relocations,
-            studioState: studioState,
-            selectionRect: selectionRect
-        )
-
+        let beforeSnapshot = studioCheckpoint()
         var pills: [String] = []
         var artifacts: [StudioArtifactPreview] = []
         var addedAnnotations: [Annotation] = []
@@ -2538,7 +2627,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 }
                 if !rects.isEmpty {
                     studioState.spotlight = SnapshotSpotlightConfig(focusRects: rects, dimOpacity: dimOpacity)
-                    pills.append("🔦 Spotlight")
+                    pills.append("Spotlight")
                     didMutateCanvas = true
                 }
 
@@ -2562,7 +2651,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     && !studioState.frame.showWindowChrome {
                     pills.append("Sem fundo")
                 } else {
-                    pills.append("✨ Fundo \(studioState.frame.backdrop == .none ? "Card" : studioState.frame.backdrop.title)")
+                    pills.append("Fundo \(studioState.frame.backdrop == .none ? "Card" : studioState.frame.backdrop.title)")
                 }
                 didMutateCanvas = true
 
@@ -2573,8 +2662,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 if let sharpen { studioState.adjustments.sharpen = sharpen }
                 if let grayscale { studioState.adjustments.grayscale = grayscale }
                 if let invert { studioState.adjustments.invert = invert }
-                rebuildStudioPreviewImage()
-                pills.append("🎛️ Ajuste imagem")
+                pills.append("Ajuste imagem")
                 didMutateCanvas = true
 
             case .cropTo(let indices, let normalizedRect):
@@ -2598,7 +2686,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     selectionRect = padded
                     ghostCurrentRawImage = nil
                     scheduleVisionGuideAnalysis()
-                    pills.append("✂️ Recortado")
+                    pills.append("Recortado")
                     didMutateCanvas = true
                 }
 
@@ -2618,20 +2706,20 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     let dyPt = abs(dx) <= 1.0 && abs(dy) <= 1.0 ? CGFloat(dy) * sel.height : CGFloat(dy)
                     let target = src.offsetBy(dx: dxPt, dy: dyPt)
                     relocations.append(VisualRelocationProposal(sourceRect: src, targetRect: target, elementLabel: label))
-                    pills.append("↔ Realocação")
+                    pills.append("Realocação")
                     didMutateCanvas = true
                 }
 
             case .createArtifact(let kind, let title, let content):
                 artifacts.append(StudioArtifactPreview(kind: kind, title: title, content: content))
-                pills.append("📄 \(title)")
+                pills.append(title)
 
             case .generateImage(let prompt):
                 if let data = plan.generatedImageData, let cgImage = Self.decodeCGImage(from: data) {
                     artifacts.append(StudioArtifactPreview(kind: "image", title: "Imagem gerada", content: prompt, image: cgImage))
-                    pills.append("🖼️ Imagem gerada")
+                    pills.append("Imagem gerada")
                 } else {
-                    pills.append("Configure chave Gemini/OpenAI p/ gerar imagem")
+                    pills.append("Não foi possível abrir a imagem gerada")
                 }
 
             case .clearAnnotations:
@@ -2642,13 +2730,13 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
             case .resetStudio:
                 studioState = SnapshotStudioState()
-                studioAdjustedImage = nil
                 pills.append("Estúdio resetado")
                 didMutateCanvas = true
 
             case .undoLast:
                 performUndo()
-                pills.append("↩ Desfeito")
+                didMutateCanvas = true
+                pills.append("Desfeito")
 
             case .export(let target):
                 deferredExportTarget = target
@@ -2657,7 +2745,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         if !addedAnnotations.isEmpty {
             history.commit { $0.append(contentsOf: addedAnnotations) }
-            pills.insert("✓ \(addedAnnotations.count) anotaç\(addedAnnotations.count == 1 ? "ão" : "ões")", at: 0)
+            pills.insert("\(addedAnnotations.count) anotaç\(addedAnnotations.count == 1 ? "ão" : "ões")", at: 0)
         }
 
         // If a Studio Frame was just applied, include a crisp inline preview card right in the chat!
@@ -2665,12 +2753,14 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
            plan.actions.contains(where: { if case .setStudioFrame = $0 { return true }; return false }),
            let rendered = exportSelectionImage()?.0 {
             let label = "Prévia · \(studioState.frame.backdrop == .none ? "Card Estúdio" : studioState.frame.backdrop.title)"
-            artifacts.insert(StudioArtifactPreview(kind: "image", title: label, content: label, image: rendered), at: 0)
+            artifacts.insert(StudioArtifactPreview(kind: "image", title: label, content: label, image: rendered, isFramePreview: true), at: 0)
         }
 
         let messageID = UUID()
         if didMutateCanvas {
-            studioUndoSnapshots[messageID] = beforeSnapshot
+            studioUndo = (messageID, beforeSnapshot)
+        } else if deferredExportTarget != nil {
+            studioUndo = nil
         }
 
         let replyText = plan.replyPTBR.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2685,48 +2775,49 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 providerTag: providerTag,
                 appliedActionPills: pills,
                 artifacts: artifacts,
-                canUndo: didMutateCanvas
+                canUndo: didMutateCanvas,
+                proposedExport: deferredExportTarget
             )
         )
 
         syncToolbarState()
         needsDisplay = true
+    }
 
-        if let target = deferredExportTarget {
-            switch target {
-            case "copy": triggerCopy()
-            case "save": triggerSave()
-            case "radar": triggerSendToTicker()
-            case "chat": triggerAskPrism()
-            default: break
-            }
+    private func performStudioExport(_ target: String) {
+        switch target {
+        case "copy": triggerCopy()
+        case "save": triggerSave()
+        case "radar": triggerSendToTicker()
+        case "chat": triggerAskPrism()
+        default: break
         }
+    }
+
+    private func studioCheckpoint() -> StudioTurnSnapshot {
+        StudioTurnSnapshot(history: history.snapshot(), relocations: relocations,
+                           studioState: studioState, selectionRect: selectionRect)
+    }
+
+    private func recordStudioEdit(_ text: String, before: StudioTurnSnapshot) {
+        let message = StudioMessage(isUser: false, text: text, canUndo: true)
+        studioUndo = (message.id, before)
+        studioRailState.appendMessage(message)
     }
 
     private func undoStudioTurn(messageID: UUID) {
-        guard let snap = studioUndoSnapshots.removeValue(forKey: messageID) else {
-            performUndo()
-            return
-        }
-        history.replaceLive(snap.annotations)
+        guard let (id, snap) = studioUndo, id == messageID,
+              studioRailState.messages.contains(where: { $0.id == id && $0.canUndo }) else { return }
+        history.restore(snap.history)
         relocations = snap.relocations
         studioState = snap.studioState
-        if let sel = snap.selectionRect {
-            selectionRect = sel
+        if selectionRect != snap.selectionRect {
+            selectionRect = snap.selectionRect
+            scheduleVisionGuideAnalysis()
         }
-        rebuildStudioPreviewImage()
         syncToolbarState()
         needsDisplay = true
-        ToastHUD.shared.show(title: "Edição da IA desfeita", symbolName: "arrow.uturn.backward", accent: MiniBoxTheme.signalAmber, duration: 1.8)
-    }
-
-    private func rebuildStudioPreviewImage() {
-        guard !studioState.adjustments.isIdentity, let (raw, _) = exportRawSelectionImage() else {
-            studioAdjustedImage = nil
-            return
-        }
-        let base = (studioState.overrideImage != nil && !studioState.showOriginalComparison) ? studioState.overrideImage! : raw
-        studioAdjustedImage = SnapshotImageAdjustments.apply(studioState.adjustments, to: base)
+        ToastHUD.shared.show(title: "Edição desfeita", symbolName: "arrow.uturn.backward", accent: MiniBoxTheme.signalAmber, duration: 1.8)
     }
 
     private static func parseAspectRatio(_ raw: String) -> SnapshotAspectRatio? {
@@ -2740,39 +2831,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
-    private static func promptRequestsImageGeneration(_ text: String) -> Bool {
-        let lower = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
-        let cues = ["gerar imagem", "gere uma imagem", "crie uma imagem", "criar imagem", "edite a imagem",
-                    "editar imagem", "transforme em", "transformar em", "restyle", "ilustracao", "gera imagem"]
-        return cues.contains { lower.contains($0) }
-    }
-
-    private static func firstGenerateImagePrompt(in actions: [SnapshotStudioAction]) -> String? {
-        for case let .generateImage(prompt) in actions { return prompt }
-        return nil
-    }
-
-    private static func resolveAvailableImageGenCredentials(preferred: MiniBoxAIBackend) -> (MiniBoxAIBackend, String)? {
-        let order: [MiniBoxAIBackend] = preferred == .openAI ? [.openAI, .gemini] : [.gemini, .openAI]
-        for backend in order {
-            let profile = MiniBoxAIProfile(backend: backend)
-            if let key = profile.resolvedAPIKey(), !key.isEmpty {
-                return (backend, key)
-            }
-        }
-        return nil
-    }
-
-    private static func encodeJPEG(_ image: CGImage) throws -> Data {
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
-            throw SnapshotStudioDirectorError.invalidImage
-        }
-        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.86] as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { throw SnapshotStudioDirectorError.invalidImage }
-        return data as Data
-    }
-
     private static func decodeCGImage(from data: Data) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
@@ -2782,4 +2840,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 /// Ensures toolbar buttons and the inline IA Studio Rail respond on the very first click inside a non-activating `.screenSaver` overlay.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private final class TooltipHost: NSHostingView<CaptureTooltipPill> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

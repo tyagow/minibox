@@ -6,7 +6,7 @@ import SwiftUI
 
 // MARK: - Image adjustments
 
-/// Non-destructive tone adjustments, applied on top of the composited capture.
+/// Non-destructive tone adjustments, applied before drawing annotations.
 /// Every value is clamped to its documented range when applied.
 public struct SnapshotImageAdjustments: Codable, Equatable, Sendable {
     public static let brightnessRange: ClosedRange<Double> = -0.5...0.5
@@ -460,7 +460,7 @@ public enum SnapshotStudioCompositor {
         }
     }
 
-    /// Full studio render: base composite (or override), adjustments, spotlight, then frame.
+    /// Full studio render: crop or override, adjustments, spotlight, markup, then frame.
     /// The base keeps the Retina pixel density of `sourceImage`; frame sizes scale with it.
     public static func render(
         sourceImage: CGImage,
@@ -481,8 +481,7 @@ public enum SnapshotStudioCompositor {
                 sourceImage: sourceImage,
                 logicalBounds: logicalBounds,
                 selectionRect: selectionRect,
-                annotations: annotations,
-                relocations: relocations
+                annotations: []
             ) else { return nil }
             base = composite
         }
@@ -491,6 +490,13 @@ public enum SnapshotStudioCompositor {
         if let spotlight = state.spotlight, spotlight.isActive,
            let lit = applySpotlight(spotlight, to: image, logicalSize: clamped.size) {
             image = lit
+        }
+        if !annotations.isEmpty || !relocations.isEmpty {
+            guard let marked = AnnotationRenderer.renderComposite(
+                sourceImage: image, logicalBounds: clamped, selectionRect: clamped,
+                annotations: annotations, relocations: relocations
+            ) else { return nil }
+            image = marked
         }
         if state.frame.isActive {
             let pointScale = CGFloat(image.width) / clamped.width

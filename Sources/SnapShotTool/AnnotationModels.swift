@@ -284,6 +284,10 @@ public struct AnnotationHistory: Sendable {
         self.items = items
     }
 
+    // Value semantics keep items and both history stacks together, with copy-on-write storage.
+    public func snapshot() -> Self { self }
+    public mutating func restore(_ snapshot: Self) { self = snapshot }
+
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
 
