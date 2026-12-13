@@ -11,6 +11,10 @@ struct PrismFluidAnswerView: View {
     let modelLabel: String?
     let onOpenConversation: () -> Void
     let onDismiss: () -> Void
+    var onHoverChange: ((Bool) -> Void)? = nil
+    var onResizeBegin: () -> Void = {}
+    var onResize: (CGRect) -> Void = { _ in }
+    var onResizeEnd: (CGRect) -> Void = { _ in }
 
     @State private var isHovered = false
     @State private var appeared = false
@@ -53,15 +57,16 @@ struct PrismFluidAnswerView: View {
             }
             .miniBoxWindowDragHandle()
 
-            Text(preview)
-                .font(metrics.font(13.5, weight: .regular))
-                .foregroundStyle(primaryText)
-                .lineSpacing(metrics.space(2))
-                .lineLimit(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-
-            Spacer(minLength: 0)
+            ScrollView {
+                Text(preview)
+                    .font(metrics.font(13.5, weight: .regular))
+                    .foregroundStyle(primaryText)
+                    .lineSpacing(metrics.space(2))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .scrollBounceBehavior(.basedOnSize)
 
             HStack(spacing: metrics.space(8)) {
                 Button(action: onOpenConversation) {
@@ -109,6 +114,15 @@ struct PrismFluidAnswerView: View {
         .background(surface, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.22 : 0.12), lineWidth: 1).allowsHitTesting(false))
+        .fluidResizeHandles(
+            edges: FluidResizeEdge.allEdgesAndCorners,
+            minSize: FluidSpatialLayout.minSize(for: .answer),
+            maxSize: CGSize(width: 720, height: 560),
+            showCornerGrip: true,
+            onBegin: onResizeBegin,
+            onResize: onResize,
+            onEnd: onResizeEnd
+        )
         .scaleEffect(appeared || reduceMotion ? 1.0 : 0.98)
         .opacity(appeared || reduceMotion ? 1.0 : 0.01)
         .onAppear {
@@ -120,6 +134,7 @@ struct PrismFluidAnswerView: View {
         }
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.1)) { isHovered = hovering }
+            onHoverChange?(hovering)
         }
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
@@ -134,6 +149,7 @@ final class PrismFluidAnswerPresenter {
 
     private let scene: FluidSceneCoordinator
     private var autoHideTask: Task<Void, Never>?
+    private var isInteracting = false
 
     init(scene: FluidSceneCoordinator = .shared) {
         self.scene = scene
@@ -151,7 +167,7 @@ final class PrismFluidAnswerPresenter {
 
         let visible = activeVisibleFrame()
         let scale = MiniBoxDisplayScale.shared.metrics
-        let size = FluidSpatialLayout.preferredSize(for: .answer, scale: scale)
+        let size = FluidSpatialLayout.preferredAnswerSize(characterCount: cleaned.count, scale: scale, in: visible)
         let anchor = scene.frame(for: .reading) ?? scene.frame(for: .strip)
         let occupied = scene.occupiedFrames(excluding: [.answer])
         let target = FluidSpatialLayout.solveAnswerFrame(anchor: anchor, occupied: occupied, preferredSize: size, in: visible)
@@ -166,6 +182,23 @@ final class PrismFluidAnswerPresenter {
             },
             onDismiss: { [weak self] in
                 self?.dismiss()
+            },
+            onHoverChange: { [weak self] hovering in
+                self?.isInteracting = hovering
+                if hovering { self?.autoHideTask?.cancel() }
+                else { self?.scheduleAutoHide() }
+            },
+            onResizeBegin: { [weak self] in
+                self?.isInteracting = true
+                self?.autoHideTask?.cancel()
+                self?.scene.beginResize(role: .answer)
+            },
+            onResize: { [weak self] frame in
+                self?.scene.continueResize(role: .answer, frame: frame)
+            },
+            onResizeEnd: { [weak self] frame in
+                self?.isInteracting = false
+                self?.scene.endResize(role: .answer, frame: frame)
             }
         )
 
@@ -179,12 +212,15 @@ final class PrismFluidAnswerPresenter {
             profile: .bloom,
             content: view
         )
+        scheduleAutoHide()
+    }
 
+    private func scheduleAutoHide() {
         autoHideTask?.cancel()
         autoHideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(25))
-            guard !Task.isCancelled else { return }
-            self?.dismiss()
+            guard !Task.isCancelled, let self, !self.isInteracting else { return }
+            self.dismiss()
         }
     }
 

@@ -82,13 +82,34 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         - **Rich-Context Golden Rule (NEVER send empty 1-liners):** Keep `text` as a short human headline, and **dump rich, complete context into `full_content`** on EVERY update, incident, digest, and decision (affected entities/files/services, tables, metrics, logs, diffs, options, risks, checks, and rollback). Do NOT pre-summarize away evidence — MiniBox's local AI automatically cleans the noise and renders Layer-1 summaries and Layer-2 visuals/charts for Tiago. Omit secrets. Keep the same identity throughout.
         - Peça aprovação 2-way (`ticker_ask` / `/api/interactions`) antes de deploy arriscado, comando destrutivo, bloqueio ou escolha de arquitetura.
         - Envie um resumo completo ao concluir se Tiago estiver em outra tarefa (manchete em `text` + resultado verificado e evidências em `full_content`).
+        - **Visual Mocks Nativos no Radar (HTML, SVG e PNG):** O MiniBox Radar **renderiza mocks visuais interativos de HTML, SVG e PNG/JPEG/WebP diretamente dentro do card** (sandbox offline, sem internet), com até 4 variantes A/B/C/D e comentários numerados por pin (`#1, #2, #3`) que retornam `selected_variant_id` e `visual_pins` (`x_pct`, `y_pct` normalizados `0..1`, `comment`) na resposta. NUNCA diga que o Radar não abre HTML/SVG/PNG dentro do card — use `template: "visual_review"` + `visual_mock`.
+        - **Protocolo auto-evolutivo (Geração \(MiniBoxCapabilityRegistry.currentGeneration)):** \(MiniBoxCapabilityRegistry.discoveryRuleLine)
 
         ## 1. Prefer connected minibox MCP at http://127.0.0.1:\(serverPort)/mcp
 
         1. Read `minibox_agent_instructions`. Check `ticker_inbox` at turn start and end. Use `ticker_post` for updates.
-        2. Use `ticker_ask` to wait or `ticker_post_interactive` to keep working independently. Supply `text`, `template: "approval"` or explicit actions, and concrete `full_content`. Set `multi_turn: true` for discussion.
+        2. Use `ticker_ask` to wait or `ticker_post_interactive` to keep working independently. Supply `text`, `template: "approval"` (or `"visual_review"` for UI/design mocks) or explicit actions, and concrete `full_content`. Set `multi_turn: true` for discussion.
         3. Follow `next`. Save `item_id` and `interaction_id`. While pending repeat `ticker_get_response` with that interaction and `wait_ms: 25000`. For clarification use `ticker_reply` with the current interaction_id, response_id and message.
-        4. Read the choice and note. Call `ticker_update(id: item_id, response_id: response_id, agent_receipt_phase: "received")`. After verification call it again with `completed` or `failed` and truthful `agent_receipt_detail`.
+        4. Read the choice, note, and any `selected_variant_id` / `visual_pins`. Call `ticker_update(id: item_id, response_id: response_id, agent_receipt_phase: "received")`. After verification call it again with `completed` or `failed` and truthful `agent_receipt_detail`.
+
+        ### Visual Mock Example (`ticker_post_interactive` with `visual_review`)
+
+        Each variant accepts one of `html` (<=256 KB), `svg` (<=256 KB), `image_base64` (<=10 MB), or local `file_path` (PNG/JPEG/WebP/SVG). Viewport clamps to `240..1920` x `180..1400`.
+
+        ```json
+        {
+          "text": "Revisar layout do card (A vs B)",
+          "template": "visual_review",
+          "full_content": "Compare spacing and CTA emphasis between variants A and B; click the canvas to drop numbered pins (#1, #2, #3).",
+          "visual_mock": {
+            "viewport": {"width": 960, "height": 600},
+            "variants": [
+              {"id": "a", "label": "Variante A", "html": "<!doctype html><main style='font:14px system-ui;padding:24px'><h2>Hero A</h2><button>Continuar</button></main>"},
+              {"id": "b", "label": "Variante B", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 180'><rect width='320' height='180' rx='16' fill='#111827'/><text x='24' y='96' fill='#fff'>Hero B</text></svg>"}
+            ]
+          }
+        }
+        ```
 
         ## 2. Instant HTTP fallback without MCP (Claude Code, Codex, Cursor, Antigravity, Pi)
 
@@ -131,16 +152,16 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    public static let shortPrompt = "Fala comigo pelo MiniBox (skill minibox-2way): manchete em text, contexto completo em full_content (a IA local resume) e ticker_ask para decisões 2-way."
+    public static let shortPrompt = "Fala comigo pelo MiniBox (skill minibox-2way): manchete em text, contexto completo em full_content (a IA local resume), ticker_ask para decisões 2-way e template visual_review + visual_mock para mocks interativos HTML/SVG/PNG com variantes A/B/C e pins."
 
     public static func quickTalkToMePrompt(serverPort: Int = 4789, english: Bool = false) -> String {
         let base = "http://127.0.0.1:\(serverPort)"
         let endpoint = base + "/mcp"
         let fallback = "curl -fsS \(base)/api/v1/skill.md"
         if english {
-            return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Always put a short headline in `text` and dump RICH, complete context in `full_content` (metrics, affected entities/files, diffs, logs, risks, checks, rollback) — do NOT pre-summarize it away because MiniBox's local AI cleans the noise into Layer-1/Layer-2 visuals. Use `ticker_post` for rich status updates and `ticker_ask` (with `multi_turn: true`) for 2-way decisions, then acknowledge the exact `response_id` and report the verified result. If the skill and MCP are unavailable, read the HTTP instructions with `\(fallback)`."
+            return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Always put a short headline in `text` and dump RICH, complete context in `full_content` (metrics, affected entities/files, diffs, logs, risks, checks, rollback) — do NOT pre-summarize it away because MiniBox's local AI cleans the noise into Layer-1/Layer-2 visuals. MiniBox Radar natively renders interactive HTML, SVG, and PNG visual mocks directly inside the card (offline sandboxed, A/B/C variants, numbered pin comments #1, #2, #3 returning x_pct/y_pct) via `template: \"visual_review\"` and `visual_mock`. Use `ticker_post` for rich status updates and `ticker_ask` (with `multi_turn: true`) for 2-way decisions, then acknowledge the exact `response_id` and report the verified result. If the skill and MCP are unavailable, read the HTTP instructions with `\(fallback)`."
         }
-        return "A partir de agora, me responda pelo Veto Radar, no MiniBox. Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox, em toda esta conversa, até eu pedir para parar. Coloque apenas a manchete curta em `text` e despeje TODO o contexto rico em `full_content` (métricas, entidades/arquivos afetados, diffs, logs, riscos, verificações e rollback) — NÃO enxugue antes, porque a IA local do MiniBox limpa o ruído e gera os visuais de Camada 1 e Camada 2. Use `ticker_post` para atualizações ricas e `ticker_ask` (com `multi_turn: true`) para decisões 2-way, confirme o `response_id` recebido e reporte o resultado verificado. Se a skill e o MCP não estiverem disponíveis, consulte as instruções HTTP com `\(fallback)`."
+        return "A partir de agora, me responda pelo Veto Radar, no MiniBox. Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox, em toda esta conversa, até eu pedir para parar. Coloque apenas a manchete curta em `text` e despeje TODO o contexto rico em `full_content` (métricas, entidades/arquivos afetados, diffs, logs, riscos, verificações e rollback) — NÃO enxugue antes, porque a IA local do MiniBox limpa o ruído e gera os visuais de Camada 1 e Camada 2. O Radar renderiza mocks visuais interativos de HTML, SVG e PNG diretamente dentro do card (sandbox offline, variantes A/B/C e comentários numerados por pin #1, #2, #3 com x_pct/y_pct) usando `template: \"visual_review\"` e `visual_mock`. Use `ticker_post` para atualizações ricas e `ticker_ask` (com `multi_turn: true`) para decisões 2-way, confirme o `response_id` recebido e reporte o resultado verificado. Se a skill e o MCP não estiverem disponíveis, consulte as instruções HTTP com `\(fallback)`."
     }
 
     public enum MCPRegistrationStatus: Equatable, Sendable {
@@ -422,6 +443,19 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         let result = installDetected(excluding: excluded, mcpRequiresToken: nil)
         if !result.failures.isEmpty { throw InstallationError.failures(result.failures.joined(separator: "\n")) }
         return result.skillsInstalled
+    }
+
+    /// Silently refreshes ONLY already-installed, MiniBox-managed `SKILL.md` files that are behind the current release.
+    /// Never installs on untouched agents, never touches unmanaged user files, and never follows symlinks.
+    @discardableResult
+    public func syncOutdatedManagedSkills(targets: [MiniBoxAgentTarget] = MiniBoxAgentTarget.agents) -> [MiniBoxAgentTarget] {
+        var updated: [MiniBoxAgentTarget] = []
+        for target in targets where inspectStatus(for: target) == .needsUpdate {
+            if (try? install(target: target)) != nil {
+                updated.append(target)
+            }
+        }
+        return updated
     }
 
     /// Each write is atomic. A blocked skill or config never rolls back another successful write.

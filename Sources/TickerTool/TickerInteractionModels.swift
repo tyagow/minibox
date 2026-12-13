@@ -1022,6 +1022,8 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
     public let formValues: [String: String]
     public let checkedIDs: [String: [String]]
     public let selectedChoices: [String: [String]]
+    public let selectedVariantID: String?
+    public let visualPins: [TickerParsedVisualPin]
     public let respondedAt: Date
     public let responder: String
 
@@ -1033,6 +1035,8 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         formValues: [String: String] = [:],
         checkedIDs: [String: [String]] = [:],
         selectedChoices: [String: [String]] = [:],
+        selectedVariantID: String? = nil,
+        visualPins: [TickerParsedVisualPin] = [],
         respondedAt: Date = Date(),
         responder: String = "Tiago"
     ) {
@@ -1044,13 +1048,18 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         self.formValues = formValues
         self.checkedIDs = checkedIDs
         self.selectedChoices = selectedChoices
+        let cleanedVariant = selectedVariantID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.selectedVariantID = (cleanedVariant?.isEmpty == false) ? cleanedVariant : nil
+        self.visualPins = visualPins
         self.respondedAt = respondedAt
         let cleanedResponder = responder.trimmingCharacters(in: .whitespacesAndNewlines)
         self.responder = cleanedResponder.isEmpty ? "Tiago" : cleanedResponder
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, actionID, actionLabel, inputText, formValues, checkedIDs, selectedChoices, respondedAt, responder
+        case id, actionID, actionLabel, inputText, formValues, checkedIDs, selectedChoices
+        case selectedVariantID, visualPins
+        case respondedAt, responder
     }
 
     public init(from decoder: Decoder) throws {
@@ -1062,6 +1071,8 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
         self.formValues = try c.decodeIfPresent([String: String].self, forKey: .formValues) ?? [:]
         self.checkedIDs = try c.decodeIfPresent([String: [String]].self, forKey: .checkedIDs) ?? [:]
         self.selectedChoices = try c.decodeIfPresent([String: [String]].self, forKey: .selectedChoices) ?? [:]
+        self.selectedVariantID = try c.decodeIfPresent(String.self, forKey: .selectedVariantID)
+        self.visualPins = try c.decodeIfPresent([TickerParsedVisualPin].self, forKey: .visualPins) ?? []
         self.respondedAt = try c.decodeIfPresent(Date.self, forKey: .respondedAt) ?? Date()
         self.responder = try c.decodeIfPresent(String.self, forKey: .responder) ?? "Tiago"
     }
@@ -1078,6 +1089,10 @@ public struct TickerUserResponse: Identifiable, Codable, Equatable, Sendable {
             "responder": responder
         ]
         if let inputText { dict["input_text"] = inputText }
+        if let selectedVariantID { dict["selected_variant_id"] = selectedVariantID }
+        if !visualPins.isEmpty {
+            dict["visual_pins"] = visualPins.map { $0.toDictionary() }
+        }
         return dict
     }
 }
@@ -1710,6 +1725,50 @@ public struct TickerCardTemplate: Identifiable, Codable, Equatable, Sendable {
                 ],
                 input: TickerCardInputSpec(
                     placeholder: "Optional note (required when rejecting)…",
+                    multiline: false,
+                    submitLabel: nil
+                ),
+                createdAt: epoch
+            ),
+            TickerCardTemplate(
+                id: "visual_review",
+                name: "Visual Mock Review",
+                description: "Offline sandboxed HTML/SVG/PNG UI mock review with A/B/C/D variants and numbered pin comments (#1, #2, #3).",
+                category: "design",
+                isBuiltIn: true,
+                defaultPriority: .urgent,
+                blocks: [],
+                actions: [
+                    TickerCardAction(
+                        id: "approve",
+                        label: "Aprovar variante",
+                        symbol: "checkmark.circle.fill",
+                        style: .primary,
+                        hotkey: "1",
+                        requiresInput: false,
+                        closesCard: true
+                    ),
+                    TickerCardAction(
+                        id: "request_changes",
+                        label: "Pedir ajustes",
+                        symbol: "mappin.and.ellipse",
+                        style: .secondary,
+                        hotkey: "2",
+                        requiresInput: true,
+                        closesCard: true
+                    ),
+                    TickerCardAction(
+                        id: "reject",
+                        label: "Rejeitar",
+                        symbol: "xmark.circle.fill",
+                        style: .destructive,
+                        hotkey: "3",
+                        requiresInput: false,
+                        closesCard: true
+                    )
+                ],
+                input: TickerCardInputSpec(
+                    placeholder: "Comentário geral ou clique no mock para marcar pins #1, #2…",
                     multiline: false,
                     submitLabel: nil
                 ),
@@ -2352,6 +2411,8 @@ public final class TickerResponseBroker {
         formValues: [String: String] = [:],
         checkedIDs: [String: [String]] = [:],
         selectedChoices: [String: [String]] = [:],
+        selectedVariantID: String? = nil,
+        visualPins: [TickerParsedVisualPin] = [],
         responder: String = "Tiago",
         store: TickerStore = .shared
     ) -> TickerCommitResult {
@@ -2395,6 +2456,8 @@ public final class TickerResponseBroker {
             formValues: formValues,
             checkedIDs: checkedIDs,
             selectedChoices: selectedChoices,
+            selectedVariantID: selectedVariantID,
+            visualPins: visualPins,
             respondedAt: now,
             responder: responder
         )

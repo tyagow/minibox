@@ -34,7 +34,7 @@ public struct MiniBoxWindowDragPolicy {
         let webView: AnyClass? = NSClassFromString("WKWebView")
         var view = hit
         while let current = view {
-            if current is NSControl || current is NSText || current is NSScroller ||
+            if current is MiniBoxResizeHandleHitTarget || current is NSControl || current is NSText || current is NSScroller ||
                 current is NSSplitView || (webView.map { current.isKind(of: $0) } == true) {
                 return false
             }

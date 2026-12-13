@@ -6,12 +6,20 @@ import SwiftUI
 /// Return always does something: the selected AI answers, or the words go to the sender. Only a button decides.
 struct TickerDock: View {
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     let item: TickerItem
     @Bindable var draft: TickerDecisionSession.Draft
+    /// Modo Livre calm progressive footer: hides the composer until hover/click on "Conversar" (unless draft/reply requires input).
+    var progressiveHoverComposer: Bool = false
+    var onDrawerExpandedChange: ((Bool) -> Void)? = nil
     @State private var host = TickerHostWindowBox()
     @State private var copied = false
+    @State private var drawerRevealed = false
+    @State private var drawerPinnedOpen = false
+    @State private var hoverOpenTask: Task<Void, Never>?
+    @State private var hoverCloseTask: Task<Void, Never>?
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
 
     private var store: TickerStore { controller.store }
@@ -44,7 +52,38 @@ struct TickerDock: View {
         .onAppear { checks += 1 }
     }
 
+    private var shouldShowComposerDrawer: Bool {
+        if !progressiveHoverComposer { return true }
+        return drawerRevealed || drawerPinnedOpen || !draft.inputText.isEmpty
+            || draft.pendingInputActionID != nil || replyAction != nil
+            || voice.state.isListening || focused == .note
+    }
+
     private var dock: some View {
+        Group {
+            if progressiveHoverComposer {
+                calmProgressiveDock
+            } else {
+                classicDock
+            }
+        }
+        .foregroundStyle(palette.primaryText)
+        .background(TickerHostWindowBinder(box: host))
+        .modifier(TickerDraftFocus(draft: draft, focused: $focused, owns: { $0 == .note }))
+        .onChange(of: draft.inputText) { draft.commitFeedback = nil }
+        .onChange(of: item.id) { _, _ in
+            if !item.canReachSender { controller.talkTarget = .localAI }
+            drawerRevealed = false
+            drawerPinnedOpen = false
+        }
+        .onChange(of: shouldShowComposerDrawer) { _, open in
+            if progressiveHoverComposer {
+                onDrawerExpandedChange?(open)
+            }
+        }
+    }
+
+    private var classicDock: some View {
         VStack(alignment: .leading, spacing: metrics.space(8)) {
             status
             if draft.isSendingRemote {
@@ -67,13 +106,161 @@ struct TickerDock: View {
             }
             if isOpen, prepared == nil, !draft.isSendingRemote { buttons }
         }
-        .foregroundStyle(palette.primaryText)
-        .background(TickerHostWindowBinder(box: host))
-        .modifier(TickerDraftFocus(draft: draft, focused: $focused, owns: { $0 == .note }))
-        .onChange(of: draft.inputText) { draft.commitFeedback = nil }
-        .onChange(of: item.id) { _, _ in
-            if !item.canReachSender { controller.talkTarget = .localAI }
+    }
+
+    private var calmProgressiveDock: some View {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            if shouldShowComposerDrawer {
+                VStack(alignment: .leading, spacing: metrics.space(8)) {
+                    HStack(spacing: metrics.space(8)) {
+                        status
+                        Spacer(minLength: 0)
+                        if draft.inputText.isEmpty && replyAction == nil && draft.pendingInputActionID == nil {
+                            Button {
+                                drawerPinnedOpen = false
+                                drawerRevealed = false
+                                focused = nil
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: metrics.icon(11), weight: .semibold))
+                                    .foregroundStyle(palette.tertiaryText)
+                                    .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
+                            }
+                            .help("Recolher conversa")
+                        }
+                    }
+                    if draft.inputText.isEmpty {
+                        suggestions
+                    } else {
+                        TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item))
+                    }
+                    field
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if let error = voice.state.errorMessage ?? draft.commitFeedback {
+                Text(error).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.signalAmber).fixedSize(horizontal: false, vertical: true)
+            }
+
+            if draft.isSendingRemote {
+                HStack(spacing: metrics.space(8)) {
+                    ProgressView().controlSize(.small)
+                    Text("Enviando decisão segura para \(item.source)…")
+                        .font(metrics.font(.callout))
+                        .foregroundStyle(palette.secondaryText)
+                }
+            } else if let prepared {
+                confirmation(prepared)
+            } else {
+                calmActionRow
+            }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: shouldShowComposerDrawer)
+        .onHover { hovering in
+            if hovering {
+                hoverCloseTask?.cancel()
+            } else if !drawerPinnedOpen && draft.inputText.isEmpty && focused != .note && !voice.state.isListening {
+                hoverOpenTask?.cancel()
+                hoverCloseTask?.cancel()
+                hoverCloseTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(360))
+                    guard !Task.isCancelled else { return }
+                    if !drawerPinnedOpen && draft.inputText.isEmpty && focused != .note && !voice.state.isListening {
+                        drawerRevealed = false
+                    }
+                }
+            }
+        }
+    }
+
+    private var calmActionRow: some View {
+        HStack(spacing: metrics.space(8)) {
+            if isOpen {
+                let primaryActions = Array(actions.prefix(2))
+                let overflowActions = Array(actions.dropFirst(2))
+                ForEach(primaryActions) { action in
+                    calmDecisionButton(action)
+                }
+                if !overflowActions.isEmpty {
+                    Menu {
+                        ForEach(overflowActions) { action in
+                            Button(action.label) { send(action) }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: metrics.icon(13), weight: .semibold))
+                            .foregroundStyle(palette.secondaryText)
+                            .frame(width: metrics.controlHeight(34), height: metrics.controlHeight(34))
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .help("Mais opções")
+                }
+            } else {
+                status
+            }
+
+            Spacer(minLength: metrics.space(8))
+
+            if !shouldShowComposerDrawer {
+                Button {
+                    hoverOpenTask?.cancel()
+                    hoverCloseTask?.cancel()
+                    drawerPinnedOpen = true
+                    drawerRevealed = true
+                    host.window?.makeKeyAndOrderFront(nil)
+                    focused = .note
+                } label: {
+                    HStack(spacing: metrics.space(5)) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: metrics.icon(11.5), weight: .semibold))
+                            .foregroundStyle(MiniBoxTheme.signalGreen)
+                        Text("Conversar")
+                            .font(metrics.font(12.5, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, metrics.space(12))
+                    .frame(height: metrics.controlHeight(34))
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.13), lineWidth: 0.75))
+                }
+                .help("Passe o mouse ou clique para trocar ideia com sua IA ou responder ao agente")
+                .onHover { hovering in
+                    hoverOpenTask?.cancel()
+                    if hovering {
+                        hoverCloseTask?.cancel()
+                        hoverOpenTask = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(180))
+                            guard !Task.isCancelled else { return }
+                            drawerRevealed = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func calmDecisionButton(_ action: TickerCardAction) -> some View {
+        let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : .primaryMint)
+        let isPlain = action.style == .secondary
+        return Button {
+            send(action)
+        } label: {
+            Text(action.label)
+                .font(metrics.font(13.5, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(isPlain ? palette.primaryText : token.foregroundColor)
+                .padding(.horizontal, metrics.space(16))
+                .frame(height: metrics.controlHeight(36))
+                .background(isPlain ? .white.opacity(0.10) : token.backgroundColor, in: Capsule())
+                .overlay(Capsule().strokeBorder(isPlain ? Color.white.opacity(0.14) : Color.clear, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Status
@@ -432,7 +619,9 @@ struct TickerDock: View {
     }
 
     private var hasInput: Bool {
-        !text.isEmpty || draft.formValues.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        !text.isEmpty
+            || !draft.visualPins.isEmpty
+            || draft.formValues.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     private func send(_ action: TickerCardAction, confirmed: Bool = false) {

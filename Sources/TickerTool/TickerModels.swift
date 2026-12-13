@@ -898,6 +898,7 @@ public struct TickerVisualPayload: Codable, Equatable, Sendable {
     public var tags: [String]
     public var diagramMermaid: String?
     public var imageURL: String?
+    public var visualMock: TickerParsedVisualMock?
 
     public init(
         metrics: [TickerMetricCard] = [],
@@ -905,7 +906,8 @@ public struct TickerVisualPayload: Codable, Equatable, Sendable {
         timeline: [TickerTimelineEntry] = [],
         tags: [String] = [],
         diagramMermaid: String? = nil,
-        imageURL: String? = nil
+        imageURL: String? = nil,
+        visualMock: TickerParsedVisualMock? = nil
     ) {
         self.metrics = metrics
         self.series = series
@@ -915,12 +917,14 @@ public struct TickerVisualPayload: Codable, Equatable, Sendable {
         self.diagramMermaid = (trimmedDiagram?.isEmpty == false) ? trimmedDiagram : nil
         let trimmedImage = imageURL?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.imageURL = (trimmedImage?.isEmpty == false) ? trimmedImage : nil
+        self.visualMock = visualMock
     }
 
     private enum CodingKeys: String, CodingKey {
         case metrics, series, timeline, tags
         case diagramMermaid, diagram_mermaid
         case imageURL, image_url
+        case visualMock, visual_mock
     }
 
     public init(from decoder: Decoder) throws {
@@ -933,6 +937,8 @@ public struct TickerVisualPayload: Codable, Equatable, Sendable {
             ?? c.decodeIfPresent(String.self, forKey: .diagram_mermaid)
         self.imageURL = try c.decodeIfPresent(String.self, forKey: .imageURL)
             ?? c.decodeIfPresent(String.self, forKey: .image_url)
+        self.visualMock = try c.decodeIfPresent(TickerParsedVisualMock.self, forKey: .visualMock)
+            ?? c.decodeIfPresent(TickerParsedVisualMock.self, forKey: .visual_mock)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -943,10 +949,11 @@ public struct TickerVisualPayload: Codable, Equatable, Sendable {
         try c.encode(tags, forKey: .tags)
         try c.encodeIfPresent(diagramMermaid, forKey: .diagramMermaid)
         try c.encodeIfPresent(imageURL, forKey: .imageURL)
+        try c.encodeIfPresent(visualMock, forKey: .visualMock)
     }
 
     public var isEmpty: Bool {
-        metrics.isEmpty && series == nil && timeline.isEmpty && tags.isEmpty && diagramMermaid == nil && imageURL == nil
+        metrics.isEmpty && series == nil && timeline.isEmpty && tags.isEmpty && diagramMermaid == nil && imageURL == nil && visualMock == nil
     }
 }
 
@@ -2194,7 +2201,7 @@ public final class TickerStore {
 
     @discardableResult
     public func archive(id: UUID) -> TickerItem? {
-        guard let item = activeItems.first(where: { $0.id == id }) else { return nil }
+        guard let item = items.first(where: { $0.id == id }) else { return nil }
         return archiveItems([item]).first
     }
 

@@ -71,6 +71,11 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
             tickerApp.onOpenConnections = { [weak self] in self?.showSettings(.agents) }
             tickerApp.onOpenAISettings = { [weak self] in self?.showSettings(.ai) }
+            // Silently keep already-connected managed agent SKILL.md files synced with this release.
+            let mcpPort = tickerApp.config.mcpPort
+            Task.detached(priority: .utility) {
+                _ = MiniBoxAgentSkillInstaller(serverPort: mcpPort).syncOutdatedManagedSkills()
+            }
         }
         settingsNavigation.context.openChat = { [weak self] in self?.main.show(.chat) }
         registry.registerURLHandler(host: "stream") { [weak self] url in

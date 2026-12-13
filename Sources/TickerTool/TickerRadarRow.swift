@@ -2,6 +2,22 @@ import AppKit
 import MiniBoxCore
 import SwiftUI
 
+/// Crisp Brazilian Portuguese relative age formatter (`agora`, `há 18s`, `há 4m`, `há 2h`, `HH:mm`).
+enum TickerRelativeAge {
+    static func format(_ date: Date, now: Date = Date()) -> String {
+        let delta = max(0, Int(now.timeIntervalSince(date)))
+        if delta < 25 { return "agora" }
+        if delta < 60 { return "há \(delta)s" }
+        let minutes = delta / 60
+        if minutes < 60 { return "há \(minutes)m" }
+        let hours = minutes / 60
+        if hours < 24 { return "há \(hours)h" }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: date)
+    }
+}
+
 /// Colors of the three places a message can have. The same in every view.
 extension TickerPlacement {
     var color: Color {
@@ -109,11 +125,14 @@ struct TickerRadarRow: View {
         let place = reader.placement(item)
         let current = store.items.first { $0.id == item.id } ?? item
         let isOpen = controller.state.selectedItemID == item.id
+        let isUnread = !current.isRead && place != .filtered
+        let isJustArrived = controller.incomingDecisionID == item.id || isUnread
+        let accentColor: Color = place == .needsYou ? place.color : MiniBoxTheme.signalGreen
         VStack(alignment: .leading, spacing: metrics.space(6)) {
-            headline(place, isRead: current.isRead, isOpen: isOpen)
+            headline(place, isRead: current.isRead, isOpen: isOpen, isJustArrived: isJustArrived, accentColor: accentColor)
             if item.hasPendingInteraction { evidence }
             HStack(spacing: metrics.space(8)) {
-                if details.contains(.origin) || place == .filtered { origin(place, current) }
+                if details.contains(.origin) || place == .filtered { origin(place, current, isUnread: isUnread) }
                 Spacer(minLength: 0)
                 if place == .filtered {
                     Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint).font(metrics.font(.caption))
@@ -121,11 +140,31 @@ struct TickerRadarRow: View {
             }
         }
         .padding(metrics.space(11))
+        .padding(.leading, (place == .needsYou || isUnread) ? metrics.space(4) : 0)
         .overlay(alignment: .leading) {
-            if place == .needsYou { Capsule().fill(place.color).frame(width: 3).padding(.vertical, metrics.space(11)) }
+            if place == .needsYou || isUnread {
+                Capsule()
+                    .fill(accentColor)
+                    .frame(width: 3)
+                    .padding(.vertical, metrics.space(10))
+            }
         }
-        .background(.white.opacity(isOpen ? 0.1 : isHovered ? 0.045 : 0),
-                    in: RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous))
+        .background(
+            isOpen
+                ? Color.white.opacity(0.11)
+                : (isUnread ? accentColor.opacity(isHovered ? 0.13 : 0.08) : Color.white.opacity(isHovered ? 0.05 : 0)),
+            in: RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
+                .strokeBorder(
+                    isOpen
+                        ? Color.white.opacity(0.18)
+                        : (isUnread ? accentColor.opacity(0.28) : Color.clear),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+        )
         .contentShape(Rectangle())
         .onTapGesture { controller.open(item) }
         .accessibilityElement(children: .contain).accessibilityAction { controller.open(item) }
@@ -133,13 +172,30 @@ struct TickerRadarRow: View {
         .contextMenu { menu(current) }
     }
 
-    private func headline(_ place: TickerPlacement, isRead: Bool, isOpen: Bool) -> some View {
+    private func headline(_ place: TickerPlacement, isRead: Bool, isOpen: Bool, isJustArrived: Bool, accentColor: Color) -> some View {
         let isStrong = place == .needsYou || (!isRead && place != .filtered)
-        return HStack(alignment: .top, spacing: metrics.space(6)) {
+        return HStack(alignment: .top, spacing: metrics.space(7)) {
+            if isJustArrived && place != .filtered {
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: metrics.icon(7.5), height: metrics.icon(7.5))
+                    .padding(.top, metrics.space(5))
+                    .accessibilityLabel("Não lida")
+            }
             Text(controller.line(item))
                 .font(metrics.font(14, weight: isStrong ? .semibold : .regular, design: controller.config.fontStyle.fontDesign))
                 .foregroundStyle(isStrong || isOpen ? palette.primaryText : palette.secondaryText)
                 .lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            if isJustArrived && !isOpen && place != .filtered {
+                Text("NOVO")
+                    .font(metrics.font(9.5, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundStyle(accentColor)
+                    .padding(.horizontal, metrics.space(6))
+                    .padding(.vertical, metrics.space(2))
+                    .background(accentColor.opacity(0.16), in: Capsule())
+                    .fixedSize()
+            }
             if isHovered {
                 Button { controller.archiveItem(item) } label: {
                     Image(systemName: "archivebox").font(.system(size: metrics.icon(13), weight: .medium))
@@ -162,14 +218,17 @@ struct TickerRadarRow: View {
         }
     }
 
-    private func origin(_ place: TickerPlacement, _ current: TickerItem) -> some View {
+    private func origin(_ place: TickerPlacement, _ current: TickerItem, isUnread: Bool) -> some View {
         HStack(spacing: metrics.space(5)) {
             if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
-            (Text(hidesSource ? "" : item.source + " · ") + Text(item.updatedAt, style: .time))
+            Text((hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
             if place == .filtered, let reason = reader.reading(for: item)?.reason { Text("· " + reason) }
             else if reader.isReading(item) { Text("· lendo…") }
             else if current.interaction?.response != nil { Text("· " + TickerAILayerEngine.statusLabel(for: current)) }
-        }.lineLimit(1).font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText)
+        }
+        .lineLimit(1)
+        .font(metrics.font(.caption).weight(isUnread ? .medium : .regular))
+        .foregroundStyle(isUnread ? palette.secondaryText : palette.tertiaryText)
     }
 
     @ViewBuilder private func menu(_ current: TickerItem) -> some View {

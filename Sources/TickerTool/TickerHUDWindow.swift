@@ -78,6 +78,20 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
     /// Explicit destination for the Radar card composer: seamless chat with the user's AI vs direct reply to the worker.
     var talkTarget: TickerTalkTarget = .localAI
+    /// Items the user explicitly pinned to stay open on screen even after answering (instead of auto-leaving in 850ms).
+    var keepOpenItemIDs: Set<UUID> = []
+
+    func isKeptOpen(_ id: UUID) -> Bool {
+        keepOpenItemIDs.contains(id)
+    }
+
+    func toggleKeepOpen(_ id: UUID) {
+        if keepOpenItemIDs.contains(id) {
+            keepOpenItemIDs.remove(id)
+        } else {
+            keepOpenItemIDs.insert(id)
+        }
+    }
     private static let frameKey = "minibox.ticker.surfaceFrame"
     private static let talkModelKey = "minibox.ticker.talkModelProfile"
 
@@ -160,7 +174,15 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     func archiveItem(_ item: TickerItem) {
         let order = queueOrder
         let wasRead = item.isRead
-        guard let archived = store.archive(id: item.id) else { return }
+        keepOpenItemIDs.remove(item.id)
+        guard let archived = store.archive(id: item.id) else {
+            // Even if already removed or expired from the store, immediately clear stale UI state so Archive never feels stuck.
+            frozenItems?.removeAll { $0.id == item.id }
+            if incomingDecisionID == item.id { incomingDecisionID = nil }
+            if answeredID == item.id { answeredID = nil }
+            if state.selectedItemID == item.id { closeDetail() }
+            return
+        }
         reader.recordArchived(archived, wasRead: wasRead)
         didArchive([archived], order: order)
     }
@@ -175,9 +197,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         guard !batch.isEmpty else { return }
         let ids = Set(batch.map(\.id))
         lastArchiveIDs = ids
+        keepOpenItemIDs.subtract(ids)
         archivedSelection = state.selectedItemID.flatMap { ids.contains($0) ? $0 : nil }
         frozenItems?.removeAll { ids.contains($0.id) }
         if let incomingDecisionID, ids.contains(incomingDecisionID) { self.incomingDecisionID = nil }
+        if let answeredID, ids.contains(answeredID) { self.answeredID = nil }
         archiveNoticeCount = batch.count
         archiveNoticeTask?.cancel()
         archiveNoticeTask = Task { [weak self] in
@@ -185,13 +209,31 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             guard !Task.isCancelled else { return }
             self?.archiveNoticeCount = 0
         }
-        guard let archivedSelection, let index = order.firstIndex(of: archivedSelection) else { return }
+        guard let archivedSelection else { return }
         let current = visibleItems
+        if place == .floating && presentationMode.isFluid {
+            // In Modo Livre, advance only if another waiting or unread card needs attention; otherwise close cleanly.
+            let nextAttention = current.first { reader.placement($0) == .needsYou || (!$0.isRead && reader.placement($0) != .filtered) }
+            if let nextAttention {
+                open(nextAttention, keeping: order, byUser: false)
+            } else {
+                closeDetail()
+            }
+            return
+        }
         let remaining = Set(current.map(\.id))
-        let next = order.dropFirst(index + 1).first(where: remaining.contains)
-            ?? order.prefix(index).last(where: remaining.contains)
-        if let item = current.first(where: { $0.id == next }) ?? current.first { open(item, keeping: order, byUser: false) }
-        else { closeDetail() }
+        let next: UUID?
+        if let index = order.firstIndex(of: archivedSelection) {
+            next = order.dropFirst(index + 1).first(where: remaining.contains)
+                ?? order.prefix(index).last(where: remaining.contains)
+        } else {
+            next = current.first?.id
+        }
+        if let item = current.first(where: { $0.id == next }) ?? current.first {
+            open(item, keeping: order, byUser: false)
+        } else {
+            closeDetail()
+        }
     }
 
     @discardableResult
@@ -542,9 +584,19 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// The words are on their way, so the card gives the screen back. One click on the bar or on the list opens it again.
+    /// The words are on their way, so the card gives the screen back — unless the user pinned it to stay open.
     func leaveAfterSending(_ id: UUID) {
         guard !commandOpen, state.selectedItemID == id else { return }
+        if keepOpenItemIDs.contains(id) {
+            // Card stays on desk with its live receipt updated in place.
+            sentID = id
+            leaveTask?.cancel()
+            leaveTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(850))
+                if !Task.isCancelled { self?.sentID = nil }
+            }
+            return
+        }
         sentID = id
         leaveTask?.cancel()
         leaveTask = Task { [weak self] in

@@ -10,7 +10,11 @@ struct TickerReadingView: View {
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     var suppressDetachedLens: FluidLensKind? = nil
+    /// Modo Livre calm anti-slop mode: renders the compiled `VetoPresentation` first and collapses raw sender prose behind "Original".
+    var calmAntiSlop: Bool = false
+    var onOriginalExpandedChange: ((Bool) -> Void)? = nil
     @State private var showRawSource = false
+    @State private var showOriginalMarkdown = false
     @State private var copied = false
 
     private var store: TickerStore { controller.store }
@@ -36,38 +40,155 @@ struct TickerReadingView: View {
         [item.text, item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n\n")
     }
 
+    private var hasNonMockVisualOrReadOnlyBlocks: Bool {
+        let hasBlocks = item.interaction?.blocks.contains(where: { !$0.isInput }) == true
+        guard let v = item.visual else { return hasBlocks }
+        let hasChart = v.series != nil && suppressDetachedLens != .chart
+        let hasDiagram = v.diagramMermaid != nil && suppressDetachedLens != .diagram
+        // Avoid duplicating KPI cards when VetoPresentation already rendered structured facts/metrics in calm mode.
+        let showMetrics = !v.metrics.isEmpty && suppressDetachedLens != .metrics && !(calmAntiSlop && effectivePresentation != nil)
+        let hasExtra = !v.timeline.isEmpty || !v.tags.isEmpty || v.imageURL != nil
+        return hasBlocks || hasChart || hasDiagram || showMetrics || hasExtra
+    }
+
     private var hasVisualOrReadOnlyBlocks: Bool {
-        item.visual != nil || (item.interaction?.blocks.contains(where: { !$0.isInput }) == true)
+        hasNonMockVisualOrReadOnlyBlocks
+    }
+
+    private func sandboxMock(from parsed: TickerParsedVisualMock) -> MiniBoxVisualMock? {
+        let mappedVariants: [MiniBoxVisualMockVariant] = parsed.variants.compactMap { v in
+            switch v.payload {
+            case .html(let markup):
+                return MiniBoxVisualMockVariant(id: v.id, label: v.label, kind: .html, content: markup, notes: v.notes)
+            case .svg(let markup):
+                return MiniBoxVisualMockVariant(id: v.id, label: v.label, kind: .svg, content: markup, notes: v.notes)
+            case .imageBase64(let dataBase64, _, _):
+                return MiniBoxVisualMockVariant(id: v.id, label: v.label, kind: .imageBase64, content: dataBase64, notes: v.notes)
+            case .imageFile(let storedPath, _, _, _):
+                return MiniBoxVisualMockVariant(id: v.id, label: v.label, kind: .imageFile, filePath: storedPath, notes: v.notes)
+            }
+        }
+        guard (1...4).contains(mappedVariants.count) else { return nil }
+        return MiniBoxVisualMock(
+            reviewID: parsed.mockID,
+            revision: 1,
+            title: parsed.title,
+            viewportWidth: parsed.viewport.width,
+            viewportHeight: parsed.viewport.height,
+            allowPins: parsed.allowPins,
+            variants: mappedVariants
+        )
+    }
+
+    @ViewBuilder
+    private var visualMockSection: some View {
+        if let parsed = item.visual?.visualMock, let mock = sandboxMock(from: parsed) {
+            let draft = store.decisions.draft(for: item)
+            let selectedBinding = Binding<String>(
+                get: { draft.selectedVisualVariantID ?? mock.variants.first?.id ?? "" },
+                set: { draft.selectedVisualVariantID = $0 }
+            )
+            let pinsBinding = Binding<[MiniBoxVisualPin]>(
+                get: {
+                    draft.visualPins.map { pin in
+                        MiniBoxVisualPin(
+                            id: "\(pin.variantID)-\(pin.number)",
+                            number: pin.number,
+                            variantID: pin.variantID,
+                            xPct: pin.xPct * 100,
+                            yPct: pin.yPct * 100,
+                            viewportX: Int((pin.xPct * Double(mock.viewportWidth)).rounded()),
+                            viewportY: Int((pin.yPct * Double(mock.viewportHeight)).rounded()),
+                            note: pin.comment
+                        )
+                    }
+                },
+                set: { updated in
+                    draft.visualPins = updated.enumerated().map { idx, pin in
+                        TickerParsedVisualPin(
+                            number: idx + 1,
+                            variantID: pin.variantID,
+                            xPct: pin.xPct / 100.0,
+                            yPct: pin.yPct / 100.0,
+                            comment: pin.note
+                        )
+                    }
+                }
+            )
+            MiniBoxVisualMockReviewView(
+                mock: mock,
+                selectedVariantID: selectedBinding,
+                pins: pinsBinding
+            )
+        }
     }
 
     private var hasInputBlocks: Bool {
         item.interaction?.blocks.contains(where: \.isInput) == true
     }
 
+    private var effectivePresentation: VetoPresentation? {
+        if let compiled = reading?.presentation, compiled.hasStructuredBody {
+            return compiled
+        }
+        if let facts = reading?.facts, !facts.isEmpty {
+            return VetoPresentation(
+                kind: canAnswer ? .decision : .brief,
+                facts: facts.map { .init(name: $0.name, value: $0.value) }
+            )
+        }
+        guard !richBody.isEmpty else { return nil }
+        let title = controller.engine.cleanLayer1Title(for: item, followsThread: false)
+        let synth = VetoPresentationCompiler.synthesizeDeterministic(title: title, body: richBody, isDecision: canAnswer)
+        return synth.hasStructuredBody ? synth : nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(14)) {
+        VStack(alignment: .leading, spacing: metrics.space(calmAntiSlop ? 16 : 14)) {
             summary
-            if richBody.isEmpty, let facts = reading?.facts, !facts.isEmpty {
-                factGrid(facts)
+            if calmAntiSlop {
+                if canAnswer { missing }
+                visualMockSection
+                if let presentation = effectivePresentation {
+                    VetoPresentationView(presentation: presentation, palette: palette)
+                }
+                if hasVisualOrReadOnlyBlocks {
+                    TickerDynamicCardView(
+                        item: item,
+                        style: palette.visualStyle,
+                        store: store,
+                        section: .evidenceOnly,
+                        suppressDetachedLens: suppressDetachedLens
+                    )
+                }
+                if hasInputBlocks {
+                    TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
+                }
+                calmOriginalDisclosure
+            } else {
+                if richBody.isEmpty, let facts = reading?.facts, !facts.isEmpty {
+                    factGrid(facts)
+                }
+                if canAnswer { missing }
+                visualMockSection
+                // Natural top-to-bottom page flow: visual evidence -> Markdown page -> interactive inputs above buttons.
+                if hasVisualOrReadOnlyBlocks {
+                    TickerDynamicCardView(
+                        item: item,
+                        style: palette.visualStyle,
+                        store: store,
+                        section: .evidenceOnly,
+                        suppressDetachedLens: suppressDetachedLens
+                    )
+                }
+                if !richBody.isEmpty {
+                    renderedBody
+                }
+                if hasInputBlocks {
+                    TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
+                }
+                footerTools
             }
-            if canAnswer { missing }
-            // Natural top-to-bottom page flow: visual evidence -> Markdown page -> interactive inputs above buttons.
-            if hasVisualOrReadOnlyBlocks {
-                TickerDynamicCardView(
-                    item: item,
-                    style: palette.visualStyle,
-                    store: store,
-                    section: .evidenceOnly,
-                    suppressDetachedLens: suppressDetachedLens
-                )
-            }
-            if !richBody.isEmpty {
-                renderedBody
-            }
-            if hasInputBlocks {
-                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
-            }
-            footerTools
         }
         .foregroundStyle(palette.primaryText)
         .task(id: TickerReader.key(item)) { reader.read(item) }
@@ -88,37 +209,39 @@ struct TickerReadingView: View {
             return isQuestion || richBody.count > 260
         }()
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
-            HStack(spacing: metrics.space(8)) {
-                (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).lineLimit(1)
-                    .foregroundStyle(palette.secondaryText).help("#" + item.channel)
-                if item.streamID != nil, item.isAnswerablePendingInteraction {
-                    Text("Pede confirmação")
-                        .font(metrics.font(10.5, weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
-                        .padding(.horizontal, metrics.space(7))
-                        .padding(.vertical, metrics.space(2))
-                        .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
-                }
-                Spacer(minLength: 0)
-                if !isQuestion && reader.placement(item) == .goodToKnow {
-                    Button {
-                        let rule = reader.filterSimilar(to: item)
-                        ToastHUD.shared.show(
-                            title: "Regra salva no filtro",
-                            subtitle: rule.text,
-                            symbolName: "line.3.horizontal.decrease.circle",
-                            accent: MiniBoxTheme.signalAmber
-                        )
-                    } label: {
-                        Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")
+            if !calmAntiSlop {
+                HStack(spacing: metrics.space(8)) {
+                    (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).lineLimit(1)
+                        .foregroundStyle(palette.secondaryText).help("#" + item.channel)
+                    if item.streamID != nil, item.isAnswerablePendingInteraction {
+                        Text("Pede confirmação")
+                            .font(metrics.font(10.5, weight: .semibold))
+                            .foregroundStyle(MiniBoxTheme.signalGreen)
+                            .padding(.horizontal, metrics.space(7))
+                            .padding(.vertical, metrics.space(2))
+                            .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
                     }
-                    .foregroundStyle(palette.secondaryText)
-                    .help("Cria uma regra visível em Ajustes → Radar")
+                    Spacer(minLength: 0)
+                    if !isQuestion && reader.placement(item) == .goodToKnow {
+                        Button {
+                            let rule = reader.filterSimilar(to: item)
+                            ToastHUD.shared.show(
+                                title: "Regra salva no filtro",
+                                subtitle: rule.text,
+                                symbolName: "line.3.horizontal.decrease.circle",
+                                accent: MiniBoxTheme.signalAmber
+                            )
+                        } label: {
+                            Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")
+                        }
+                        .foregroundStyle(palette.secondaryText)
+                        .help("Cria uma regra visível em Ajustes → Radar")
+                    }
+                    Button { controller.archiveItem(item) } label: { Label("Arquivar", systemImage: "archivebox") }
+                        .foregroundStyle(palette.secondaryText).help("Arquivar (E)")
                 }
-                Button { controller.archiveItem(item) } label: { Label("Arquivar", systemImage: "archivebox") }
-                    .foregroundStyle(palette.secondaryText).help("Arquivar (E)")
+                .font(metrics.font(.caption))
             }
-            .font(metrics.font(.caption))
             Text(headline)
                 .font(metrics.font(20, weight: .bold, design: controller.config.fontStyle.fontDesign))
                 .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -193,6 +316,64 @@ struct TickerReadingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(palette.card, in: shape)
                 .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        }
+    }
+
+    // MARK: - Quiet Anti-Slop Original Disclosure (Modo Livre)
+
+    @ViewBuilder private var calmOriginalDisclosure: some View {
+        let text = original
+        let lines = max(1, richBody.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count)
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            HStack(spacing: metrics.space(14)) {
+                if !richBody.isEmpty {
+                    Button {
+                        showOriginalMarkdown.toggle()
+                        onOriginalExpandedChange?(showOriginalMarkdown)
+                    } label: {
+                        HStack(spacing: metrics.space(5)) {
+                            Image(systemName: showOriginalMarkdown ? "chevron.down" : "chevron.right")
+                                .font(.system(size: metrics.icon(10), weight: .semibold))
+                            Text(lines == 1 ? "Original · 1 linha" : "Original · \(lines) linhas")
+                        }
+                        .foregroundStyle(palette.tertiaryText)
+                    }
+                }
+                Button {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(text, forType: .string)
+                } label: {
+                    Label(copied ? "Copiado" : "Copiar", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(copied ? MiniBoxTheme.signalGreen : palette.tertiaryText)
+                }
+                if item.interaction == nil && reader.placement(item) == .goodToKnow {
+                    Button {
+                        let rule = reader.filterSimilar(to: item)
+                        ToastHUD.shared.show(
+                            title: "Regra salva no filtro",
+                            subtitle: rule.text,
+                            symbolName: "line.3.horizontal.decrease.circle",
+                            accent: MiniBoxTheme.signalAmber
+                        )
+                    } label: {
+                        Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")
+                            .foregroundStyle(palette.tertiaryText)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .font(metrics.font(11.5, weight: .medium))
+
+            if showOriginalMarkdown, !richBody.isEmpty {
+                MiniBoxMarkdownView(markdown: richBody, accent: .mint)
+                    .padding(metrics.space(14))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.card, in: RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
+                            .strokeBorder(palette.divider, lineWidth: 0.75)
+                    )
+            }
         }
     }
 

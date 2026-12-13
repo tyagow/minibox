@@ -194,6 +194,7 @@ public final class TickerMCPHandler {
     public static let serverVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "4.0.1"
 
     private let sessionStart = Date()
+    private let protocolDeltaTracker = MiniBoxProtocolDeltaTracker()
     private var metrics: [String: TickerProtocolMetrics] = [:]
     private var breakingPosts: [String: [Date]] = [:]
     private let store: TickerStore
@@ -244,7 +245,7 @@ public final class TickerMCPHandler {
         let gate = preflightAndAuthCheck(request)
         switch gate {
         case .early(let response):
-            return response
+            return response.withExtraHeaders(protocolHeaders())
         case .authorized(let principal, let corsHeaders):
             let cleanPath = Self.cleanPath(from: request.path)
             let response: TickerHTTPResponse
@@ -259,7 +260,9 @@ public final class TickerMCPHandler {
             } else {
                 response = routeRESTSync(request, cleanPath: cleanPath, principal: principal)
             }
-            return response.withExtraHeaders(corsHeaders)
+            return response
+                .withExtraHeaders(corsHeaders)
+                .withExtraHeaders(protocolHeaders())
         }
     }
 
@@ -269,7 +272,7 @@ public final class TickerMCPHandler {
         let gate = preflightAndAuthCheck(request)
         switch gate {
         case .early(let response):
-            return response
+            return response.withExtraHeaders(protocolHeaders()).withExtraHeaders(protocolHeaders())
         case .authorized(let principal, let corsHeaders):
             let cleanPath = Self.cleanPath(from: request.path)
             let response: TickerHTTPResponse
@@ -284,8 +287,63 @@ public final class TickerMCPHandler {
             } else {
                 response = await routeRESTAsync(request, cleanPath: cleanPath, principal: principal)
             }
-            return response.withExtraHeaders(corsHeaders)
+            return response
+                .withExtraHeaders(corsHeaders)
+                .withExtraHeaders(protocolHeaders())
         }
+    }
+
+    private func protocolHeaders() -> [String: String] {
+        ["X-MiniBox-Protocol-Generation": "\(MiniBoxCapabilityRegistry.currentGeneration)"]
+    }
+
+    private func protocolClientKey(request: TickerHTTPRequest, principal: TickerAuthenticatedPrincipal) -> String {
+        let session = request.headers["mcp-session-id"]
+            ?? request.headers["x-minibox-client"]
+            ?? request.headers["user-agent"]
+            ?? "default"
+        return "\(principal.id)::\(session)"
+    }
+
+    private func clientKnownGeneration(from request: TickerHTTPRequest) -> Int? {
+        guard let raw = request.headers["x-minibox-known-generation"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let parsed = Int(raw), parsed >= 0 else { return nil }
+        return parsed
+    }
+
+    private func attachProtocolDeltaIfNeeded(
+        to toolResult: [String: Any],
+        toolName: String,
+        request: TickerHTTPRequest,
+        principal: TickerAuthenticatedPrincipal
+    ) -> [String: Any] {
+        let clientKey = protocolClientKey(request: request, principal: principal)
+        if toolName == "minibox_agent_instructions" {
+            protocolDeltaTracker.markSeen(clientKey: clientKey)
+            return toolResult
+        }
+        guard (toolResult["isError"] as? Bool) != true,
+              let update = protocolDeltaTracker.consumeUpdate(
+                for: clientKey,
+                clientKnownGeneration: clientKnownGeneration(from: request)
+              ),
+              var content = toolResult["content"] as? [[String: Any]],
+              var first = content.first,
+              let text = first["text"] as? String,
+              let data = text.data(using: .utf8),
+              var payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return toolResult
+        }
+        payload["minibox_update"] = update.toDictionary()
+        guard let updatedData = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+              let updatedText = String(data: updatedData, encoding: .utf8) else {
+            return toolResult
+        }
+        first["text"] = updatedText
+        content[0] = first
+        var mutated = toolResult
+        mutated["content"] = content
+        return mutated
     }
 
     private func handleMCPGet(
@@ -487,12 +545,13 @@ public final class TickerMCPHandler {
 
         // 3. Public health check (does not expose board contents or secrets)
         if request.method == "GET" && (cleanPath == "/health" || cleanPath == "/") {
-            return .early(.json([
+            var health: [String: Any] = [
                 "ok": true,
                 "service": Self.serverName,
                 "version": Self.serverVersion,
                 "mcp_endpoint": "/mcp",
                 "rest_endpoint": "/api/items",
+                "capabilities_endpoint": "/api/v1/capabilities",
                 "instructions_endpoint": "/api/v1/instructions",
                 "interactions_endpoint": "/api/interactions",
                 "templates_endpoint": "/api/templates",
@@ -500,7 +559,9 @@ public final class TickerMCPHandler {
                 "hud_visible": config.isHUDVisible,
                 "active_items": store.activeItems.count,
                 "tool_count": allToolDefinitions().count
-            ], extraHeaders: corsHeaders))
+            ]
+            health.merge(MiniBoxCapabilityRegistry.compactHealthSummary()) { _, new in new }
+            return .early(.json(health, extraHeaders: corsHeaders))
         }
 
         // 4. Fail-closed Bearer authentication & principal resolution
@@ -633,13 +694,14 @@ public final class TickerMCPHandler {
     }
 
     private func mcpDiscoveryResponse(for principal: TickerAuthenticatedPrincipal) -> TickerHTTPResponse {
-        .json([
+        var discovery: [String: Any] = [
             "service": Self.serverName,
             "version": Self.serverVersion,
             "protocolVersion": Self.protocolVersion,
             "transport": "streamable-http",
             "tool_count": allToolDefinitions(for: principal).count,
             "principal_scope": principal.scope.rawValue,
+            "capabilities_endpoint": "/api/v1/capabilities",
             "instructions_endpoint": "/api/v1/instructions",
             "interactions_endpoint": "/api/interactions",
             "inbox_endpoint": "/api/inbox",
@@ -647,7 +709,9 @@ public final class TickerMCPHandler {
             "templates_endpoint": "/api/templates",
             "responses_stream_endpoint": "/api/responses/stream",
             "hint": "Send JSON-RPC 2.0 POST requests (initialize, tools/list, tools/call) to /mcp"
-        ])
+        ]
+        discovery.merge(MiniBoxCapabilityRegistry.compactHealthSummary()) { _, new in new }
+        return .json(discovery)
     }
 
     // MARK: - REST Routing (Sync & Async)
@@ -845,6 +909,13 @@ public final class TickerMCPHandler {
     ) -> TickerHTTPResponse {
         if cleanPath == "/api/inbox", request.method == "GET" {
             return inboxResponse(Self.parseQueryParameters(from: request.path), principal: principal, request: request)
+        }
+        if cleanPath == "/api/v1/capabilities", request.method == "GET" {
+            protocolDeltaTracker.markSeen(clientKey: protocolClientKey(request: request, principal: principal))
+            return .json(MiniBoxCapabilityRegistry.manifestDictionary(
+                serverVersion: Self.serverVersion,
+                serverPort: config.mcpPort
+            ))
         }
         if cleanPath == "/api/v1/skill.md", request.method == "GET" {
             return TickerHTTPResponse(statusCode: 200, statusText: "OK", contentType: "text/markdown; charset=utf-8",
@@ -1047,7 +1118,8 @@ public final class TickerMCPHandler {
             return response
         case .toolCall(let rpcID, let toolName, let args):
             if let toolResult = executeNativeTool(name: toolName, arguments: args, principal: principal) {
-                return .json(jsonRPCResult(id: rpcID, result: toolResult))
+                let enriched = attachProtocolDeltaIfNeeded(to: toolResult, toolName: toolName, request: request, principal: principal)
+                return .json(jsonRPCResult(id: rpcID, result: enriched))
             }
             if Self.asyncOnlyNativeTools.contains(toolName) {
                 let msg = "Tool '\(toolName)' requires async dispatch (use handleAsync or live HTTP /mcp)."
@@ -1090,8 +1162,9 @@ public final class TickerMCPHandler {
                         statusText: "Unauthorized"
                     )
                 }
+                let enriched = attachProtocolDeltaIfNeeded(to: nativeOutcome.result, toolName: toolName, request: request, principal: principal)
                 return .json(
-                    jsonRPCResult(id: rpcID, result: nativeOutcome.result),
+                    jsonRPCResult(id: rpcID, result: enriched),
                     onTransportDelivered: nativeOutcome.onTransportDelivered
                 )
             }
@@ -2082,7 +2155,36 @@ public final class TickerMCPHandler {
         let incidentStatus = TickerIncidentStatus.normalized(
             from: (arguments["incident_status"] as? String) ?? (arguments["status"] as? String)
         )
-        let visual = Self.parseVisualPayload(from: arguments["visual"])
+        var visual = Self.parseVisualPayload(from: arguments["visual"])
+        if let rawVisualMock = arguments["visual_mock"] ?? (arguments["visual"] as? [String: Any])?["visual_mock"] {
+            guard let mockDict = rawVisualMock as? [String: Any] else {
+                return .failure(CardCreationError(
+                    message: "Error: 'visual_mock' must be a JSON object with 'variants'.",
+                    summary: "Rejected invalid visual_mock",
+                    httpStatusCode: 400,
+                    httpStatusText: "Bad Request"
+                ))
+            }
+            let mockSeed = Self.nonEmptyString(arguments["idempotency_key"])
+                ?? Self.nonEmptyString(arguments["dedupe_key"])
+                ?? UUID().uuidString
+            do {
+                let parsedMock = try TickerVisualMockIngestion().ingest(raw: mockDict, mockID: mockSeed)
+                if var existing = visual {
+                    existing.visualMock = parsedMock
+                    visual = existing
+                } else {
+                    visual = TickerVisualPayload(visualMock: parsedMock)
+                }
+            } catch {
+                return .failure(CardCreationError(
+                    message: "Error: \(error.localizedDescription)",
+                    summary: "Rejected invalid visual_mock",
+                    httpStatusCode: 400,
+                    httpStatusText: "Bad Request"
+                ))
+            }
+        }
         let url = Self.nonEmptyString(arguments["url"])
         let dedupeKey = Self.nonEmptyString(arguments["dedupe_key"])
         let symbol = Self.nonEmptyString(arguments["symbol"])
@@ -2328,7 +2430,36 @@ public final class TickerMCPHandler {
         let incidentStatus = TickerIncidentStatus.normalized(
             from: (arguments["incident_status"] as? String) ?? (arguments["status"] as? String)
         )
-        let visual = Self.parseVisualPayload(from: arguments["visual"])
+        var visual = Self.parseVisualPayload(from: arguments["visual"])
+        if let rawVisualMock = arguments["visual_mock"] ?? (arguments["visual"] as? [String: Any])?["visual_mock"] {
+            guard let mockDict = rawVisualMock as? [String: Any] else {
+                return .failure(CardCreationError(
+                    message: "Error: 'visual_mock' must be a JSON object with 'variants'.",
+                    summary: "Rejected invalid visual_mock",
+                    httpStatusCode: 400,
+                    httpStatusText: "Bad Request"
+                ))
+            }
+            let mockSeed = Self.nonEmptyString(arguments["idempotency_key"])
+                ?? Self.nonEmptyString(arguments["dedupe_key"])
+                ?? UUID().uuidString
+            do {
+                let parsedMock = try TickerVisualMockIngestion().ingest(raw: mockDict, mockID: mockSeed)
+                if var existing = visual {
+                    existing.visualMock = parsedMock
+                    visual = existing
+                } else {
+                    visual = TickerVisualPayload(visualMock: parsedMock)
+                }
+            } catch {
+                return .failure(CardCreationError(
+                    message: "Error: \(error.localizedDescription)",
+                    summary: "Rejected invalid visual_mock",
+                    httpStatusCode: 400,
+                    httpStatusText: "Bad Request"
+                ))
+            }
+        }
         let url = Self.nonEmptyString(arguments["url"])
         let dedupeKey = Self.nonEmptyString(arguments["dedupe_key"])
         let symbol = Self.nonEmptyString(arguments["symbol"])
@@ -2577,6 +2708,7 @@ public final class TickerMCPHandler {
         _ request: TickerHTTPRequest,
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
+        protocolDeltaTracker.markSeen(clientKey: protocolClientKey(request: request, principal: principal))
         let extraTools = principal.scope.allowsBridgedTools ? MiniBoxMCPRegistry.shared.tools : []
         let snapshot = TickerInstructionPackSnapshot(
             config: config,
@@ -3695,7 +3827,7 @@ public final class TickerMCPHandler {
                     ],
                     "template": [
                         "type": "string",
-                        "description": "Built-in ('approval', 'decision', 'read_ack', 'diff_review', 'progress') or custom template ID."
+                        "description": "Built-in ('approval', 'visual_review', 'decision', 'read_ack', 'diff_review', 'progress') or custom template ID."
                     ],
                     "blocks": [
                         "type": "array",
@@ -3709,6 +3841,7 @@ public final class TickerMCPHandler {
                     ],
                     "input": cardInputSchema,
                     "visual": visualPayloadSchema,
+                    "visual_mock": TickerVisualMockIngestion.visualMockMCPSchema(),
                     "expires_in_seconds": [
                         "type": "integer",
                         "description": "Interaction expiration in seconds (clamped 30–86400, default 900)."
@@ -3814,11 +3947,12 @@ public final class TickerMCPHandler {
                         "enum": ["normal", "urgent", "breaking"],
                         "description": "Urgency level (default 'urgent' or template default)."
                     ],
-                    "template": ["type": "string", "description": "Optional built-in or custom template ID."],
+                    "template": ["type": "string", "description": "Optional built-in ('approval', 'visual_review', 'decision', 'read_ack', 'diff_review', 'progress') or custom template ID."],
                     "blocks": ["type": "array", "items": widgetBlockSchema],
                     "actions": ["type": "array", "items": cardActionSchema],
                     "input": cardInputSchema,
                     "visual": visualPayloadSchema,
+                    "visual_mock": TickerVisualMockIngestion.visualMockMCPSchema(),
                     "expires_in_seconds": ["type": "integer", "description": "Interaction expiration in seconds (30–86400, default 900)."],
                     "idempotency_key": ["type": "string", "description": "Optional idempotency key for safe retries."],
                     "callback_url": [
@@ -4256,7 +4390,12 @@ public extension TickerInstructionPackBuilder {
         templates: [TickerCardTemplate]
     ) -> String {
         let safeSnapshot = snapshot.redactedForServerResponse()
-        return claudeMarkdownSnippet(snapshot: safeSnapshot) + "\n" + interactiveMarkdownSection(snapshot: safeSnapshot, templates: templates)
+        let port = URL(string: safeSnapshot.mcpEndpointURL)?.port ?? 4789
+        return claudeMarkdownSnippet(snapshot: safeSnapshot)
+            + "\n"
+            + MiniBoxCapabilityRegistry.agentInstructionsMarkdown(serverPort: port)
+            + "\n"
+            + interactiveMarkdownSection(snapshot: safeSnapshot, templates: templates)
     }
 
     static func enrichedUniversalSystemPrompt(
@@ -4296,10 +4435,14 @@ public extension TickerInstructionPackBuilder {
 
         return [
             "service": "minibox-mcp-hub",
+            "protocol_generation": MiniBoxCapabilityRegistry.currentGeneration,
+            "discovery_rule": MiniBoxCapabilityRegistry.discoveryRuleLine,
+            "capabilities": MiniBoxCapabilityRegistry.all.map { $0.toDictionary() },
             "skill_markdown": TickerProtocolContract.skillMarkdown(serverPort: URL(string: baseURL)?.port ?? 4789),
             "protocol": TickerProtocolContract.initializeInstructions,
             "endpoints": [
                 "inbox": "\(baseURL)/api/inbox",
+                "capabilities": "\(baseURL)/api/v1/capabilities",
                 "skill": "\(baseURL)/api/v1/skill.md",
                 "protocol_health": "\(baseURL)/api/v1/protocol-health",
                 "verify_2way": "\(baseURL)/api/v1/verify-2way",

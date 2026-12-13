@@ -353,9 +353,14 @@ struct SurfacePreviewTests {
                        width: stripSize.width, height: stripSize.height),
                 to: visible
             )
+            let profile = FluidContentProfile(
+                shape: .standardDecision,
+                estimatedBodyHeight: 210,
+                hasActionBar: true
+            )
             let readingRect = FluidSpatialLayout.solveReadingFrame(
                 anchor: stripRect,
-                preferredSize: FluidSpatialLayout.preferredSize(for: .reading, scale: metrics),
+                preferredSize: FluidSpatialLayout.preferredReadingSize(profile: profile, scale: metrics, in: visible),
                 in: visible
             )
             let lensRect = FluidSpatialLayout.solveLensFrame(

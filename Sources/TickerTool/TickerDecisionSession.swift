@@ -35,6 +35,8 @@ final class TickerDecisionSession {
         var formValues: [String: String] = [:]
         var checkedIDs: [String: Set<String>] = [:]
         var selectedChoices: [String: [String]] = [:]
+        var selectedVisualVariantID: String?
+        var visualPins: [TickerParsedVisualPin] = []
         var pendingInputActionID: String?
         var hasUnconfirmedObserverDraft = false
         var isSendingRemote = false
@@ -50,9 +52,11 @@ final class TickerDecisionSession {
             if references.count > 12 { references.removeLast() }
         }
 
-        init(key: Key, interaction: TickerInteractionState?) {
+        init(key: Key, interaction: TickerInteractionState?, defaultVisualVariantID: String? = nil) {
             self.key = key
             isDecision = interaction?.effectiveStatus.isOpen == true
+            selectedVisualVariantID = interaction?.response?.selectedVariantID ?? defaultVisualVariantID
+            visualPins = interaction?.response?.visualPins ?? []
             guard let interaction else { return }
             for block in interaction.blocks {
                 switch block {
@@ -110,7 +114,11 @@ final class TickerDecisionSession {
                 return existing
             }
         }
-        let draft = Draft(key: key, interaction: item.interaction)
+        let draft = Draft(
+            key: key,
+            interaction: item.interaction,
+            defaultVisualVariantID: item.visual?.visualMock?.variants.first?.id
+        )
         // A frozen host must never replace another host's current draft.
         if let store, !store.items.contains(where: { $0.id == item.id && Key($0) == key }) {
             draft.supersede()
@@ -152,14 +160,22 @@ final class TickerDecisionSession {
         let fallback = draft.formValues.sorted { $0.key < $1.key }
             .map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
         let input = note.isEmpty ? fallback : note
-        guard !action.requiresInput || input != nil else {
+        let hasVisualFeedback = !draft.visualPins.isEmpty
+        guard !action.requiresInput || input != nil || hasVisualFeedback else {
             draft.pendingInputActionID = actionID
-            draft.commitFeedback = "Digite uma nota para enviar."
+            draft.commitFeedback = "Digite uma nota ou adicione um pin no mock para enviar."
             return nil
         }
         let result = TickerResponseBroker.shared.commitResponse(
-            interactionID: id, actionID: actionID, inputText: input, formValues: draft.formValues,
-            checkedIDs: draft.checkedIDs.mapValues { $0.sorted() }, selectedChoices: draft.selectedChoices, store: store
+            interactionID: id,
+            actionID: actionID,
+            inputText: input,
+            formValues: draft.formValues,
+            checkedIDs: draft.checkedIDs.mapValues { $0.sorted() },
+            selectedChoices: draft.selectedChoices,
+            selectedVariantID: draft.selectedVisualVariantID,
+            visualPins: draft.visualPins,
+            store: store
         )
         if case .committed = result {
             draft.preparedActionID = nil

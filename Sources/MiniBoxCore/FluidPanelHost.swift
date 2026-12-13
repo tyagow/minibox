@@ -99,9 +99,11 @@ public final class FluidSceneCoordinator {
         public let panel: FluidPanel
         public var baseFrame: CGRect
         public var isManuallyPositioned: Bool
+        public var isManuallyResized: Bool
         public var isProtected: Bool
         public var isDismissing: Bool
         public var onManualMove: ((CGRect) -> Void)?
+        public var onManualResize: ((CGRect) -> Void)?
         public var onDismissComplete: (() -> Void)?
     }
 
@@ -111,6 +113,7 @@ public final class FluidSceneCoordinator {
     @ObservationIgnored private var displayLinkProxy: FluidDisplayLinkProxy?
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private var activeDragRole: FluidSatelliteRole?
+    @ObservationIgnored private var activeResizeRole: FluidSatelliteRole?
     @ObservationIgnored private var screenObserver: NSObjectProtocol?
 
     public private(set) var visibleRoles: Set<FluidSatelliteRole> = []
@@ -160,11 +163,13 @@ public final class FluidSceneCoordinator {
         accessibilityTitle: String,
         isProtected: Bool = false,
         isManuallyPositioned: Bool = false,
+        isManuallyResized: Bool = false,
         profile: FluidSpringProfile = .bloom,
         onEscape: (() -> Void)? = nil,
         onKeyDown: ((NSEvent) -> Bool)? = nil,
         onPerformKeyEquivalent: ((NSEvent) -> Bool)? = nil,
         onManualMove: ((CGRect) -> Void)? = nil,
+        onManualResize: ((CGRect) -> Void)? = nil,
         content: Content
     ) -> FluidPanel {
         let calm = isCalmEnvironment()
@@ -176,9 +181,17 @@ public final class FluidSceneCoordinator {
             existing.panel.onKeyDown = onKeyDown
             existing.panel.onPerformKeyEquivalent = onPerformKeyEquivalent
 
-            let host = NSHostingView(rootView: content)
-            host.sizingOptions = []
-            existing.panel.contentView = host
+            // Preserve existing NSHostingView when type matches so SwiftUI @State / @FocusState survives updates.
+            let hostView: NSView
+            if let typedHost = existing.panel.contentView as? NSHostingView<Content> {
+                typedHost.rootView = content
+                hostView = typedHost
+            } else {
+                let host = NSHostingView(rootView: content)
+                host.sizingOptions = []
+                existing.panel.contentView = host
+                hostView = host
+            }
 
             // Commit size changes strictly outside the display-link loop.
             if existing.panel.frame.size != targetFrame.size {
@@ -189,8 +202,10 @@ public final class FluidSceneCoordinator {
             satellites[role]?.baseFrame = targetFrame
             satellites[role]?.isProtected = isProtected
             satellites[role]?.isManuallyPositioned = isManuallyPositioned
+            satellites[role]?.isManuallyResized = isManuallyResized
             satellites[role]?.isDismissing = false
             satellites[role]?.onManualMove = onManualMove
+            satellites[role]?.onManualResize = onManualResize
             satellites[role]?.onDismissComplete = nil
 
             if calm || !existing.panel.occlusionState.contains(.visible) {
@@ -198,7 +213,7 @@ public final class FluidSceneCoordinator {
                 existing.panel.setFrameOrigin(FluidSpringEngine.snapToPixel(targetFrame.origin, backingScale: existing.panel.backingScaleFactor))
             } else {
                 engine.setTarget(targetFrame.origin, for: role.rawValue, startOrigin: startOrigin, profile: profile)
-                ensureDisplayLink(hostView: host)
+                ensureDisplayLink(hostView: hostView)
             }
             existing.panel.orderFrontRegardless()
             visibleRoles.insert(role)
@@ -222,6 +237,9 @@ public final class FluidSceneCoordinator {
         panel.contentView = host
 
         MiniBoxWindowDragInstaller.install(on: panel, policy: MiniBoxWindowDragPolicy(
+            shouldAllowDrag: { [weak self] in
+                self?.activeResizeRole == nil
+            },
             onBegin: { [weak self] in
                 self?.beginDrag(role: role)
             },
@@ -238,9 +256,11 @@ public final class FluidSceneCoordinator {
             panel: panel,
             baseFrame: targetFrame,
             isManuallyPositioned: isManuallyPositioned,
+            isManuallyResized: isManuallyResized,
             isProtected: isProtected,
             isDismissing: false,
             onManualMove: onManualMove,
+            onManualResize: onManualResize,
             onDismissComplete: nil
         )
         visibleRoles.insert(role)
@@ -302,6 +322,74 @@ public final class FluidSceneCoordinator {
         engine.setTarget(origin, for: role.rawValue, startOrigin: state.panel.frame.origin, profile: profile)
         if let view = state.panel.contentView {
             ensureDisplayLink(hostView: view)
+        }
+    }
+
+    /// Smoothly updates a panel's size anchored to its top edge (`maxY`) strictly outside `CADisplayLink`.
+    public func updateContentSize(role: FluidSatelliteRole, size: CGSize, respectManualResize: Bool = true) {
+        guard let state = satellites[role], !state.isDismissing else { return }
+        if respectManualResize, state.isManuallyResized { return }
+        let visible = screenVisibleFrame(for: state.panel.frame)
+        let target = FluidSpatialLayout.resizeAnchoredTop(current: state.panel.frame, newSize: size, in: visible)
+        guard target != state.panel.frame else { return }
+        satellites[role]?.baseFrame = target
+        engine.snap(target.origin, for: role.rawValue)
+        state.panel.setFrame(target, display: true)
+        state.panel.invalidateShadow()
+    }
+
+    public func isManuallyResized(_ role: FluidSatelliteRole) -> Bool {
+        satellites[role]?.isManuallyResized == true
+    }
+
+    public func clearManualResize(_ role: FluidSatelliteRole) {
+        satellites[role]?.isManuallyResized = false
+    }
+
+    // MARK: - Live Edge & Corner Resize (Outside CADisplayLink — Zero Split-Plane Violation)
+
+    public func beginResize(role: FluidSatelliteRole) {
+        activeResizeRole = role
+        if let frame = satellites[role]?.panel.frame {
+            engine.snap(frame.origin, for: role.rawValue)
+        }
+    }
+
+    public func continueResize(role: FluidSatelliteRole, frame: CGRect) {
+        guard activeResizeRole == role, let state = satellites[role] else { return }
+        satellites[role]?.baseFrame = frame
+        engine.snap(frame.origin, for: role.rawValue)
+        state.panel.setFrame(frame, display: true, animate: false)
+    }
+
+    public func endResize(role: FluidSatelliteRole, frame: CGRect) {
+        activeResizeRole = nil
+        guard let state = satellites[role] else { return }
+        let visible = screenVisibleFrame(for: frame)
+        let clamped = FluidSpatialLayout.clamp(frame, to: visible)
+        satellites[role]?.baseFrame = clamped
+        satellites[role]?.isManuallyResized = true
+        engine.snap(clamped.origin, for: role.rawValue)
+        state.panel.setFrame(clamped, display: true, animate: false)
+        state.panel.invalidateShadow()
+        state.onManualResize?(clamped)
+
+        // If resized panel now covers >= 15% of an unpinned auto-placed sibling, glide the sibling cleanly out of the way.
+        for (otherRole, other) in satellites where otherRole != role && !other.isDismissing && other.panel.isVisible {
+            let locked = other.isProtected || other.isManuallyPositioned || other.panel.isKeyWindow
+            let otherBlockers = satellites.values
+                .filter { $0.role != role && $0.role != otherRole && !$0.isDismissing && $0.panel.isVisible }
+                .map(\.baseFrame)
+            if let relocated = FluidSpatialLayout.resolveDropDisplacedSibling(
+                dropped: clamped,
+                sibling: other.baseFrame,
+                isProtected: locked,
+                protectedRects: otherBlockers,
+                in: visible
+            ) {
+                satellites[otherRole]?.baseFrame = relocated
+                glide(role: otherRole, to: relocated.origin, profile: .reposition)
+            }
         }
     }
 
@@ -438,7 +526,7 @@ public final class FluidSceneCoordinator {
 
         var completedDismissals: [() -> Void] = []
         for (role, state) in satellites {
-            guard role != activeDragRole, let pos = engine.position(for: role.rawValue) else { continue }
+            guard role != activeDragRole, role != activeResizeRole, let pos = engine.position(for: role.rawValue) else { continue }
             let snapped = FluidSpringEngine.snapToPixel(pos, backingScale: state.panel.backingScaleFactor)
             if hypot(state.panel.frame.origin.x - snapped.x, state.panel.frame.origin.y - snapped.y) >= 0.25 {
                 // Split-Plane Law: ONLY setFrameOrigin inside the vsync loop!
