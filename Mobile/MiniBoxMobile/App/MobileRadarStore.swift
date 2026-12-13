@@ -452,9 +452,10 @@ public final class MobileRadarStore {
 
         let operationID = UUID()
         let answers = decisionChoices.flatMap { choices in
-            current.decisionSheet.map { MobileWireBridge.decisionAnswers(choices, order: $0.items) }
+            current.decisionSheet.map { MobileWireBridge.decisionAnswersMap(choices, order: $0.items) }
         }
-        let command = MobileRespondCommand(interactionID: interactionID, roundID: current.roundID, itemID: current.id,
+        let roundHash = current.roundID ?? ""
+        let command = MobileRespondCommand(interactionID: interactionID, roundID: roundHash, itemID: current.id,
                                            revision: frozenRevision, actionID: action.id, inputText: inputText,
                                            decisionAnswers: answers, selectedVariantID: selectedVariantID,
                                            visualPins: pins.map(MobileWireBridge.pinsWire))
@@ -462,11 +463,11 @@ public final class MobileRadarStore {
         do { commandBytes = try command.canonicalBytes() } catch { return .refused("Falha ao preparar a resposta.") }
         let bodySHA = MobileDigest.sha256Hex(commandBytes)
 
-        let challenge: MobileChallengeResponse
+        let challenge: MobileChallengeSnakeResponse
         do {
             challenge = try await client.challenge(interactionID: interactionID, request: MobileWireBridge.challengeRequest(
-                deviceID: pairing.deviceID, operationID: operationID, actionID: action.id,
-                revision: frozenRevision, bodySHA256: bodySHA))
+                operationID: operationID, actionID: action.id,
+                revision: frozenRevision, roundHash: roundHash, bodySHA256: bodySHA))
         } catch let error as MobileHubError {
             if error == .conflict || error == .gone { requestRefresh() }
             return .refused(error.message)
@@ -475,7 +476,7 @@ public final class MobileRadarStore {
         }
         guard let bytes = MobileWireBridge.verifiedChallengeBytes(
             challenge, hubID: pairing.hubID, deviceID: pairing.deviceID, interactionID: interactionID,
-            operationID: operationID, bodySHA256: bodySHA, revision: frozenRevision) else {
+            operationID: operationID, bodySHA256: bodySHA, revision: frozenRevision, roundHash: roundHash) else {
             return .refused(MobileHubError.challengeMismatch.message)
         }
 
@@ -498,8 +499,8 @@ public final class MobileRadarStore {
             let response = try await client.respond(
                 interactionID: interactionID,
                 request: MobileWireBridge.signedRespondRequest(challengeID: MobileWireBridge.challengeID(challenge),
-                                                               operationID: operationID, deviceID: pairing.deviceID,
-                                                               command: commandBytes, signature: signature),
+                                                               operationID: operationID, signature: signature,
+                                                               command: command),
                 operationID: operationID)
             let receipt = MobileWireBridge.receipt(from: response)
             receipts[card.id] = receipt.phase

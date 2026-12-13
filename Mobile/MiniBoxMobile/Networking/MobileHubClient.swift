@@ -105,18 +105,18 @@ enum MobileSessionFactory {
 
 // MARK: - Local wire bodies not covered by MiniBoxSharedCore
 
-/// `POST /api/pair`. The Hub holds the request until Tiago approves on the Mac (or 90 s pass).
+/// `POST /api/pair`. Matches `TickerMobilePairingStore.Enrollment` snake_case wire format.
 struct MobilePairBody: Encodable, Sendable {
     let pairingSecret: String
-    let hubID: String
     let deviceName: String
-    let devicePublicKey: String
+    let publicKeyDERBase64: String
     let requestedScopes: [String]
-    let platform: String
 
     enum CodingKeys: String, CodingKey {
-        case pairingSecret = "pairing_secret", hubID = "hub_id", deviceName = "device_name"
-        case devicePublicKey = "device_public_key", requestedScopes = "requested_scopes", platform
+        case pairingSecret = "pairing_secret"
+        case deviceName = "device_name"
+        case publicKeyDERBase64 = "public_key_der_base64"
+        case requestedScopes = "requested_scopes"
     }
 }
 
@@ -141,7 +141,27 @@ public struct MobileHubCapabilities: Decodable, Equatable, Sendable {
     public let grantedScopes: [String]
 
     enum CodingKeys: String, CodingKey {
-        case generation, mobileVersion = "mobile_version", features, grantedScopes = "granted_scopes"
+        case generation = "protocol_generation"
+        case mobileVersion = "mobile_version"
+        case grantedScopes = "granted_scopes"
+        case supportsDecisionSheet = "supports_decision_sheet"
+        case supportsVisualMock = "supports_visual_mock"
+        case features
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        generation = try c.decodeIfPresent(Int.self, forKey: .generation) ?? 1
+        mobileVersion = try c.decodeIfPresent(Int.self, forKey: .mobileVersion) ?? 1
+        grantedScopes = try c.decodeIfPresent([String].self, forKey: .grantedScopes) ?? []
+        var map = try c.decodeIfPresent([String: Bool].self, forKey: .features) ?? [:]
+        if let ds = try c.decodeIfPresent(Bool.self, forKey: .supportsDecisionSheet) {
+            map["decision_sheet.respond"] = ds
+        }
+        if let vm = try c.decodeIfPresent(Bool.self, forKey: .supportsVisualMock) {
+            map["visual_review.respond"] = vm
+        }
+        features = map
     }
 
     /// Unknown write features stay disabled.
@@ -165,27 +185,37 @@ public struct MobileOperationStatus: Decodable, Equatable, Sendable {
     }
 }
 
-/// The exact body the phone signs and submits. Encoded once; the same bytes are hashed, challenged and sent.
-public struct MobileRespondCommand: Encodable, Sendable {
+/// The exact command payload hashed by both phone and Mac (`TickerMobileOperatorServer.respond`).
+public struct MobileRespondCommand: Sendable {
     public let interactionID: String
     public let roundID: String?
     public let itemID: UUID
     public let revision: String
     public let actionID: String
     public let inputText: String?
-    public let decisionAnswers: [MobileDecisionAnswerWire]?
+    public let decisionAnswers: [String: MobileDecisionAnswerSnakeWire]?
     public let selectedVariantID: String?
-    public let visualPins: [MobileVisualPinWire]?
+    public let visualPins: [MobileVisualPinSnakeWire]?
 
-    enum CodingKeys: String, CodingKey {
-        case interactionID = "interaction_id", roundID = "round_id", itemID = "item_id", revision
-        case actionID = "action_id", inputText = "input_text", decisionAnswers = "decision_answers"
-        case selectedVariantID = "selected_variant_id", visualPins = "visual_pins"
+    private struct SignablePayload: Encodable {
+        let actionID: String
+        let inputText: String?
+        let selectedVariantID: String?
+        let visualPins: [MobileVisualPinSnakeWire]?
+        let decisionAnswers: [String: MobileDecisionAnswerSnakeWire]?
+
+        enum CodingKeys: String, CodingKey {
+            case actionID = "action_id"
+            case inputText = "input_text"
+            case selectedVariantID = "selected_variant_id"
+            case visualPins = "visual_pins"
+            case decisionAnswers = "decision_answers"
+        }
     }
 
     public init(interactionID: String, roundID: String?, itemID: UUID, revision: String, actionID: String,
-                inputText: String?, decisionAnswers: [MobileDecisionAnswerWire]?, selectedVariantID: String?,
-                visualPins: [MobileVisualPinWire]?) {
+                inputText: String?, decisionAnswers: [String: MobileDecisionAnswerSnakeWire]?,
+                selectedVariantID: String?, visualPins: [MobileVisualPinSnakeWire]?) {
         self.interactionID = interactionID
         self.roundID = roundID
         self.itemID = itemID
@@ -197,7 +227,17 @@ public struct MobileRespondCommand: Encodable, Sendable {
         self.visualPins = visualPins
     }
 
-    public func canonicalBytes() throws -> Data { try MobileWireCoding.encoder.encode(self) }
+    /// Produces the exact sorted JSON bytes hashed by `TickerMobileOperatorServer.respond`.
+    public func canonicalBytes() throws -> Data {
+        let payload = SignablePayload(
+            actionID: actionID,
+            inputText: inputText,
+            selectedVariantID: selectedVariantID,
+            visualPins: visualPins,
+            decisionAnswers: decisionAnswers
+        )
+        return try MobileWireCoding.encoder.encode(payload)
+    }
 }
 
 // MARK: - Hub client
@@ -266,16 +306,16 @@ public actor MobileHubClient {
 
     // MARK: Endpoints
 
-    /// `POST /api/pair` with the device public key. Waits up to 95 s for Tiago's approval on the Mac.
+    /// `POST /api/pair` with the device DER public key. Waits up to 95 s for Tiago's approval on the Mac.
     func pair(offer: MobilePairingOffer, deviceName: String, publicKey: Data) async throws -> MobilePairResult {
-        let body = MobilePairBody(pairingSecret: offer.pairingSecret.base64URLEncodedString, hubID: offer.hubID,
-                                  deviceName: deviceName, devicePublicKey: publicKey.base64EncodedString(),
-                                  requestedScopes: MobileScope.allCases.map(\.rawValue), platform: "ios")
+        let body = MobilePairBody(pairingSecret: offer.pairingSecret.base64URLEncodedString,
+                                  deviceName: deviceName, publicKeyDERBase64: publicKey.base64EncodedString(),
+                                  requestedScopes: MobileScope.allCases.map(\.rawValue))
         let request = try makeRequest("POST", ["api", "pair"], body: try encode(body), timeout: 95)
         let (data, _) = try await perform(request)
         let result = try decode(MobilePairResult.self, data)
         // A QR names its Hub: the answer must come from that same Hub.
-        if !offer.hubID.isEmpty && result.hubID != offer.hubID { throw MobileHubError.originMismatch }
+        if !offer.hubID.isEmpty && result.hubID.lowercased() != offer.hubID.lowercased() { throw MobileHubError.originMismatch }
         return result
     }
 
@@ -288,7 +328,7 @@ public actor MobileHubClient {
     /// `GET /api/items`: one atomic scoped snapshot with its cursor.
     public func snapshot() async throws -> MobileBoard {
         let (data, _) = try await perform(try makeRequest("GET", ["api", "items"]))
-        return MobileWireBridge.board(from: try decode(MobileBoardSnapshot.self, data))
+        return MobileWireBridge.board(from: try decode(MobileBoardSnapshotSnakeWire.self, data))
     }
 
     /// `GET /api/items/{uuid}/evidence` at one revision. The digest is checked before use.
@@ -296,7 +336,7 @@ public actor MobileHubClient {
         let request = try makeRequest("GET", ["api", "items", itemID.uuidString, "evidence"],
                                   headers: ["If-Match": "\"\(revision)\""])
         let (data, _) = try await perform(request)
-        let evidence = MobileWireBridge.evidence(from: try decode(MobileItemEvidenceResponse.self, data))
+        let evidence = MobileWireBridge.evidence(from: try decode(MobileItemEvidenceSnakeWire.self, data))
         guard evidence.itemID == itemID, evidence.revision == revision else { throw MobileHubError.conflict }
         if let expectedDigest, evidence.digest.lowercased() != expectedDigest.lowercased() { throw MobileHubError.conflict }
         guard MobileDigest.matches(Data(evidence.body.utf8), expectedHex: evidence.digest) else {
@@ -311,23 +351,23 @@ public actor MobileHubClient {
         let request = try makeRequest("PUT", ["api", "items", itemID.uuidString, "archive"], body: body,
                                   headers: ["If-Match": "\"\(revision)\"", "Idempotency-Key": operationID.uuidString])
         let (data, _) = try await perform(request)
-        return (try? MobileWireCoding.decoder.decode(MobileBoardSnapshot.self, from: data)).map(MobileWireBridge.board(from:))
+        return (try? MobileWireCoding.decoder.decode(MobileBoardSnapshotSnakeWire.self, from: data)).map(MobileWireBridge.board(from:))
     }
 
     /// `POST /api/interactions/{id}/challenge`: a fresh, single-use, ≤ 30 s challenge.
-    public func challenge(interactionID: String, request body: MobileChallengeRequest) async throws -> MobileChallengeResponse {
+    public func challenge(interactionID: String, request body: MobileChallengeSnakeRequest) async throws -> MobileChallengeSnakeResponse {
         let request = try makeRequest("POST", ["api", "interactions", interactionID, "challenge"], body: try encode(body))
         let (data, _) = try await perform(request)
-        return try decode(MobileChallengeResponse.self, data)
+        return try decode(MobileChallengeSnakeResponse.self, data)
     }
 
-    /// `POST /api/interactions/{id}/respond` with the unchanged command bytes and the Enclave signature.
-    public func respond(interactionID: String, request body: MobileSignedRespondRequest,
-                        operationID: UUID) async throws -> MobileSignedRespondResponse {
+    /// `POST /api/interactions/{id}/respond` with the unchanged command fields and the Enclave signature.
+    public func respond(interactionID: String, request body: MobileSignedRespondSnakeRequest,
+                        operationID: UUID) async throws -> MobileSignedRespondSnakeResponse {
         let request = try makeRequest("POST", ["api", "interactions", interactionID, "respond"], body: try encode(body),
                                   headers: ["Idempotency-Key": operationID.uuidString])
         let (data, _) = try await perform(request)
-        return try decode(MobileSignedRespondResponse.self, data)
+        return try decode(MobileSignedRespondSnakeResponse.self, data)
     }
 
     /// `GET /api/operations/{uuid}`: read back after an uncertain completion. Never re-signs.

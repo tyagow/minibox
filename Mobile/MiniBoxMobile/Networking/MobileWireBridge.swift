@@ -1,46 +1,16 @@
 import Foundation
 import MiniBoxSharedCore
 
-// THE single alignment point between MiniBoxSharedCore wire DTOs (M1) and the app's own models.
-//
-// Every read of a `Mobile*` wire type's fields happens in this file. When M1 finalizes a field name,
-// fix it here and nothing else changes. Assumed shapes (Swift property names; JSON is snake_case):
-//
-//   MobilePairingQRPayload      version, origin, hubID, hubName, pairingSecret (base64url), expiresAt
-//   MobileBoardSnapshot         items, archived, activeAgents?, serverTime, cursor
-//   MobileRadarItemSummary      id, revision, source, title, summary?, createdAt, updatedAt, isPending,
-//                               interactionID?, roundID?, expiresAt?, actions, bodyDigest?, decisionSheet?,
-//                               visualMock?, receiptPhase?, canArchive, isArchived
-//   (action descriptor)         id, label, role, requiresHold, requiresEvidence, requiresInput
-//   MobileItemEvidenceResponse  itemID, revision, digest, body, sourceLabel, capturedAt?
-//   MobileArchiveRequest        (archived:operationID:revision:)
-//   MobileChallengeRequest      (deviceID:operationID:actionID:revision:bodySHA256:)
-//   MobileChallengeResponse     challengeID, challengeBytes (Data), nonce, expiresAt
-//   MobileSignedRespondRequest  (challengeID:operationID:deviceID:command:signature:)
-//   MobileSignedRespondResponse operationID, responseID, revision, receiptPhase
-//   MobileDecisionSheetWire     title, summary?, preselectNormalRecommendations, items
-//   MobileDecisionItemWire      id, title, recommendation, meaning?, ifAccept?, ifOpposite?,
-//                               acceptLabel?, oppositeLabel?, stakes ("normal" | "high"), evidence?
-//   MobileDecisionAnswerWire    (itemID:decision:note:)
-//   MobileVisualMockManifest    reviewID, revision, viewportWidth, viewportHeight, allowPins, variants
-//                               variant: id, label, kind, byteCount, sha256
-//   MobileVisualPinWire         (id:number:variantID:xPct:yPct:comment:)
-//   MobileCanonicalCrypto       challengeBytes(hubID:deviceID:interactionID:operationID:bodySHA256:revision:nonce:expiresAt:)
-//   MobileSSELineParser         init(maxFrameBytes:), mutating feed(_ byte: UInt8) -> MobileSSEFrame?,
-//                               didOverflow; frame: event, id?, data
+// THE single alignment point between MiniBoxSharedCore (M1), TickerMobileOperatorServer (M2), and the iOS app (M3).
+// All JSON payloads on the Mac Operator Hub wire use snake_case and ISO-8601 dates.
 
 public enum MobileWireCoding {
     public static var decoder: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
+        MobileWireJSON.makeDecoder()
     }
 
     public static var encoder: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return encoder
+        MobileWireJSON.makeEncoder()
     }
 }
 
@@ -62,17 +32,286 @@ public enum MobilePairingOfferError: Error, Equatable, Sendable {
     case expired
 }
 
+// MARK: - M2 Snake-Case Wire Envelopes
+
+public struct MobileQRWirePayload: Decodable, Sendable {
+    public let version: Int
+    public let origin: String
+    public let hubID: String
+    public let hubName: String
+    public let pairingSecret: String
+    public let expiresAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case version, origin
+        case hubID = "hub_id"
+        case hubName = "hub_name"
+        case pairingSecret = "pairing_secret"
+        case expiresAt = "expires_at"
+    }
+}
+
+public struct MobileActionWire: Decodable, Sendable {
+    public let id: String
+    public let label: String
+    public let style: String?
+    public let requiresInput: Bool?
+    public let requiresConfirmation: Bool?
+    public let isHighStakes: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, style
+        case requiresInput = "requires_input"
+        case requiresConfirmation = "requires_confirmation"
+        case isHighStakes = "is_high_stakes"
+    }
+}
+
+public struct MobileDecisionItemSnakeWire: Decodable, Sendable {
+    public let id: String
+    public let title: String
+    public let recommendation: String
+    public let meaning: String?
+    public let ifAccept: String?
+    public let ifOpposite: String?
+    public let acceptLabel: String?
+    public let oppositeLabel: String?
+    public let stakes: String
+    public let evidence: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, recommendation, meaning, stakes, evidence
+        case ifAccept = "if_accept"
+        case ifOpposite = "if_opposite"
+        case acceptLabel = "accept_label"
+        case oppositeLabel = "opposite_label"
+    }
+}
+
+public struct MobileDecisionSheetSnakeWire: Decodable, Sendable {
+    public let title: String?
+    public let summary: String?
+    public let preselectNormalRecommendations: Bool?
+    public let items: [MobileDecisionItemSnakeWire]
+
+    enum CodingKeys: String, CodingKey {
+        case title, summary, items
+        case preselectNormalRecommendations = "preselect_normal_recommendations"
+    }
+}
+
+public struct MobileVisualVariantSnakeWire: Decodable, Sendable {
+    public let id: String
+    public let label: String
+    public let format: String
+    public let byteCount: Int
+    public let sha256: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, format, sha256
+        case byteCount = "byte_count"
+    }
+}
+
+public struct MobileVisualMockSnakeWire: Decodable, Sendable {
+    public let reviewID: String
+    public let revision: Int
+    public let viewportWidth: Int
+    public let viewportHeight: Int
+    public let allowPins: Bool
+    public let variants: [MobileVisualVariantSnakeWire]
+
+    enum CodingKeys: String, CodingKey {
+        case revision, variants
+        case reviewID = "review_id"
+        case viewportWidth = "viewport_width"
+        case viewportHeight = "viewport_height"
+        case allowPins = "allow_pins"
+    }
+}
+
+public struct MobileRadarItemSnakeWire: Decodable, Sendable {
+    public let id: UUID
+    public let revision: String
+    public let source: String
+    public let channel: String?
+    public let text: String
+    public let details: String?
+    public let updatedAt: Date
+    public let archivedAt: Date?
+    public let hasPendingInteraction: Bool
+    public let interactionID: String?
+    public let roundHash: String?
+    public let expiresAt: Date?
+    public let actions: [MobileActionWire]?
+    public let bodyDigest: String?
+    public let decisionSheet: MobileDecisionSheetSnakeWire?
+    public let visualMock: MobileVisualMockSnakeWire?
+    public let receiptPhase: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, revision, source, channel, text, details, actions
+        case updatedAt = "updated_at"
+        case archivedAt = "archived_at"
+        case hasPendingInteraction = "has_pending_interaction"
+        case interactionID = "interaction_id"
+        case roundHash = "round_hash"
+        case expiresAt = "expires_at"
+        case bodyDigest = "body_digest"
+        case decisionSheet = "decision_sheet"
+        case visualMock = "visual_mock"
+        case receiptPhase = "receipt_phase"
+    }
+}
+
+public struct MobileBoardSnapshotSnakeWire: Decodable, Sendable {
+    public let epoch: String?
+    public let cursor: String
+    public let serverTime: Date
+    public let active: [MobileRadarItemSnakeWire]
+    public let archived: [MobileRadarItemSnakeWire]
+
+    enum CodingKeys: String, CodingKey {
+        case epoch, cursor, active, archived
+        case serverTime = "server_time"
+    }
+}
+
+public struct MobileItemEvidenceSnakeWire: Decodable, Sendable {
+    public let itemID: UUID
+    public let revision: String
+    public let canonicalBody: String
+    public let bodyDigest: String
+    public let source: String
+    public let updatedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case revision, source
+        case itemID = "item_id"
+        case canonicalBody = "canonical_body"
+        case bodyDigest = "body_digest"
+        case updatedAt = "updated_at"
+    }
+}
+
+public struct MobileArchiveSnakeRequest: Encodable, Sendable {
+    public let archived: Bool
+    public let operationID: UUID
+    public let expectedRevision: String
+
+    enum CodingKeys: String, CodingKey {
+        case archived
+        case operationID = "operation_id"
+        case expectedRevision = "expected_revision"
+    }
+}
+
+public struct MobileChallengeSnakeRequest: Encodable, Sendable {
+    public let operationID: UUID
+    public let actionID: String
+    public let expectedRevision: String
+    public let expectedRoundHash: String
+    public let payloadSHA256: String
+
+    enum CodingKeys: String, CodingKey {
+        case operationID = "operation_id"
+        case actionID = "action_id"
+        case expectedRevision = "expected_revision"
+        case expectedRoundHash = "expected_round_hash"
+        case payloadSHA256 = "payload_sha256"
+    }
+}
+
+public struct MobileChallengeSnakeResponse: Decodable, Sendable {
+    public let challengeID: String
+    public let nonceBase64: String
+    public let expiresAt: Date
+    public let canonicalBytesToSignBase64: String
+
+    enum CodingKeys: String, CodingKey {
+        case challengeID = "challenge_id"
+        case nonceBase64 = "nonce_base64"
+        case expiresAt = "expires_at"
+        case canonicalBytesToSignBase64 = "canonical_bytes_to_sign_base64"
+    }
+}
+
+public struct MobileVisualPinSnakeWire: Encodable, Sendable {
+    public let number: Int
+    public let variantID: String
+    public let xPct: Double
+    public let yPct: Double
+    public let comment: String
+
+    enum CodingKeys: String, CodingKey {
+        case number, comment
+        case variantID = "variant_id"
+        case xPct = "x_pct"
+        case yPct = "y_pct"
+    }
+}
+
+public struct MobileDecisionAnswerSnakeWire: Encodable, Sendable {
+    public let choice: String
+    public let note: String?
+}
+
+public struct MobileSignedRespondSnakeRequest: Encodable, Sendable {
+    public let operationID: UUID
+    public let challengeID: String
+    public let signatureBase64: String
+    public let actionID: String
+    public let inputText: String?
+    public let selectedVariantID: String?
+    public let visualPins: [MobileVisualPinSnakeWire]?
+    public let decisionAnswers: [String: MobileDecisionAnswerSnakeWire]?
+    public let expectedRevision: String
+    public let expectedRoundHash: String
+
+    enum CodingKeys: String, CodingKey {
+        case operationID = "operation_id"
+        case challengeID = "challenge_id"
+        case signatureBase64 = "signature_base64"
+        case actionID = "action_id"
+        case inputText = "input_text"
+        case selectedVariantID = "selected_variant_id"
+        case visualPins = "visual_pins"
+        case decisionAnswers = "decision_answers"
+        case expectedRevision = "expected_revision"
+        case expectedRoundHash = "expected_round_hash"
+    }
+}
+
+public struct MobileSignedRespondSnakeResponse: Decodable, Sendable {
+    public let operationID: UUID
+    public let responseID: String?
+    public let status: String
+    public let receiptPhase: String?
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case operationID = "operation_id"
+        case responseID = "response_id"
+        case receiptPhase = "receipt_phase"
+    }
+}
+
 public enum MobileWireBridge {
     public static let supportedPairingVersion = 1
 
-    /// Decodes a scanned QR string. Rejects non-canonical origins, wrong versions, short secrets and expiry.
+    /// Decodes a scanned QR string (accepts both M2 snake_case and M1 canonical camelCase QR payloads).
     public static func pairingOffer(fromQR string: String, now: Date = .now) throws -> MobilePairingOffer {
-        guard let payload = try? MobileWireCoding.decoder.decode(MobilePairingQRPayload.self, from: Data(string.utf8)) else {
+        if let snake = try? MobileWireCoding.decoder.decode(MobileQRWirePayload.self, from: Data(string.utf8)) {
+            return try pairingOffer(version: snake.version, origin: snake.origin, hubID: snake.hubID,
+                                    hubName: snake.hubName, secret: snake.pairingSecret,
+                                    expiresAt: snake.expiresAt, now: now)
+        }
+        guard let canonical = try? MobilePairingQRPayload.parse(from: string) else {
             throw MobilePairingOfferError.unreadable
         }
-        return try pairingOffer(version: payload.version, origin: payload.origin, hubID: payload.hubID,
-                                hubName: payload.hubName, secret: payload.pairingSecret,
-                                expiresAt: payload.expiresAt, now: now)
+        return try pairingOffer(version: canonical.version, origin: canonical.origin, hubID: canonical.hubID.uuidString,
+                                hubName: canonical.hubName, secret: canonical.pairingSecret,
+                                expiresAt: canonical.expiresAt, now: now)
     }
 
     /// Manual fallback: the Tailscale URL plus the grouped pairing code shown under the QR on the Mac.
@@ -99,72 +338,80 @@ public enum MobileWireBridge {
 
     // MARK: Board
 
-    public static func board(from wire: MobileBoardSnapshot) -> MobileBoard {
-        MobileBoard(active: wire.items.map(card(from:)),
-                    archived: wire.archived.map(card(from:)),
-                    activeAgents: wire.activeAgents,
-                    serverTime: wire.serverTime,
-                    cursor: wire.cursor)
+    public static func board(from wire: MobileBoardSnapshotSnakeWire) -> MobileBoard {
+        let activeCards = wire.active.map { card(from: $0, isArchived: false) }
+        let archivedCards = wire.archived.map { card(from: $0, isArchived: true) }
+        return MobileBoard(active: activeCards,
+                           archived: archivedCards,
+                           activeAgents: nil,
+                           serverTime: wire.serverTime,
+                           cursor: wire.cursor)
     }
 
-    public static func card(from wire: MobileRadarItemSummary) -> MobileRadarCard {
-        MobileRadarCard(
+    public static func card(from wire: MobileRadarItemSnakeWire, isArchived: Bool) -> MobileRadarCard {
+        let mappedActions: [MobileRadarAction] = (wire.actions ?? []).map { action in
+            let style = (action.style ?? "secondary").lowercased()
+            let role: MobileActionRole = style == "destructive" ? .destructive : (style == "primary" ? .primary : .secondary)
+            let highStakes = (action.isHighStakes == true) || (action.requiresConfirmation == true) || role == .destructive
+            return MobileRadarAction(
+                id: action.id,
+                label: action.label,
+                role: role,
+                requiresHold: highStakes,
+                requiresEvidence: highStakes,
+                requiresInput: action.requiresInput == true
+            )
+        }
+        return MobileRadarCard(
             id: wire.id,
             revision: wire.revision,
             source: wire.source,
-            title: wire.title,
-            summary: wire.summary,
-            createdAt: wire.createdAt,
+            title: wire.text,
+            summary: wire.details,
+            createdAt: wire.updatedAt,
             updatedAt: wire.updatedAt,
-            isPendingDecision: wire.isPending,
+            isPendingDecision: wire.hasPendingInteraction && !isArchived,
             interactionID: wire.interactionID,
-            roundID: wire.roundID,
+            roundID: wire.roundHash,
             expiresAt: wire.expiresAt,
-            actions: wire.actions.map { action in
-                MobileRadarAction(id: action.id, label: action.label,
-                                  role: MobileActionRole(rawValue: action.role) ?? .secondary,
-                                  requiresHold: action.requiresHold,
-                                  requiresEvidence: action.requiresEvidence,
-                                  requiresInput: action.requiresInput)
-            },
+            actions: mappedActions,
             bodyDigest: wire.bodyDigest,
             decisionSheet: wire.decisionSheet.map(decisionSheet(from:)),
             visualMock: wire.visualMock.map(visualMock(from:)),
             receiptPhase: wire.receiptPhase.flatMap(MobileReceiptPhase.init(rawValue:)),
-            canArchive: wire.canArchive,
-            isArchived: wire.isArchived
+            canArchive: !wire.hasPendingInteraction && !isArchived,
+            isArchived: isArchived || wire.archivedAt != nil
         )
     }
 
-    public static func evidence(from wire: MobileItemEvidenceResponse) -> MobileEvidence {
-        MobileEvidence(itemID: wire.itemID, revision: wire.revision, digest: wire.digest, body: wire.body,
-                       sourceLabel: wire.sourceLabel, capturedAt: wire.capturedAt)
+    public static func evidence(from wire: MobileItemEvidenceSnakeWire) -> MobileEvidence {
+        MobileEvidence(itemID: wire.itemID, revision: wire.revision, digest: wire.bodyDigest,
+                       body: wire.canonicalBody, sourceLabel: wire.source, capturedAt: wire.updatedAt)
     }
 
-    public static func decisionSheet(from wire: MobileDecisionSheetWire) -> MobileDecisionSheet {
+    public static func decisionSheet(from wire: MobileDecisionSheetSnakeWire) -> MobileDecisionSheet {
         MobileDecisionSheet(
-            title: wire.title,
+            title: wire.title ?? "Decisões",
             summary: wire.summary,
-            preselectNormalRecommendations: wire.preselectNormalRecommendations,
+            preselectNormalRecommendations: wire.preselectNormalRecommendations ?? true,
             items: wire.items.map { item in
                 MobileDecisionItem(id: item.id, title: item.title, recommendation: item.recommendation,
                                    meaning: item.meaning, ifAccept: item.ifAccept, ifOpposite: item.ifOpposite,
                                    acceptLabel: item.acceptLabel, oppositeLabel: item.oppositeLabel,
-                                   // Anything that is not explicitly "normal" is treated as high stakes.
                                    isHighStakes: item.stakes.lowercased() != "normal",
                                    evidence: item.evidence ?? [])
             }
         )
     }
 
-    public static func visualMock(from wire: MobileVisualMockManifest) -> MobileVisualMock {
+    public static func visualMock(from wire: MobileVisualMockSnakeWire) -> MobileVisualMock {
         MobileVisualMock(
             reviewID: wire.reviewID,
-            revision: wire.revision,
-            viewportWidth: wire.viewportWidth,
-            viewportHeight: wire.viewportHeight,
+            revision: String(wire.revision),
+            viewportWidth: Double(wire.viewportWidth),
+            viewportHeight: Double(wire.viewportHeight),
             variants: wire.variants.prefix(4).compactMap { variant in
-                guard let kind = MobileVisualMockKind(rawValue: variant.kind.lowercased()) else { return nil }
+                guard let kind = MobileVisualMockKind(rawValue: variant.format.lowercased()) else { return nil }
                 return MobileVisualVariant(id: variant.id, label: variant.label, kind: kind,
                                            byteCount: variant.byteCount, sha256: variant.sha256.lowercased())
             },
@@ -174,64 +421,91 @@ public enum MobileWireBridge {
 
     // MARK: Writes
 
-    public static func archiveRequest(archived: Bool, operationID: UUID, revision: String) -> MobileArchiveRequest {
-        MobileArchiveRequest(archived: archived, operationID: operationID, revision: revision)
+    public static func archiveRequest(archived: Bool, operationID: UUID, revision: String) -> MobileArchiveSnakeRequest {
+        MobileArchiveSnakeRequest(archived: archived, operationID: operationID, expectedRevision: revision)
     }
 
-    public static func challengeRequest(deviceID: String, operationID: UUID, actionID: String, revision: String,
-                                        bodySHA256: String) -> MobileChallengeRequest {
-        MobileChallengeRequest(deviceID: deviceID, operationID: operationID, actionID: actionID,
-                               revision: revision, bodySHA256: bodySHA256)
+    public static func challengeRequest(operationID: UUID, actionID: String, revision: String,
+                                        roundHash: String, bodySHA256: String) -> MobileChallengeSnakeRequest {
+        MobileChallengeSnakeRequest(operationID: operationID, actionID: actionID,
+                                    expectedRevision: revision, expectedRoundHash: roundHash,
+                                    payloadSHA256: bodySHA256)
     }
 
-    public static func signedRespondRequest(challengeID: String, operationID: UUID, deviceID: String,
-                                            command: Data, signature: Data) -> MobileSignedRespondRequest {
-        MobileSignedRespondRequest(challengeID: challengeID, operationID: operationID, deviceID: deviceID,
-                                   command: command, signature: signature)
-    }
-
-    public static func decisionAnswers(_ choices: [String: MobileDecisionChoice],
-                                       order: [MobileDecisionItem]) -> [MobileDecisionAnswerWire] {
-        order.compactMap { item in
-            guard let choice = choices[item.id] else { return nil }
-            return MobileDecisionAnswerWire(itemID: item.id, decision: choice.wireValue, note: choice.note)
+    public static func decisionAnswersMap(_ choices: [String: MobileDecisionChoice],
+                                          order: [MobileDecisionItem]) -> [String: MobileDecisionAnswerSnakeWire] {
+        var map: [String: MobileDecisionAnswerSnakeWire] = [:]
+        for item in order {
+            guard let choice = choices[item.id] else { continue }
+            map[item.id] = MobileDecisionAnswerSnakeWire(choice: choice.wireValue, note: choice.note)
         }
+        return map
     }
 
-    public static func pinsWire(_ pins: [MobileVisualPin]) -> [MobileVisualPinWire] {
+    public static func pinsWire(_ pins: [MobileVisualPin]) -> [MobileVisualPinSnakeWire] {
         pins.sorted { $0.number < $1.number }.map {
-            MobileVisualPinWire(id: $0.id, number: $0.number, variantID: $0.variantID,
-                                xPct: $0.xPct, yPct: $0.yPct, comment: $0.comment)
+            MobileVisualPinSnakeWire(number: $0.number, variantID: $0.variantID,
+                                     xPct: $0.xPct, yPct: $0.yPct, comment: $0.comment)
         }
     }
 
-    public static func receipt(from wire: MobileSignedRespondResponse) -> (operationID: UUID, responseID: String, phase: MobileReceiptPhase) {
-        (wire.operationID, wire.responseID, MobileReceiptPhase(rawValue: wire.receiptPhase) ?? .unknown)
+    public static func signedRespondRequest(challengeID: String, operationID: UUID, signature: Data,
+                                            command: MobileRespondCommand) -> MobileSignedRespondSnakeRequest {
+        MobileSignedRespondSnakeRequest(
+            operationID: operationID,
+            challengeID: challengeID,
+            signatureBase64: signature.base64EncodedString(),
+            actionID: command.actionID,
+            inputText: command.inputText,
+            selectedVariantID: command.selectedVariantID,
+            visualPins: command.visualPins,
+            decisionAnswers: command.decisionAnswers,
+            expectedRevision: command.revision,
+            expectedRoundHash: command.roundID ?? ""
+        )
+    }
+
+    public static func receipt(from wire: MobileSignedRespondSnakeResponse) -> (operationID: UUID, responseID: String, phase: MobileReceiptPhase) {
+        let phase = wire.receiptPhase.flatMap(MobileReceiptPhase.init(rawValue:))
+            ?? (wire.status == "accepted" ? .saved : (wire.status == "rejected" ? .failed : .unknown))
+        return (wire.operationID, wire.responseID ?? "", phase)
     }
 
     // MARK: Challenge verification
 
-    /// Rebuilds the canonical, length-prefixed challenge bytes from what the phone froze for review and
-    /// compares them with the bytes the Hub asked us to sign. The phone signs only on an exact match.
-    public static func verifiedChallengeBytes(_ challenge: MobileChallengeResponse, hubID: String, deviceID: String,
+    /// Rebuilds the canonical, length-prefixed challenge bytes via `MiniBoxSharedCore.MobileCanonicalCrypto`
+    /// and verifies exact match with the Hub's challenge before Secure Enclave signing.
+    public static func verifiedChallengeBytes(_ challenge: MobileChallengeSnakeResponse, hubID: String, deviceID: String,
                                               interactionID: String, operationID: UUID, bodySHA256: String,
-                                              revision: String, now: Date = .now) -> Data? {
-        guard challenge.expiresAt > now, challenge.expiresAt.timeIntervalSince(now) <= 30 else { return nil }
-        let expected = MobileCanonicalCrypto.challengeBytes(hubID: hubID, deviceID: deviceID,
-                                                            interactionID: interactionID, operationID: operationID,
-                                                            bodySHA256: bodySHA256, revision: revision,
-                                                            nonce: challenge.nonce, expiresAt: challenge.expiresAt)
-        return expected == challenge.challengeBytes ? expected : nil
+                                              revision: String, roundHash: String, now: Date = .now) -> Data? {
+        guard challenge.expiresAt > now, challenge.expiresAt.timeIntervalSince(now) <= 35,
+              let hubUUID = UUID(uuidString: hubID),
+              let deviceUUID = UUID(uuidString: deviceID),
+              let nonce = Data(base64Encoded: challenge.nonceBase64),
+              let hubBytes = Data(base64Encoded: challenge.canonicalBytesToSignBase64) else {
+            return nil
+        }
+        let expected = MobileCanonicalCrypto.buildChallengeBytes(
+            hubID: hubUUID,
+            deviceID: deviceUUID,
+            operationID: operationID,
+            interactionID: interactionID,
+            revision: revision,
+            roundHash: roundHash,
+            payloadSHA256: bodySHA256,
+            nonce: nonce
+        )
+        return expected == hubBytes ? expected : nil
     }
 
-    public static func challengeID(_ challenge: MobileChallengeResponse) -> String { challenge.challengeID }
+    public static func challengeID(_ challenge: MobileChallengeSnakeResponse) -> String { challenge.challengeID }
 }
 
 // MARK: - SSE framing
 
-/// Thin wrapper so the stream actor depends on one call shape.
+/// Thin adapter over `MiniBoxSharedCore.MobileSSELineParser` preserving the 8 KiB cap.
 public struct MobileSSEFrameDecoder: Sendable {
-    public static let maxFrameBytes = 8 * 1024
+    public static let maxFrameBytes = MobileSSELineParser.defaultMaxFrameBytes
     private var parser = MobileSSELineParser(maxFrameBytes: MobileSSEFrameDecoder.maxFrameBytes)
 
     public init() {}
@@ -240,18 +514,22 @@ public struct MobileSSEFrameDecoder: Sendable {
         case boardChanged(id: String?)
         case reset(id: String?)
         case other
-        /// A frame exceeded 8 KiB: discard and refresh (plan §4).
         case overflow
     }
 
     public mutating func feed(_ byte: UInt8) -> Output? {
-        let frame = parser.feed(byte)
-        if parser.didOverflow { return .overflow }
-        guard let frame else { return nil }
-        switch frame.event {
-        case "board.changed": return .boardChanged(id: frame.id)
-        case "reset": return .reset(id: frame.id)
-        default: return .other
+        do {
+            let frames = try parser.feed(data: Data([byte]))
+            guard let frame = frames.first else { return nil }
+            switch frame.event {
+            case "board.changed": return .boardChanged(id: frame.id)
+            case "reset": return .reset(id: frame.id)
+            default: return .other
+            }
+        } catch MobileProtocolError.sseFrameTooLarge {
+            return .overflow
+        } catch {
+            return nil
         }
     }
 }

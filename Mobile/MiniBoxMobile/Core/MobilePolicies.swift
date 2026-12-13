@@ -403,13 +403,23 @@ public enum MobileStatusLine {
 // MARK: - Pairing short code
 
 public enum MobilePairingCode {
-    /// 6-digit comparison code derived from the enrollment transcript.
-    /// Transcript = UTF-8 of "minibox-pair-v1\n<hub_id>\n<origin>\n" + raw pairing secret + device public key (X9.63).
-    /// Both screens show it; the Mac approves only when Tiago confirms they match.
-    public static func shortCode(hubID: String, origin: URL, pairingSecret: Data, devicePublicKey: Data) -> String {
-        var transcript = Data("minibox-pair-v1\n\(hubID)\n\(origin.absoluteString)\n".utf8)
-        transcript.append(pairingSecret)
-        transcript.append(devicePublicKey)
+    /// 6-digit comparison code matching `MobileCanonicalCrypto.shortPairingCode` (M1) and `TickerMobilePairingStore` (M2):
+    /// length-prefixed UTF-8 fields `minibox.mobile.pairing.code`, canonical origin, lowercase hub UUID, base64url secret.
+    public static func shortCode(hubID: String, origin: URL, pairingSecret: Data, devicePublicKey _: Data) -> String {
+        let secret = pairingSecret.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        func framed(_ s: String) -> Data {
+            let bytes = Data(s.utf8)
+            var len = UInt32(bytes.count).bigEndian
+            return withUnsafeBytes(of: &len) { Data($0) } + bytes
+        }
+        var transcript = Data()
+        transcript.append(framed("minibox.mobile.pairing.code"))
+        transcript.append(framed(origin.absoluteString))
+        transcript.append(framed(hubID.lowercased()))
+        transcript.append(framed(secret))
         let digest = Array(SHA256.hash(data: transcript))
         let value = (UInt32(digest[0]) << 24 | UInt32(digest[1]) << 16 | UInt32(digest[2]) << 8 | UInt32(digest[3]))
         return String(format: "%06u", value % 1_000_000)

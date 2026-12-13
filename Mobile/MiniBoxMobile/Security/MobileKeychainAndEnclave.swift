@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -262,10 +263,11 @@ public final class MobileSecureEnclaveSigner {
 
     private func exportPublicKey(of privateKey: SecKey) throws -> Data {
         guard let publicKey = SecKeyCopyPublicKey(privateKey),
-              let data = SecKeyCopyExternalRepresentation(publicKey, nil) as Data? else {
+              let x963 = SecKeyCopyExternalRepresentation(publicKey, nil) as Data?,
+              let p256Key = try? P256.Signing.PublicKey(x963Representation: x963) else {
             throw MobileSecurityError.publicKeyExportFailed
         }
-        return data
+        return p256Key.derRepresentation
     }
 
     private static func evaluate(_ context: LAContext, reason: String) async throws {
