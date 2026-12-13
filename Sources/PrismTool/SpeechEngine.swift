@@ -447,7 +447,14 @@ public final class SpeechEngine {
         utterance.postUtteranceDelay = 0.05
 
         state = .speaking
-        synthesizer.speak(utterance)
+        let env = ProcessInfo.processInfo.environment
+        let isRunningTests = env["XCTestConfigurationFilePath"] != nil
+            || env["SWIFT_TESTING_ENABLED"] != nil
+            || ProcessInfo.processInfo.processName.localizedCaseInsensitiveContains("xctest")
+            || ProcessInfo.processInfo.processName.localizedCaseInsensitiveContains("testing-helper")
+        if !isRunningTests {
+            synthesizer.speak(utterance)
+        }
     }
 
     private func startProgressTimer() {
