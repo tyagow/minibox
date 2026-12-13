@@ -641,9 +641,7 @@ public final class PrismCardSession {
         let canUseTools = normalizedPrompt != nil && !isTickerDraft && (useWebSearch || injection?.text.isEmpty ?? true)
         let knownPages = turns.flatMap { $0.webSources.map(\.url) + PrismToolLoop.addresses(in: $0.prompt ?? "") }
             + PrismToolLoop.addresses(in: String(sourceText.prefix(20_000)))
-        if canUseTools, profile.backend.usesHTTP {
-            loadedSystemInstructions = [loadedSystemInstructions, PrismToolLoop.note()].compactMap { $0 }.joined(separator: "\n\n")
-        }
+        let baseSystemInstructions = loadedSystemInstructions
 
         activeTask = Task { @MainActor [weak self] in
             guard let strongSelf = self else { return }
@@ -706,7 +704,15 @@ public final class PrismCardSession {
                         }
                     }
                 )
-                let (result, answer) = try await loop.run(context: webContextBlock) { context in try await PrismHarnessRunner.shared.run(
+                let (result, answer) = try await loop.run(context: webContextBlock) { context, allowTools in
+                    let roundSystem: String?
+                    if profile.backend.usesHTTP {
+                        let toolInstruction = allowTools ? PrismToolLoop.note() : PrismToolLoop.noToolsNote()
+                        roundSystem = [baseSystemInstructions, toolInstruction].compactMap { $0 }.joined(separator: "\n\n")
+                    } else {
+                        roundSystem = baseSystemInstructions
+                    }
+                    return try await PrismHarnessRunner.shared.run(
                     tier: effectiveTier,
                     profile: profile,
                     selectedText: sourceText,
@@ -715,7 +721,7 @@ public final class PrismCardSession {
                     imagePNGData: imagePNGData,
                     itemMemoryBlock: memoryBlock,
                     webSearchContext: context,
-                    customSystemContext: loadedSystemInstructions,
+                    customSystemContext: roundSystem,
                     workspacePath: activeWorkspacePath,
                     calmMode: shouldUseCalmMode,
                     allowFallback: allowProviderFallback,

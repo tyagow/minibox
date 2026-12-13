@@ -94,7 +94,7 @@ struct PrismToolLoop {
 
     static func note(today: Date = Date()) -> String {
         """
-        Today is \(today.formatted(.iso8601.year().month().day())). You have two tools. Use them when the answer needs recent or verifiable facts. Do not use them for anything you already know well.
+        Today is \(today.formatted(.iso8601.year().month().day())). You have two tools. Use them ONLY when the answer strictly needs live web facts you do not already have. Do NOT call tools for analysis, writing, coding, or anything already present in the prompt.
         To use a tool, write only this and stop:
         <tool_call>
         {"name": "web_search", "arguments": {"queries": ["first search", "second search"]}}
@@ -103,33 +103,52 @@ struct PrismToolLoop {
         <tool_call>
         {"name": "open_page", "arguments": {"url": "an address from the results or from the user"}}
         </tool_call>
-        The results arrive in the next message. Then answer, with Markdown links to the sources you used.
+        The results arrive in the next message. Once results are provided, answer the user directly in clean Markdown with links to the sources you used.
         """
     }
 
-    func run(context: String?, ask: @MainActor (String?) async throws -> PrismExecutionResult) async throws -> (result: PrismExecutionResult, text: String) {
+    static func noToolsNote() -> String {
+        "Tools are OFF for this response. Answer the user directly in clean Markdown using everything you know and any search results already provided above. NEVER output <tool_call>, <function=...>, or any tool invocation."
+    }
+
+    func run(
+        context: String?,
+        ask: @MainActor (_ context: String?, _ allowTools: Bool) async throws -> PrismExecutionResult
+    ) async throws -> (result: PrismExecutionResult, text: String) {
         var parts = [context].compactMap { $0 }
         var pages = Set(knownPages.map(Self.key))
         var done = Set<String>()
+        var toolsAllowedThisRound = isAllowed
+        var isForcedFinal = false
+
         for round in 0...Self.maxRounds {
-            let result = try await ask(parts.isEmpty ? nil : parts.joined(separator: "\n\n"))
+            let result = try await ask(parts.isEmpty ? nil : parts.joined(separator: "\n\n"), toolsAllowedThisRound)
             let requests = PrismToolText.requests(in: result.cleanedMarkdown)
             let text = PrismToolText.visible(result.cleanedMarkdown)
-            if requests.isEmpty || round == Self.maxRounds {
+            if requests.isEmpty || isForcedFinal || round == Self.maxRounds {
                 guard !text.isEmpty else { throw NoAnswer() }
                 return (result, text)
             }
             try Task.checkCancellation()
-            var isFinal = round == Self.maxRounds - 1
+            var nextFinal = round == Self.maxRounds - 1
             if isAllowed {
                 let found = await perform(requests, pages: &pages, done: &done)
                 try Task.checkCancellation()
-                if found.isEmpty { isFinal = true } else { parts += found }
+                if found.isEmpty {
+                    nextFinal = true
+                    parts.append("Those tool calls were already executed or produced no new results.")
+                } else {
+                    parts += found
+                }
             } else {
-                isFinal = true
+                nextFinal = true
                 parts.append("The tools are off in this conversation because it has private content. Say what you could not check.")
             }
-            if isFinal { parts.append("No more tools are available. Answer the user now with what you have. Do not write a tool call.") }
+            if nextFinal {
+                toolsAllowedThisRound = false
+                isForcedFinal = true
+                parts.append("No more tools are available. Answer the user now with what you have. Do not write a tool call.")
+            }
         }
         throw NoAnswer()
     }
