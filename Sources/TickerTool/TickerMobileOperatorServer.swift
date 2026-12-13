@@ -221,8 +221,33 @@ public final class TickerMobileOperatorServer {
             "receipt_phase": interaction?.agentReceipt?.phase.rawValue as Any,
             "receipt_detail": interaction?.agentReceipt?.detail as Any,
             "body_digest": MiniBoxContextVault.sha256Hex(canonicalBody(item)), "is_remote_stream": item.streamID != nil,
-            "visual_mock": NSNull()
+            "visual_mock": NSNull(),
+            "decision_sheet": NSNull()
         ]
+        if let sheet = interaction?.decisionSheet, !archived {
+            let itemsJSON: [JSON] = sheet.items.map { d in
+                var entry: JSON = [
+                    "id": d.id,
+                    "title": d.title,
+                    "recommendation": d.recommendation,
+                    "stakes": d.stakes.rawValue,
+                    "evidence": d.evidence
+                ]
+                if let meaning = d.meaning { entry["meaning"] = meaning }
+                if let ifAccept = d.ifAccept { entry["if_accept"] = ifAccept }
+                if let ifOpposite = d.ifOpposite { entry["if_opposite"] = ifOpposite }
+                if let acceptLabel = d.acceptLabel { entry["accept_label"] = acceptLabel }
+                if let oppositeLabel = d.oppositeLabel { entry["opposite_label"] = oppositeLabel }
+                return entry
+            }
+            var sheetJSON: JSON = [
+                "preselect_normal_recommendations": sheet.preselectNormalRecommendations,
+                "items": itemsJSON
+            ]
+            if let title = sheet.title { sheetJSON["title"] = title }
+            if let summary = sheet.summary { sheetJSON["summary"] = summary }
+            result["decision_sheet"] = sheetJSON
+        }
         if let mock = item.visual?.visualMock, device.scopes.contains("preview.read"), !archived {
             let variants: [JSON] = mock.variants.compactMap { variant in
                 guard Self.validSegment(variant.id), let data = try? asset(mock, variant).body else { return nil }
@@ -465,17 +490,33 @@ public final class TickerMobileOperatorServer {
         let variants = Set(mock?.variants.map(\.id) ?? [])
         let input = answer.input_text?.trimmingCharacters(in: .whitespacesAndNewlines)
         var answers: [String: String] = [:]
+        var structuredDecisionAnswers: [String: TickerDecisionItemAnswer] = [:]
         for (name, decision) in answer.decision_answers ?? [:] {
             let note = decision.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !name.isEmpty, ["accept", "opposite", "change"].contains(decision.choice),
-                  decision.choice != "change" || !note.isEmpty else { return try finish(id, op, code: 422) }
+            guard !name.isEmpty, let choice = TickerDecisionChoice(rawValue: decision.choice),
+                  choice != .change || !note.isEmpty else { return try finish(id, op, code: 422) }
             answers[name] = note.isEmpty ? decision.choice : decision.choice + " · " + note
+            structuredDecisionAnswers[name] = TickerDecisionItemAnswer(choice: choice, note: note.isEmpty ? nil : note)
+        }
+        if let sheet = item.interaction?.decisionSheet {
+            let missing = sheet.items.contains { structuredDecisionAnswers[$0.id] == nil }
+            let invalid = sheet.items.contains { structuredDecisionAnswers[$0.id]?.isValid == false }
+            let allowedIDs = Set(sheet.items.map(\.id))
+            let unknown = structuredDecisionAnswers.keys.contains { !allowedIDs.contains($0) }
+            if missing || invalid || unknown { return try finish(id, op, code: 422) }
+        }
+        let resolvedInput: String? = if let input, !input.isEmpty {
+            input
+        } else if let sheet = item.interaction?.decisionSheet, !structuredDecisionAnswers.isEmpty {
+            TickerDecisionSheetIngestion.formatSummary(answers: structuredDecisionAnswers, sheet: sheet)
+        } else {
+            nil
         }
         guard let action = item.interaction?.action(id: answer.action_id),
-              !action.requiresInput || input?.isEmpty == false || !pins.isEmpty || answers.values.contains(where: { !$0.isEmpty }),
+              !action.requiresInput || resolvedInput?.isEmpty == false || !pins.isEmpty || !structuredDecisionAnswers.isEmpty,
               answer.selected_variant_id.map(variants.contains) ?? true,
               pins.isEmpty || (mock?.allowPins == true && pins.allSatisfy { variants.contains($0.variantID) }),
-              item.streamID == nil || (answers.isEmpty && (input?.count ?? 0) <= 500)
+              item.streamID == nil || ((resolvedInput?.count ?? 0) <= 500)
         else { return try finish(id, op, code: 422) }
 
         if item.streamID != nil {
@@ -486,7 +527,8 @@ public final class TickerMobileOperatorServer {
             draft.isSendingRemote = true
             defer { draft.isSendingRemote = false }
             let result = await TickerRemoteStreamManager.shared.respond(to: item, actionID: action.id,
-                inputText: input, selectedVariantID: answer.selected_variant_id, visualPins: pins)
+                inputText: resolvedInput, selectedVariantID: answer.selected_variant_id, visualPins: pins,
+                decisionAnswers: structuredDecisionAnswers)
             switch result {
             case .success(let receipt):
                 guard let updated = store.item(interactionID: interaction),
@@ -504,7 +546,8 @@ public final class TickerMobileOperatorServer {
 
         try pairing.saveOperation(id, op)
         let result = TickerResponseBroker.shared.commitResponse(interactionID: interaction, actionID: action.id,
-            inputText: input, formValues: answers, selectedVariantID: answer.selected_variant_id, visualPins: pins, store: store)
+            inputText: resolvedInput, formValues: answers, selectedVariantID: answer.selected_variant_id,
+            visualPins: pins, decisionAnswers: structuredDecisionAnswers, store: store)
         switch result {
         case .committed: return try finish(id, op, code: 200, item: store.item(interactionID: interaction))
         case .persistenceFailed: return try finish(id, op, code: 503)
