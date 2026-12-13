@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import ImageIO
 import MiniBoxCore
 import SwiftUI
 
@@ -49,6 +50,19 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private let toolbarState = CaptureToolbarState()
     private var toolbarHostView: FirstMouseHostingView<FloatingToolbarView>?
+    private let studioRailState = SnapshotStudioRailState()
+    private var studioHostView: FirstMouseHostingView<SnapshotStudioChatView>?
+    private var studioProviderOptions: [SnapshotStudioProviderOption] = []
+    private var studioState = SnapshotStudioState()
+    private var studioAdjustedImage: CGImage?
+    private var studioTask: Task<Void, Never>?
+    private struct StudioTurnSnapshot {
+        let annotations: [Annotation]
+        let relocations: [VisualRelocationProposal]
+        let studioState: SnapshotStudioState
+        let selectionRect: CGRect?
+    }
+    private var studioUndoSnapshots: [UUID: StudioTurnSnapshot] = [:]
     private var wideToolbarSize = CGSize.zero
     private var compactToolbarSize = CGSize.zero
     private var history = AnnotationHistory()
@@ -111,6 +125,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         holdSnapTask?.cancel()
         visionAnalyzeTask?.cancel()
         smartFeedbackTask?.cancel()
+        studioTask?.cancel()
+        studioRailState.voice.stopListening(commitFinal: false)
         selectionRect = nil
         selectedAnnotationID = nil
         liveAnnotation = nil
@@ -121,6 +137,11 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         smartFeedbackMessage = nil
         relocations = []
         liveRelocation = nil
+        studioState = SnapshotStudioState()
+        studioAdjustedImage = nil
+        studioUndoSnapshots.removeAll()
+        studioRailState.isThinking = false
+        studioRailState.isProviderPickerOpen = false
         ghostHeldByKey = false
         ghostReport = nil
         ghostCurrentRawImage = nil
@@ -225,8 +246,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             self.window?.makeFirstResponder(self)
             self.needsDisplay = true
         }
-        toolbarState.onToggleAIDeck = { [weak self] _ in
+        toolbarState.onToggleAIDeck = { [weak self] open in
             guard let self else { return }
+            if open {
+                self.refreshStudioProviders()
+            } else {
+                self.studioRailState.voice.stopListening(commitFinal: false)
+                self.studioRailState.isProviderPickerOpen = false
+                self.window?.makeFirstResponder(self)
+            }
             self.layoutToolbar()
         }
         toolbarState.onLayoutInvalidated = { [weak self] in
@@ -286,6 +314,118 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         wideToolbarSize = host.fittingSize
         host.isHidden = true
         self.toolbarHostView = host
+
+        setupStudioRail()
+    }
+
+    private func setupStudioRail() {
+        studioRailState.onHoverTooltip = { [weak self] tip in
+            self?.toolbarState.hoveredTooltip = tip
+        }
+        studioRailState.onClose = { [weak self] in
+            guard let self else { return }
+            self.studioRailState.voice.stopListening(commitFinal: false)
+            self.studioRailState.isProviderPickerOpen = false
+            self.toolbarState.isAIDeckOpen = false
+            self.layoutToolbar()
+            self.window?.makeFirstResponder(self)
+        }
+        studioRailState.onSelectProvider = { [weak self] choice, model in
+            guard let self else { return }
+            if let option = self.studioProviderOptions.first(where: { $0.id == choice.id }) {
+                SnapshotStudioProviderCatalog.saveSelection(backend: option.backend, model: model)
+            }
+        }
+        studioRailState.onSendPrompt = { [weak self] prompt in
+            self?.runStudioPrompt(prompt)
+        }
+        studioRailState.onRunPreset = { [weak self] prompt in
+            self?.runStudioPrompt(prompt)
+        }
+        studioRailState.onUndoTurn = { [weak self] messageID in
+            self?.undoStudioTurn(messageID: messageID)
+        }
+        studioRailState.onApplyGeneratedImage = { [weak self] cgImage in
+            guard let self else { return }
+            self.studioState.overrideImage = cgImage
+            self.studioState.showOriginalComparison = false
+            self.rebuildStudioPreviewImage()
+            self.syncToolbarState()
+            self.needsDisplay = true
+            ToastHUD.shared.show(
+                title: "Imagem aplicada na captura",
+                subtitle: "Copie (Enter) ou clique em Resetar para voltar à original",
+                symbolName: "sparkles",
+                accent: MiniBoxTheme.signalGreen,
+                duration: 2.2
+            )
+        }
+        studioRailState.onCopyArtifact = { [weak self] artifact in
+            guard let self else { return }
+            if let img = artifact.image {
+                _ = ScreenCaptureService.copyToClipboard(img)
+                ToastHUD.shared.show(title: "Imagem copiada", subtitle: artifact.title, symbolName: "doc.on.doc.fill", accent: MiniBoxTheme.signalGreen, duration: 2.0)
+            } else {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(artifact.content, forType: .string)
+                ToastHUD.shared.show(title: "Artefato copiado", subtitle: artifact.title, symbolName: "doc.on.clipboard.fill", accent: MiniBoxTheme.signalGreen, duration: 2.0)
+            }
+            _ = self
+        }
+        studioRailState.onPinGeneratedImage = { [weak self] cgImage in
+            guard let self else { return }
+            let screenRect = self.currentSelectionScreenRect() ?? NSRect(x: 160, y: 160, width: 520, height: 340)
+            PinnedImageManager.shared.pin(image: cgImage, initialScreenRect: screenRect)
+            ToastHUD.shared.show(title: "Imagem fixada na tela", symbolName: "pin.fill", accent: .orange, duration: 2.0)
+        }
+        studioRailState.onResetStudioFX = { [weak self] in
+            guard let self else { return }
+            self.studioState = SnapshotStudioState()
+            self.studioAdjustedImage = nil
+            self.syncToolbarState()
+            self.needsDisplay = true
+            ToastHUD.shared.show(title: "Efeitos do Estúdio limpos", symbolName: "arrow.counterclockwise", accent: MiniBoxTheme.signalAmber, duration: 1.8)
+        }
+
+        // Tools tab callbacks inside Studio Rail
+        studioRailState.onExtractStructured = { [weak self] mode in self?.triggerExtractStructured(mode: mode) }
+        studioRailState.onCopyStepReview = { [weak self] in self?.triggerCopyStepReview() }
+        studioRailState.onAutoFrame = { [weak self] in self?.triggerAutoFrame() }
+        studioRailState.onStitchAdd = { [weak self] in self?.triggerStageStitchSegment() }
+        studioRailState.onStitchClear = { [weak self] in
+            guard let self else { return }
+            self.delegate?.canvasDidClearStitch(self)
+        }
+        studioRailState.onToggleGhost = { [weak self] in self?.toggleGhostOverlay(fromKeyHold: false) }
+        studioRailState.onStartWatch = { [weak self] in self?.triggerStartWatch() }
+        studioRailState.onStopWatch = { [weak self] in
+            RegionWatcherService.shared.stopWatching()
+            self?.syncToolbarState()
+            ToastHUD.shared.show(title: "Vigia encerrado", symbolName: "eye.slash", accent: MiniBoxTheme.signalAmber, duration: 1.8)
+        }
+        studioRailState.onProbeElement = { [weak self] in self?.triggerProbeElement() }
+        studioRailState.onCopyProbeReport = { [weak self] in self?.triggerCopyProbeReport() }
+        studioRailState.onToggleRelocateMode = { [weak self] in
+            guard let self else { return }
+            self.toolbarState.isRelocateMode.toggle()
+            self.syncToolbarState()
+            self.needsDisplay = true
+        }
+        studioRailState.onClearRelocations = { [weak self] in
+            guard let self else { return }
+            self.relocations.removeAll()
+            self.liveRelocation = nil
+            self.syncToolbarState()
+            self.needsDisplay = true
+        }
+        studioRailState.onSendToRadar = { [weak self] in self?.triggerSendToTicker() }
+        studioRailState.onOpenFullChat = { [weak self] in self?.triggerAskPrism() }
+
+        let studioHost = FirstMouseHostingView(rootView: SnapshotStudioChatView(state: studioRailState))
+        addSubview(studioHost)
+        studioHost.isHidden = true
+        self.studioHostView = studioHost
     }
 
     private func syncToolbarState() {
@@ -300,6 +440,20 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.hasGhostReference = SnapshotReferenceStore.shared.latest != nil
         toolbarState.isWatchingRegion = RegionWatcherService.shared.isWatching
         toolbarState.hasSelection = selectionRect != nil
+
+        // Mirror live status flags into Studio Rail
+        studioRailState.visionElementCount = toolbarState.visionElementCount
+        studioRailState.stepBadgeCount = toolbarState.stepBadgeCount
+        studioRailState.stitchedCount = toolbarState.stitchedCount
+        studioRailState.relocationCount = toolbarState.relocationCount
+        studioRailState.ghostActive = toolbarState.ghostActive
+        studioRailState.hasGhostReference = toolbarState.hasGhostReference
+        studioRailState.isWatchingRegion = toolbarState.isWatchingRegion
+        studioRailState.isRelocateMode = toolbarState.isRelocateMode
+        studioRailState.hasProbeSnapshot = toolbarState.probeSnapshot != nil
+        studioRailState.hasStudioFX = studioState.hasActiveEffects
+        studioRailState.hasGeneratedOverride = studioState.overrideImage != nil
+
         layoutToolbar()
     }
 
@@ -307,16 +461,17 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard let host = toolbarHostView else { return }
         guard let sel = selectionRect, sel.width >= 8, sel.height >= 8 else {
             host.isHidden = true
+            studioHostView?.isHidden = true
             return
         }
         if case .creatingSelection = dragMode {
             host.isHidden = true
+            studioHostView?.isHidden = true
             return
         }
 
         host.isHidden = false
-        let dynamicPanelOpen = toolbarState.isAIDeckOpen || toolbarState.tickerDraft != nil
-        if dynamicPanelOpen {
+        if toolbarState.tickerDraft != nil {
             if host.rootView.compact {
                 host.rootView = FloatingToolbarView(state: toolbarState, compact: false)
             }
@@ -326,16 +481,51 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 height: max(wideToolbarSize.height, measured.height)
             )
             host.frame = Self.toolbarFrame(size: size, selection: sel, bounds: bounds)
-            return
+        } else {
+            let wide = Self.toolbarFrame(size: wideToolbarSize, selection: sel, bounds: bounds)
+            let compact = Self.toolbarFrame(size: compactToolbarSize, selection: sel, bounds: bounds)
+            let useCompact = !bounds.contains(wide) || (wide.intersects(sel) && !compact.intersects(sel))
+            if host.rootView.compact != useCompact {
+                host.rootView = FloatingToolbarView(state: toolbarState, compact: useCompact)
+            }
+            host.frame = useCompact ? compact : wide
         }
 
-        let wide = Self.toolbarFrame(size: wideToolbarSize, selection: sel, bounds: bounds)
-        let compact = Self.toolbarFrame(size: compactToolbarSize, selection: sel, bounds: bounds)
-        let useCompact = !bounds.contains(wide) || (wide.intersects(sel) && !compact.intersects(sel))
-        if host.rootView.compact != useCompact {
-            host.rootView = FloatingToolbarView(state: toolbarState, compact: useCompact)
+        layoutStudioRail(selection: sel, toolbarFrame: host.frame)
+    }
+
+    private func layoutStudioRail(selection sel: CGRect, toolbarFrame: CGRect) {
+        guard let studioHost = studioHostView else { return }
+        guard toolbarState.isAIDeckOpen else {
+            studioHost.isHidden = true
+            return
         }
-        host.frame = useCompact ? compact : wide
+        studioHost.isHidden = false
+        let safe = bounds.insetBy(dx: 14, dy: 14)
+        let w: CGFloat = min(368, safe.width)
+        let h: CGFloat = min(580, max(420, safe.height))
+        let gap: CGFloat = 14
+
+        // Prefer right of selection, then left of selection, otherwise cleanly docked at right edge.
+        let x: CGFloat
+        if sel.maxX + gap + w <= safe.maxX {
+            x = sel.maxX + gap
+        } else if sel.minX - gap - w >= safe.minX {
+            x = sel.minX - gap - w
+        } else {
+            x = safe.maxX - w
+        }
+
+        var y = max(safe.minY, min(sel.midY - h / 2, safe.maxY - h))
+        let candidate = CGRect(x: x, y: y, width: w, height: h)
+        if candidate.intersects(toolbarFrame) {
+            if toolbarFrame.minY - gap - h >= safe.minY {
+                y = toolbarFrame.minY - gap - h
+            } else if toolbarFrame.maxY + gap + h <= safe.maxY {
+                y = toolbarFrame.maxY + gap
+            }
+        }
+        studioHost.frame = CGRect(x: x, y: y, width: w, height: h)
     }
 
     static func toolbarFrame(size: CGSize, selection: CGRect, bounds: CGRect) -> CGRect {
@@ -401,10 +591,24 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         ctx.restoreGState()
 
-        // 3. Draw committed + live annotations + relocations + ghost diff clipped inside the selection
+        // 3. Draw committed + live annotations + relocations + Studio FX + ghost diff clipped inside the selection
         if let sel = selectionRect?.standardized, sel.width >= 2, sel.height >= 2 {
             ctx.saveGState()
             ctx.clip(to: sel)
+
+            if let overrideImage = studioState.overrideImage, !studioState.showOriginalComparison {
+                ctx.saveGState()
+                ctx.translateBy(x: sel.minX, y: sel.maxY)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(overrideImage, in: CGRect(origin: .zero, size: sel.size))
+                ctx.restoreGState()
+            } else if !studioState.adjustments.isIdentity, let adjusted = studioAdjustedImage {
+                ctx.saveGState()
+                ctx.translateBy(x: sel.minX, y: sel.maxY)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(adjusted, in: CGRect(origin: .zero, size: sel.size))
+                ctx.restoreGState()
+            }
 
             if toolbarState.ghostActive {
                 drawGhostOverlay(in: sel, ctx: ctx)
@@ -443,6 +647,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     logicalBounds: bounds,
                     in: ctx
                 )
+            }
+            if let spotlight = studioState.spotlight, spotlight.isActive {
+                SnapshotStudioCompositor.drawSpotlight(spotlight, in: sel, ctx: ctx)
             }
             if let hovered = hoveredVisionElement, toolbarState.smartGeometryEnabled {
                 drawVisionElementHighlight(hovered.rect, strong: false, in: ctx)
@@ -548,11 +755,21 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         ctx.restoreGState()
 
-        // Pixel dimension badge (Retina pixels)
+        // Pixel dimension badge (Retina pixels) + active Studio Frame tag
         let scale = capturedDisplay.scaleFactor
         let pxW = Int((sel.width * scale).rounded())
         let pxH = Int((sel.height * scale).rounded())
-        let label = "\(pxW) × \(pxH)"
+        let studioTag: String = {
+            var tags: [String] = []
+            if studioState.frame.isActive {
+                let ratio = studioState.frame.aspectRatio == .auto ? "" : " \(studioState.frame.aspectRatio.title)"
+                tags.append("✨ \(studioState.frame.backdrop == .none ? "Card" : studioState.frame.backdrop.title)\(ratio)")
+            }
+            if studioState.spotlight?.isActive == true { tags.append("Spotlight") }
+            if studioState.overrideImage != nil && !studioState.showOriginalComparison { tags.append("IA Img") }
+            return tags.isEmpty ? "" : "  ·  " + tags.joined(separator: " · ")
+        }()
+        let label = "\(pxW) × \(pxH)\(studioTag)"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
             .foregroundColor: NSColor.white
@@ -664,8 +881,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // If user clicked inside toolbar subview, let SwiftUI handle it
+        // If user clicked inside toolbar or Studio Rail subview, let SwiftUI handle it
         if let toolbar = toolbarHostView, !toolbar.isHidden, toolbar.frame.contains(pt) {
+            super.mouseDown(with: event)
+            return
+        }
+        if let studioHost = studioHostView, !studioHost.isHidden, studioHost.frame.contains(pt) {
             super.mouseDown(with: event)
             return
         }
@@ -909,10 +1130,14 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers ?? ""
 
-        // Escape cancels overlay (or closes inline IA/Radar panels first)
+        // Escape cancels overlay (or closes inline Studio/Radar panels step by step)
         if event.keyCode == 53 { // Esc
             if activeTextField != nil {
                 cancelActiveText()
+            } else if studioRailState.isProviderPickerOpen {
+                studioRailState.isProviderPickerOpen = false
+            } else if studioRailState.voice.state.isListening {
+                studioRailState.voice.stopListening(commitFinal: false)
             } else if toolbarState.tickerDraft != nil {
                 toolbarState.tickerDraft = nil
                 layoutToolbar()
@@ -931,8 +1156,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // If the user is typing inside the inline IA prompt or Radar composer, let SwiftUI own keyboard events.
-        if toolbarState.isEditingAIPrompt || toolbarState.tickerDraft != nil {
+        // If the user is typing inside the Studio Rail prompt or Radar composer, let SwiftUI own keyboard events.
+        if studioRailState.isEditingPrompt || toolbarState.isEditingAIPrompt || toolbarState.tickerDraft != nil {
             super.keyDown(with: event)
             return
         }
@@ -1002,6 +1227,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             case "k":
                 if selectionRect != nil {
                     toolbarState.isAIDeckOpen.toggle()
+                    if toolbarState.isAIDeckOpen {
+                        refreshStudioProviders()
+                    } else {
+                        studioRailState.voice.stopListening(commitFinal: false)
+                        studioRailState.isProviderPickerOpen = false
+                    }
                     layoutToolbar()
                 }
                 return
@@ -1155,6 +1386,19 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         commitActiveTextIfNeeded()
         guard let sel = selectionRect?.standardized, sel.width >= 2, sel.height >= 2 else {
             return nil
+        }
+        if studioState.hasActiveEffects {
+            guard let rendered = SnapshotStudioCompositor.render(
+                sourceImage: capturedDisplay.image,
+                logicalBounds: bounds,
+                selectionRect: sel,
+                annotations: history.items,
+                relocations: relocations,
+                state: studioState
+            ) else {
+                return nil
+            }
+            return (rendered, sel)
         }
         guard let rendered = AnnotationRenderer.renderComposite(
             sourceImage: capturedDisplay.image,
@@ -2083,6 +2327,10 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             NSCursor.arrow.set()
             return
         }
+        if let studioHost = studioHostView, !studioHost.isHidden, studioHost.frame.contains(pt) {
+            NSCursor.arrow.set()
+            return
+        }
         guard let sel = selectionRect?.standardized else {
             NSCursor.crosshair.set()
             return
@@ -2101,9 +2349,437 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             NSCursor.crosshair.set()
         }
     }
+
+    // MARK: - Live AI Studio Execution
+
+    private func refreshStudioProviders() {
+        let options = SnapshotStudioProviderCatalog.discoverProviders()
+        studioProviderOptions = options
+        let choices = options.map { opt -> SnapshotStudioRailState.ProviderChoice in
+            var modelIDs = opt.models.map(\.id)
+            if !modelIDs.contains(opt.model) && !opt.model.isEmpty {
+                modelIDs.insert(opt.model, at: 0)
+            }
+            if opt.backend == .gemini && !modelIDs.contains("gemini-2.5-flash-image") {
+                modelIDs.append("gemini-2.5-flash-image")
+            }
+            if opt.backend == .openAI && !modelIDs.contains("gpt-image-1") {
+                modelIDs.append("gpt-image-1")
+            }
+            return SnapshotStudioRailState.ProviderChoice(
+                id: opt.id,
+                displayName: opt.displayName,
+                shortName: opt.shortName,
+                model: opt.model,
+                availableModels: Array(modelIDs.prefix(6)),
+                isConfigured: opt.isConfigured,
+                isLocal: opt.isLocal,
+                supportsVision: opt.supportsVision,
+                supportsImageGen: opt.supportsImageGen,
+                badge: opt.statusBadge
+            )
+        }
+        studioRailState.providers = choices
+        let savedBackend = SnapshotStudioProviderCatalog.selectedBackend()
+        if studioRailState.selectedProviderID.isEmpty {
+            if let saved = savedBackend,
+               let match = options.first(where: { $0.backend == saved && $0.isConfigured }) ?? options.first(where: { $0.backend == saved }) {
+                studioRailState.selectedProviderID = match.id
+                studioRailState.selectedModel = match.model
+            } else if let first = choices.first {
+                studioRailState.selectedProviderID = first.id
+                studioRailState.selectedModel = first.model
+            }
+        }
+        syncToolbarState()
+    }
+
+    private func runStudioPrompt(_ rawPrompt: String) {
+        let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let sel = selectionRect?.standardized, sel.width >= 8, sel.height >= 8 else { return }
+
+        studioRailState.voice.stopListening(commitFinal: false)
+        studioRailState.isProviderPickerOpen = false
+        studioRailState.appendMessage(StudioMessage(isUser: true, text: trimmed))
+        studioTask?.cancel()
+
+        let activeChoice = studioRailState.activeProvider
+        let activeOption = studioProviderOptions.first(where: { $0.id == activeChoice?.id })
+            ?? studioProviderOptions.first
+            ?? SnapshotStudioProviderCatalog.discoverProviders().first
+        let chosenModel = studioRailState.activeModelName.isEmpty
+            ? (activeOption?.model ?? MiniBoxAIBackend.splashLocal.defaultModel)
+            : studioRailState.activeModelName
+        let profile = MiniBoxAIProfile(
+            backend: activeOption?.backend ?? .splashLocal,
+            model: chosenModel,
+            endpointURL: activeOption?.endpointURL ?? MiniBoxAIBackend.splashLocal.defaultEndpointURL
+        )
+        let providerLabel = activeChoice.map { "\($0.shortName) · \(chosenModel)" } ?? profile.backend.shortName
+
+        studioRailState.isThinking = true
+        studioRailState.thinkingStatus = "Analisando captura com \(providerLabel)…"
+
+        let rawImage = capturedDisplay.image
+        let logicalBounds = bounds
+        let currentComposite = exportSelectionImage()?.0 ?? exportRawSelectionImage()?.0
+        let existingGuideMap = visionGuideMap
+        let wantsImageGen = Self.promptRequestsImageGeneration(trimmed)
+        let allowImageGen = (activeOption?.supportsImageGen ?? false) || wantsImageGen
+
+        studioTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.studioRailState.isThinking = false
+                self.studioRailState.thinkingStatus = ""
+            }
+            guard let screenshot = currentComposite else { return }
+
+            let guideMap: SnapshotVisionGuideMap
+            if let existing = existingGuideMap {
+                guideMap = existing
+            } else {
+                let analyzed = await SnapshotVisionGuideMap.analyze(
+                    cgImage: rawImage,
+                    logicalBounds: logicalBounds,
+                    selectionRect: sel
+                )
+                guard !Task.isCancelled else { return }
+                self.visionGuideMap = analyzed
+                self.toolbarState.visionElementCount = analyzed.elements.count
+                guideMap = analyzed
+            }
+
+            do {
+                var plan = try await SnapshotStudioAIDirector.plan(
+                    input: trimmed,
+                    screenshot: screenshot,
+                    elements: guideMap.elements,
+                    selectionRect: sel,
+                    profile: profile,
+                    allowImageGeneration: allowImageGen
+                )
+                guard !Task.isCancelled else { return }
+
+                // If the user explicitly asked for an image edit/generation while using a non-image-gen chat model,
+                // fulfill the `.generateImage` step via any configured Gemini/OpenAI key in MiniBoxAIKeyVault.
+                if plan.generatedImageData == nil,
+                   let genPrompt = Self.firstGenerateImagePrompt(in: plan.actions) {
+                    if let (imgBackend, imgKey) = Self.resolveAvailableImageGenCredentials(preferred: profile.backend) {
+                        self.studioRailState.thinkingStatus = "Gerando imagem com \(imgBackend.shortName)…"
+                        if let jpeg = try? Self.encodeJPEG(screenshot) {
+                            plan.generatedImageData = try? await SnapshotStudioImageGenerator.generateOrEdit(
+                                screenshotJPEG: jpeg,
+                                prompt: genPrompt,
+                                preferredBackend: imgBackend,
+                                apiKey: imgKey
+                            )
+                        }
+                    }
+                }
+                guard !Task.isCancelled else { return }
+
+                self.applyStudioPlan(plan, elements: guideMap.elements, selectionRect: sel, providerTag: providerLabel)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.studioRailState.appendMessage(
+                    StudioMessage(
+                        isUser: false,
+                        text: "Não consegui concluir com \(providerLabel): \(error.localizedDescription)",
+                        providerTag: providerLabel
+                    )
+                )
+            }
+        }
+    }
+
+    private func applyStudioPlan(
+        _ plan: SnapshotStudioPlan,
+        elements: [VisionUIElement],
+        selectionRect sel: CGRect,
+        providerTag: String
+    ) {
+        let beforeSnapshot = StudioTurnSnapshot(
+            annotations: history.items,
+            relocations: relocations,
+            studioState: studioState,
+            selectionRect: selectionRect
+        )
+
+        var pills: [String] = []
+        var artifacts: [StudioArtifactPreview] = []
+        var addedAnnotations: [Annotation] = []
+        var nextStep = history.nextStepNumber
+        var didMutateCanvas = false
+        var deferredExportTarget: String?
+
+        for action in plan.actions {
+            switch action {
+            case .addAnnotation:
+                if let ann = SnapshotStudioAIDirector.annotation(
+                    from: action,
+                    elements: elements,
+                    selectionRect: sel,
+                    defaultColor: toolbarState.activeColor,
+                    defaultStrokeWidth: toolbarState.strokeWidth,
+                    nextStepNumber: nextStep
+                ) {
+                    if case .stepBadge = ann.kind { nextStep += 1 }
+                    addedAnnotations.append(ann)
+                    didMutateCanvas = true
+                }
+
+            case .setSpotlight(let indices, let normalizedRects, let dimOpacity):
+                var rects = normalizedRects
+                for idx in indices {
+                    if let elRect = SnapshotStudioAIDirector.resolveElementRect(index: idx, elements: elements, selectionRect: sel) {
+                        rects.append(SnapshotSpotlightConfig.normalizedRect(elRect, in: sel))
+                    }
+                }
+                if !rects.isEmpty {
+                    studioState.spotlight = SnapshotSpotlightConfig(focusRects: rects, dimOpacity: dimOpacity)
+                    pills.append("🔦 Spotlight")
+                    didMutateCanvas = true
+                }
+
+            case .clearSpotlight:
+                studioState.spotlight = nil
+                pills.append("Spotlight removido")
+                didMutateCanvas = true
+
+            case .setStudioFrame(let backdropRaw, let title, let caption, let aspectRaw, let windowChrome):
+                if !backdropRaw.isEmpty, let parsed = SnapshotStudioBackdrop(rawValue: backdropRaw.lowercased()) {
+                    studioState.frame.backdrop = parsed
+                }
+                if let title { studioState.frame.title = title }
+                if let caption { studioState.frame.caption = caption }
+                if let aspectRaw, let ratio = Self.parseAspectRatio(aspectRaw) {
+                    studioState.frame.aspectRatio = ratio
+                }
+                if let windowChrome { studioState.frame.showWindowChrome = windowChrome }
+                if studioState.frame.backdrop == .none && studioState.frame.aspectRatio == .auto
+                    && studioState.frame.displayTitle == nil && studioState.frame.displayCaption == nil
+                    && !studioState.frame.showWindowChrome {
+                    pills.append("Sem fundo")
+                } else {
+                    pills.append("✨ Fundo \(studioState.frame.backdrop == .none ? "Card" : studioState.frame.backdrop.title)")
+                }
+                didMutateCanvas = true
+
+            case .adjustImage(let brightness, let contrast, let saturation, let sharpen, let grayscale, let invert):
+                if let brightness { studioState.adjustments.brightness = brightness }
+                if let contrast { studioState.adjustments.contrast = contrast }
+                if let saturation { studioState.adjustments.saturation = saturation }
+                if let sharpen { studioState.adjustments.sharpen = sharpen }
+                if let grayscale { studioState.adjustments.grayscale = grayscale }
+                if let invert { studioState.adjustments.invert = invert }
+                rebuildStudioPreviewImage()
+                pills.append("🎛️ Ajuste imagem")
+                didMutateCanvas = true
+
+            case .cropTo(let indices, let normalizedRect):
+                var cropUnion = CGRect.null
+                for idx in indices {
+                    if let elRect = SnapshotStudioAIDirector.resolveElementRect(index: idx, elements: elements, selectionRect: sel) {
+                        cropUnion = cropUnion.union(elRect)
+                    }
+                }
+                if let n = normalizedRect {
+                    let logical = CGRect(
+                        x: sel.minX + n.minX * sel.width,
+                        y: sel.minY + n.minY * sel.height,
+                        width: n.width * sel.width,
+                        height: n.height * sel.height
+                    )
+                    cropUnion = cropUnion.union(logical)
+                }
+                if !cropUnion.isNull, cropUnion.width >= 16, cropUnion.height >= 16 {
+                    let padded = cropUnion.insetBy(dx: -12, dy: -12).intersection(bounds)
+                    selectionRect = padded
+                    ghostCurrentRawImage = nil
+                    scheduleVisionGuideAnalysis()
+                    pills.append("✂️ Recortado")
+                    didMutateCanvas = true
+                }
+
+            case .relocate(let elementIndex, let normalizedRect, let dx, let dy, let label):
+                let sourceRect: CGRect? = elementIndex.flatMap {
+                    SnapshotStudioAIDirector.resolveElementRect(index: $0, elements: elements, selectionRect: sel)
+                } ?? normalizedRect.map { n in
+                    CGRect(
+                        x: sel.minX + n.minX * sel.width,
+                        y: sel.minY + n.minY * sel.height,
+                        width: n.width * sel.width,
+                        height: n.height * sel.height
+                    )
+                }
+                if let src = sourceRect {
+                    let dxPt = abs(dx) <= 1.0 && abs(dy) <= 1.0 ? CGFloat(dx) * sel.width : CGFloat(dx)
+                    let dyPt = abs(dx) <= 1.0 && abs(dy) <= 1.0 ? CGFloat(dy) * sel.height : CGFloat(dy)
+                    let target = src.offsetBy(dx: dxPt, dy: dyPt)
+                    relocations.append(VisualRelocationProposal(sourceRect: src, targetRect: target, elementLabel: label))
+                    pills.append("↔ Realocação")
+                    didMutateCanvas = true
+                }
+
+            case .createArtifact(let kind, let title, let content):
+                artifacts.append(StudioArtifactPreview(kind: kind, title: title, content: content))
+                pills.append("📄 \(title)")
+
+            case .generateImage(let prompt):
+                if let data = plan.generatedImageData, let cgImage = Self.decodeCGImage(from: data) {
+                    artifacts.append(StudioArtifactPreview(kind: "image", title: "Imagem gerada", content: prompt, image: cgImage))
+                    pills.append("🖼️ Imagem gerada")
+                } else {
+                    pills.append("Configure chave Gemini/OpenAI p/ gerar imagem")
+                }
+
+            case .clearAnnotations:
+                history.clear()
+                relocations.removeAll()
+                pills.append("Desenhos limpos")
+                didMutateCanvas = true
+
+            case .resetStudio:
+                studioState = SnapshotStudioState()
+                studioAdjustedImage = nil
+                pills.append("Estúdio resetado")
+                didMutateCanvas = true
+
+            case .undoLast:
+                performUndo()
+                pills.append("↩ Desfeito")
+
+            case .export(let target):
+                deferredExportTarget = target
+            }
+        }
+
+        if !addedAnnotations.isEmpty {
+            history.commit { $0.append(contentsOf: addedAnnotations) }
+            pills.insert("✓ \(addedAnnotations.count) anotaç\(addedAnnotations.count == 1 ? "ão" : "ões")", at: 0)
+        }
+
+        // If a Studio Frame was just applied, include a crisp inline preview card right in the chat!
+        if studioState.frame.isActive,
+           plan.actions.contains(where: { if case .setStudioFrame = $0 { return true }; return false }),
+           let rendered = exportSelectionImage()?.0 {
+            let label = "Prévia · \(studioState.frame.backdrop == .none ? "Card Estúdio" : studioState.frame.backdrop.title)"
+            artifacts.insert(StudioArtifactPreview(kind: "image", title: label, content: label, image: rendered), at: 0)
+        }
+
+        let messageID = UUID()
+        if didMutateCanvas {
+            studioUndoSnapshots[messageID] = beforeSnapshot
+        }
+
+        let replyText = plan.replyPTBR.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (pills.isEmpty ? "Pronto." : "Aplicado na captura.")
+            : plan.replyPTBR
+
+        studioRailState.appendMessage(
+            StudioMessage(
+                id: messageID,
+                isUser: false,
+                text: replyText,
+                providerTag: providerTag,
+                appliedActionPills: pills,
+                artifacts: artifacts,
+                canUndo: didMutateCanvas
+            )
+        )
+
+        syncToolbarState()
+        needsDisplay = true
+
+        if let target = deferredExportTarget {
+            switch target {
+            case "copy": triggerCopy()
+            case "save": triggerSave()
+            case "radar": triggerSendToTicker()
+            case "chat": triggerAskPrism()
+            default: break
+            }
+        }
+    }
+
+    private func undoStudioTurn(messageID: UUID) {
+        guard let snap = studioUndoSnapshots.removeValue(forKey: messageID) else {
+            performUndo()
+            return
+        }
+        history.replaceLive(snap.annotations)
+        relocations = snap.relocations
+        studioState = snap.studioState
+        if let sel = snap.selectionRect {
+            selectionRect = sel
+        }
+        rebuildStudioPreviewImage()
+        syncToolbarState()
+        needsDisplay = true
+        ToastHUD.shared.show(title: "Edição da IA desfeita", symbolName: "arrow.uturn.backward", accent: MiniBoxTheme.signalAmber, duration: 1.8)
+    }
+
+    private func rebuildStudioPreviewImage() {
+        guard !studioState.adjustments.isIdentity, let (raw, _) = exportRawSelectionImage() else {
+            studioAdjustedImage = nil
+            return
+        }
+        let base = (studioState.overrideImage != nil && !studioState.showOriginalComparison) ? studioState.overrideImage! : raw
+        studioAdjustedImage = SnapshotImageAdjustments.apply(studioState.adjustments, to: base)
+    }
+
+    private static func parseAspectRatio(_ raw: String) -> SnapshotAspectRatio? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "auto": return .auto
+        case "16:9", "widescreen", "widescreen16x9": return .widescreen16x9
+        case "4:3", "classic4x3": return .classic4x3
+        case "1:1", "square", "square1x1", "quadrado": return .square1x1
+        case "9:16", "vertical", "vertical9x16", "stories": return .vertical9x16
+        default: return nil
+        }
+    }
+
+    private static func promptRequestsImageGeneration(_ text: String) -> Bool {
+        let lower = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+        let cues = ["gerar imagem", "gere uma imagem", "crie uma imagem", "criar imagem", "edite a imagem",
+                    "editar imagem", "transforme em", "transformar em", "restyle", "ilustracao", "gera imagem"]
+        return cues.contains { lower.contains($0) }
+    }
+
+    private static func firstGenerateImagePrompt(in actions: [SnapshotStudioAction]) -> String? {
+        for case let .generateImage(prompt) in actions { return prompt }
+        return nil
+    }
+
+    private static func resolveAvailableImageGenCredentials(preferred: MiniBoxAIBackend) -> (MiniBoxAIBackend, String)? {
+        let order: [MiniBoxAIBackend] = preferred == .openAI ? [.openAI, .gemini] : [.gemini, .openAI]
+        for backend in order {
+            let profile = MiniBoxAIProfile(backend: backend)
+            if let key = profile.resolvedAPIKey(), !key.isEmpty {
+                return (backend, key)
+            }
+        }
+        return nil
+    }
+
+    private static func encodeJPEG(_ image: CGImage) throws -> Data {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else {
+            throw SnapshotStudioDirectorError.invalidImage
+        }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.86] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw SnapshotStudioDirectorError.invalidImage }
+        return data as Data
+    }
+
+    private static func decodeCGImage(from data: Data) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    }
 }
 
-/// Ensures toolbar buttons and the inline IA Deck respond on the very first click inside a non-activating `.screenSaver` overlay.
+/// Ensures toolbar buttons and the inline IA Studio Rail respond on the very first click inside a non-activating `.screenSaver` overlay.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

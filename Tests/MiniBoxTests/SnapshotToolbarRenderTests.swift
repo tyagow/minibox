@@ -62,8 +62,8 @@ struct SnapshotToolbarRenderTests {
         #expect(img.height >= 200)
     }
 
-    @Test("Inline IA & Superpoderes Deck renders directly inside the overlay with all frontier tools")
-    func inlineAIDeckRenders() throws {
+    @Test("Toolbar Estúdio IA toggle activates cleanly and Studio Rail renders all frontier tools")
+    func inlineStudioRailRenders() throws {
         let state = CaptureToolbarState()
         state.isAIDeckOpen = true
         state.smartGeometryEnabled = true
@@ -73,14 +73,24 @@ struct SnapshotToolbarRenderTests {
         state.stitchedCount = 1
         state.relocationCount = 1
         state.hoveredTooltip = CaptureHoverTooltip(
-            "Arraste a Correção",
-            keycap: "⌘⇧+arrastar",
-            detail: "Arrasta o elemento fotografado e mede Δx / Δy exato em pt"
+            "Estúdio IA ao vivo",
+            keycap: "K",
+            detail: "Chat com voz + seletor de provider para editar, anotar, criar imagens e usar superpoderes"
         )
 
-        let img = try renderPNG(FloatingToolbarView(state: state, compact: false), name: "snapshot-toolbar-ai-deck-open")
-        #expect(img.width >= 1000)
-        #expect(img.height >= 500)
+        let barImg = try renderPNG(FloatingToolbarView(state: state, compact: false), name: "snapshot-toolbar-studio-active")
+        #expect(barImg.width >= 1000)
+        #expect(barImg.height >= 200)
+
+        let rail = SnapshotStudioRailState()
+        rail.visionElementCount = 9
+        rail.stepBadgeCount = 3
+        rail.stitchedCount = 1
+        rail.relocationCount = 1
+        rail.hasGhostReference = true
+        let railImg = try renderPNG(SnapshotStudioChatView(state: rail), name: "snapshot-studio-rail-live")
+        #expect(railImg.width >= 600)
+        #expect(railImg.height >= 600)
     }
 
     @Test("Inline Radar composer renders inside the overlay without AppKit sheet z-order trap")

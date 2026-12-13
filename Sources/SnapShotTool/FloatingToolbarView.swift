@@ -30,7 +30,7 @@ public final class CaptureToolbarState {
     // Instant in-overlay Obsidian hover tooltip (works reliably on .screenSaver non-activating panels)
     public var hoveredTooltip: CaptureHoverTooltip?
 
-    // Inline IA & Superpoderes Deck (replaces AppKit Menu which renders behind .screenSaver)
+    // Live Studio Rail toggle (rendered as sleek docked Obsidian side rail by CaptureCanvasView)
     public var isAIDeckOpen: Bool = false
     public var aiInstructionText: String = ""
     public var isEditingAIPrompt: Bool = false
@@ -84,7 +84,6 @@ public final class CaptureToolbarState {
 struct FloatingToolbarView: View {
     @Bindable var state: CaptureToolbarState
     let compact: Bool
-    @FocusState private var promptFocused: Bool
 
     private let strokePresets: [CGFloat] = [2.5, 4.0, 7.0, 11.0]
 
@@ -97,11 +96,6 @@ struct FloatingToolbarView: View {
 
             mainToolbarCard
 
-            if state.isAIDeckOpen {
-                aiSuperpowersDeck
-                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-            }
-
             if let draft = state.tickerDraft {
                 InlineRadarComposerCard(draft: draft) {
                     state.tickerDraft = nil
@@ -111,14 +105,8 @@ struct FloatingToolbarView: View {
             }
         }
         .fixedSize()
-        .onChange(of: state.isAIDeckOpen) { _, _ in
-            state.onLayoutInvalidated?()
-        }
         .onChange(of: state.tickerDraft != nil) { _, _ in
             state.onLayoutInvalidated?()
-        }
-        .onChange(of: promptFocused) { _, focused in
-            state.isEditingAIPrompt = focused
         }
     }
 
@@ -407,29 +395,26 @@ struct FloatingToolbarView: View {
             HStack(spacing: 4) {
                 Image(systemName: "sparkles.rectangle.stack")
                     .font(.system(size: 12, weight: .semibold))
-                Text("IA")
+                Text("Estúdio IA")
                     .font(.system(size: 11, weight: .bold))
-                Image(systemName: state.isAIDeckOpen ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .opacity(0.8)
             }
-            .foregroundStyle(state.isAIDeckOpen || hasActiveSuperpower ? Color.white : Color(red: 0.80, green: 0.75, blue: 1.0))
-            .padding(.horizontal, 8)
+            .foregroundStyle(state.isAIDeckOpen || hasActiveSuperpower ? Color.white : Color(red: 0.84, green: 0.80, blue: 1.0))
+            .padding(.horizontal, 9)
             .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                     .fill(
                         state.isAIDeckOpen
                             ? Color(red: 0.45, green: 0.36, blue: 0.94)
-                            : (hasActiveSuperpower ? Color.mint.opacity(0.24) : Color(red: 0.48, green: 0.40, blue: 0.96, opacity: 0.22))
+                            : (hasActiveSuperpower ? Color.mint.opacity(0.24) : Color(red: 0.48, green: 0.40, blue: 0.96, opacity: 0.24))
                     )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                     .strokeBorder(
                         state.isAIDeckOpen
-                            ? Color.white.opacity(0.32)
-                            : Color(red: 0.68, green: 0.62, blue: 1.0, opacity: 0.45),
+                            ? Color.white.opacity(0.35)
+                            : Color(red: 0.68, green: 0.62, blue: 1.0, opacity: 0.48),
                         lineWidth: 0.85
                     )
             )
@@ -437,267 +422,9 @@ struct FloatingToolbarView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            setTooltip(hovering ? CaptureHoverTooltip("Painel de IA & Superpoderes", keycap: "K", detail: "Prompt rápido, Extrair, Legenda 1-2-3, Costura, Fantasma, Vigia, Raio-X e Mover") : nil)
+            setTooltip(hovering ? CaptureHoverTooltip("Estúdio IA ao vivo", keycap: "K", detail: "Chat com voz + seletor de provider para editar, anotar, criar imagens e usar superpoderes") : nil)
         }
-        .accessibilityLabel("Painel de IA e Superpoderes (K)")
-    }
-
-    // MARK: - Inline Obsidian IA & Superpoderes Deck (100% visible at .screenSaver level)
-
-    private var aiSuperpowersDeck: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // 1. Direct AI Prompt Row (2b)
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.72, green: 0.66, blue: 1.0))
-                TextField("Pergunta ou instrução pra IA sobre este recorte…", text: $state.aiInstructionText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
-                    .focused($promptFocused)
-                    .onSubmit {
-                        state.onAskPrism?()
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(promptFocused ? Color(red: 0.68, green: 0.62, blue: 1.0).opacity(0.75) : Color.white.opacity(0.12), lineWidth: 0.9)
-                    )
-
-                deckPillButton("Chat", symbol: "arrow.up.circle.fill", accent: Color(red: 0.56, green: 0.48, blue: 1.0)) {
-                    state.onAskPrism?()
-                }
-                .onHover { setTooltip($0 ? CaptureHoverTooltip("Enviar ao Chat (IA)", keycap: "⌘I", detail: "Envia a imagem anotada + OCR focado + sua instrução") : nil) }
-
-                deckPillButton("Radar", symbol: "dot.radiowaves.left.and.right", accent: .mint) {
-                    state.onSendToTicker?()
-                }
-                .onHover { setTooltip($0 ? CaptureHoverTooltip("Mandar ao Radar", detail: "Abre o card estruturado para publicar no Veto Radar") : nil) }
-            }
-
-            // 2. Structured Extract (2c) + Step Review (2d)
-            VStack(alignment: .leading, spacing: 5) {
-                deckSectionLabel("EXTRAIR & REVISÃO (VISION LOCAL · 0 MS DE REDE)")
-                HStack(spacing: 6) {
-                    ForEach(SnapshotExtractMode.allCases) { mode in
-                        deckTile(
-                            title: mode.title,
-                            symbol: mode.symbolName,
-                            keycap: nil,
-                            tint: Color(red: 0.44, green: 0.86, blue: 1.0),
-                            isActive: false,
-                            tooltip: CaptureHoverTooltip("Extrair \(mode.title)", detail: "Reconhece via Apple Vision e copia limpo pro clipboard")
-                        ) {
-                            state.onExtractStructured?(mode)
-                        }
-                    }
-
-                    let badgeSuffix = state.stepBadgeCount > 0 ? " (\(state.stepBadgeCount))" : ""
-                    deckTile(
-                        title: "Legenda 1,2,3\(badgeSuffix)",
-                        symbol: "list.number",
-                        keycap: "N",
-                        tint: .mint,
-                        isActive: state.stepBadgeCount > 0,
-                        tooltip: CaptureHoverTooltip("Legenda automática 1, 2, 3", detail: "Lê o texto sob cada pino numerado e copia bullets de review")
-                    ) {
-                        state.onCopyStepReview?()
-                    }
-                }
-            }
-
-            // 3. Frontier Capture Superpowers (2e, 2f, 2g, 2h, 2i, 2j) — 3x2 grid so zero labels ever truncate!
-            VStack(alignment: .leading, spacing: 5) {
-                deckSectionLabel("SUPERPODERES DE CAPTURA")
-                let columns = [
-                    GridItem(.flexible(), spacing: 6),
-                    GridItem(.flexible(), spacing: 6),
-                    GridItem(.flexible(), spacing: 6)
-                ]
-                LazyVGrid(columns: columns, spacing: 6) {
-                    deckTile(
-                        title: "Auto-Enquadrar",
-                        symbol: "viewfinder.rectangular",
-                        keycap: "F",
-                        tint: Color(red: 0.44, green: 0.86, blue: 1.0),
-                        isActive: false,
-                        tooltip: CaptureHoverTooltip("Auto-Enquadrar", keycap: "F", detail: "Enquadra o card/bloco principal com margem simétrica de 16 pt")
-                    ) {
-                        state.onAutoFrame?()
-                    }
-
-                    deckTile(
-                        title: state.stitchedCount > 0 ? "Costura (\(state.stitchedCount + 1))" : "Costura",
-                        symbol: "rectangle.stack.badge.plus",
-                        keycap: "⌘",
-                        tint: Color(red: 0.42, green: 0.86, blue: 1.0),
-                        isActive: state.stitchedCount > 0,
-                        tooltip: CaptureHoverTooltip("Costura Multi-Monitor", keycap: "⌘+arrastar", detail: "Guarda este recorte e junta até 4 recortes em uma única imagem")
-                    ) {
-                        state.onStitchAdd?()
-                    }
-
-                    deckTile(
-                        title: state.ghostActive ? "Fantasma ON" : "Fantasma",
-                        symbol: "square.on.square.intersection.dashed",
-                        keycap: "D",
-                        tint: .orange,
-                        isActive: state.ghostActive,
-                        disabled: !state.hasGhostReference && !state.ghostActive,
-                        tooltip: CaptureHoverTooltip(
-                            "Fantasma · Antes/Depois",
-                            keycap: "D",
-                            detail: state.hasGhostReference
-                                ? "Sobrepõe o último print com cortina interativa e contorno de diffs"
-                                : "Copie ou fixe (⌘P) um print antes para habilitar comparação"
-                        )
-                    ) {
-                        state.onToggleGhost?()
-                    }
-
-                    deckTile(
-                        title: state.isWatchingRegion ? "Parar Vigia" : "Vigia → Radar",
-                        symbol: state.isWatchingRegion ? "eye.slash" : "eye.trianglebadge.exclamationmark",
-                        keycap: "W",
-                        tint: .mint,
-                        isActive: state.isWatchingRegion,
-                        tooltip: CaptureHoverTooltip("Vigia de Região", keycap: "W", detail: "Monitora a cada 2s (15 min) e alerta o Radar com OCR antes→depois")
-                    ) {
-                        if state.isWatchingRegion {
-                            state.onStopWatch?()
-                        } else {
-                            state.onStartWatch?()
-                        }
-                    }
-
-                    deckTile(
-                        title: "Raio-X AX",
-                        symbol: "scope",
-                        keycap: "X",
-                        tint: Color(red: 0.72, green: 0.64, blue: 1.0),
-                        isActive: state.probeSnapshot != nil,
-                        tooltip: CaptureHoverTooltip("Raio-X do Elemento", keycap: "X", detail: "Lê Accessibility API + OCR visível e detecta divergência de rótulo")
-                    ) {
-                        state.onProbeElement?()
-                    }
-
-                    deckTile(
-                        title: state.relocationCount > 0 ? "Mover (\(state.relocationCount))" : "Arraste Correção",
-                        symbol: "arrow.up.and.down.and.arrow.left.and.right",
-                        keycap: "⌘⇧",
-                        tint: .mint,
-                        isActive: state.isRelocateMode || state.relocationCount > 0,
-                        tooltip: CaptureHoverTooltip("Arraste a Correção", keycap: "⌘⇧+arrastar", detail: "Arrasta o elemento fotografado e mede Δx / Δy exato em pt")
-                    ) {
-                        state.onToggleRelocateMode?()
-                    }
-                }
-
-                // Secondary quick clear/copy controls when active
-                if state.stitchedCount > 0 || state.relocationCount > 0 || state.probeSnapshot != nil {
-                    HStack(spacing: 8) {
-                        if state.stitchedCount > 0 {
-                            deckMicroAction("Limpar costura (\(state.stitchedCount))", tint: .orange) {
-                                state.onStitchClear?()
-                            }
-                        }
-                        if state.relocationCount > 0 {
-                            deckMicroAction("Limpar realocações (\(state.relocationCount))", tint: .orange) {
-                                state.onClearRelocations?()
-                            }
-                        }
-                        if state.probeSnapshot != nil {
-                            deckMicroAction("Copiar ficha Raio-X", tint: Color(red: 0.72, green: 0.64, blue: 1.0)) {
-                                state.onCopyProbeReport?()
-                            }
-                        }
-                    }
-                    .padding(.top, 2)
-                }
-            }
-        }
-        .frame(width: 680, alignment: .leading)
-        .miniAppFloatingCard(
-            cornerRadius: MiniBoxTheme.radiusLG - 2,
-            showsDragHandle: false,
-            darkChrome: true,
-            padding: EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
-        )
-    }
-
-    private func deckSectionLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 9.5, weight: .bold))
-            .tracking(0.6)
-            .foregroundStyle(.white.opacity(0.48))
-    }
-
-    private func deckTile(
-        title: String,
-        symbol: String,
-        keycap: String?,
-        tint: Color,
-        isActive: Bool,
-        disabled: Bool = false,
-        tooltip: CaptureHoverTooltip,
-        action: @escaping () -> Void
-    ) -> some View {
-        HUDDeckTileButton(
-            title: title,
-            symbol: symbol,
-            keycap: keycap,
-            tint: tint,
-            isActive: isActive,
-            disabled: disabled,
-            tooltip: tooltip,
-            onHoverChanged: { setTooltip($0) },
-            action: action
-        )
-    }
-
-    private func deckPillButton(_ title: String, symbol: String, accent: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(accent.opacity(0.85))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func deckMicroAction(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(tint)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(tint.opacity(0.14))
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(tint.opacity(0.35), lineWidth: 0.75)
-                )
-        }
-        .buttonStyle(.plain)
+        .accessibilityLabel("Estúdio IA ao vivo (K)")
     }
 
     private func toolTooltip(for tool: AnnotationTool) -> CaptureHoverTooltip {
@@ -768,75 +495,6 @@ struct FloatingToolbarView: View {
 }
 
 // MARK: - HUD Interactive Controls
-
-private struct HUDDeckTileButton: View {
-    let title: String
-    let symbol: String
-    let keycap: String?
-    let tint: Color
-    let isActive: Bool
-    let disabled: Bool
-    let tooltip: CaptureHoverTooltip
-    let onHoverChanged: (CaptureHoverTooltip?) -> Void
-    let action: () -> Void
-
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(disabled ? .white.opacity(0.28) : (isActive ? .white : tint))
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(disabled ? .white.opacity(0.32) : .white.opacity(isHovering || isActive ? 0.98 : 0.88))
-                    .lineLimit(1)
-                if let keycap {
-                    Text(keycap)
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(disabled ? .white.opacity(0.25) : .white.opacity(0.75))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(Color.white.opacity(0.12))
-                        )
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        isActive
-                            ? tint.opacity(0.28)
-                            : (isHovering && !disabled ? Color.white.opacity(0.12) : Color.white.opacity(0.055))
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(
-                        isActive
-                            ? tint.opacity(0.65)
-                            : (isHovering && !disabled ? tint.opacity(0.45) : Color.white.opacity(0.10)),
-                        lineWidth: 0.85
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .onHover { hovering in
-            withAnimation(MiniBoxTheme.hoverAnimation) {
-                isHovering = hovering
-            }
-            onHoverChanged(hovering ? tooltip : nil)
-        }
-        .accessibilityLabel(tooltip.title)
-    }
-}
 
 private struct HUDToolButton: View {
     let symbol: String
