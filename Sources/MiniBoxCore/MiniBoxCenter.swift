@@ -64,10 +64,10 @@ struct MiniBoxCenterLayout: Equatable {
         self.dot = dot
         self.area = area
         self.scale = scale
-        let pitch = 50 * scale, middle = CGFloat(count - 1) / 2, edge = 26 * scale
+        let pitch = 46 * scale, middle = CGFloat(count - 1) / 2, edge = 24 * scale
         // Toward the larger free side.
         let inX: CGFloat = dot.x < area.midX ? 1 : -1, inY: CGFloat = dot.y < area.midY ? 1 : -1
-        let ring = max(82, CGFloat(count) * 10.5) * scale
+        let ring = max(62, CGFloat(count) * 7.6) * scale
         let roomX = min(dot.x - area.minX, area.maxX - dot.x), roomY = min(dot.y - area.minY, area.maxY - dot.y)
         let isOpenX = roomX >= ring + (28 + Self.restingName) * scale, isOpenY = roomY >= ring + 74 * scale
         let halfColumn = middle * pitch + edge
@@ -87,11 +87,11 @@ struct MiniBoxCenterLayout: Equatable {
             }
         } else if isOpenX {
             form = .row
-            let step = 84 * scale, half = middle * step + step / 2
+            let step = 62 * scale, half = middle * step + step / 2
             let move = shift(dot.x - half, dot.x + half, area.minX, area.maxX)
             slots = (0..<count).map { index in
                 let offset = CGFloat(index) - middle
-                return Slot(point: CGPoint(x: dot.x + offset * step + move, y: dot.y + inY * (52 + 24 * bend(offset)) * scale),
+                return Slot(point: CGPoint(x: dot.x + offset * step + move, y: dot.y + inY * (44 + 16 * bend(offset)) * scale),
                             name: inY > 0 ? .above : .below)
             }
         } else if roomY >= halfColumn * 0.6 {
@@ -99,14 +99,14 @@ struct MiniBoxCenterLayout: Equatable {
             let move = shift(dot.y - halfColumn, dot.y + halfColumn, area.minY, area.maxY)
             slots = (0..<count).map { index in
                 let offset = CGFloat(index) - middle
-                return Slot(point: CGPoint(x: dot.x + inX * (58 + 46 * bend(offset)) * scale, y: dot.y - offset * pitch + move),
+                return Slot(point: CGPoint(x: dot.x + inX * (46 + 24 * bend(offset)) * scale, y: dot.y - offset * pitch + move),
                             name: inX > 0 ? .right : .left)
             }
         } else {
             form = .fan
             slots = (0..<count).map { index in
                 let turn = CGFloat(index) / CGFloat(max(1, count - 1)) * .pi / 2
-                return Slot(point: CGPoint(x: dot.x + inX * (56 + 74 * cos(turn)) * scale, y: dot.y + inY * CGFloat(index) * pitch),
+                return Slot(point: CGPoint(x: dot.x + inX * (44 + 42 * cos(turn)) * scale, y: dot.y + inY * CGFloat(index) * pitch),
                             name: inX > 0 ? .right : .left)
             }
         }
@@ -171,15 +171,15 @@ struct MiniBoxCenterMotion {
         age += time
         var moves = false
         for index in drops.indices where layout.slots.indices.contains(index) {
-            let waits = isOpen && age < Double(index) * 0.018
+            let waits = isOpen && age < Double(index) * 0.013
             let lives = isOpen && !waits && !gone.contains(index)
             let goal = lives ? rest(index, layout, hot: isCalm ? nil : hot, pointer: pointer) : layout.dot
-            let size = !lives ? 0 : waiting.contains(index) ? 0.55 : 1 + (isCalm ? 0 : lift(index, layout, hot: hot, pointer: pointer))
+            let size = !lives ? 0 : waiting.contains(index) ? 0.58 : 1 + (isCalm ? 0 : lift(index, layout, hot: hot, pointer: pointer))
             var drop = drops[index]
             if isCalm {
                 drop = Drop(point: goal, size: size, name: drop.name)
             } else {
-                let speed = CGFloat(2 * Double.pi / (isOpen ? 0.42 : 0.24)), damping: CGFloat = isOpen ? 0.74 : 1
+                let speed = CGFloat(2 * Double.pi / (isOpen ? 0.30 : 0.19)), damping: CGFloat = isOpen ? 0.66 : 0.96
                 let dt = CGFloat(time) / CGFloat(parts)
                 for _ in 0..<parts {
                     drop.velocity.dx += (speed * speed * (goal.x - drop.point.x) - 2 * damping * speed * drop.velocity.dx) * dt
@@ -190,8 +190,8 @@ struct MiniBoxCenterMotion {
                     drop.size += drop.sizeVelocity * dt
                 }
             }
-            let named = lives && showsNames && !waiting.contains(index) && drop.size > 0.7
-            drop.name = min(1, max(0, drop.name + CGFloat(time / (named ? 0.2 : -0.1))))
+            let named = lives && showsNames && !waiting.contains(index) && drop.size > 0.65
+            drop.name = min(1, max(0, drop.name + CGFloat(time / (named ? 0.15 : -0.08))))
             let isAtRest = hypot(goal.x - drop.point.x, goal.y - drop.point.y) < 0.08 && hypot(drop.velocity.dx, drop.velocity.dy) < 1
                 && abs(size - drop.size) < 0.002 && drop.name == (named ? 1 : 0)
             if isAtRest { drop = Drop(point: goal, size: size, name: drop.name) }
@@ -209,19 +209,19 @@ struct MiniBoxCenterMotion {
         if index == hot {
             guard let pointer else { return home }
             let x = pointer.x - home.x, y = pointer.y - home.y, far = max(1, hypot(x, y) / (40 * s))
-            return CGPoint(x: home.x + x / far * 0.2, y: home.y + y / far * 0.2)
+            return CGPoint(x: home.x + x / far * 0.26, y: home.y + y / far * 0.26)
         }
         let x = home.x - center.x, y = home.y - center.y, length = max(1, hypot(x, y))
         let near = pointer == nil ? 1 : max(0, 1 - layout.distance(hot, to: pointer ?? center) / (40 * s))
-        let push = 11 * s * exp(-(length - 50 * s) / (60 * s)) * near
+        let push = 12 * s * exp(-(length - 46 * s) / (56 * s)) * near
         return CGPoint(x: home.x + x / length * push, y: home.y + y / length * push)
     }
 
     private func lift(_ index: Int, _ layout: MiniBoxCenterLayout, hot: Int?, pointer: CGPoint?) -> CGFloat {
         guard hot != nil else { return 0 }
-        guard let pointer else { return index == hot ? 0.26 : 0 }
+        guard let pointer else { return index == hot ? 0.30 : 0 }
         let gap = layout.distance(index, to: pointer) / (30 * layout.scale)
-        return 0.26 * exp(-gap * gap / 2)
+        return 0.30 * exp(-gap * gap / 2)
     }
 }
 
@@ -284,7 +284,7 @@ struct MiniBoxCenterDot: View {
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: isActive)
         .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.7), value: model.badge)
-        .accessibilityLabel("Central do MiniBox")
+        .accessibilityLabel("Central do Veto")
         .accessibilityValue(waiting ? "\(model.badge) esperando você" : "")
     }
 
@@ -305,8 +305,12 @@ struct MiniBoxCenterBloom: View {
     var body: some View {
         if let layout = model.layout, model.drops.count == model.actions.count, layout.slots.count == model.actions.count {
             let points = model.drops.map { local($0.point, layout) }
+            let openProgress = max(0, min(1, model.drops.first?.size ?? 0))
             ZStack(alignment: .topLeading) {
                 liquid(layout, points)
+                if model.isOpen, !reduceMotion {
+                    bloomHalo(layout, progress: openProgress)
+                }
                 if let subject = model.subject { hub(subject, layout) }
                 if let hot = model.hot, points.indices.contains(hot), model.isOpen {
                     thread(layout, to: points[hot], color: model.actions[hot].color)
@@ -366,18 +370,45 @@ struct MiniBoxCenterBloom: View {
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    /// A line of light from the dot to the action under the pointer.
+    /// Soft luminous halo expanding smoothly from the dot as the liquid drops bloom outward.
+    private func bloomHalo(_ layout: MiniBoxCenterLayout, progress: CGFloat) -> some View {
+        let center = local(layout.dot, layout)
+        let ringSize = (36 + progress * 86) * layout.scale
+        let fade = max(0, min(1, (1 - abs(progress - 0.55) * 1.45))) * 0.42
+        return Circle()
+            .stroke(
+                LinearGradient(colors: [Ink.radar, Ink.chat, MiniBoxTheme.signalGreen], startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 1.5 * layout.scale
+            )
+            .frame(width: ringSize, height: ringSize)
+            .blur(radius: 1.2 * layout.scale)
+            .opacity(fade)
+            .position(center)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// A dual-layer luminous fiber from the dot to the action under the pointer.
     private func thread(_ layout: MiniBoxCenterLayout, to end: CGPoint, color: Color) -> some View {
         let start = local(layout.dot, layout)
         let isSideways = layout.form == .column || layout.form == .fan
         let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        return Path { path in
+        let curve = Path { path in
             path.move(to: start)
             path.addCurve(to: end, control1: isSideways ? CGPoint(x: middle.x, y: start.y) : CGPoint(x: start.x, y: middle.y),
                           control2: isSideways ? CGPoint(x: middle.x, y: end.y) : CGPoint(x: end.x, y: middle.y))
         }
-        .stroke(color.opacity(0.9), style: StrokeStyle(lineWidth: 2 * layout.scale, lineCap: .round))
-        .shadow(color: color.opacity(0.8), radius: 5 * layout.scale)
+        return ZStack {
+            curve
+                .stroke(color.opacity(0.32), style: StrokeStyle(lineWidth: 7 * layout.scale, lineCap: .round))
+                .blur(radius: 4 * layout.scale)
+            curve
+                .stroke(
+                    LinearGradient(colors: [color.opacity(0.65), color, .white.opacity(0.95)], startPoint: .leading, endPoint: .trailing),
+                    style: StrokeStyle(lineWidth: 2.2 * layout.scale, lineCap: .round)
+                )
+        }
+        .shadow(color: color.opacity(0.85), radius: 6 * layout.scale)
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
@@ -415,15 +446,31 @@ struct MiniBoxCenterBloom: View {
 
     private func bubble(_ action: MiniBoxCenterAction, _ isHot: Bool, _ layout: MiniBoxCenterLayout) -> some View {
         ZStack {
+            if isHot {
+                Circle()
+                    .fill(action.color.opacity(0.28))
+                    .frame(width: layout.radius * 2.55, height: layout.radius * 2.55)
+                    .blur(radius: 8 * layout.scale)
+            }
             Circle().fill(isHot ? action.color : Ink.lifted)
-            Circle().strokeBorder(action.color.opacity(isHot ? 1 : 0.42), lineWidth: 1.1 * layout.scale)
-            Image(systemName: action.symbol).font(.system(size: 15 * layout.scale, weight: .semibold))
+            Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: isHot
+                            ? [.white.opacity(0.92), action.color]
+                            : [.white.opacity(0.26), action.color.opacity(0.42)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: (isHot ? 1.6 : 1.1) * layout.scale
+                )
+            Image(systemName: action.symbol).font(.system(size: 15.5 * layout.scale, weight: .semibold))
                 .foregroundStyle(isHot ? Ink.body : action.color)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: isHot)
                 .symbolEffect(.bounce, value: action.isWaiting && !reduceMotion)
         }
-        .shadow(color: isHot ? action.color.opacity(0.55) : .clear, radius: 12 * layout.scale)
+        .shadow(color: isHot ? action.color.opacity(0.70) : .black.opacity(0.35), radius: (isHot ? 14 : 6) * layout.scale, y: (isHot ? 0 : 2) * layout.scale)
         .overlay(alignment: .topTrailing) {
             if action.badge > 0 {
                 Text("\(action.badge)").font(.system(size: 10.5 * layout.scale, weight: .bold, design: .rounded))

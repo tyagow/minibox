@@ -356,6 +356,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// Shows the items, not only the thin bar. It never hides a Radar that is already on screen.
     public func openForReading() {
         showHUD(userInitiated: true)
+        if place == .floating && presentationMode.isFluid {
+            if state.selectedItemID == nil,
+               let lead = visibleItems.first(where: { reader.placement($0) == .needsYou }) ?? visibleItems.first {
+                open(lead)
+            }
+            return
+        }
         expandTemporarily()
     }
 
@@ -487,7 +494,28 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
         if userInitiated {
             wokeItself = false
-            presentFloating(clamped(savedFrame ?? frame(for: layout.view)))
+            let pointerVisible = visibleFrame
+            let candidate = savedFrame ?? frame(for: layout.view)
+            let onPointerScreen = pointerVisible.contains(NSPoint(x: candidate.midX, y: candidate.midY))
+            let target: NSRect
+            if onPointerScreen {
+                target = clamped(candidate)
+            } else {
+                // Summon Radar onto the monitor where the user just clicked instead of leaving it stranded on another screen.
+                let size = CGSize(
+                    width: min(pointerVisible.width - 48, max(candidate.width, 460)),
+                    height: min(pointerVisible.height - 48, max(candidate.height, 540))
+                )
+                let summoned = NSRect(
+                    x: (pointerVisible.midX - size.width / 2).rounded(),
+                    y: (pointerVisible.maxY - size.height - 24).rounded(),
+                    width: size.width.rounded(),
+                    height: size.height.rounded()
+                )
+                target = clampFrame(summoned, in: pointerVisible)
+                saveFrame(target)
+            }
+            presentFloating(target, animate: hudPanel != nil)
             return
         }
         guard !isProtected else { return }
