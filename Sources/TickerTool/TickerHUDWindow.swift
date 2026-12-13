@@ -48,6 +48,17 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     @ObservationIgnored private var movingTo: NSRect?
     var showFiltered = false
     var showingOutside = false
+    /// Per-AI channel plus date, type and status. Empty by default, so the Radar shows what it always showed.
+    var channelFilter = TickerAIChannelFilterState()
+    /// `visibleItems` until a channel filter is set; then only what matches it (archived items included when asked).
+    var channelFilteredItems: [TickerItem] {
+        guard channelFilter.isActive else { return visibleItems }
+        return channelFilter.filter(visibleItems, archived: store.archivedItems, now: Date())
+    }
+    /// One entry per AI that sent something, waiting channels first.
+    var channelSummaries: [TickerAIChannelSummary] {
+        channelFilter.channels(from: store.items, archived: store.archivedItems)
+    }
     private var lastArchiveIDs: Set<UUID> = []
     private var archivedSelection: UUID?
     private(set) var archiveNoticeCount = 0
@@ -345,6 +356,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     /// Shows the items, not only the thin bar. It never hides a Radar that is already on screen.
     public func openForReading() {
         showHUD(userInitiated: true)
+        if place == .floating && presentationMode.isFluid {
+            if state.selectedItemID == nil,
+               let lead = visibleItems.first(where: { reader.placement($0) == .needsYou }) ?? visibleItems.first {
+                open(lead)
+            }
+            return
+        }
         expandTemporarily()
     }
 
@@ -476,7 +494,28 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
         if userInitiated {
             wokeItself = false
-            presentFloating(clamped(savedFrame ?? frame(for: layout.view)))
+            let pointerVisible = visibleFrame
+            let candidate = savedFrame ?? frame(for: layout.view)
+            let onPointerScreen = pointerVisible.contains(NSPoint(x: candidate.midX, y: candidate.midY))
+            let target: NSRect
+            if onPointerScreen {
+                target = clamped(candidate)
+            } else {
+                // Summon Radar onto the monitor where the user just clicked instead of leaving it stranded on another screen.
+                let size = CGSize(
+                    width: min(pointerVisible.width - 48, max(candidate.width, 460)),
+                    height: min(pointerVisible.height - 48, max(candidate.height, 540))
+                )
+                let summoned = NSRect(
+                    x: (pointerVisible.midX - size.width / 2).rounded(),
+                    y: (pointerVisible.maxY - size.height - 24).rounded(),
+                    width: size.width.rounded(),
+                    height: size.height.rounded()
+                )
+                target = clampFrame(summoned, in: pointerVisible)
+                saveFrame(target)
+            }
+            presentFloating(target, animate: hudPanel != nil)
             return
         }
         guard !isProtected else { return }

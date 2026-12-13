@@ -121,6 +121,39 @@ public final class TickerMCPServer {
         }
     }
 
+    public nonisolated static func remotePeerIPAddress(from endpoint: NWEndpoint) -> String? {
+        guard case .hostPort(let host, _) = endpoint else { return nil }
+        switch host {
+        case .ipv4(let address):
+            let bytes = Array(address.rawValue)
+            guard bytes.count == 4 else { return nil }
+            return "\(bytes[0]).\(bytes[1]).\(bytes[2]).\(bytes[3])"
+        case .ipv6(let address):
+            let bytes = Array(address.rawValue)
+            if bytes.count == 16,
+               bytes[0..<10].allSatisfy({ $0 == 0 }),
+               bytes[10] == 0xFF,
+               bytes[11] == 0xFF {
+                return "\(bytes[12]).\(bytes[13]).\(bytes[14]).\(bytes[15])"
+            }
+            let stripped = address.debugDescription
+                .split(separator: "%", maxSplits: 1)
+                .first
+                .map(String.init) ?? address.debugDescription
+            let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        case .name(let rawName, _):
+            let stripped = rawName
+                .split(separator: "%", maxSplits: 1)
+                .first
+                .map(String.init) ?? rawName
+            let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        @unknown default:
+            return nil
+        }
+    }
+
     public nonisolated static func isLoopbackHost(_ host: NWEndpoint.Host) -> Bool {
         switch host {
         case .ipv4(let address):
@@ -161,6 +194,7 @@ public final class TickerMCPServer {
     private nonisolated func accept(_ connection: NWConnection) {
         let connectionID = UUID()
         let isLoopback = Self.isLoopbackEndpoint(connection.endpoint)
+        let remotePeerIP = Self.remotePeerIPAddress(from: connection.endpoint)
         let bufferBox = ConnectionBuffer()
 
         taskRegistry.register(id: connectionID, connection: connection)
@@ -179,7 +213,8 @@ public final class TickerMCPServer {
             on: connection,
             bufferBox: bufferBox,
             connectionID: connectionID,
-            isLoopback: isLoopback
+            isLoopback: isLoopback,
+            remotePeerIP: remotePeerIP
         )
     }
 
@@ -187,7 +222,8 @@ public final class TickerMCPServer {
         on connection: NWConnection,
         bufferBox: ConnectionBuffer,
         connectionID: UUID,
-        isLoopback: Bool
+        isLoopback: Bool,
+        remotePeerIP: String?
     ) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
             guard let self else {
@@ -203,7 +239,7 @@ public final class TickerMCPServer {
                 bufferBox.append(data)
             }
 
-            switch Self.parseHTTPRequest(from: bufferBox.data, isLoopback: isLoopback) {
+            switch Self.parseHTTPRequest(from: bufferBox.data, isLoopback: isLoopback, remotePeerIP: remotePeerIP) {
             case .parsed(let parsed):
                 // Keep monitoring socket EOF/errors while long-poll or SSE is active so mid-flight client
                 // disconnects cancel in-flight Tasks immediately and release continuations cleanly.
@@ -285,7 +321,8 @@ public final class TickerMCPServer {
                 on: connection,
                 bufferBox: bufferBox,
                 connectionID: connectionID,
-                isLoopback: isLoopback
+                isLoopback: isLoopback,
+                remotePeerIP: remotePeerIP
             )
         }
     }
@@ -383,7 +420,8 @@ public final class TickerMCPServer {
 
     private nonisolated static func parseHTTPRequest(
         from data: Data,
-        isLoopback: Bool
+        isLoopback: Bool,
+        remotePeerIP: String? = nil
     ) -> HTTPParseResult {
         let delimiter = Data("\r\n\r\n".utf8)
         guard let headerEndRange = data.range(of: delimiter) else {
@@ -455,15 +493,17 @@ public final class TickerMCPServer {
             path: path,
             headers: headers,
             body: Data(bodySlice),
-            isLoopback: isLoopback
+            isLoopback: isLoopback,
+            remotePeerIP: remotePeerIP
         ))
     }
 
     public nonisolated static func tryParseHTTPRequest(
         from data: Data,
-        isLoopback: Bool = true
+        isLoopback: Bool = true,
+        remotePeerIP: String? = nil
     ) -> TickerHTTPRequest? {
-        switch parseHTTPRequest(from: data, isLoopback: isLoopback) {
+        switch parseHTTPRequest(from: data, isLoopback: isLoopback, remotePeerIP: remotePeerIP) {
         case .parsed(let request):
             return request
         case .incomplete, .malformed:

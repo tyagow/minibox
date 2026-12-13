@@ -60,16 +60,25 @@ final class TickerFluidCoordinator {
 
     func showStrip(userInitiated: Bool) {
         guard let controller, controller.place == .floating, NSApp != nil else { return }
+        let pointerVisible = activeVisibleFrame()
         let existingOrSavedAnchor: CGRect? = scene.frame(for: .strip)
             ?? savedStripOrigin.map { CGRect(origin: $0, size: CGSize(width: savedStripWidth ?? 532, height: 50)) }
-        let visible = visibleFrame(anchoredTo: existingOrSavedAnchor)
+        let anchorOnPointerScreen = existingOrSavedAnchor.map {
+            pointerVisible.contains(CGPoint(x: $0.midX, y: $0.midY))
+        } ?? false
+        let visible = (userInitiated && !anchorOnPointerScreen)
+            ? pointerVisible
+            : visibleFrame(anchoredTo: existingOrSavedAnchor)
         var size = FluidSpatialLayout.preferredSize(for: .strip, scale: controller.config.displayScale.metrics)
         if let savedStripWidth {
             size.width = min(FluidSpatialLayout.maxSize(for: .strip, in: visible).width, max(340, savedStripWidth))
         }
         let origin: CGPoint
-        if let saved = savedStripOrigin,
-           NSScreen.screens.contains(where: { $0.frame.contains(CGPoint(x: saved.x + size.width * 0.5, y: saved.y + size.height * 0.5)) }) {
+        if userInitiated && !anchorOnPointerScreen {
+            origin = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())
+            saveStripOrigin(origin)
+        } else if let saved = savedStripOrigin,
+                  NSScreen.screens.contains(where: { $0.frame.contains(CGPoint(x: saved.x + size.width * 0.5, y: saved.y + size.height * 0.5)) }) {
             origin = saved
         } else {
             origin = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())

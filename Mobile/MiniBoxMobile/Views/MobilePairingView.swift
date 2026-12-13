@@ -53,7 +53,7 @@ struct MobilePairingView: View {
                 .font(.system(size: 34, weight: .semibold))
                 .foregroundStyle(MobileObsidian.emerald)
                 .accessibilityHidden(true)
-            Text("MiniBox no iPhone")
+            Text("Veto no iPhone")
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(MobileObsidian.ink)
             Text("Veja o que precisa de você, confira a prova e responda uma vez. O Mac continua sendo o dono do Radar.")
@@ -103,7 +103,7 @@ struct MobilePairingView: View {
     private var scanner: some View {
         VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
             if cameraDenied {
-                Text("O MiniBox não tem acesso à câmera. Libere em Ajustes ou digite o endereço.")
+                Text("O Veto não tem acesso à câmera. Libere em Ajustes ou digite o endereço.")
                     .foregroundStyle(MobileObsidian.amber)
                 Button("Abrir Ajustes") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -283,8 +283,8 @@ struct MobilePairingView: View {
 
     private static func message(for error: any Error) -> String {
         switch error as? MobilePairingOfferError {
-        case .unreadable?: return "Este QR não é de pareamento do MiniBox."
-        case .unsupportedVersion?: return "Versão de pareamento incompatível. Atualize o MiniBox no Mac e no iPhone."
+        case .unreadable?: return "Este QR não é de pareamento do Veto."
+        case .unsupportedVersion?: return "Versão de pareamento incompatível. Atualize o Veto no Mac e no iPhone."
         case .badOrigin(.notTailnetHost)?: return "Use o endereço MagicDNS da sua tailnet (termina em .ts.net)."
         case .badOrigin?: return "Endereço inválido. Use só https://host[:porta], sem caminho nem parâmetros."
         case .badSecret?: return "Código de pareamento inválido."

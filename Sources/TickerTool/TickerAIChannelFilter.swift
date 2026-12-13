@@ -1,0 +1,313 @@
+import Foundation
+import MiniBoxCore
+import SwiftUI
+
+// MARK: - Pure filter model
+
+public enum TickerDateFilter: String, CaseIterable, Identifiable, Sendable {
+    case all, today, last24h, last7d
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .all: "Qualquer data"
+        case .today: "Hoje"
+        case .last24h: "Últimas 24 h"
+        case .last7d: "Últimos 7 dias"
+        }
+    }
+}
+
+public enum TickerContractFilter: String, CaseIterable, Identifiable, Sendable {
+    case all, decisions, pagesAndMocks, alerts
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .all: "Todos os tipos"
+        case .decisions: "Decisões"
+        case .pagesAndMocks: "Páginas e protótipos"
+        case .alerts: "Alertas"
+        }
+    }
+}
+
+public enum TickerStatusFilter: String, CaseIterable, Identifiable, Sendable {
+    case all, waiting, answered, archived
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .all: "Em aberto e recentes"
+        case .waiting: "Esperando você"
+        case .answered: "Respondidas"
+        case .archived: "Arquivadas"
+        }
+    }
+}
+
+/// One AI talking to Tiago. Sub-agents (`"Active Defense · Digest"`) share their parent's channel.
+public struct TickerAIChannelSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let totalCount: Int
+    public let pendingCount: Int
+    public let pagesCount: Int
+    public let latestDate: Date
+}
+
+/// Which AI, when, what kind and which state. Every filter narrows the others.
+public struct TickerAIChannelFilterState: Equatable, Sendable {
+    /// `nil` shows every AI ("Todas"). Otherwise a channel ID from `channelID(for:)`.
+    public var selectedAI: String?
+    public var dateWindow: TickerDateFilter
+    public var contractType: TickerContractFilter
+    public var status: TickerStatusFilter
+
+    public init(selectedAI: String? = nil, dateWindow: TickerDateFilter = .all,
+                contractType: TickerContractFilter = .all, status: TickerStatusFilter = .all) {
+        self.selectedAI = selectedAI
+        self.dateWindow = dateWindow
+        self.contractType = contractType
+        self.status = status
+    }
+
+    public var isActive: Bool { selectedAI != nil || hasRefinements }
+    /// Date, type or status set. The AI pill is shown apart.
+    public var hasRefinements: Bool { dateWindow != .all || contractType != .all || status != .all }
+    public var refinementCount: Int {
+        [dateWindow != .all, contractType != .all, status != .all].filter { $0 }.count
+    }
+
+    public mutating func clear() { self = Self() }
+    public mutating func clearRefinements() {
+        dateWindow = .all
+        contractType = .all
+        status = .all
+    }
+
+    // MARK: Channel identity
+
+    /// The part of the source before `·`, trimmed: `"Active Defense · Digest"` -> `"Active Defense"`.
+    public static func channelName(for item: TickerItem) -> String {
+        let head = item.source.split(separator: "·", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? item.source
+        let collapsed = head.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return collapsed.isEmpty ? "Board" : collapsed
+    }
+
+    /// Case and accent insensitive key, so `"Brain-Review"` and `"brain-review"` are one channel.
+    public static func channelID(for name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    public static func channelID(of item: TickerItem) -> String { channelID(for: channelName(for: item)) }
+
+    // MARK: Classification
+
+    public static func isPage(_ item: TickerItem) -> Bool {
+        if item.visual?.visualMock != nil || item.interaction?.templateID == "visual_review" { return true }
+        if let url = item.urlString?.lowercased(), url.hasPrefix("https://") || url.hasPrefix("http://") { return true }
+        return tokens(of: item).contains { ["page", "pagina", "report", "relatorio", "mock", "prototype", "prototipo", "doc", "plan", "plano"].contains($0) }
+    }
+
+    public static func isDecision(_ item: TickerItem) -> Bool {
+        if let interaction = item.interaction {
+            if interaction.decisionSheet != nil { return true }
+            if ["decision", "decision_sheet", "approval", "choice", "confirm"].contains(interaction.templateID ?? "") { return true }
+            if interaction.templateID != "visual_review", interaction.templateID != "read_ack", !interaction.actions.isEmpty { return true }
+        }
+        return TickerPassiveDecisionAdapter.analyze(item) != nil
+    }
+
+    public static func isAlert(_ item: TickerItem) -> Bool {
+        if item.priority != .normal || item.incidentStatus != nil { return true }
+        return tokens(of: item).contains { ["alert", "alerta", "incident", "incidente", "warning", "error", "security"].contains($0) }
+    }
+
+    public static func isAnswered(_ item: TickerItem) -> Bool { item.interaction?.response != nil }
+
+    private static func tokens(of item: TickerItem) -> [String] {
+        [item.messageType, item.category].compactMap { $0 }.map {
+            $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+        }
+    }
+
+    // MARK: Pure helpers
+
+    /// Every AI that sent something, active or archived. Waiting channels first, then the most recent.
+    public func channels(from active: [TickerItem], archived: [TickerItem]) -> [TickerAIChannelSummary] {
+        struct Tally { var name: String; var latestForName: Date; var total = 0, pending = 0, pages = 0; var latest: Date }
+        var tallies: [String: Tally] = [:]
+        for item in Self.union(active, archived) {
+            let name = Self.channelName(for: item)
+            let id = Self.channelID(for: name)
+            var tally = tallies[id] ?? Tally(name: name, latestForName: item.updatedAt, latest: item.updatedAt)
+            tally.total += 1
+            if item.hasPendingInteraction { tally.pending += 1 }
+            if Self.isPage(item) { tally.pages += 1 }
+            tally.latest = max(tally.latest, item.updatedAt)
+            if item.updatedAt > tally.latestForName { tally.name = name; tally.latestForName = item.updatedAt }
+            tallies[id] = tally
+        }
+        return tallies.map { id, t in
+            TickerAIChannelSummary(id: id, name: t.name, totalCount: t.total, pendingCount: t.pending,
+                                   pagesCount: t.pages, latestDate: t.latest)
+        }.sorted { a, b in
+            if (a.pendingCount > 0) != (b.pendingCount > 0) { return a.pendingCount > 0 }
+            if a.latestDate != b.latestDate { return a.latestDate > b.latestDate }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+    }
+
+    /// Applies AI, date, type and status together. Status picks the pool: open items, answered ones
+    /// (open or archived) or only archived. Order follows the input pools.
+    public func filter(_ items: [TickerItem], archived: [TickerItem], now: Date,
+                       calendar: Calendar = .current) -> [TickerItem] {
+        let pool: [TickerItem] = switch status {
+        case .all: items
+        case .waiting: items.filter(\.hasPendingInteraction)
+        case .answered: Self.union(items, archived).filter(Self.isAnswered)
+        case .archived: archived
+        }
+        return pool.filter { item in
+            if let selectedAI, Self.channelID(of: item) != selectedAI { return false }
+            switch dateWindow {
+            case .all: break
+            case .today: if !calendar.isDate(item.updatedAt, inSameDayAs: now) { return false }
+            case .last24h: if item.updatedAt < now.addingTimeInterval(-86_400) { return false }
+            case .last7d: if item.updatedAt < now.addingTimeInterval(-7 * 86_400) { return false }
+            }
+            switch contractType {
+            case .all: return true
+            case .decisions: return Self.isDecision(item)
+            case .pagesAndMocks: return Self.isPage(item)
+            case .alerts: return Self.isAlert(item)
+            }
+        }
+    }
+
+    private static func union(_ first: [TickerItem], _ second: [TickerItem]) -> [TickerItem] {
+        var seen = Set<UUID>()
+        return (first + second).filter { seen.insert($0.id).inserted }
+    }
+}
+
+// MARK: - View
+
+/// One pill per AI plus one filter icon. Sits above the Radar list; the host mounts it.
+struct TickerAIChannelStripView: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Binding var filter: TickerAIChannelFilterState
+    let channels: [TickerAIChannelSummary]
+    let palette: TickerHUDPalette
+
+    @State private var showFilters = false
+
+    private var secondary: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .secondary) }
+    private var selected: MiniBoxTheme.ActionToken { MiniBoxTheme.actionToken(for: .positive) }
+
+    var body: some View {
+        HStack(spacing: metrics.space(6)) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: metrics.space(6)) {
+                    pill(title: "Todas", count: nil, pending: channels.reduce(0) { $0 + $1.pendingCount },
+                         isSelected: filter.selectedAI == nil, help: "Mostrar todas as IAs") {
+                        filter.selectedAI = nil
+                    }
+                    ForEach(channels) { channel in
+                        pill(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
+                             isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
+                            filter.selectedAI = filter.selectedAI == channel.id ? nil : channel.id
+                        }
+                    }
+                }
+                .padding(.vertical, metrics.space(2))
+            }
+            filterButton
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: filter)
+    }
+
+    private func help(for channel: TickerAIChannelSummary) -> String {
+        var parts = ["\(channel.totalCount) \(channel.totalCount == 1 ? "mensagem" : "mensagens")"]
+        if channel.pendingCount > 0 { parts.append("\(channel.pendingCount) esperando você") }
+        if channel.pagesCount > 0 { parts.append("\(channel.pagesCount) \(channel.pagesCount == 1 ? "página" : "páginas")") }
+        return "Canal de \(channel.name): " + parts.joined(separator: ", ")
+    }
+
+    private func pill(title: String, count: Int?, pending: Int, isSelected: Bool, help: String,
+                      action: @escaping () -> Void) -> some View {
+        let token = isSelected ? selected : secondary
+        return Button(action: action) {
+            HStack(spacing: metrics.space(5)) {
+                if pending > 0 {
+                    Circle()
+                        .fill(MiniBoxTheme.signalAmber)
+                        .frame(width: metrics.space(6), height: metrics.space(6))
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(metrics.font(12, weight: .semibold))
+                    .lineLimit(1)
+                if let count {
+                    Text("\(pending > 0 ? pending : count)")
+                        .font(metrics.font(11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(pending > 0 ? MiniBoxTheme.actionToken(for: .warning).foregroundColor : palette.tertiaryText)
+                }
+            }
+            .foregroundStyle(token.foregroundColor)
+            .padding(.horizontal, metrics.space(10))
+            .frame(minHeight: metrics.space(28))
+            .background(token.backgroundColor, in: Capsule())
+            .overlay(Capsule().strokeBorder(token.borderColor, lineWidth: 0.75).allowsHitTesting(false))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(pending > 0 ? "\(title), \(pending) esperando você" : title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var filterButton: some View {
+        Button { showFilters.toggle() } label: {
+            Image(systemName: filter.hasRefinements ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                .font(.system(size: metrics.icon(16), weight: .semibold))
+                .foregroundStyle(filter.hasRefinements ? selected.foregroundColor : palette.secondaryText)
+                .frame(width: metrics.space(30), height: metrics.space(30))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Filtrar por data, tipo e status")
+        .accessibilityLabel(filter.hasRefinements
+            ? "Filtrar por data, tipo e status, \(filter.refinementCount) ativos"
+            : "Filtrar por data, tipo e status")
+        .popover(isPresented: $showFilters, arrowEdge: .bottom) { filterPopover }
+    }
+
+    private var filterPopover: some View {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            Picker("Data", selection: $filter.dateWindow) {
+                ForEach(TickerDateFilter.allCases) { Text($0.label).tag($0) }
+            }
+            Picker("Tipo", selection: $filter.contractType) {
+                ForEach(TickerContractFilter.allCases) { Text($0.label).tag($0) }
+            }
+            Picker("Status", selection: $filter.status) {
+                ForEach(TickerStatusFilter.allCases) { Text($0.label).tag($0) }
+            }
+            if filter.hasRefinements {
+                Button {
+                    filter.clearRefinements()
+                } label: {
+                    Label("Limpar filtros", systemImage: "xmark.circle")
+                        .font(metrics.font(12, weight: .semibold))
+                        .frame(minHeight: metrics.space(28))
+                }
+                .help("Voltar para qualquer data, tipo e status")
+                .accessibilityLabel("Limpar filtros")
+            }
+        }
+        .pickerStyle(.menu)
+        .font(metrics.font(12))
+        .padding(metrics.space(14))
+        .frame(minWidth: metrics.space(260))
+    }
+}

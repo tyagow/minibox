@@ -70,7 +70,12 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
     }
 
     public static func canonicalSkillMarkdown(serverPort: Int = 4789) -> String {
-        """
+        canonicalSkillMarkdown(baseURL: "http://127.0.0.1:\(serverPort)")
+    }
+
+    public static func canonicalSkillMarkdown(baseURL: String) -> String {
+        let base = normalizedBaseURL(baseURL)
+        return """
         ---
         name: minibox-2way
         description: Use MiniBox Veto Radar for blocking approvals, architecture decisions, risky deploys or destructive commands, and completion summaries while Tiago multitasks. Use para aprovações, escolhas de arquitetura, deploys de risco, comandos destrutivos e resumo final enquanto Tiago faz outras tarefas. Trigger on “fala comigo pelo minibox”, “me responde pelo radar”, “manda no radar”, “me responde pelo veto”, “me responde pelo ticker” or “ask me in MiniBox”. Works via MCP or local HTTP.
@@ -85,7 +90,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         - **Visual Mocks Nativos no Radar (HTML, SVG e PNG):** O MiniBox Radar **renderiza mocks visuais interativos de HTML, SVG e PNG/JPEG/WebP diretamente dentro do card** (sandbox offline, sem internet), com até 4 variantes A/B/C/D e comentários numerados por pin (`#1, #2, #3`) que retornam `selected_variant_id` e `visual_pins` (`x_pct`, `y_pct` normalizados `0..1`, `comment`) na resposta. NUNCA diga que o Radar não abre HTML/SVG/PNG dentro do card — use `template: "visual_review"` + `visual_mock`.
         - **Protocolo auto-evolutivo (Geração \(MiniBoxCapabilityRegistry.currentGeneration)):** \(MiniBoxCapabilityRegistry.discoveryRuleLine)
 
-        ## 1. Prefer connected minibox MCP at http://127.0.0.1:\(serverPort)/mcp
+        ## 1. Prefer connected minibox MCP at \(base)/mcp
 
         1. Read `minibox_agent_instructions`. Check `ticker_inbox` at turn start and end. Use `ticker_post` for updates.
         2. Use `ticker_ask` to wait or `ticker_post_interactive` to keep working independently. Supply `text`, concrete `full_content` and `template: "decision_sheet"` for structured decisions (or `"visual_review"` for UI/design mocks). Set `multi_turn: true` for discussion.
@@ -126,31 +131,39 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         The curl example shows a single binary approval. For structured decisions, send the decision sheet JSON above to the same endpoint. Replace the example with real evidence before posting. For a summary only, POST a JSON object with text and full_content to /api/items.
 
         ```sh
-        curl -fsS -X POST 'http://127.0.0.1:\(serverPort)/api/interactions' -H 'Content-Type: application/json' -d '{"text":"Aplicar o limite em staging?","template":"approval","full_content":"Staging only. Change queue limit from 20 to 30. Dry run passed. Risk of higher memory use. Restore 20 to roll back."}'
+        curl -fsS -X POST '\(base)/api/interactions' -H 'Content-Type: application/json' -d '{"text":"Aplicar o limite em staging?","template":"approval","full_content":"Staging only. Change queue limit from 20 to 30. Dry run passed. Risk of higher memory use. Restore 20 to roll back."}'
         ```
 
         Substitute the returned IDs for the placeholders. Repeat only the GET while pending. Check the inbox at turn start and end. Match your own interaction and item before handling a response.
 
         ```sh
-        curl -fsS 'http://127.0.0.1:\(serverPort)/api/interactions/<interaction_id>?wait_ms=25000'
-        curl -fsS 'http://127.0.0.1:\(serverPort)/api/inbox'
+        curl -fsS '\(base)/api/interactions/<interaction_id>?wait_ms=25000'
+        curl -fsS '\(base)/api/inbox'
         ```
 
         Read `response.decision_answers` for sheets. Read `response.action_id` and `response.input_text` (inbox rows use `action_id` and `note`). Acknowledge the exact `response_id` first. For a multi-turn follow-up, POST the response_id and message to /api/interactions/<interaction_id>/reply.
 
         ```sh
-        curl -fsS -X PATCH 'http://127.0.0.1:\(serverPort)/api/items/<item_id>' -H 'Content-Type: application/json' -d '{"response_id":"<response_id>","agent_receipt_phase":"received"}'
+        curl -fsS -X PATCH '\(base)/api/items/<item_id>' -H 'Content-Type: application/json' -d '{"response_id":"<response_id>","agent_receipt_phase":"received"}'
         ```
 
         Act only within explicit approval. After verification replace the detail with actual evidence, using `failed` if unsuccessful.
 
         ```sh
-        curl -fsS -X PATCH 'http://127.0.0.1:\(serverPort)/api/items/<item_id>' -H 'Content-Type: application/json' -d '{"response_id":"<response_id>","agent_receipt_phase":"completed","agent_receipt_detail":"<verified result>"}'
+        curl -fsS -X PATCH '\(base)/api/items/<item_id>' -H 'Content-Type: application/json' -d '{"response_id":"<response_id>","agent_receipt_phase":"completed","agent_receipt_detail":"<verified result>"}'
         ```
 
         Never repost a pending question. Timeout, silence and expiry never grant approval. If unreachable, report the failure in chat and keep dependent work paused.
 
         """
+    }
+
+    private static func normalizedBaseURL(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        return trimmed.isEmpty ? "http://127.0.0.1:4789" : trimmed
     }
 
     public var canonicalHash: String {
@@ -176,6 +189,22 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
             return "Use the minibox-2way skill (or minibox MCP at \(endpoint)) to talk to me through MiniBox. Always put a short headline in `text` and dump RICH, complete context in `full_content` (metrics, affected entities/files, diffs, logs, risks, checks, rollback) — do NOT pre-summarize it away because MiniBox's local AI cleans the noise into Layer-1/Layer-2 visuals. MiniBox Radar natively renders interactive HTML, SVG, and PNG visual mocks directly inside the card (offline sandboxed, A/B/C variants, numbered pin comments #1, #2, #3 returning x_pct/y_pct) via `template: \"visual_review\"` and `visual_mock`. Use `ticker_post` for rich status updates and `ticker_ask` (with `multi_turn: true`) for 2-way decisions, then acknowledge the exact `response_id` and report the verified result. \(decisionRuleEN) If the skill and MCP are unavailable, read the HTTP instructions with `\(fallback)`."
         }
         return "A partir de agora, me responda pelo Veto Radar, no MiniBox. Use a skill minibox-2way (ou o MCP minibox em \(endpoint)) para falar comigo pelo MiniBox, em toda esta conversa, até eu pedir para parar. Coloque apenas a manchete curta em `text` e despeje TODO o contexto rico em `full_content` (métricas, entidades/arquivos afetados, diffs, logs, riscos, verificações e rollback) — NÃO enxugue antes, porque a IA local do MiniBox limpa o ruído e gera os visuais de Camada 1 e Camada 2. O Radar renderiza mocks visuais interativos de HTML, SVG e PNG diretamente dentro do card (sandbox offline, variantes A/B/C e comentários numerados por pin #1, #2, #3 com x_pct/y_pct) usando `template: \"visual_review\"` e `visual_mock`. Use `ticker_post` para atualizações ricas e `ticker_ask` (com `multi_turn: true`) para decisões 2-way, confirme o `response_id` recebido e reporte o resultado verificado. \(decisionRulePT) Se a skill e o MCP não estiverem disponíveis, consulte as instruções HTTP com `\(fallback)`."
+    }
+
+    /// Remote-ready prompt for copying into an AI running on another Tailscale host (e.g. M5 Max or a VPS).
+    /// Always embeds the real reachable Tailscale `baseURL` instead of `127.0.0.1`.
+    public static func remoteTailscalePrompt(baseURL: String, english: Bool = false) -> String {
+        let base = normalizedBaseURL(baseURL)
+        let endpoint = "\(base)/mcp"
+        let instructionsURL = "\(base)/api/v1/instructions"
+        let skillURL = "\(base)/api/v1/skill.md"
+        let interactionsURL = "\(base)/api/interactions"
+        let sseURL = "\(base)/api/responses/stream"
+        let authFlag = #"-H "Authorization: Bearer $MINIBOX_TOKEN""#
+        if english {
+            return "Talk to me through MiniBox Veto Radar running on my Mac over Tailscale at `\(base)` (do NOT curl your own 127.0.0.1 — use `\(base)` with `Authorization: Bearer $MINIBOX_TOKEN` on every request). Prefer MCP at `\(endpoint)` or HTTP directly (`POST \(interactionsURL)` for 2-way decisions, `GET \(sseURL)` for instant push replies, or `curl -fsS \(authFlag) \(skillURL)` / `\(instructionsURL)` for live rules). Always put a short headline in `text` and dump RICH, complete context in `full_content` (metrics, affected entities/files, diffs, logs, risks, checks, rollback). For UI mocks use `template: \"visual_review\"` + `visual_mock` (inline HTML/SVG/PNG rendered natively offline with A/B/C variants and pins). If you share a local preview URL (`http://127.0.0.1:<port>`), bind it to your Tailscale IP or `0.0.0.0` — Veto also auto-rewrites Tailscale peer localhost URLs to your Tailscale IP. \(decisionRuleEN) Confirm receipt with `response_id` and report verified completion."
+        }
+        return "A partir de agora, fale comigo pelo Veto Radar (MiniBox) rodando no meu Mac via Tailscale em `\(base)` (NÃO use seu próprio 127.0.0.1 — use sempre `\(base)` com `Authorization: Bearer $MINIBOX_TOKEN` em todas as chamadas). Prefira o MCP em `\(endpoint)` ou HTTP direto (`POST \(interactionsURL)` para decisões 2-way, `GET \(sseURL)` para receber respostas em tempo real via SSE, ou `curl -fsS \(authFlag) \(skillURL)` / `\(instructionsURL)` para ler as regras vivas). Coloque apenas uma manchete curta em `text` e despeje TODO o contexto rico em `full_content` (métricas, arquivos/serviços afetados, diffs, logs, riscos, verificações e rollback). Para mocks de UI use `template: \"visual_review\"` + `visual_mock` (HTML/SVG/PNG offline com variantes A/B/C e pins). Se compartilhar um servidor de preview local (`http://127.0.0.1:<port>`), faça bind no IP Tailscale ou `0.0.0.0` — o Veto também reescreve automaticamente links localhost vindos de peers Tailscale para o seu IP Tailscale. \(decisionRulePT) Confirme o `response_id` recebido e reporte o resultado verificado."
     }
 
     public enum MCPRegistrationStatus: Equatable, Sendable {
@@ -233,7 +262,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
 
         Salve o conteúdo abaixo em skills/minibox-2way/SKILL.md na pasta do cliente escolhido e reinicie o cliente.
 
-        \(canonicalSkillMarkdown(serverPort: serverPort).replacingOccurrences(of: local, with: base))
+        \(canonicalSkillMarkdown(baseURL: base))
         """
     }
 

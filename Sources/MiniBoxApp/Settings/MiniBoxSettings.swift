@@ -72,7 +72,7 @@ extension SettingsContext {
 
     /// The real list of the registry. Only the names are written for people here.
     var shortcuts: [Shortcut] {
-        let names = [MiniAppRegistry.openHubActionID: "Abrir ou esconder o MiniBox", MiniBoxCommandSearch.openPaletteActionID: "Buscar em tudo",
+        let names = [MiniAppRegistry.openHubActionID: "Abrir ou esconder o Veto", MiniBoxCommandSearch.openPaletteActionID: "Buscar em tudo",
                      MiniBoxCenterController.openActionID: "Central: todas as ações", "ticker": "Mostrar o Radar", "prism": "Chat vazio",
                      "snapshot": "Capturar a tela", SnapShotMiniApp.pasteLastActionID: "Colar a última captura",
                      SnapShotMiniApp.galleryActionID: "Ver as capturas"]
@@ -152,16 +152,16 @@ extension SettingsContext {
                 state = .good("Permitido \(permission.use)")
                 controls = []
             } else if permissions.waiting == permission {
-                state = .problem("Ajustes do Mac aberto. Ligue o MiniBox na lista e volte aqui.")
+                state = .problem("Ajustes do Mac aberto. Ligue o Veto na lista e volte aqui.")
                 controls = [.button("Esperando…", isEnabled: false) { nil }]
             } else if permission == .screen, permissions.needsReopen {
-                state = .problem("Se você já ligou, falta só reabrir o MiniBox.")
-                controls = [.button("Reabrir o MiniBox", style: .fix) { [permissions] in permissions.reopenApp(); return nil }]
+                state = .problem("Se você já ligou, falta só reabrir o Veto.")
+                controls = [.button("Reabrir o Veto", style: .fix) { [permissions] in permissions.reopenApp(); return nil }]
             } else {
                 state = .problem("Falta permitir, \(permission.use)")
                 controls = [.button("Permitir", style: .fix) { [permissions] in Task { await permissions.request(permission) }; return nil }]
             }
-            return .init(id: "permission-\(permission.rawValue)", pane: .permissions, group: "O que o macOS deixa o MiniBox fazer",
+            return .init(id: "permission-\(permission.rawValue)", pane: .permissions, group: "O que o macOS deixa o Veto fazer",
                          title: permission.title, words: "permissão privacidade acesso liberar gravação tela microfone tcc", state: state, controls: controls)
         }
     }
@@ -182,7 +182,7 @@ extension SettingsContext {
         let atLogin = loginItem.isOn()
         return [
             .init(id: "screen-text", pane: .display, group: "Tela", title: "Tamanho do texto", words: "fonte letra zoom escala scale acessibilidade aumentar",
-                  state: .plain("\(percent)% em todas as janelas do MiniBox. ⌘+ e ⌘− também funcionam."),
+                  state: .plain("\(percent)% em todas as janelas do Veto. ⌘+ e ⌘− também funcionam."),
                   controls: [step("textformat.size.smaller", -0.05, "Texto menor"),
                              .segments(.init(options: sizes.map { .init(id: "\($0)", title: "\($0)%") }, selected: "\(percent)") {
                                  if let size = Double($0) { scale.set(readingScale: size / 100) }
@@ -199,7 +199,7 @@ extension SettingsContext {
                       do { try loginItem.set(on) } catch { note("start-login", .init(kind: .off, text: "O macOS não deixou mudar. Veja Itens de Início nos Ajustes do Mac.")) }
                   }]),
             flagEntry("start-dock", .display, "Início", "Mostrar no Dock", words: "ícone aplicativo dock", key: AppPreferences.showInDockKey, default: false,
-                      off: "Desligado. O MiniBox fica só na barra de menus.") { [self] in applyDock() },
+                      off: "Desligado. O Veto fica só na barra de menus.") { [self] in applyDock() },
             versionEntry,
             .init(id: "version-auto", pane: .display, group: "Versão", title: "Atualizar sozinho", words: "atualização automática update instalar",
                   state: updater.autoInstallEnabled ? .plain("Baixa, confere e reabre quando você não estiver usando.")
@@ -231,10 +231,10 @@ extension SettingsContext {
             (state, controls) = (.busy("Baixando \(release.version.plainTag): \(Int(progress * 100))%"), [cancel])
         case .verifying: (state, controls) = (.busy("Conferindo se o arquivo é o certo…"), [])
         case .installing: (state, controls) = (.busy("Instalando…"), [])
-        case .readyToRelaunch: (state, controls) = (.busy("Pronto. O MiniBox vai reabrir."), [])
+        case .readyToRelaunch: (state, controls) = (.busy("Pronto. O Veto vai reabrir."), [])
         case .error: state = .init(kind: .off, text: "Não deu para conferir agora. Veja a internet e tente de novo.")
         }
-        return .init(id: "version", pane: .display, group: "Versão", title: "MiniBox \(updater.currentVersion.plainTag)",
+        return .init(id: "version", pane: .display, group: "Versão", title: "Veto \(updater.currentVersion.plainTag)",
                      words: "atualização versão update novidades changelog release", state: state,
                      controls: [.disclose(open: "O que mudou", close: "Fechar")] + controls) { AnyView(ReleaseNotes(updater: updater)) }
     }
@@ -282,7 +282,7 @@ extension SettingsContext {
                   }]),
             .init(id: "server-contacts", pane: .advanced, group: group, title: "Últimos contatos", words: "registro log atividade chamadas mcp histórico",
                   state: contacts.first.map { .plain("O último foi \($0.timestamp.formatted(.relative(presentation: .named).locale(.ptBR)))") }
-                      ?? .off("Nenhum desde que o MiniBox abriu."),
+                      ?? .off("Nenhum desde que o Veto abriu."),
                   controls: contacts.isEmpty ? [] : [.disclose(open: "Ver", close: "Fechar")]) { AnyView(ContactList(contacts: contacts)) }
         ]
         let customAI: [SettingEntry] = [
@@ -294,7 +294,7 @@ extension SettingsContext {
                       }
                   })]),
             .init(id: "ai-command", pane: .advanced, group: "IA fora da lista", title: "Comando próprio", words: "cli harness shell terminal custom",
-                  state: .plain("O MiniBox manda o pedido e lê a resposta do programa."),
+                  state: .plain("O Veto manda o pedido e lê a resposta do programa."),
                   controls: [.field(.init(placeholder: "meu-programa --responder", value: defaults.string(forKey: Self.customCommandKey) ?? "", button: "Salvar", width: 230) { [self] in
                       saveCustom($0, Self.customCommandKey) { _ in nil }
                   })])

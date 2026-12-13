@@ -62,11 +62,9 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
                 host.sizingOptions = []
                 existing.contentView = host
             }
-            // Never create a separate macOS Fullscreen Space that yanks the user to another desktop.
-            existing.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-            if existing.isMiniaturized { existing.deminiaturize(nil) }
-            existing.orderFrontRegardless()
-            existing.makeKeyAndOrderFront(nil)
+            // Stay on the current Space, above floating Radar panels, and never yank the user between Spaces.
+            existing.level = .floating
+            existing.showHere()
             return
         }
 
@@ -83,7 +81,8 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
         win.minSize = NSSize(width: 900, height: 600)
-        // Stay on the current Space (even over other fullscreen apps) and never yank the user between Spaces.
+        // Stay on the current Space, above floating Radar panels, and never yank the user between Spaces.
+        win.level = .floating
         win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))
@@ -91,8 +90,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         win.contentView = host
         MiniBoxWindowDragInstaller.install(on: win)
         window = win
-        win.orderFrontRegardless()
-        win.makeKeyAndOrderFront(nil)
+        win.showHere()
     }
 
     /// Instant edge-to-edge fill on the current monitor & Space (no macOS Fullscreen Space switch!).
@@ -150,14 +148,12 @@ private struct TickerTheaterStageView: View {
 
     @State private var sceneHistory: VisualSceneReframeHistory?
     @State private var compiledKey: String = ""
-    @State private var showChatRail: Bool = false
+    @State private var showChatRail: Bool?
 
     private static let talkEnd = "theater-talk-end"
 
     private func isChatRailVisible(for item: TickerItem) -> Bool {
-        showChatRail
-            || !controller.conversation(item).isEmpty
-            || controller.engine.thinking.contains(item.id)
+        showChatRail ?? (!controller.conversation(item).isEmpty || controller.engine.thinking.contains(item.id))
     }
 
     private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
@@ -200,6 +196,7 @@ private struct TickerTheaterStageView: View {
 
         return VStack(spacing: 0) {
             theaterTopBar(for: item)
+                .zIndex(20)
             Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
 
             Group {
@@ -242,69 +239,30 @@ private struct TickerTheaterStageView: View {
             Circle()
                 .fill(item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen)
                 .frame(width: 8, height: 8)
-            Text("Teatro · \(item.source)")
+            Text("Teatro · \(item.source)").lineLimit(1)
                 .font(metrics.font(13, weight: .semibold))
                 .foregroundStyle(palette.secondaryText)
-            Text("· " + TickerRelativeAge.format(item.updatedAt))
+            Text("· " + TickerRelativeAge.format(item.updatedAt)).lineLimit(1)
                 .font(metrics.font(12, weight: .medium))
                 .foregroundStyle(palette.tertiaryText)
             Spacer(minLength: 0)
             if item.visual?.visualMock != nil {
-                let turns = controller.conversation(item).count
                 let chatOpen = isChatRailVisible(for: item)
-                Button {
-                    showChatRail.toggle()
-                } label: {
-                    HStack(spacing: metrics.space(5)) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: metrics.icon(11), weight: .semibold))
-                        Text(turns > 0 ? "Chat · \(turns)" : "Chat com IA")
-                            .font(metrics.font(12, weight: .semibold))
-                    }
-                    .foregroundStyle(chatOpen ? MiniBoxTheme.signalGreen : palette.secondaryText)
-                    .padding(.horizontal, metrics.space(10))
-                    .padding(.vertical, metrics.space(5))
-                    .background(chatOpen ? MiniBoxTheme.signalGreen.opacity(0.15) : Color.white.opacity(0.08), in: Capsule())
+                MiniBoxBarButton(icon: "bubble.left.and.bubble.right", chatOpen ? "Recolher chat com IA" : "Abrir chat com IA",
+                                 color: MiniBoxTheme.signalGreen, isOn: chatOpen) {
+                    showChatRail = !chatOpen
                 }
-                .buttonStyle(.plain)
-                .help("Mostrar ou recolher a conversa com sua IA ao lado do protótipo")
             }
-            Button(action: onToggleNativeFullScreen) {
-                Label("Tela cheia", systemImage: "arrow.up.left.and.arrow.down.right")
-                    .font(metrics.font(12, weight: .semibold))
-                    .foregroundStyle(palette.secondaryText)
-                    .padding(.horizontal, metrics.space(10))
-                    .padding(.vertical, metrics.space(5))
-                    .background(Color.white.opacity(0.08), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("f", modifiers: [.command, .shift])
-
+            MiniBoxBarButton(icon: "arrow.up.left.and.arrow.down.right", "Alternar tela cheia",
+                             keycap: "⌘⇧F", action: onToggleNativeFullScreen)
+                .keyboardShortcut("f", modifiers: [.command, .shift])
             if controller.store.items.contains(where: { $0.id == item.id }) {
-                Button {
+                MiniBoxBarButton(icon: "archivebox", "Arquivar card e fechar o Teatro") {
                     controller.archiveItem(item)
                     onClose()
-                } label: {
-                    Label("Arquivar", systemImage: "archivebox")
-                        .font(metrics.font(12, weight: .semibold))
-                        .foregroundStyle(palette.secondaryText)
-                        .padding(.horizontal, metrics.space(10))
-                        .padding(.vertical, metrics.space(5))
-                        .background(Color.white.opacity(0.08), in: Capsule())
                 }
-                .buttonStyle(.plain)
-                .help("Arquivar esta página e fechar Teatro")
             }
-
-            Button(action: onClose) {
-                Label("Sair (Esc)", systemImage: "xmark")
-                    .font(metrics.font(12, weight: .semibold))
-                    .foregroundStyle(palette.primaryText)
-                    .padding(.horizontal, metrics.space(10))
-                    .padding(.vertical, metrics.space(5))
-                    .background(Color.white.opacity(0.11), in: Capsule())
-            }
-            .buttonStyle(.plain)
+            MiniBoxBarButton(icon: "xmark", "Fechar o Teatro", keycap: "Esc", action: onClose)
         }
         .padding(.horizontal, metrics.space(16))
         .frame(height: metrics.controlHeight(44))
@@ -443,16 +401,9 @@ private struct TickerTheaterStageView: View {
                             .foregroundStyle(palette.primaryText)
                         Spacer(minLength: 0)
                         if controller.conversation(item).isEmpty && !controller.engine.thinking.contains(item.id) {
-                            Button {
+                            MiniBoxBarButton(icon: "xmark", "Recolher chat com IA") {
                                 showChatRail = false
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: metrics.icon(11), weight: .semibold))
-                                    .foregroundStyle(palette.tertiaryText)
-                                    .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
                             }
-                            .buttonStyle(.plain)
-                            .help("Recolher painel de conversa")
                         }
                     }
                     .padding(.horizontal, metrics.space(16))

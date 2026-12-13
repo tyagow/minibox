@@ -58,7 +58,9 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
 
     private func row(showsPhrase: Bool) -> some View {
         HStack(spacing: metrics.space(10)) {
-            if let onBack { MiniBoxBarButton("Voltar", symbol: "chevron.backward", isIconOnly: true, action: onBack) }
+            if let onBack {
+                MiniBoxBarButton(icon: "chevron.backward", "Voltar", tooltipAlignment: .bottomLeading, action: onBack)
+            }
             Image(systemName: symbol).font(.system(size: metrics.icon(17), weight: .semibold)).foregroundStyle(color)
                 .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
             Text(name).font(metrics.font(16, weight: .bold)).foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
@@ -70,6 +72,7 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
             Spacer(minLength: metrics.space(8))
             tools.fixedSize()
             MiniBoxScaleButton()
+                .accessibilityLabel("Tamanho do texto e dos controles")
         }
     }
 }
@@ -99,10 +102,12 @@ public struct MiniBoxBarButton: View {
     let isOn: Bool
     let isPrimary: Bool
     let isIconOnly: Bool
+    let tooltipAlignment: Alignment
     let action: () -> Void
 
     public init(_ title: String, symbol: String, keycap: String = "", help: String = "", color: Color = MiniBoxTheme.Obsidian.ink,
-                isOn: Bool = false, isPrimary: Bool = false, isIconOnly: Bool = false, action: @escaping () -> Void) {
+                isOn: Bool = false, isPrimary: Bool = false, isIconOnly: Bool = false, tooltipAlignment: Alignment = .bottomTrailing,
+                action: @escaping () -> Void) {
         self.title = title
         self.symbol = symbol
         self.keycap = keycap
@@ -111,7 +116,15 @@ public struct MiniBoxBarButton: View {
         self.isOn = isOn
         self.isPrimary = isPrimary
         self.isIconOnly = isIconOnly
+        self.tooltipAlignment = tooltipAlignment
         self.action = action
+    }
+
+    /// The name stays available to VoiceOver, in native `.help`, and in an instant Obsidian hover tooltip at every window width.
+    public init(icon symbol: String, _ title: String, keycap: String = "", color: Color = MiniBoxTheme.Obsidian.ink,
+                isOn: Bool = false, tooltipAlignment: Alignment = .bottomTrailing, action: @escaping () -> Void) {
+        self.init(title, symbol: symbol, keycap: keycap, color: color, isOn: isOn, isIconOnly: true,
+                  tooltipAlignment: tooltipAlignment, action: action)
     }
 
     private var showsTitle: Bool { !isIconOnly && !isTight }
@@ -137,18 +150,53 @@ public struct MiniBoxBarButton: View {
             .frame(minWidth: side, minHeight: side)
             .background(fill, in: shape)
             .overlay(shape.strokeBorder(isOn ? color.opacity(0.45) : .white.opacity(isPrimary ? 0 : 0.10)))
-            .contentShape(shape)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(([help.isEmpty ? title : help, keycap].filter { !$0.isEmpty }).joined(separator: " · "))
         .accessibilityLabel(title).accessibilityAddTraits(isOn ? .isSelected : [])
-        .animation(.easeOut(duration: 0.14), value: isHovering)
+        .overlay(alignment: tooltipAlignment) {
+            if isIconOnly && isHovering {
+                hoverTooltip
+                    .offset(y: side + 6)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+            }
+        }
+        .zIndex(isHovering ? 50 : 0)
+        .animation(.easeOut(duration: 0.12), value: isHovering)
         .onHover { inside in
             isHovering = inside
             if inside, !reduceMotion { bounces += 1 }
         }
     }
 
-    private var side: CGFloat { metrics.controlHeight(32) }
+    private var hoverTooltip: some View {
+        let labelText = help.isEmpty ? title : help
+        return HStack(spacing: metrics.space(6)) {
+            Text(labelText)
+                .font(metrics.font(11.5, weight: .semibold))
+                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+            if !keycap.isEmpty {
+                Text(keycap)
+                    .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, metrics.space(9))
+        .frame(height: metrics.controlHeight(26))
+        .background(Color(red: 0.14, green: 0.16, blue: 0.21), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
+        .fixedSize()
+        .allowsHitTesting(false)
+    }
+
+    private var side: CGFloat {
+        isIconOnly ? (metrics.density.factor > 1 ? 32 : 28) : metrics.controlHeight(32)
+    }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous) }
 }

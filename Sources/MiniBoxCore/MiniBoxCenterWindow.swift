@@ -112,7 +112,7 @@ public final class MiniBoxCenterController: NSObject {
         host.onDrag = { [weak self] in self?.drag(to: $0, ended: $1) }
         host.onMenu = { [weak self] in self?.showMenu($0) }
         panel.contentView = host
-        panel.title = "Central do MiniBox"
+        panel.title = "Central do Veto"
         return panel
     }
 
@@ -181,7 +181,7 @@ public final class MiniBoxCenterController: NSObject {
         }
         host.sizingOptions = []
         panel.contentView = host
-        panel.title = "Ações do MiniBox"
+        panel.title = "Ações do Veto"
         panel.setFrame(area, display: true)
         bloomPanel = panel
         panel.orderFrontRegardless()
@@ -341,7 +341,7 @@ public final class MiniBoxCenterController: NSObject {
 
     @objc private func hideDot() {
         isDotVisible = false
-        ToastHUD.shared.show(title: "Ponto escondido", subtitle: "Volta no menu do MiniBox, na barra do Mac", symbolName: "eye.slash")
+        ToastHUD.shared.show(title: "Ponto escondido", subtitle: "Volta no menu do Veto, na barra do Mac", symbolName: "eye.slash")
     }
 }
 

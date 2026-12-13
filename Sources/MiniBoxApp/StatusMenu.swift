@@ -76,7 +76,7 @@ struct MenuEntry {
     private static func app(_ registry: MiniAppRegistry, _ commands: AppCommands, version: String) -> [MenuEntry] {
         let hotkey = registry.hotkey(forActionID: MiniAppRegistry.openHubActionID, defaultHotkey: MiniAppRegistry.defaultOpenHubHotkey)
         return [
-            MenuEntry(title: "Abrir o MiniBox", symbol: "macwindow", hotkey: hotkey) { commands.open(nil) },
+            MenuEntry(title: "Abrir o Veto", symbol: "macwindow", hotkey: hotkey) { commands.open(nil) },
             MenuEntry(title: "Ajustes…", symbol: MainPlace.settings.symbol, key: ",") { commands.open(.settings) },
             MenuEntry(title: "Versão \(version) · procurar outra", symbol: "arrow.triangle.2.circlepath", perform: commands.checkForUpdates),
             MenuEntry(title: "Sair do MiniBox", symbol: "power", key: "q", perform: commands.quit)
@@ -126,12 +126,12 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         let update = UpdateNotice(MiniBoxUpdater.shared.state)
         let showsTitle = UserDefaults.standard.bool(forKey: AppPreferences.showMenuBarTitleKey)
         let image = NSImage(systemSymbolName: update == nil ? "camera.viewfinder" : "arrow.down.circle.fill",
-                            accessibilityDescription: update?.detail ?? "MiniBox")
+                            accessibilityDescription: update?.detail ?? "Veto")
         button.image = image?.withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
         button.image?.isTemplate = true
         button.imagePosition = showsTitle ? .imageLeading : .imageOnly
-        button.title = showsTitle ? " MiniBox" + (pending > 0 ? " · \(pending)" : "") : ""
-        button.toolTip = update?.detail ?? "MiniBox \(MiniBoxUpdater.shared.currentVersion.displayTag): Veto e SnapShot"
+        button.title = showsTitle ? " Veto" + (pending > 0 ? " · \(pending)" : "") : ""
+        button.toolTip = update?.detail ?? "Veto \(MiniBoxUpdater.shared.currentVersion.displayTag) · Radar, Chat e SnapShot"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -163,7 +163,9 @@ final class ActionMenuItem: NSMenuItem {
 
     init(_ entry: MenuEntry) {
         perform = entry.perform
-        super.init(title: entry.title, action: entry.kind == .note ? nil : #selector(run),
+        // Keep the original quit command in MenuEntry, and apply the display name at the AppKit boundary.
+        let title = entry.title == "Sair do MiniBox" ? "Sair do Veto" : entry.title
+        super.init(title: title, action: entry.kind == .note ? nil : #selector(run),
                    keyEquivalent: entry.hotkey?.keyEquivalent ?? entry.key)
         target = self
     }
@@ -184,15 +186,15 @@ final class ActionMenuItem: NSMenuItem {
 extension NSMenu {
     /// The menu of the app. Copy, paste and undo in text fields need it, also while the app has no icon in the Dock.
     @MainActor static func main(commands: AppCommands) -> NSMenu {
-        let app = NSMenu(title: "MiniBox")
+        let app = NSMenu(title: "Veto")
         app.items = [
             ActionMenuItem("Buscar em tudo…", key: "k", perform: commands.search),
             ActionMenuItem("Ajustes…", key: ",") { commands.open(.settings) },
             ActionMenuItem("Procurar atualização…", perform: commands.checkForUpdates),
             ActionMenuItem("Novidades…", perform: commands.news),
             .separator(),
-            ActionMenuItem("Esconder o MiniBox", key: "h") { NSApp.hide(nil) },
-            ActionMenuItem("Sair do MiniBox", key: "q", perform: commands.quit)
+            ActionMenuItem("Esconder o Veto", key: "h") { NSApp.hide(nil) },
+            ActionMenuItem("Sair do Veto", key: "q", perform: commands.quit)
         ]
         let edit = NSMenu(title: "Editar")
         for (title, action, key) in [("Desfazer", "undo:", "z"), ("Refazer", "redo:", "Z"), ("Recortar", "cut:", "x"), ("Copiar", "copy:", "c"),
