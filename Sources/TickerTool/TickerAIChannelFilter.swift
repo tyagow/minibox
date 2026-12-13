@@ -200,7 +200,17 @@ struct TickerAIChannelTabs: View {
     @Binding var filter: TickerAIChannelFilterState
     let channels: [TickerAIChannelSummary]
     let palette: TickerHUDPalette
+    var compact = false
     @Namespace private var underline
+
+    static func symbol(for name: String) -> String {
+        switch name.lowercased() {
+        case "claude", "claude code": "sun.max"
+        case "codex": "chevron.left.forwardslash.chevron.right"
+        case "gemini": "sparkles"
+        default: "cpu"
+        }
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -217,13 +227,13 @@ struct TickerAIChannelTabs: View {
                 }
             }
             .padding(.horizontal, metrics.space(2))
-            .padding(.trailing, metrics.space(16))
+            .padding(.trailing, metrics.space(36))
         }
         // A soft trailing fade says "more AIs to the side" instead of a hard cut.
         .mask {
             HStack(spacing: 0) {
                 Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: metrics.space(18))
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: metrics.space(36))
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: filter)
@@ -240,7 +250,13 @@ struct TickerAIChannelTabs: View {
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: metrics.space(5)) {
-                Text(title)
+                Group {
+                    if compact {
+                        Image(systemName: count == nil ? "square.grid.2x2" : Self.symbol(for: title))
+                    } else {
+                        Text(title)
+                    }
+                }
                     .font(metrics.font(12.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? palette.primaryText : palette.secondaryText)
                     .lineLimit(1)
@@ -251,7 +267,9 @@ struct TickerAIChannelTabs: View {
                         .foregroundStyle(pending > 0 ? TickerTheme.radar : palette.tertiaryText)
                 }
             }
+            .padding(.horizontal, compact ? metrics.space(6) : 0)
             .frame(minHeight: metrics.controlHeight(28))
+            .background(compact ? palette.line : .clear, in: Capsule())
             .overlay(alignment: .bottom) {
                 if isSelected {
                     Capsule().fill(TickerTheme.radar).frame(height: 2)

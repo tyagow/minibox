@@ -15,6 +15,7 @@ public enum TickerTalkTarget: String, Equatable, Sendable {
 public final class TickerHUDController: NSObject, NSWindowDelegate {
     public let place: TickerRadarPlace
     let store: TickerStore
+    let storyController: TickerStoryController
     let config: TickerConfigStore
     let state: MiniBoxSurfaceState
     let urgency: TickerUrgencyStore
@@ -123,6 +124,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     static let minSize = NSSize(width: 360, height: 48)
+    static func minimumSize(_ metrics: MiniBoxScaleMetrics) -> NSSize {
+        NSSize(width: ceil(minSize.width * max(1, metrics.text)), height: minSize.height)
+    }
     static let maxSize = NSSize(width: 4000, height: 2400)
 
     public convenience init(store: TickerStore, config: TickerConfigStore, urgency: TickerUrgencyStore = .shared,
@@ -133,6 +137,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     init(store: TickerStore, config: TickerConfigStore, urgency: TickerUrgencyStore = .shared,
          place: TickerRadarPlace = .floating, defaults: UserDefaults = .standard, reader: TickerReader) {
         self.store = store
+        storyController = TickerStoryController(defaults: defaults)
         self.defaults = defaults
         self.reader = reader
         self.config = config
@@ -186,12 +191,22 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     /// The order on screen. J and K never stop on a row that is not visible.
     private var queueOrder: [UUID] {
-        queue.map(\.id)
+        guard presentation == .list else { return queue.map(\.id) }
+        let source = channelFilter.isActive ? channelFilteredItems : (frozenItems ?? visibleItems)
+        let shown = source.filter { reader.placement($0) != .filtered }
+        let rows = groups(by: layout.listGrouping, storyController.rows(shown)).flatMap(\.items)
+        return (rows + (showFiltered ? source.filter { reader.placement($0) == .filtered } : [])).map(\.id)
     }
 
     func moveSelection(by step: Int) {
         let ids = queueOrder
-        let index = ids.firstIndex { $0 == state.selectedItemID }.map { $0 + step } ?? (step > 0 ? 0 : ids.count - 1)
+        let selected = state.selectedItemID
+        let storyID = selected.flatMap { storyController.story(for: $0)?.id }
+        let current = ids.firstIndex { $0 == selected } ?? ids.firstIndex {
+            presentation == .list && storyController.storyGroupingEnabled && storyID != nil &&
+                storyController.story(for: $0)?.id == storyID
+        }
+        let index = current.map { $0 + step } ?? (step > 0 ? 0 : ids.count - 1)
         guard ids.indices.contains(index), let item = store.activeItems.first(where: { $0.id == ids[index] }) else { return }
         open(item, keeping: ids)
     }
@@ -542,6 +557,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         startExpiryTimer()
         let panel = TickerHUDPanel(contentRect: safeFrame, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: false)
+        panel.minSize = Self.minimumSize(config.displayScale.metrics)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
@@ -608,7 +624,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func clampFrame(_ frame: NSRect, in visible: NSRect) -> NSRect {
-        TickerSurfaceGeometry.clampFrame(frame, minSize: Self.minSize, maxSize: Self.maxSize, in: visible)
+        TickerSurfaceGeometry.clampFrame(frame, minSize: Self.minimumSize(config.displayScale.metrics), maxSize: Self.maxSize, in: visible)
     }
 
     private func dominantScreen(for frame: NSRect) -> NSScreen? {
@@ -653,6 +669,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         let visible = visibleFrame
         hudPanel?.setFrame(NSRect(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 12,
                                   width: size.width, height: size.height), display: true)
+    }
+
+    func updateMinimumSize(_ metrics: MiniBoxScaleMetrics) {
+        guard let panel = hudPanel else { return }
+        panel.minSize = Self.minimumSize(metrics)
+        if panel.frame.width < panel.minSize.width { panel.setFrame(clamped(panel.frame), display: true) }
     }
 
     func fitBar(_ metrics: MiniBoxScaleMetrics) {

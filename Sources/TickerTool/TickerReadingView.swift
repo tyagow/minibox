@@ -14,6 +14,10 @@ struct TickerReadingView: View {
     /// Modo Livre calm anti-slop mode: renders the compiled `VetoPresentation` first and collapses raw sender prose behind "Original".
     var calmAntiSlop: Bool = false
     var onOriginalExpandedChange: ((Bool) -> Void)? = nil
+    @State private var delta: MiniBoxStoryDiff?
+    @State private var showUnchanged = false
+    @State private var segments: [SentencePlayheadSegment] = []
+    @State private var proof: SentenceProofAnchor?
     @State private var showRawSource = false
     @State private var showOriginalMarkdown = false
     @State private var copied = false
@@ -408,9 +412,60 @@ struct TickerReadingView: View {
         }
     }
 
+    private var showFullReport: Bool { delta == nil || showUnchanged }
+
+    @ViewBuilder private var storyHeader: some View {
+        let stories = controller.storyController
+        if let story = stories.story(for: item.id), story.substantiveEventIDs.count > 1 {
+            let branches = stories.pendingBranches(for: story.id)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: metrics.space(6)) {
+                    ForEach(branches) { branch in
+                        storyButton(branch.eventID, title: branch.title)
+                    }
+                    ForEach(story.events.filter { !$0.hasPendingDecision && !story.foldedEventIDs.contains($0.id) }) { event in
+                        storyButton(event.id, title: event.title)
+                    }
+                }
+            }
+        }
+        if let delta {
+            VStack(alignment: .leading, spacing: metrics.space(6)) {
+                Button { showUnchanged.toggle() } label: {
+                    Label(showUnchanged ? "Só o que mudou" : "O que mudou",
+                          systemImage: showUnchanged ? "chevron.up" : "chevron.down")
+                        .font(metrics.font(.callout).weight(.semibold))
+                }
+                .help(showUnchanged ? "Ocultar texto anterior" : "Mostrar relatório completo")
+                if delta.priorityEscalated { Text("Prioridade aumentou") }
+                if !delta.newDecisionBranches.isEmpty { Text("Novas decisões: \(delta.newDecisionBranches.count)") }
+                Text(verbatim: delta.addedLines.joined(separator: "\n")).textSelection(.enabled)
+            }
+            .font(metrics.font(.callout))
+            .padding(metrics.space(10)).frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.line, in: RoundedRectangle(cornerRadius: metrics.corner(10)))
+        }
+    }
+
+    @ViewBuilder private func storyButton(_ eventID: String, title: String) -> some View {
+        if let id = UUID(uuidString: eventID), let target = store.activeItems.first(where: { $0.id == id }) {
+            Button { controller.open(target) } label: {
+                Text(title).lineLimit(1).frame(maxWidth: metrics.space(220))
+                    .padding(.horizontal, metrics.space(10)).frame(minHeight: metrics.controlHeight(28))
+                    .background(id == item.id ? palette.raised : palette.line, in: Capsule())
+            }
+            .font(metrics.font(.callout)).buttonStyle(.plain).help(title)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(calmAntiSlop ? 16 : 14)) {
+            storyHeader
             summary
+            if showFullReport, segments.count >= 4 {
+                TickerSentencePlayheadView(segments: segments, highlightedProof: proof) { proof = $0 }
+                    .id(TickerReader.key(item))
+            }
             missingRemote2WayNotice
             if calmAntiSlop {
                 if canAnswer { missing }
@@ -435,7 +490,7 @@ struct TickerReadingView: View {
                 if hasInputBlocks {
                     TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
                 }
-                calmOriginalDisclosure
+                if showFullReport { calmOriginalDisclosure }
             } else {
                 if richBody.isEmpty, let facts = reading?.facts, !facts.isEmpty {
                     factGrid(facts)
@@ -458,7 +513,7 @@ struct TickerReadingView: View {
                         suppressDetachedLens: suppressDetachedLens
                     )
                 }
-                if !richBody.isEmpty {
+                if showFullReport, !richBody.isEmpty {
                     renderedBody
                 }
                 if hasInputBlocks {
@@ -469,6 +524,18 @@ struct TickerReadingView: View {
         }
         .foregroundStyle(palette.primaryText)
         .task(id: TickerReader.key(item)) {
+            let stories = controller.storyController
+            stories.update(controller.visibleItems)
+            delta = nil
+            showUnchanged = false
+            proof = nil
+            if let story = stories.story(for: item.id) {
+                let changes = stories.baselineDiff(for: story.id)
+                delta = changes?.hasMaterialChange == true ? changes : nil
+                if controller.state.isUserEditing, controller.state.selectedItemID == item.id { stories.markSeen(story) }
+            }
+            segments = SentencePlayheadExtractor.extract(title: item.text, summary: reading?.sentence,
+                                                          details: item.details, fullContent: item.fullContent)
             reader.read(item)
             let key = TickerReader.key(item)
             if compiledSceneKey != key, !richBody.isEmpty {

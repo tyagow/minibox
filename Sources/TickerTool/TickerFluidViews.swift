@@ -335,6 +335,12 @@ struct TickerFluidReadingView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .scrollBounceBehavior(.basedOnSize)
+                    .mask {
+                        VStack(spacing: 0) {
+                            Rectangle()
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16)
+                        }
+                    }
                     .task(id: "\(controller.talkSize(item))") {
                         guard controller.talkSize(item) > 0 else { return }
                         try? await Task.sleep(for: .milliseconds(80))

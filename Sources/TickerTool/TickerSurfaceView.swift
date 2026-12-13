@@ -21,7 +21,10 @@ enum TickerRadarChrome {
     static let floatingHeaderHeight: CGFloat = 44
     static let hairline: CGFloat = 1
 
-    /// Points of chrome above the first card in the main window (place bar + lens row) or the floating Radar.
+    static func compactStatus(_ count: Int) -> String {
+        count == 0 ? "✓" : count == 1 ? "1 precisa" : "\(count) precisam"
+    }
+
     static func chromeAboveFirstCard(_ metrics: MiniBoxScaleMetrics, floating: Bool) -> CGFloat {
         let header = floating ? metrics.controlHeight(floatingHeaderHeight) + hairline : metrics.controlHeight(MiniBoxPlaceBar<EmptyView>.height)
         return header + metrics.controlHeight(lensRowHeight) + hairline
@@ -96,9 +99,11 @@ private struct TickerSurfaceContent: View {
                 }
             }
             .onChange(of: metrics, initial: true) { _, value in
+                if floating { controller.updateMinimumSize(value) }
                 if floating && compact { controller.fitBar(value) }
             }
         }
+        .onChange(of: controller.visibleItems, initial: true) { _, items in controller.storyController.update(items) }
         .background(TickerHostWindowBinder(box: host))
         .background {
             if floating {
@@ -201,7 +206,7 @@ private struct TickerSurfaceContent: View {
         let count = items.filter { reader.placement($0) == .needsYou }.count
         Group {
             if floating {
-                floatingHeader(isCard: isCard, count: count, compact: width < 440)
+                floatingHeader(isCard: isCard, count: count, compact: width < 440 * metrics.text)
             } else {
                 placeBar(isCard: isCard, count: count)
             }
@@ -214,13 +219,13 @@ private struct TickerSurfaceContent: View {
                 MiniBoxBarButton(icon: "chevron.backward", "Voltar à lista", tooltipAlignment: .bottomLeading, action: controller.closeDetail)
             }
             if !isCard && !compact {
-                Image(systemName: "dot.scope").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(TickerTheme.radar)
+                Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(TickerTheme.radar)
                     .symbolEffect(.bounce, value: reduceMotion ? 0 : count).accessibilityHidden(true)
             }
             let status = count == 0 ? "Tudo em dia" : TickerPlacement.needsYou.label(count)
             ViewThatFits(in: .horizontal) {
-                Text(status).fixedSize()
-                Text(count == 0 ? "✓" : "\(count)").fixedSize()
+                if !compact { Text(status).fixedSize() }
+                Text(TickerRadarChrome.compactStatus(count)).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
             }
             .font(metrics.font(14, weight: .semibold)).foregroundStyle(palette.primaryText)
             .accessibilityLabel(status)
@@ -229,7 +234,7 @@ private struct TickerSurfaceContent: View {
             cardTools
             if selected != nil && !isCard { groupDivider }
             if !isCard { listTools }
-            groupDivider
+            if !compact { groupDivider }
             MiniBoxBarButton(icon: controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                              controller.isMaximized ? "Restaurar tamanho" : "Maximizar janela", keycap: "⌘⇧F", action: controller.toggleMaximize)
             MiniBoxBarButton(icon: controller.presentationMode.mode.symbolName, controller.presentationMode.mode.toggleLabel) {
@@ -278,10 +283,13 @@ private struct TickerSurfaceContent: View {
         }
     }
 
-    /// A crisp 1 × 16 hairline between tool groups.
-    private var groupDivider: some View {
-        Rectangle().fill(palette.line).frame(width: 1, height: metrics.space(16))
-            .padding(.horizontal, metrics.space(4)).accessibilityHidden(true)
+    @ViewBuilder private var groupDivider: some View {
+        if !floating {
+            Color.clear.frame(width: 12, height: 1)
+        } else {
+            Rectangle().fill(palette.line).frame(width: 1, height: metrics.space(16))
+                .padding(.horizontal, metrics.space(4)).accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder private var floatButton: some View {
@@ -359,20 +367,25 @@ private struct TickerSurfaceContent: View {
     /// It replaces the old view strip and the AI channel strip, so the chrome above the first card stays under 120 px at 1.25×.
     private func lensRow(width: CGFloat, showsChannels: Bool) -> some View {
         let views = TickerHUDPresentation.allCases.filter { floating || $0 != .bar }
+        let tight = width < 440 * metrics.text
         let channelBudget: CGFloat = showsChannels ? 220 * metrics.text : 0
         let toolsBudget = metrics.space(4 * 30 + 48)
         let showsNames = width >= CGFloat(views.count) * (66 * metrics.text) + channelBudget + toolsBudget
         return VStack(spacing: 0) {
-            HStack(spacing: metrics.space(8)) {
-                viewTabs(views, showsNames: showsNames)
+            HStack(spacing: tight ? 3 : metrics.space(8)) {
+                viewTabs(views, showsNames: showsNames, tight: tight)
                 if showsChannels {
-                    groupDivider
-                    TickerAIChannelTabs(filter: $controller.channelFilter, channels: controller.channelSummaries, palette: palette)
+                    if !tight { groupDivider }
+                    TickerAIChannelTabs(filter: $controller.channelFilter, channels: controller.channelSummaries, palette: palette,
+                                        compact: width < 1100 || width < 900 * metrics.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 2) {
+                    if view == .list, controller.storyController.stories.contains(where: { $0.events.count > 1 }) {
+                        TickerStoryToggle(stories: controller.storyController)
+                    }
                     if showsChannels { TickerAIChannelFilterButton(filter: $controller.channelFilter, palette: palette) }
                     MiniBoxBarButton(icon: "slider.horizontal.3", "Personalizar") { showOptions = true }
                         .popover(isPresented: $showOptions) { TickerRadarOptions(controller: controller) }
@@ -394,7 +407,7 @@ private struct TickerSurfaceContent: View {
     }
 
     /// Calm segmented tabs. The selected view sits on a raised `#191D26` pill with ink text, never a tinted box.
-    private func viewTabs(_ views: [TickerHUDPresentation], showsNames: Bool) -> some View {
+    private func viewTabs(_ views: [TickerHUDPresentation], showsNames: Bool, tight: Bool) -> some View {
         let pill = RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
         return HStack(spacing: metrics.space(2)) {
             ForEach(Array(views.enumerated()), id: \.element) { index, item in
@@ -411,8 +424,8 @@ private struct TickerSurfaceContent: View {
                         }
                     }
                     .foregroundStyle(isOn ? palette.primaryText : palette.tertiaryText)
-                    .padding(.horizontal, metrics.space(showsNames ? 10 : 8))
-                    .frame(minWidth: metrics.controlHeight(28), minHeight: metrics.controlHeight(28))
+                    .padding(.horizontal, tight ? 2 : metrics.space(showsNames ? 10 : 8))
+                    .frame(minWidth: tight ? 28 : metrics.controlHeight(28), minHeight: metrics.controlHeight(28))
                     .background {
                         if isOn {
                             pill.fill(palette.raised)
@@ -569,7 +582,7 @@ private struct TickerSurfaceContent: View {
     }
 
     private var feed: some View {
-        let told = items.filter { reader.placement($0) != .filtered }
+        let told = controller.storyController.rows(items.filter { reader.placement($0) != .filtered })
         let cut = items.filter { reader.placement($0) == .filtered }
         let grouping = controller.layout.listGrouping
         return ScrollView {
