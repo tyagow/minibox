@@ -7,13 +7,15 @@ public struct TickerHTTPRequest: Sendable {
     public let headers: [String: String]
     public let body: Data
     public let isLoopback: Bool
+    public let remotePeerIP: String?
 
     public init(
         method: String,
         path: String,
         headers: [String: String] = [:],
         body: Data = Data(),
-        isLoopback: Bool = true
+        isLoopback: Bool = true,
+        remotePeerIP: String? = nil
     ) {
         self.method = method.uppercased()
         self.path = path
@@ -24,6 +26,7 @@ public struct TickerHTTPRequest: Sendable {
         self.headers = lowerHeaders
         self.body = body
         self.isLoopback = isLoopback
+        self.remotePeerIP = remotePeerIP
     }
 }
 
@@ -461,7 +464,94 @@ public final class TickerMCPHandler {
 
     public nonisolated static func isAllowedHostHeader(_ rawHost: String) -> Bool {
         guard let host = parseHostHeader(rawHost) else { return false }
-        return isLoopbackHostHeader(host) || isTailscaleHostHeader(host)
+        return isLoopbackHostHeader(host)
+            || isTailscaleHostHeader(host)
+            || TickerTailscaleNetwork.isTailscaleCGNAT(host)
+            || TickerTailscaleNetwork.isRFC1918LANIPv4(host)
+    }
+
+    private func resolvedBaseURL(for request: TickerHTTPRequest) -> String {
+        TickerTailscaleNetwork.reachableBaseURL(
+            requestHostHeader: request.headers["x-forwarded-host"] ?? request.headers["host"],
+            forwardedProto: request.headers["x-forwarded-proto"],
+            isLoopback: request.isLoopback,
+            fallbackPort: config.mcpPort
+        )
+    }
+
+    private func verifiedTailscaleSenderIP(for request: TickerHTTPRequest) -> String? {
+        if let peerIP = request.remotePeerIP?.trimmingCharacters(in: .whitespacesAndNewlines),
+           TickerTailscaleNetwork.isTailscaleCGNAT(peerIP) {
+            return peerIP
+        }
+        if request.isLoopback {
+            let hasTailscaleServeContext = (request.headers["tailscale-user-login"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                || [request.headers["x-forwarded-host"], request.headers["host"]]
+                    .compactMap { $0.flatMap(Self.parseHostHeader) }
+                    .contains(where: Self.isTailscaleHostHeader)
+            if hasTailscaleServeContext,
+               let rawXFF = request.headers["x-forwarded-for"] {
+                let firstHop = rawXFF
+                    .split(separator: ",", maxSplits: 1)
+                    .first
+                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+                if TickerTailscaleNetwork.isTailscaleCGNAT(firstHop) {
+                    return firstHop
+                }
+            }
+        }
+        return nil
+    }
+
+    private func makeInstructionSnapshot(
+        for request: TickerHTTPRequest,
+        principal: TickerAuthenticatedPrincipal
+    ) -> TickerInstructionPackSnapshot {
+        let baseURL = resolvedBaseURL(for: request)
+        let extraTools = principal.scope.allowsBridgedTools ? MiniBoxMCPRegistry.shared.tools : []
+        let requiresAuth = config.requireAuthToken || config.allowExternalBind || Self.hasRemoteIngress(request)
+        return TickerInstructionPackSnapshot(
+            instructions: config.agentInstructions,
+            mcpEndpointURL: "\(baseURL)/mcp",
+            restEndpointURL: "\(baseURL)/api/items",
+            instructionsEndpointURL: "\(baseURL)/api/v1/instructions",
+            requireAuthToken: requiresAuth,
+            authToken: requiresAuth ? TickerInstructionPackSnapshot.redactedAuthTokenPlaceholder : "",
+            extraTools: extraTools.map(TickerMCPToolSummary.init(from:))
+        ).redactedForServerResponse()
+    }
+
+    private nonisolated static func rewriteRemoteLocalhostFields(
+        url: String?,
+        details: String?,
+        fullContent: String?,
+        senderTailscaleIP: String?
+    ) -> (url: String?, details: String?, fullContent: String?, rewrittenCount: Int) {
+        guard let senderIP = senderTailscaleIP,
+              TickerTailscaleNetwork.isTailscaleCGNAT(senderIP) else {
+            return (url, details, fullContent, 0)
+        }
+        var count = 0
+        var finalURL = url
+        if let rawURL = url,
+           let rewritten = TickerTailscaleNetwork.rewriteRemoteLocalhostURL(rawURL, senderTailscaleIP: senderIP) {
+            finalURL = rewritten.absoluteString
+            count += 1
+        }
+        var finalDetails = details
+        if let rawDetails = details {
+            let result = TickerTailscaleNetwork.rewriteRemoteLocalhostLinksInMarkdown(rawDetails, senderTailscaleIP: senderIP)
+            finalDetails = result.rewritten
+            count += result.rewrittenCount
+        }
+        var finalFullContent = fullContent
+        if let rawFullContent = fullContent {
+            let result = TickerTailscaleNetwork.rewriteRemoteLocalhostLinksInMarkdown(rawFullContent, senderTailscaleIP: senderIP)
+            finalFullContent = result.rewritten
+            count += result.rewrittenCount
+        }
+        return (finalURL, finalDetails, finalFullContent, count)
     }
 
     public nonisolated static func isAllowedOrigin(_ origin: String) -> Bool {
@@ -745,7 +835,7 @@ public final class TickerMCPHandler {
     ) -> TickerHTTPResponse? {
         if cleanPath == "/api/interactions" {
             if request.method == "POST" {
-                return handleRESTPostInteraction(body: request.body, principal: principal)
+                return handleRESTPostInteraction(request: request, principal: principal)
             }
             return .json(["error": "Method not allowed"], statusCode: 405, statusText: "Method Not Allowed")
         }
@@ -795,7 +885,7 @@ public final class TickerMCPHandler {
     ) async -> TickerHTTPResponse? {
         if cleanPath == "/api/interactions" {
             if request.method == "POST" {
-                return handleRESTPostInteraction(body: request.body, principal: principal)
+                return handleRESTPostInteraction(request: request, principal: principal)
             }
             return .json(["error": "Method not allowed"], statusCode: 405, statusText: "Method Not Allowed")
         }
@@ -912,14 +1002,25 @@ public final class TickerMCPHandler {
         }
         if cleanPath == "/api/v1/capabilities", request.method == "GET" {
             protocolDeltaTracker.markSeen(clientKey: protocolClientKey(request: request, principal: principal))
-            return .json(MiniBoxCapabilityRegistry.manifestDictionary(
+            let baseURL = resolvedBaseURL(for: request)
+            var manifest = MiniBoxCapabilityRegistry.manifestDictionary(
                 serverVersion: Self.serverVersion,
                 serverPort: config.mcpPort
-            ))
+            )
+            manifest["endpoints"] = [
+                "health": "\(baseURL)/health",
+                "mcp": "\(baseURL)/mcp",
+                "capabilities": "\(baseURL)/api/v1/capabilities",
+                "instructions": "\(baseURL)/api/v1/instructions",
+                "rest_items": "\(baseURL)/api/items",
+                "interactions": "\(baseURL)/api/interactions"
+            ]
+            return .json(manifest)
         }
         if cleanPath == "/api/v1/skill.md", request.method == "GET" {
+            let baseURL = resolvedBaseURL(for: request)
             return TickerHTTPResponse(statusCode: 200, statusText: "OK", contentType: "text/markdown; charset=utf-8",
-                                      body: Data(TickerProtocolContract.skillMarkdown(serverPort: config.mcpPort).utf8))
+                                      body: Data(MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL).utf8))
         }
         if (cleanPath == "/api/v1/protocol-health" && request.method == "GET")
             || (cleanPath == "/api/v1/verify-2way" && request.method == "POST") {
@@ -1017,7 +1118,7 @@ public final class TickerMCPHandler {
                 return .json(["items": list, "count": list.count, "hud_visible": config.isHUDVisible])
 
             case "POST":
-                return handleRESTPostItem(body: request.body, principal: principal)
+                return handleRESTPostItem(request: request, principal: principal)
 
             case "DELETE":
                 let removed = store.clear(keepPinned: false) { item in
@@ -1117,7 +1218,7 @@ public final class TickerMCPHandler {
         case .immediate(let response):
             return response
         case .toolCall(let rpcID, let toolName, let args):
-            if let toolResult = executeNativeTool(name: toolName, arguments: args, principal: principal) {
+            if let toolResult = executeNativeTool(name: toolName, arguments: args, principal: principal, request: request) {
                 let enriched = attachProtocolDeltaIfNeeded(to: toolResult, toolName: toolName, request: request, principal: principal)
                 return .json(jsonRPCResult(id: rpcID, result: enriched))
             }
@@ -1352,7 +1453,8 @@ public final class TickerMCPHandler {
                 principal: principal,
                 defaultSource: principal.displayName,
                 defaultPriority: .urgent,
-                synthesizeDefaultAskActionsIfEmpty: true
+                synthesizeDefaultAskActionsIfEmpty: true,
+                remoteTailscalePeerIP: verifiedTailscaleSenderIP(for: request)
             )
             switch creation {
             case .failure(let err):
@@ -1380,6 +1482,9 @@ public final class TickerMCPHandler {
                 payload["item_id"] = created.itemID.uuidString
                 payload["provenance"] = created.provenance
                 payload["idempotent_replay"] = created.idempotentReplay
+                if created.rewrittenRemoteLocalhostURLs > 0 {
+                    payload["rewritten_remote_localhost_urls"] = created.rewrittenRemoteLocalhostURLs
+                }
                 if let expiresAt = created.expiresAt {
                     payload["expires_at"] = Self.iso8601String(expiresAt)
                 }
@@ -1402,7 +1507,7 @@ public final class TickerMCPHandler {
             }
 
         default:
-            guard let syncResult = executeNativeTool(name: name, arguments: arguments, principal: principal) else {
+            guard let syncResult = executeNativeTool(name: name, arguments: arguments, principal: principal, request: request) else {
                 return nil
             }
             return AsyncNativeToolOutcome(result: syncResult)
@@ -1412,7 +1517,8 @@ public final class TickerMCPHandler {
     private func executeNativeTool(
         name: String,
         arguments: [String: Any],
-        principal: TickerAuthenticatedPrincipal
+        principal: TickerAuthenticatedPrincipal,
+        request: TickerHTTPRequest
     ) -> [String: Any]? {
         let response: [String: Any]
         let activitySummary: String
@@ -1420,14 +1526,11 @@ public final class TickerMCPHandler {
         switch name {
         case "minibox_agent_instructions":
             let format = ((arguments["format"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? "json"
-            let extraTools = principal.scope.allowsBridgedTools ? MiniBoxMCPRegistry.shared.tools : []
-            let snapshot = TickerInstructionPackSnapshot(
-                config: config,
-                extraMCPTools: extraTools
-            ).redactedForServerResponse()
+            let baseURL = resolvedBaseURL(for: request)
+            let snapshot = makeInstructionSnapshot(for: request, principal: principal)
             let templates = templateStore.allTemplates
             if format == "skill" || format == "skill.md" {
-                response = mcpToolResponse(text: TickerProtocolContract.skillMarkdown(serverPort: config.mcpPort), isError: false)
+                response = mcpToolResponse(text: MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL), isError: false)
                 activitySummary = "Served minibox-2way skill"
             } else if format == "markdown" || format == "md" || format == "text" {
                 let md = TickerInstructionPackBuilder.enrichedClaudeMarkdownSnippet(
@@ -1450,7 +1553,8 @@ public final class TickerMCPHandler {
             let postResult = executeTickerPost(
                 arguments: arguments,
                 principal: principal,
-                defaultSource: "MCP Agent"
+                defaultSource: "MCP Agent",
+                remoteTailscalePeerIP: verifiedTailscaleSenderIP(for: request)
             )
             switch postResult {
             case .failure(let err):
@@ -1464,6 +1568,9 @@ public final class TickerMCPHandler {
                     "active_count": store.activeItems.count,
                     "hud_visible": config.isHUDVisible
                 ]
+                if posted.rewrittenRemoteLocalhostURLs > 0 {
+                    payload["rewritten_remote_localhost_urls"] = posted.rewrittenRemoteLocalhostURLs
+                }
                 if let interaction = posted.item.interaction {
                     payload["interaction_id"] = interaction.interactionID
                     payload["status"] = interaction.effectiveStatus.rawValue
@@ -1488,7 +1595,8 @@ public final class TickerMCPHandler {
                 principal: principal,
                 defaultSource: principal.displayName,
                 defaultPriority: .urgent,
-                synthesizeDefaultAskActionsIfEmpty: false
+                synthesizeDefaultAskActionsIfEmpty: false,
+                remoteTailscalePeerIP: verifiedTailscaleSenderIP(for: request)
             )
             switch creation {
             case .failure(let err):
@@ -2125,6 +2233,7 @@ public final class TickerMCPHandler {
         let provenance: String
         let idempotentReplay: Bool
         let headline: String
+        let rewrittenRemoteLocalhostURLs: Int
 
         func toDictionary() -> [String: Any] {
             var dict: [String: Any] = [
@@ -2134,6 +2243,9 @@ public final class TickerMCPHandler {
                 "provenance": provenance,
                 "idempotent_replay": idempotentReplay
             ]
+            if rewrittenRemoteLocalhostURLs > 0 {
+                dict["rewritten_remote_localhost_urls"] = rewrittenRemoteLocalhostURLs
+            }
             if let expiresAt {
                 dict["expires_at"] = TickerMCPHandler.iso8601String(expiresAt)
             }
@@ -2145,12 +2257,14 @@ public final class TickerMCPHandler {
         let item: TickerItem
         let wasUpdated: Bool
         let idempotentReplay: Bool
+        let rewrittenRemoteLocalhostURLs: Int
     }
 
     private func executeTickerPost(
         arguments: [String: Any],
         principal: TickerAuthenticatedPrincipal,
-        defaultSource: String
+        defaultSource: String,
+        remoteTailscalePeerIP: String? = nil
     ) -> Result<PostedItemResult, CardCreationError> {
         guard let rawText = Self.nonEmptyString(arguments["text"]) else {
             return .failure(CardCreationError(
@@ -2161,8 +2275,19 @@ public final class TickerMCPHandler {
             ))
         }
 
-        let details = Self.nonEmptyString(arguments["details"])
-        let fullContent = Self.nonEmptyString(arguments["full_content"]) ?? Self.nonEmptyString(arguments["raw_dump"])
+        let rawDetails = Self.nonEmptyString(arguments["details"])
+        let rawFullContent = Self.nonEmptyString(arguments["full_content"]) ?? Self.nonEmptyString(arguments["raw_dump"])
+        let rawURL = Self.nonEmptyString(arguments["url"])
+        let rewrittenFields = Self.rewriteRemoteLocalhostFields(
+            url: rawURL,
+            details: rawDetails,
+            fullContent: rawFullContent,
+            senderTailscaleIP: remoteTailscalePeerIP
+        )
+        let details = rewrittenFields.details
+        let fullContent = rewrittenFields.fullContent
+        let url = rewrittenFields.url
+        let rewrittenCount = rewrittenFields.rewrittenCount
         let multiTurn = (arguments["multi_turn"] as? Bool) ?? false
         let source = Self.nonEmptyString(arguments["source"]) ?? defaultSource
         let channel = Self.nonEmptyString(arguments["channel"]) ?? "general"
@@ -2202,7 +2327,6 @@ public final class TickerMCPHandler {
                 ))
             }
         }
-        let url = Self.nonEmptyString(arguments["url"])
         let dedupeKey = Self.nonEmptyString(arguments["dedupe_key"])
         let symbol = Self.nonEmptyString(arguments["symbol"])
         let ttlMinutes = intValue(arguments["ttl_minutes"])
@@ -2331,7 +2455,8 @@ public final class TickerMCPHandler {
                     return .success(PostedItemResult(
                         item: existingItem,
                         wasUpdated: false,
-                        idempotentReplay: true
+                        idempotentReplay: true,
+                        rewrittenRemoteLocalhostURLs: rewrittenCount
                     ))
                 } else {
                     return .failure(CardCreationError(
@@ -2442,7 +2567,8 @@ public final class TickerMCPHandler {
         return .success(PostedItemResult(
             item: outcome.item,
             wasUpdated: outcome.wasUpdated,
-            idempotentReplay: false
+            idempotentReplay: false,
+            rewrittenRemoteLocalhostURLs: rewrittenCount
         ))
     }
 
@@ -2451,7 +2577,8 @@ public final class TickerMCPHandler {
         principal: TickerAuthenticatedPrincipal,
         defaultSource: String,
         defaultPriority: TickerPriority,
-        synthesizeDefaultAskActionsIfEmpty: Bool
+        synthesizeDefaultAskActionsIfEmpty: Bool,
+        remoteTailscalePeerIP: String? = nil
     ) -> Result<CreatedInteractionResult, CardCreationError> {
         guard let rawText = Self.nonEmptyString(arguments["text"]) else {
             return .failure(CardCreationError(
@@ -2462,8 +2589,19 @@ public final class TickerMCPHandler {
             ))
         }
 
-        let details = Self.nonEmptyString(arguments["details"])
-        let fullContent = Self.nonEmptyString(arguments["full_content"]) ?? Self.nonEmptyString(arguments["raw_dump"])
+        let rawDetails = Self.nonEmptyString(arguments["details"])
+        let rawFullContent = Self.nonEmptyString(arguments["full_content"]) ?? Self.nonEmptyString(arguments["raw_dump"])
+        let rawURL = Self.nonEmptyString(arguments["url"])
+        let rewrittenFields = Self.rewriteRemoteLocalhostFields(
+            url: rawURL,
+            details: rawDetails,
+            fullContent: rawFullContent,
+            senderTailscaleIP: remoteTailscalePeerIP
+        )
+        let details = rewrittenFields.details
+        let fullContent = rewrittenFields.fullContent
+        let url = rewrittenFields.url
+        let rewrittenCount = rewrittenFields.rewrittenCount
         let multiTurn = (arguments["multi_turn"] as? Bool) ?? false
         let source = Self.nonEmptyString(arguments["source"]) ?? defaultSource
         let channel = Self.nonEmptyString(arguments["channel"]) ?? "general"
@@ -2503,7 +2641,6 @@ public final class TickerMCPHandler {
                 ))
             }
         }
-        let url = Self.nonEmptyString(arguments["url"])
         let dedupeKey = Self.nonEmptyString(arguments["dedupe_key"])
         let symbol = Self.nonEmptyString(arguments["symbol"])
         let ttlMinutes = intValue(arguments["ttl_minutes"])
@@ -2674,7 +2811,8 @@ public final class TickerMCPHandler {
                     expiresAt: existingInteraction.expiresAt,
                     provenance: existingInteraction.provenance,
                     idempotentReplay: true,
-                    headline: existingItem.text
+                    headline: existingItem.text,
+                    rewrittenRemoteLocalhostURLs: rewrittenCount
                 ))
             } else {
                 return .failure(CardCreationError(
@@ -2766,7 +2904,8 @@ public final class TickerMCPHandler {
             expiresAt: storedInteraction.expiresAt,
             provenance: storedInteraction.provenance,
             idempotentReplay: false,
-            headline: outcome.item.text
+            headline: outcome.item.text,
+            rewrittenRemoteLocalhostURLs: rewrittenCount
         ))
     }
 
@@ -2777,11 +2916,7 @@ public final class TickerMCPHandler {
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
         protocolDeltaTracker.markSeen(clientKey: protocolClientKey(request: request, principal: principal))
-        let extraTools = principal.scope.allowsBridgedTools ? MiniBoxMCPRegistry.shared.tools : []
-        let snapshot = TickerInstructionPackSnapshot(
-            config: config,
-            extraMCPTools: extraTools
-        ).redactedForServerResponse()
+        let snapshot = makeInstructionSnapshot(for: request, principal: principal)
         let templates = templateStore.allTemplates
         let queryParams = Self.parseQueryParameters(from: request.path)
         let formatParam = (queryParams["format"] ?? "").lowercased()
@@ -2810,10 +2945,10 @@ public final class TickerMCPHandler {
     }
 
     private func handleRESTPostItem(
-        body: Data,
+        request: TickerHTTPRequest,
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
-        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+        guard let json = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {
             return .json(
                 ["error": "JSON body with non-empty 'text' field is required."],
                 statusCode: 400,
@@ -2821,7 +2956,12 @@ public final class TickerMCPHandler {
             )
         }
 
-        switch executeTickerPost(arguments: json, principal: principal, defaultSource: "Webhook") {
+        switch executeTickerPost(
+            arguments: json,
+            principal: principal,
+            defaultSource: "Webhook",
+            remoteTailscalePeerIP: verifiedTailscaleSenderIP(for: request)
+        ) {
         case .failure(let err):
             config.recordMCPActivity(toolName: "POST /api/items", summary: err.summary, isError: true)
             return .json(postError(err, json, principal), statusCode: err.httpStatusCode, statusText: err.httpStatusText)
@@ -2841,6 +2981,9 @@ public final class TickerMCPHandler {
                 "item": posted.item.toDictionary(),
                 "active_count": store.activeItems.count
             ]
+            if posted.rewrittenRemoteLocalhostURLs > 0 {
+                payload["rewritten_remote_localhost_urls"] = posted.rewrittenRemoteLocalhostURLs
+            }
             if let interaction = posted.item.interaction {
                 payload["interaction_id"] = interaction.interactionID
                 payload["status"] = interaction.effectiveStatus.rawValue
@@ -2858,11 +3001,11 @@ public final class TickerMCPHandler {
     }
 
     private func handleRESTPostInteraction(
-        body: Data,
+        request: TickerHTTPRequest,
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
         broker.noteHeartbeat(principalID: principal.id)
-        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+        guard let json = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {
             return ProtocolResult.json(
                 ["error": "JSON object body is required."],
                 statusCode: 400,
@@ -2875,7 +3018,8 @@ public final class TickerMCPHandler {
             principal: principal,
             defaultSource: principal.displayName,
             defaultPriority: .urgent,
-            synthesizeDefaultAskActionsIfEmpty: false
+            synthesizeDefaultAskActionsIfEmpty: false,
+            remoteTailscalePeerIP: verifiedTailscaleSenderIP(for: request)
         ) {
         case .failure(let err):
             config.recordMCPActivity(toolName: "POST /api/interactions", summary: err.summary, isError: true)
@@ -4429,7 +4573,7 @@ public extension TickerInstructionPackBuilder {
         return """
 
         ### 2-Way Interactive Cards
-        \(TickerProtocolContract.skillMarkdown(serverPort: URL(string: baseURL)?.port ?? 4789))
+        \(MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL))
 
         - **REST & Live SSE Mirrors:** `POST \(baseURL)/api/interactions`, `GET \(baseURL)/api/interactions/<id>?wait_ms=15000`, `POST \(baseURL)/api/interactions/<id>/reply`, `POST \(baseURL)/api/interactions/<id>/cancel`, `GET/POST \(baseURL)/api/templates`, and live SSE stream `GET \(baseURL)/api/responses/stream` (`event: interaction_response`).
 
@@ -4460,10 +4604,15 @@ public extension TickerInstructionPackBuilder {
         templates: [TickerCardTemplate]
     ) -> String {
         let safeSnapshot = snapshot.redactedForServerResponse()
-        let port = URL(string: safeSnapshot.mcpEndpointURL)?.port ?? 4789
+        let baseURL = safeSnapshot.mcpEndpointURL.hasSuffix("/mcp")
+            ? String(safeSnapshot.mcpEndpointURL.dropLast(4))
+            : "http://127.0.0.1:4789"
+        let port = URL(string: baseURL)?.port ?? 4789
+        let capabilitiesSection = MiniBoxCapabilityRegistry.agentInstructionsMarkdown(serverPort: port)
+            .replacingOccurrences(of: "http://127.0.0.1:\(port)", with: baseURL)
         return claudeMarkdownSnippet(snapshot: safeSnapshot)
             + "\n"
-            + MiniBoxCapabilityRegistry.agentInstructionsMarkdown(serverPort: port)
+            + capabilitiesSection
             + "\n"
             + interactiveMarkdownSection(snapshot: safeSnapshot, templates: templates)
     }
@@ -4473,7 +4622,12 @@ public extension TickerInstructionPackBuilder {
         templates: [TickerCardTemplate]
     ) -> String {
         let safeSnapshot = snapshot.redactedForServerResponse()
+        let baseURL = safeSnapshot.mcpEndpointURL.hasSuffix("/mcp")
+            ? String(safeSnapshot.mcpEndpointURL.dropLast(4))
+            : "http://127.0.0.1:4789"
+        let port = URL(string: baseURL)?.port ?? 4789
         let base = universalSystemPrompt(snapshot: safeSnapshot)
+            .replacingOccurrences(of: "http://127.0.0.1:\(port)", with: baseURL)
         let templateIDs = templates.map(\.id).joined(separator: ", ")
         return """
         \(base)
@@ -4483,7 +4637,7 @@ public extension TickerInstructionPackBuilder {
         - Use `ticker_ask` (1-call post + wait) or `ticker_post_interactive` + `ticker_get_response` / `ticker_cancel_interaction` when you need a human approval, decision, or review.
         - Available templates: \(templateIDs). Call `ticker_templates` for full block/action definitions.
         - Declarative widget block types: callout, key_value, code_diff, progress, checklist, choice_group, text_input.
-        - For remote agents over Tailscale Serve HTTPS (`tailscale serve --bg http://127.0.0.1:<port>`), authenticate with a scoped Bearer token (`Authorization: Bearer <MINIBOX_BEARER_TOKEN>`) and optionally subscribe to live SSE responses at `/api/responses/stream`.
+        - For remote agents over Tailscale (`\(baseURL)`), authenticate with a scoped Bearer token (`Authorization: Bearer <MINIBOX_BEARER_TOKEN>`) and optionally subscribe to live SSE responses at `\(baseURL)/api/responses/stream`.
         """
     }
 
@@ -4508,7 +4662,7 @@ public extension TickerInstructionPackBuilder {
             "protocol_generation": MiniBoxCapabilityRegistry.currentGeneration,
             "discovery_rule": MiniBoxCapabilityRegistry.discoveryRuleLine,
             "capabilities": MiniBoxCapabilityRegistry.all.map { $0.toDictionary() },
-            "skill_markdown": TickerProtocolContract.skillMarkdown(serverPort: URL(string: baseURL)?.port ?? 4789),
+            "skill_markdown": MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL),
             "protocol": TickerProtocolContract.initializeInstructions,
             "endpoints": [
                 "inbox": "\(baseURL)/api/inbox",
