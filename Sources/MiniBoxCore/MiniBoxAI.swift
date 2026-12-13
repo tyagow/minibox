@@ -23,6 +23,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
     // CLI Harnesses (MCP-capable)
     case codexCLI = "codex"
     case claudeCLI = "claude"
+    case antigravityCLI = "antigravity"
     case piCLI = "pi"
     // Custom
     case openAICompatible = "openai_http"
@@ -42,6 +43,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .lmStudio: return "LM Studio Local (127.0.0.1:1234)"
         case .codexCLI: return "Codex CLI (MCP)"
         case .claudeCLI: return "Claude Code CLI (MCP)"
+        case .antigravityCLI: return "Antigravity CLI (agy)"
         case .piCLI: return "Pi CLI"
         case .openAICompatible: return "Custom OpenAI-Compatible HTTP"
         case .customCLI: return "Custom CLI Harness"
@@ -60,6 +62,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .lmStudio: return "LM Studio"
         case .codexCLI: return "Codex"
         case .claudeCLI: return "Claude"
+        case .antigravityCLI: return "Antigravity"
         case .piCLI: return "Pi"
         case .openAICompatible: return "HTTP"
         case .customCLI: return "CLI"
@@ -78,6 +81,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .lmStudio: return "auto"
         case .codexCLI: return "gpt-6-luna"
         case .claudeCLI: return "claude-haiku-5-5"
+        case .antigravityCLI: return "gemini-4-neon-medium"
         case .piCLI: return "default"
         case .openAICompatible: return "auto"
         case .customCLI: return "default"
@@ -95,7 +99,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         case .ollama: return "http://127.0.0.1:11434/v1"
         case .lmStudio: return "http://127.0.0.1:1234/v1"
         case .openAICompatible: return "https://api.openai.com/v1"
-        case .codexCLI, .claudeCLI, .piCLI, .customCLI: return ""
+        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI: return ""
         }
     }
 
@@ -118,7 +122,7 @@ public enum MiniBoxAIBackend: String, CaseIterable, Identifiable, Codable, Senda
         switch self {
         case .openAI, .anthropic, .gemini, .grok, .openRouter, .splashLocal, .ollama, .lmStudio, .openAICompatible:
             return true
-        case .codexCLI, .claudeCLI, .piCLI, .customCLI:
+        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI:
             return false
         }
     }
@@ -992,6 +996,25 @@ public actor MiniBoxAIRunner {
                     return args
                 },
                 stdinPrompt: userPrompt,
+                useOutputFile: false,
+                startTime: startTime,
+                onPartial: onPartial
+            )
+
+        case .antigravityCLI:
+            onStatus?("Running Antigravity CLI (\(effective.model))…")
+            let combinedPrompt = "\(systemPrompt)\n\n---\n\n\(userPrompt)"
+            (raw, ttftMs) = try await runCLI(
+                executable: "agy",
+                argsBuilder: { _ in
+                    var args = ["--output-format", "text", "--disable-slash-commands", "--sandbox"]
+                    if !effective.model.isEmpty && effective.model != "default" && effective.model != "auto" {
+                        args += ["--model", effective.model]
+                    }
+                    args.append("-p=\(combinedPrompt)")
+                    return args
+                },
+                stdinPrompt: "",
                 useOutputFile: false,
                 startTime: startTime,
                 onPartial: onPartial

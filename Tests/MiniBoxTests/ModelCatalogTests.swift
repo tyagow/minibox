@@ -134,6 +134,17 @@ struct ModelCatalogTests {
         #expect(MiniBoxAIKeyProvider.grok.alternateEnvVars.contains("GROK_API_KEY"))
     }
 
+    @Test("Antigravity CLI (agy) backend runs without an API key and exposes curated CLI models")
+    func antigravityCLIConfiguration() {
+        #expect(MiniBoxAIBackend.antigravityCLI.requiresAPIKey == false)
+        #expect(MiniBoxAIBackend.antigravityCLI.usesHTTP == false)
+        #expect(MiniBoxAIBackend.antigravityCLI.vaultProvider == nil)
+        #expect(MiniBoxAIBackend.antigravityCLI.defaultModel == "gemini-4-neon-medium")
+        let curated = MiniBoxModelCatalog.curatedModels(for: .antigravityCLI).map(\.id)
+        #expect(curated.contains("gemini-4-neon-medium"))
+        #expect(curated.contains("claude-opus-5-5-medium"))
+    }
+
     @Test("MiniBoxMarkdownParser parses headings, GFM tables, checklists, lists, blockquotes and code blocks")
     func markdownParserHandlesRichCards() {
         let md = """
