@@ -663,6 +663,8 @@ struct TickerDock: View {
     private func sendRemote(_ action: TickerCardAction) {
         guard !draft.isSendingRemote else { return }
         let noteText = text.isEmpty ? nil : text
+        let selectedVariant = draft.selectedVisualVariantID
+        let pins = draft.visualPins
         draft.isSendingRemote = true
         draft.commitFeedback = nil
         Task {
@@ -670,7 +672,9 @@ struct TickerDock: View {
                 to: item,
                 actionID: action.id,
                 actionLabel: action.label,
-                inputText: noteText
+                inputText: noteText,
+                selectedVariantID: selectedVariant,
+                visualPins: pins
             )
             draft.isSendingRemote = false
             switch result {
@@ -678,6 +682,8 @@ struct TickerDock: View {
                 draft.preparedActionID = nil
                 draft.hasUnconfirmedObserverDraft = false
                 draft.inputText = ""
+                draft.selectedVisualVariantID = nil
+                draft.visualPins = []
                 controller.didRespond(to: item.id)
             case .failure(let error):
                 draft.preparedActionID = nil

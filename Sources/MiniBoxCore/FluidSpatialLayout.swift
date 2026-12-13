@@ -15,6 +15,8 @@ public enum FluidSatelliteRole: String, CaseIterable, Hashable, Codable, Sendabl
 
 /// Real structured evidence shapes that earn a detached `Lente` companion panel.
 public enum FluidLensKind: String, Equatable, Hashable, Codable, Sendable {
+    case visualMock
+    case localPrototype
     case metrics
     case chart
     case diagram
@@ -22,6 +24,8 @@ public enum FluidLensKind: String, Equatable, Hashable, Codable, Sendable {
 
     public var title: String {
         switch self {
+        case .visualMock: "Protótipo"
+        case .localPrototype: "Protótipo ao vivo"
         case .metrics: "Números"
         case .chart: "Gráfico"
         case .diagram: "Diagrama"
@@ -31,6 +35,8 @@ public enum FluidLensKind: String, Equatable, Hashable, Codable, Sendable {
 
     public var symbolName: String {
         switch self {
+        case .visualMock: "rectangle.on.rectangle.angled"
+        case .localPrototype: "globe"
         case .metrics: "number.square"
         case .chart: "chart.xyaxis.line"
         case .diagram: "point.3.connected.trianglepath.dotted"
@@ -41,6 +47,8 @@ public enum FluidLensKind: String, Equatable, Hashable, Codable, Sendable {
     public func preferredSize(scale: MiniBoxScaleMetrics) -> CGSize {
         let boost = min(1.16, 1 + max(0, scale.text - 1) * 0.36)
         let base: CGSize = switch self {
+        case .visualMock: CGSize(width: 820, height: 580)
+        case .localPrototype: CGSize(width: 780, height: 580)
         case .metrics: CGSize(width: 276, height: 184)
         case .chart: CGSize(width: 392, height: 248)
         case .diagram: CGSize(width: 416, height: 324)
@@ -115,7 +123,7 @@ public enum FluidSpatialLayout {
         return switch role {
         case .strip: CGSize(width: min(860, safe.width), height: 64)
         case .reading: CGSize(width: min(1120, safe.width), height: min(920, safe.height))
-        case .lens: CGSize(width: min(960, safe.width), height: min(860, safe.height))
+        case .lens: CGSize(width: min(1320, safe.width), height: min(920, safe.height))
         case .answer: CGSize(width: min(720, safe.width), height: min(560, safe.height))
         }
     }

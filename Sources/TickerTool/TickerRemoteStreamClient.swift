@@ -1434,6 +1434,8 @@ public final class TickerRemoteStreamManager {
         actionID: String,
         actionLabel: String? = nil,
         inputText: String? = nil,
+        selectedVariantID: String? = nil,
+        visualPins: [TickerParsedVisualPin] = [],
         responder: String = "Tiago",
         session customSession: URLSession? = nil
     ) async -> Result<TickerRemoteStreamResponseReceipt, TickerRemoteStreamRespondError> {
@@ -1486,6 +1488,13 @@ public final class TickerRemoteStreamManager {
         ]
         if let cleanedInput, !cleanedInput.isEmpty {
             body["input_text"] = String(cleanedInput.prefix(500))
+        }
+        if let selectedVariantID = selectedVariantID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !selectedVariantID.isEmpty {
+            body["selected_variant_id"] = selectedVariantID
+        }
+        if !visualPins.isEmpty {
+            body["visual_pins"] = visualPins.map { $0.toDictionary() }
         }
         guard let payloadData = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
             return .failure(.networkFailed("Falha ao serializar resposta."))

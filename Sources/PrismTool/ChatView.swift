@@ -29,6 +29,7 @@ struct ChatView: View {
     @State var slashIndex = 0
     @State var slashDismissed = false
     @State var hoveredTurnID: UUID?
+    @State var visualLensHistories: [UUID: VisualSceneReframeHistory] = [:]
     @State var voiceController = MiniBoxVoiceDictationController()
     @State var voiceBaseCommandText: String = ""
     @State private var width: CGFloat = 900
@@ -222,6 +223,10 @@ struct ChatView: View {
         }
         .background { keys }
         .background { ChatKeyMonitor(onWindow: { window.host = $0 }, onKey: handleKey) }
+        .onChange(of: session.turns.count) { _, _ in
+            let validIDs = Set(session.turns.map(\.id))
+            visualLensHistories = visualLensHistories.filter { validIDs.contains($0.key) }
+        }
         .preferredColorScheme(.dark)
     }
 

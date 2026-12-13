@@ -990,6 +990,11 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     public var isRead: Bool
     public var lastRemoteIncomingDigest: String?
 
+    /// Only local non-RSS, non-remote-stream cards may surface interactive loopback prototype stages.
+    public var isTrustedForLocalPrototype: Bool {
+        streamID == nil && !(dedupeKey?.hasPrefix("feed:") ?? false)
+    }
+
     public init(
         id: UUID = UUID(),
         text: String,

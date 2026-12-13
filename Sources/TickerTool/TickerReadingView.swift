@@ -16,6 +16,8 @@ struct TickerReadingView: View {
     @State private var showRawSource = false
     @State private var showOriginalMarkdown = false
     @State private var copied = false
+    @State private var sceneHistory: VisualSceneReframeHistory?
+    @State private var compiledSceneKey = ""
 
     private var store: TickerStore { controller.store }
     private var reader: TickerReader { controller.reader }
@@ -45,8 +47,8 @@ struct TickerReadingView: View {
         guard let v = item.visual else { return hasBlocks }
         let hasChart = v.series != nil && suppressDetachedLens != .chart
         let hasDiagram = v.diagramMermaid != nil && suppressDetachedLens != .diagram
-        // Avoid duplicating KPI cards when VetoPresentation already rendered structured facts/metrics in calm mode.
-        let showMetrics = !v.metrics.isEmpty && suppressDetachedLens != .metrics && !(calmAntiSlop && effectivePresentation != nil)
+        // Avoid duplicating KPI cards when living visual canvas or VetoPresentation already rendered structured metrics in calm mode.
+        let showMetrics = !v.metrics.isEmpty && suppressDetachedLens != .metrics && !(calmAntiSlop && (shouldShowLivingVisualCanvas || effectivePresentation != nil))
         let hasExtra = !v.timeline.isEmpty || !v.tags.isEmpty || v.imageURL != nil
         return hasBlocks || hasChart || hasDiagram || showMetrics || hasExtra
     }
@@ -55,7 +57,7 @@ struct TickerReadingView: View {
         hasNonMockVisualOrReadOnlyBlocks
     }
 
-    private func sandboxMock(from parsed: TickerParsedVisualMock) -> MiniBoxVisualMock? {
+    static func sandboxMock(from parsed: TickerParsedVisualMock) -> MiniBoxVisualMock? {
         let mappedVariants: [MiniBoxVisualMockVariant] = parsed.variants.compactMap { v in
             switch v.payload {
             case .html(let markup):
@@ -80,45 +82,174 @@ struct TickerReadingView: View {
         )
     }
 
+    static func pinsBinding(for draft: TickerDecisionSession.Draft, mock: MiniBoxVisualMock) -> Binding<[MiniBoxVisualPin]> {
+        Binding<[MiniBoxVisualPin]>(
+            get: {
+                draft.visualPins.map { pin in
+                    MiniBoxVisualPin(
+                        id: "\(pin.variantID)-\(pin.number)",
+                        number: pin.number,
+                        variantID: pin.variantID,
+                        xPct: pin.xPct * 100,
+                        yPct: pin.yPct * 100,
+                        viewportX: Int((pin.xPct * Double(mock.viewportWidth)).rounded()),
+                        viewportY: Int((pin.yPct * Double(mock.viewportHeight)).rounded()),
+                        note: pin.comment
+                    )
+                }
+            },
+            set: { updated in
+                draft.visualPins = updated.map { pin in
+                    TickerParsedVisualPin(
+                        number: pin.number,
+                        variantID: pin.variantID,
+                        xPct: pin.xPct / 100.0,
+                        yPct: pin.yPct / 100.0,
+                        comment: pin.note
+                    )
+                }
+            }
+        )
+    }
+
+    private var localPrototypeLinks: [MiniBoxLocalPrototypeLink] {
+        guard item.visual?.visualMock == nil, item.isTrustedForLocalPrototype else { return [] }
+        return MiniBoxLocalPrototypeDetector.extractLinks(
+            urlString: item.urlString,
+            details: item.details,
+            fullContent: item.fullContent
+        )
+    }
+
     @ViewBuilder
     private var visualMockSection: some View {
-        if let parsed = item.visual?.visualMock, let mock = sandboxMock(from: parsed) {
+        if let parsed = item.visual?.visualMock, let mock = Self.sandboxMock(from: parsed) {
+            if suppressDetachedLens == .visualMock {
+                detachedPrototypeNotice(
+                    title: "Protótipo aberto na Lente ao lado (\(mock.variants.count) \(mock.variants.count == 1 ? "opção" : "opções"))",
+                    symbol: "rectangle.on.rectangle.angled"
+                )
+            } else {
+                let draft = store.decisions.draft(for: item)
+                let selectedBinding = Binding<String>(
+                    get: { draft.selectedVisualVariantID ?? mock.variants.first?.id ?? "" },
+                    set: { draft.selectedVisualVariantID = $0 }
+                )
+                MiniBoxVisualMockReviewView(
+                    mock: mock,
+                    selectedVariantID: selectedBinding,
+                    pins: Self.pinsBinding(for: draft, mock: mock),
+                    isStageMode: false,
+                    onToggleTheater: {
+                        TickerTheaterWindowController.shared.open(item: item, controller: controller)
+                    }
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var localPrototypeSection: some View {
+        let links = localPrototypeLinks
+        if !links.isEmpty {
+            if suppressDetachedLens == .localPrototype {
+                detachedPrototypeNotice(
+                    title: "Protótipo ao vivo aberto na Lente ao lado",
+                    symbol: "globe"
+                )
+            } else {
+                MiniBoxLocalPrototypeStageView(
+                    links: links,
+                    onOpenExternal: { NSWorkspace.shared.open($0) },
+                    onToggleTheater: {
+                        TickerTheaterWindowController.shared.open(item: item, controller: controller)
+                    }
+                )
+            }
+        }
+    }
+
+    private func detachedPrototypeNotice(title: String, symbol: String) -> some View {
+        HStack(spacing: metrics.space(8)) {
+            Image(systemName: symbol)
+                .font(.system(size: metrics.icon(12), weight: .semibold))
+                .foregroundStyle(MiniBoxTheme.signalGreen)
+            Text(title)
+                .font(metrics.font(12, weight: .semibold))
+                .foregroundStyle(palette.secondaryText)
+            Spacer(minLength: 0)
+            Button {
+                TickerTheaterWindowController.shared.open(item: item, controller: controller)
+            } label: {
+                Label("Teatro", systemImage: "arrow.up.left.and.arrow.down.right")
+                    .font(metrics.font(11.5, weight: .semibold))
+                    .foregroundStyle(MiniBoxTheme.signalGreen)
+                    .padding(.horizontal, metrics.space(9))
+                    .padding(.vertical, metrics.space(4))
+                    .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, metrics.space(12))
+        .padding(.vertical, metrics.space(8))
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+                .strokeBorder(MiniBoxTheme.signalGreen.opacity(0.25), lineWidth: 0.75)
+                .allowsHitTesting(false)
+        )
+    }
+
+    private var compiledVisualScene: VisualSceneCompilationResult? {
+        guard !richBody.isEmpty, compiledSceneKey == TickerReader.key(item) else { return nil }
+        return sceneHistory?.current
+    }
+
+    private var shouldShowLivingVisualCanvas: Bool {
+        guard let result = compiledVisualScene, result.metrics.passesAntiSlopGate else { return false }
+        if !result.spec.contradictions.isEmpty || !result.spec.partialWarnings.isEmpty { return true }
+        if result.spec.suggestedLenses.count >= 2 { return true }
+        return result.spec.blocks.contains { block in
+            switch block.kind {
+            case .deltaStrip, .exceptionMatrix, .magnitudeBars, .quadrant2D, .stageSpine, .flowGraph:
+                return true
+            case .evidenceClaims:
+                return false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var livingVisualCanvasSection: some View {
+        if shouldShowLivingVisualCanvas, let current = compiledVisualScene {
             let draft = store.decisions.draft(for: item)
-            let selectedBinding = Binding<String>(
-                get: { draft.selectedVisualVariantID ?? mock.variants.first?.id ?? "" },
-                set: { draft.selectedVisualVariantID = $0 }
-            )
-            let pinsBinding = Binding<[MiniBoxVisualPin]>(
-                get: {
-                    draft.visualPins.map { pin in
-                        MiniBoxVisualPin(
-                            id: "\(pin.variantID)-\(pin.number)",
-                            number: pin.number,
-                            variantID: pin.variantID,
-                            xPct: pin.xPct * 100,
-                            yPct: pin.yPct * 100,
-                            viewportX: Int((pin.xPct * Double(mock.viewportWidth)).rounded()),
-                            viewportY: Int((pin.yPct * Double(mock.viewportHeight)).rounded()),
-                            note: pin.comment
-                        )
-                    }
+            MiniBoxVisualCanvasView(
+                spec: current.spec,
+                document: current.document,
+                activeLens: current.activeLens,
+                canUndoReframe: sceneHistory?.canUndo == true,
+                isTheaterMode: false,
+                accent: controller.config.accentSwatch.color,
+                onSelectLens: { lens in
+                    var history = sceneHistory ?? VisualSceneReframeHistory(current: current)
+                    history.selectLens(lens)
+                    compiledSceneKey = TickerReader.key(item)
+                    sceneHistory = history
                 },
-                set: { updated in
-                    draft.visualPins = updated.enumerated().map { idx, pin in
-                        TickerParsedVisualPin(
-                            number: idx + 1,
-                            variantID: pin.variantID,
-                            xPct: pin.xPct / 100.0,
-                            yPct: pin.yPct / 100.0,
-                            comment: pin.note
-                        )
-                    }
+                onUndoReframe: {
+                    var history = sceneHistory ?? VisualSceneReframeHistory(current: current)
+                    _ = history.undo()
+                    compiledSceneKey = TickerReader.key(item)
+                    sceneHistory = history
+                },
+                onToggleTheater: {
+                    TickerTheaterWindowController.shared.open(item: item, controller: controller)
+                },
+                onAskFollowUp: { excerpt in
+                    let prefix = draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let quote = "Sobre este trecho: \"\(excerpt)\" — "
+                    draft.inputText = prefix.isEmpty ? quote : (prefix + "\n" + quote)
                 }
-            )
-            MiniBoxVisualMockReviewView(
-                mock: mock,
-                selectedVariantID: selectedBinding,
-                pins: pinsBinding
             )
         }
     }
@@ -192,7 +323,10 @@ struct TickerReadingView: View {
             if calmAntiSlop {
                 if canAnswer { missing }
                 visualMockSection
-                if let presentation = effectivePresentation {
+                localPrototypeSection
+                if shouldShowLivingVisualCanvas {
+                    livingVisualCanvasSection
+                } else if let presentation = effectivePresentation {
                     VetoPresentationView(presentation: presentation, palette: palette)
                 }
                 if hasVisualOrReadOnlyBlocks {
@@ -214,6 +348,10 @@ struct TickerReadingView: View {
                 }
                 if canAnswer { missing }
                 visualMockSection
+                localPrototypeSection
+                if shouldShowLivingVisualCanvas {
+                    livingVisualCanvasSection
+                }
                 // Natural top-to-bottom page flow: visual evidence -> Markdown page -> interactive inputs above buttons.
                 if hasVisualOrReadOnlyBlocks {
                     TickerDynamicCardView(
@@ -234,7 +372,16 @@ struct TickerReadingView: View {
             }
         }
         .foregroundStyle(palette.primaryText)
-        .task(id: TickerReader.key(item)) { reader.read(item) }
+        .task(id: TickerReader.key(item)) {
+            reader.read(item)
+            let key = TickerReader.key(item)
+            if compiledSceneKey != key, !richBody.isEmpty {
+                let title = controller.engine.cleanLayer1Title(for: item, followsThread: false)
+                let initial = VisualSceneCompiler.compileTier0(title: title, body: richBody)
+                compiledSceneKey = key
+                sceneHistory = VisualSceneReframeHistory(current: initial)
+            }
+        }
     }
 
     // MARK: - What matters

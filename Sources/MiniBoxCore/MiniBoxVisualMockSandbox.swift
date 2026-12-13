@@ -276,190 +276,370 @@ public struct MiniBoxOfflineMockWebView: NSViewRepresentable {
 @MainActor
 public struct MiniBoxVisualMockReviewView: View {
     @Environment(\.miniboxScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var variantSwitchNS
     private let mock: MiniBoxVisualMock
+    let isStageMode: Bool
+    private let onToggleTheater: (() -> Void)?
     @Binding private var selectedVariantID: String
     @Binding private var pins: [MiniBoxVisualPin]
     @State private var commenting = true
     @State private var fit = true
-    @State private var expanded = true
-    @State private var highlighted: String?
+    @State private var isComparing = false
+    @State private var compareVariantID: String?
+    @State private var forward = true
+    @State private var showAll = false
+    @State private var hoveredPinID: String?
     @State private var editing: MiniBoxVisualPin?
     @State private var note = ""
-    @State private var image: NSImage?
     @FocusState private var focused: Bool
+    @FocusState private var focusedBadge: String?
+    @FocusState private var focusedCard: String?
 
     private let mint = MiniBoxTheme.actionToken(for: .primaryMint)
     private let coral = MiniBoxTheme.actionToken(for: .destructive)
+    private let neutral = MiniBoxTheme.actionToken(for: .secondary)
+    private let positive = MiniBoxTheme.actionToken(for: .positive)
     private let panel = Color(red: 19/255, green: 22/255, blue: 30/255)
     private let inset = Color(red: 26/255, green: 30/255, blue: 40/255)
+    private let canvasColor = Color(red: 11/255, green: 13/255, blue: 18/255)
+    private let muted = Color(red: 163/255, green: 172/255, blue: 188/255)
+    private nonisolated static let categories = ["Layout", "Texto", "Fluxo", "Visual"]
 
-    public init(mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>) {
+    public init(mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
+                isStageMode: Bool = false, onToggleTheater: (() -> Void)? = nil) {
         self.mock = mock
         self._selectedVariantID = selectedVariantID
         self._pins = pins
+        self.isStageMode = isStageMode
+        self.onToggleTheater = onToggleTheater
     }
 
-    private var selected: MiniBoxVisualMockVariant? {
-        mock.variants.first { $0.id == selectedVariantID } ?? mock.variants.first
+    init(mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
+         isStageMode: Bool, comparingWith variantID: String) {
+        self.init(mock: mock, selectedVariantID: selectedVariantID, pins: pins, isStageMode: isStageMode)
+        _isComparing = State(initialValue: true)
+        _showAll = State(initialValue: true)
+        _compareVariantID = State(initialValue: variantID)
     }
 
-    private var visiblePins: [MiniBoxVisualPin] {
-        let id = selected?.id
-        return pins.filter { $0.variantID == id }
+    public nonisolated static func parseCategoryTag(from note: String) -> (category: String?, body: String) {
+        for category in categories {
+            let prefix = "[\(category)] "
+            if note.hasPrefix(prefix) { return (category, String(note.dropFirst(prefix.count))) }
+        }
+        return (nil, note)
     }
 
+    var canCompare: Bool { mock.variants.count >= 2 }
+
+    private var selected: MiniBoxVisualMockVariant {
+        mock.variants.first { $0.id == selectedVariantID } ?? mock.variants[0]
+    }
+
+    private var comparison: MiniBoxVisualMockVariant? {
+        guard isComparing, canCompare else { return nil }
+        let others = mock.variants.filter { $0.id != selected.id }
+        return others.first { $0.id == compareVariantID } ?? others.first
+    }
+
+    private func letter(_ id: String) -> String {
+        guard let index = mock.variants.firstIndex(where: { $0.id == id }) else { return "–" }
+        return ["A", "B", "C", "D"][index]
+    }
+
+    private var rail: Bool { isStageMode && mock.allowPins }
+    private var comments: [MiniBoxVisualPin] {
+        let primary = selected.id, secondary = comparison?.id
+        return pins.filter { pin in
+            if rail && showAll { return mock.variants.contains { $0.id == pin.variantID } }
+            return pin.variantID == primary || (!rail && pin.variantID == secondary)
+        }
+    }
+
+    @State private var containerWidth: CGFloat = 820
+    private var motion: Animation? { reduceMotion ? nil : .spring(duration: 0.24) }
     private var viewport: CGSize { CGSize(width: mock.viewportWidth, height: mock.viewportHeight) }
 
     public var body: some View {
-        ScrollViewReader { scroll in
-            VStack(spacing: 0) {
-                toolbar
-                if let variant = selected {
-                    let canvasHeight = min(580, max(380, CGFloat(mock.viewportHeight) * 0.85))
+        let height = min(580, max(380, viewport.height * 0.85))
+        let showsSideRail = rail && containerWidth >= 660
+        VStack(spacing: 0) {
+            toolbar
+            Divider()
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    subtitle
                     GeometryReader { proxy in
-                        ScrollView([.horizontal, .vertical]) {
-                            canvas(variant, available: proxy.size)
-                                .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
-                        }
+                        workspace(available: proxy.size)
                     }
-                    .frame(minHeight: canvasHeight, idealHeight: canvasHeight)
-                    .background(Color(red: 11/255, green: 13/255, blue: 18/255))
-                    .task(id: variant) {
-                        editing = nil
-                        highlighted = nil
-                        image = nil
-                        if selectedVariantID != variant.id { selectedVariantID = variant.id }
-                        if let data = await variant.imageData(), !Task.isCancelled { image = NSImage(data: data) }
-                    }
-                    .id(mock.revision)
-                    if !visiblePins.isEmpty { summary(scroll) }
+                    .background(canvasColor)
+                }
+                if showsSideRail {
+                    Divider()
+                    commentRail.frame(width: 264)
                 }
             }
-            .background(panel)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-                    .allowsHitTesting(false)
-            )
-            .environment(\.colorScheme, .dark)
-            .font(scale.font(.callout))
+            .frame(minHeight: isStageMode ? 240 : height, idealHeight: height)
+            if !showsSideRail && !comments.isEmpty {
+                Divider()
+                commentList.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { w in
+            if w > 0, w != containerWidth { containerWidth = w }
+        }
+        .background(panel)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
+        .environment(\.colorScheme, .dark)
+        .font(scale.font(.callout))
+        .foregroundStyle(neutral.foregroundColor)
+        .buttonStyle(.plain)
+        .onChange(of: selected.id, initial: true) { _, id in
+            if selectedVariantID != id { selectedVariantID = id }
+        }
+        .onChange(of: mock.revision) {
+            editing = nil
+            hoveredPinID = nil
         }
     }
+
+    // MARK: - Studio controls
 
     private var toolbar: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
                 variants
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
                 controls
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 38)
-
             VStack(alignment: .leading, spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    variants
-                }
-                HStack(spacing: 8) {
-                    controls
-                    Spacer(minLength: 0)
-                }
+                ScrollView(.horizontal, showsIndicators: false) { variants }
+                ScrollView(.horizontal, showsIndicators: false) { controls }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .miniBoxWindowDragHandle()
     }
 
     private var variants: some View {
-        HStack(spacing: 4) {
-            ForEach(Array(mock.variants.enumerated()), id: \.element.id) { index, variant in
+        HStack(spacing: 2) {
+            ForEach(mock.variants) { variant in
                 let count = pins.filter { $0.variantID == variant.id }.count
-                let active = variant.id == selected?.id
-                let letter = ["A", "B", "C", "D"][min(index, 3)]
-                let trimmedLabel = variant.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                let extraLabel = (trimmedLabel.isEmpty || trimmedLabel.caseInsensitiveCompare(letter) == .orderedSame)
-                    ? nil
-                    : trimmedLabel
-                Button {
-                    selectedVariantID = variant.id
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(letter)
-                            .font(scale.font(11.5, weight: .bold))
-                            .foregroundStyle(active ? mint.backgroundColor : MiniBoxTheme.actionToken(for: .secondary).foregroundColor)
-                        if let extraLabel {
-                            Text(extraLabel)
-                                .font(scale.font(12, weight: .semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: 118, alignment: .leading)
+                let active = variant.id == selected.id
+                let key = letter(variant.id)
+                let label = variant.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                Button { select(variant.id) } label: {
+                    HStack(spacing: 6) {
+                        Text(key).bold().foregroundStyle(active ? mint.backgroundColor : muted)
+                        if !label.isEmpty && label.uppercased() != key {
+                            Text(label).lineLimit(1).frame(maxWidth: 118, alignment: .leading)
                         }
                         if count > 0 {
-                            Text("\(count)").font(scale.font(.micro)).monospacedDigit()
-                                .padding(.horizontal, 5).background(active ? panel : inset, in: Capsule())
+                            Text("\(count)").font(scale.font(10, weight: .bold)).monospacedDigit()
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .foregroundStyle(active ? positive.foregroundColor : muted)
+                                .background(active ? positive.backgroundColor : inset, in: Capsule())
                         }
                     }
-                    .padding(.horizontal, 9).frame(minWidth: 28, minHeight: 28)
-                    .foregroundStyle(active ? mint.backgroundColor : MiniBoxTheme.actionToken(for: .secondary).foregroundColor)
-                    .background(active ? inset : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
+                    .font(scale.font(12, weight: .semibold))
+                    .padding(.horizontal, 10).frame(minWidth: 30, minHeight: scale.controlHeight(30))
+                    .background {
+                        if active {
+                            Capsule().fill(neutral.backgroundColor)
+                                .overlay { Capsule().strokeBorder(neutral.borderColor) }
+                                .matchedGeometryEffect(id: "activeVariant", in: variantSwitchNS)
+                        }
+                    }
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(letter) \(variant.label), \(count) comentários")
+                .accessibilityLabel("\(key) \(label), \(count) comentários")
                 .accessibilityAddTraits(active ? .isSelected : [])
-                .help("\(letter) · \(variant.label)")
+                .help("\(key) · \(label)")
             }
         }
-        .fixedSize()
+        .padding(3).background(canvasColor, in: Capsule()).fixedSize()
     }
 
-    @ViewBuilder private var controls: some View {
-        if mock.allowPins {
-            Picker("Modo", selection: $commenting) {
-                Text("Comentar").tag(true)
-                Text("Rolar").tag(false)
+    private var controls: some View {
+        HStack(spacing: 6) {
+            if canCompare {
+                let active = comparison != nil
+                Button {
+                    editing = nil
+                    withAnimation(motion) {
+                        isComparing = !active
+                        showAll = !active
+                    }
+                } label: {
+                    Label(comparison.map { "Comparar \(letter(selected.id)) × \(letter($0.id))" } ?? "Comparar", systemImage: "rectangle.split.2x1")
+                        .padding(.horizontal, 10).frame(minHeight: scale.controlHeight(30))
+                        .foregroundStyle(active ? positive.foregroundColor : neutral.foregroundColor)
+                        .background(active ? positive.backgroundColor : inset, in: Capsule())
+                        .overlay { Capsule().strokeBorder(active ? positive.borderColor : neutral.borderColor) }
+                }
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
-            .labelsHidden().pickerStyle(.segmented).fixedSize()
+            if mock.allowPins {
+                HStack(spacing: 0) {
+                    tool("Comentar", "bubble.left.and.text.bubble.right", active: commenting) { commenting = true }
+                    tool("Rolar", "hand.raised", active: !commenting) { commenting = false }
+                }
+                .background(canvasColor, in: Capsule())
+            }
+            HStack(spacing: 0) {
+                tool("Ajustar", "arrow.down.right.and.arrow.up.left", active: fit) { fit = true }
+                Button("100%") { fit = false }
+                    .padding(.horizontal, 7).frame(minHeight: scale.controlHeight(30))
+                    .foregroundStyle(fit ? neutral.foregroundColor : positive.foregroundColor)
+                    .background(fit ? Color.clear : positive.backgroundColor, in: Capsule())
+                    .accessibilityAddTraits(fit ? [] : .isSelected)
+            }
+            .background(canvasColor, in: Capsule())
+            if let onToggleTheater {
+                tool("Alternar tela cheia", "arrow.up.left.and.arrow.down.right", action: onToggleTheater)
+            }
         }
-        Picker("Zoom", selection: $fit) {
-            Text("Ajustar").tag(true)
-            Text("100%").tag(false)
-        }
-        .labelsHidden().pickerStyle(.segmented).fixedSize()
+        .font(scale.font(11.5, weight: .semibold)).fixedSize()
     }
 
-    @ViewBuilder
-    private func canvas(_ variant: MiniBoxVisualMockVariant, available: CGSize) -> some View {
-        let rawFit = min(available.width / viewport.width, available.height / viewport.height)
-        let readableFloor: CGFloat = viewport.width > 960 ? 0.55 : 0.45
-        let zoom = fit ? max(rawFit, min(1.0, readableFloor)) : 1.0
+    private func tool(_ title: String, _ symbol: String, active: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(scale.font(13, weight: .medium))
+                .frame(width: scale.controlHeight(34), height: scale.controlHeight(30))
+                .foregroundStyle(active ? positive.foregroundColor : neutral.foregroundColor)
+                .background(active ? positive.backgroundColor : Color.clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .help(title).accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    @ViewBuilder private var subtitle: some View {
+        if let other = comparison {
+            HStack(spacing: 12) {
+                frameTitle(selected)
+                HStack(spacing: 6) {
+                    frameTitle(other)
+                    ForEach(mock.variants) { variant in
+                        let active = other.id == variant.id
+                        Button {
+                            if variant.id == selected.id {
+                                select(other.id)
+                            } else {
+                                forward = letter(variant.id) > letter(other.id)
+                                editing = nil
+                                withAnimation(motion) { compareVariantID = variant.id }
+                            }
+                        } label: {
+                            Text(letter(variant.id)).bold().frame(minWidth: 28, minHeight: 28)
+                                .foregroundStyle(active ? positive.foregroundColor : neutral.foregroundColor)
+                                .background(active ? positive.backgroundColor : inset, in: Circle())
+                        }
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        .help(variant.id == selected.id ? "Trocar lados" : "Comparar com \(variant.label)")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.trailing, 12).padding(.vertical, 5)
+        } else if let notes = selected.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+            Label(notes, systemImage: "text.alignleft")
+                .font(scale.font(.callout)).foregroundStyle(muted).lineLimit(2).help(notes)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
+
+    private func frameTitle(_ variant: MiniBoxVisualMockVariant) -> some View {
+        HStack(spacing: 8) {
+            Text(letter(variant.id)).bold().foregroundStyle(positive.foregroundColor)
+            Text(variant.label).fontWeight(.semibold)
+            if let notes = variant.notes, !notes.isEmpty {
+                Text(notes).foregroundStyle(muted).help(notes)
+            }
+        }
+        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
+    }
+
+    private func select(_ id: String) {
+        guard id != selected.id else { return }
+        forward = letter(id) > letter(selected.id)
+        editing = nil
+        hoveredPinID = nil
+        withAnimation(motion) {
+            if id == comparison?.id { compareVariantID = selected.id }
+            selectedVariantID = id
+        }
+    }
+
+    // MARK: - Prototype frames
+
+    private func workspace(available: CGSize) -> some View {
+        let other = comparison
+        let gap: CGFloat = 12
+        let width = max(1, other == nil ? available.width : (available.width - gap) / 2)
+        let rawFit = min((width - 24) / viewport.width, (available.height - 24) / viewport.height)
+        let zoom = fit ? max(rawFit, other == nil ? (viewport.width > 960 ? 0.55 : 0.45) : 0.05) : 1
         let size = CGSize(width: viewport.width * zoom, height: viewport.height * zoom)
-        if zoom > 0 {
-            switch variant.kind {
-            case .html, .svg:
-                MiniBoxOfflineMockWebView(markup: variant.content ?? "", kind: variant.kind, zoom: zoom)
-                    .frame(width: size.width, height: size.height)
-                    .allowsHitTesting(!mock.allowPins || !commenting)
-                    .overlay { annotations(variant.id, size: size) }
-            case .imageBase64, .imageFile:
-                if let image, image.size.width > 0, image.size.height > 0 {
-                    let ratio = min(size.width / image.size.width, size.height / image.size.height)
-                    let rendered = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
-                    Image(nsImage: image).resizable()
-                        .frame(width: rendered.width, height: rendered.height)
-                        .overlay { annotations(variant.id, size: rendered) }
+        return ScrollViewReader { scroll in
+            ScrollView([.horizontal, .vertical]) {
+                if let other {
+                    PairedFrames(width: width, gap: gap, contentWidth: size.width) {
+                        frame(selected, size: size, zoom: zoom)
+                    } right: {
+                        frame(other, size: size, zoom: zoom)
+                    }
+                    .frame(minHeight: available.height)
                 } else {
-                    Text("Imagem indisponível")
+                    frame(selected, size: size, zoom: zoom)
+                        .frame(minWidth: available.width, minHeight: available.height)
+                }
+            }
+            .onChange(of: editing?.id) {
+                if let editing {
+                    let x: CGFloat = other == nil ? 0.5 : (editing.variantID == selected.id ? 0.25 : 0.75)
+                    scroll.scrollTo(editing.id, anchor: UnitPoint(x: x, y: 0.5))
                 }
             }
         }
+        .id(mock.revision)
+    }
+
+    private func frame(_ variant: MiniBoxVisualMockVariant, size: CGSize, zoom: CGFloat) -> some View {
+        let dx: CGFloat = forward ? 16 : -16
+        return ZStack {
+            Group {
+                switch variant.kind {
+                case .html, .svg:
+                    MiniBoxOfflineMockWebView(markup: variant.content ?? "", kind: variant.kind, zoom: zoom)
+                        .frame(width: size.width, height: size.height)
+                        .allowsHitTesting(!mock.allowPins || !commenting)
+                        .overlay { annotations(variant.id, size: size) }
+                case .imageBase64, .imageFile:
+                    MockImage(variant: variant, size: size) { rendered in
+                        annotations(variant.id, size: rendered)
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
+            .id(variant.id)
+            .transition(reduceMotion ? .identity : .asymmetric(
+                insertion: .opacity.combined(with: .offset(x: dx)),
+                removal: .opacity.combined(with: .offset(x: -dx))
+            ))
+        }
+        .frame(width: size.width, height: size.height)
     }
 
     private func annotations(_ variantID: String, size: CGSize) -> some View {
-        var markers = visiblePins
-        if let editing, !markers.contains(where: { $0.id == editing.id }) { markers.append(editing) }
-        let anchor = UnitPoint(x: (editing?.xPct ?? 50) / 100, y: (editing?.yPct ?? 50) / 100)
+        var markers = pins.filter { $0.variantID == variantID }
+        if let editing, editing.variantID == variantID, !markers.contains(where: { $0.id == editing.id }) {
+            markers.append(editing)
+        }
         return ZStack(alignment: .topLeading) {
             if mock.allowPins && commenting {
                 Color.clear.contentShape(Rectangle()).onTapGesture { location in
@@ -475,19 +655,6 @@ public struct MiniBoxVisualMockReviewView: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .popover(item: $editing, attachmentAnchor: .point(anchor)) { pin in
-            HStack {
-                Text("#\(pin.number)").bold()
-                TextField("O que ajustar aqui?", text: $note)
-                    .focused($focused).onSubmit { save(pin) }
-                Button("Salvar") { save(pin) }.keyboardShortcut(.defaultAction)
-                Button("Excluir", systemImage: "trash") { delete(pin) }
-                    .labelStyle(.iconOnly).foregroundStyle(coral.foregroundColor)
-            }
-            .padding(10).frame(width: 380 * scale.text)
-            .onAppear { focused = true }
-            .onExitCommand { editing = nil }
-        }
     }
 
     /// Deterministically separates colliding pin badges so overlapping pins retain distinct >= 28pt hit targets,
@@ -558,42 +725,218 @@ public struct MiniBoxVisualMockReviewView: View {
         return Dictionary(uniqueKeysWithValues: centers.map { ($0.id, $0.point) })
     }
 
+    private func highlighted(_ pin: MiniBoxVisualPin) -> Bool {
+        (editing?.id ?? hoveredPinID ?? focusedCard ?? focusedBadge) == pin.id
+    }
+
+    private func hover(_ pin: MiniBoxVisualPin, _ inside: Bool) {
+        if inside { hoveredPinID = pin.id }
+        else if hoveredPinID == pin.id { hoveredPinID = nil }
+    }
+
+    private func number(_ pin: MiniBoxVisualPin, active: Bool) -> some View {
+        Text("#\(pin.number)").font(scale.font(11, weight: .bold)).monospacedDigit()
+            .padding(.horizontal, 5).frame(minWidth: 28, minHeight: 28)
+            .foregroundStyle(active ? mint.foregroundColor : coral.backgroundColor)
+            .background(active ? mint.backgroundColor : coral.foregroundColor, in: Capsule())
+    }
+
     private func badge(_ pin: MiniBoxVisualPin, size: CGSize, center: CGPoint?) -> some View {
-        let active = pin.id == highlighted
+        let active = highlighted(pin)
         let anchorX = max(14, min(size.width - 14, CGFloat(pin.xPct) * size.width / 100))
         let anchorY = max(14, min(size.height - 14, CGFloat(pin.yPct) * size.height / 100))
         let resolved = center ?? CGPoint(x: anchorX, y: anchorY)
-        let nudged = hypot(resolved.x - anchorX, resolved.y - anchorY) > 4
         return ZStack {
-            if nudged {
-                Circle()
-                    .fill(active ? mint.backgroundColor : coral.foregroundColor)
+            if hypot(resolved.x - anchorX, resolved.y - anchorY) > 4 {
+                Circle().fill(active ? mint.backgroundColor : coral.foregroundColor)
                     .frame(width: 6, height: 6)
                     .position(x: anchorX, y: anchorY)
                     .allowsHitTesting(false)
             }
             Button { edit(pin) } label: {
-                Text("#\(pin.number)").font(scale.font(11, weight: .bold))
-                    .padding(.horizontal, 5).frame(minWidth: 28, minHeight: 28)
-                    .foregroundStyle(active ? mint.foregroundColor : coral.backgroundColor)
-                    .background(active ? mint.backgroundColor : coral.foregroundColor, in: Capsule())
+                number(pin, active: active)
+                    .overlay { Capsule().stroke(panel, lineWidth: 1.5) }
+                    .overlay { Capsule().stroke(mint.backgroundColor, lineWidth: active ? 2 : 0).padding(-3) }
+                    .shadow(color: .black.opacity(0.32), radius: 4, y: 2)
+                    .animation(reduceMotion ? nil : MiniBoxTheme.hoverAnimation, value: active)
             }
-            .buttonStyle(.plain).help(pin.note)
-            .id(pin.id).zIndex(active ? 2 : 1)
-            .position(x: resolved.x, y: resolved.y)
+            .help(pin.note).accessibilityLabel("Comentário \(pin.number), \(pin.note)")
+            .focused($focusedBadge, equals: pin.id)
+            .onHover { hover(pin, $0) }
+            .popover(isPresented: Binding(
+                get: { editing?.id == pin.id },
+                set: { isPresented in
+                    if !isPresented && editing?.id == pin.id {
+                        let draftBody = Self.parseCategoryTag(from: note).body.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !draftBody.isEmpty {
+                            save(pin)
+                        } else {
+                            editing = nil
+                        }
+                    }
+                }
+            )) { composer(pin) }
+            .id(pin.id)
+            .position(resolved)
+        }
+        .zIndex(active ? 2 : 1)
+    }
+
+    // MARK: - Comments
+
+    private var commentRail: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Comentários · \(comments.count)").font(scale.font(.headline))
+            if canCompare {
+                HStack(spacing: 2) {
+                    ForEach([false, true], id: \.self) { all in
+                        Button {
+                            withAnimation(motion) { showAll = all }
+                        } label: {
+                            Text(all ? "Todas" : "Desta opção").font(scale.font(11, weight: .semibold))
+                                .padding(.horizontal, 10).frame(minHeight: scale.controlHeight(28))
+                                .foregroundStyle(all == showAll ? neutral.foregroundColor : muted)
+                                .background(all == showAll ? neutral.backgroundColor : Color.clear, in: Capsule())
+                        }
+                        .accessibilityAddTraits(all == showAll ? .isSelected : [])
+                    }
+                }
+                .padding(3).background(canvasColor, in: Capsule())
+            }
+            if comments.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "plus.bubble").font(scale.font(22)).foregroundStyle(positive.foregroundColor)
+                    Text("Clique em qualquer ponto do protótipo para fixar um comentário #1")
+                        .foregroundStyle(muted).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                commentList
+            }
+        }
+        .padding(14)
+    }
+
+    private var commentList: some View {
+        let layout = rail ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        return ScrollViewReader { scroll in
+            ScrollView(rail ? .vertical : .horizontal, showsIndicators: rail) {
+                layout {
+                    ForEach(comments) { pin in comment(pin).id(pin.id) }
+                }
+                .padding(rail ? 0 : 10)
+            }
+            .onChange(of: focusedBadge) { _, id in
+                if let id { withAnimation(motion) { scroll.scrollTo(id) } }
+            }
         }
     }
 
+    private func comment(_ pin: MiniBoxVisualPin) -> some View {
+        let parsed = Self.parseCategoryTag(from: pin.note)
+        let active = highlighted(pin)
+        let shape = RoundedRectangle(cornerRadius: rail ? 10 : 22)
+        return Button { edit(pin) } label: {
+            let layout = rail ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                HStack(spacing: 7) {
+                    number(pin, active: active)
+                    if rail || comparison != nil {
+                        Text(letter(pin.variantID)).font(scale.font(11, weight: .bold)).foregroundStyle(muted)
+                    }
+                    if let tag = parsed.category {
+                        Text(rail ? tag : "[\(tag)]").font(scale.font(10.5, weight: .semibold)).foregroundStyle(positive.foregroundColor)
+                            .padding(.horizontal, 7).padding(.vertical, 3).background(positive.backgroundColor, in: Capsule())
+                    }
+                }
+                Text(parsed.body).font(scale.font(12.5)).multilineTextAlignment(.leading)
+                    .lineLimit(rail ? 2 : 1).frame(maxWidth: rail ? .infinity : 210, alignment: .leading)
+            }
+            .padding(rail ? 10 : 5).padding(.trailing, rail ? 0 : 8)
+            .contentShape(Rectangle())
+        }
+        .focused($focusedCard, equals: pin.id)
+        .help(pin.note)
+        .overlay(alignment: .topTrailing) {
+            if rail { deleteButton(pin).padding(8) }
+        }
+        .background(active ? positive.backgroundColor : inset, in: shape)
+        .overlay { shape.strokeBorder(active ? mint.backgroundColor : MiniBoxTheme.hairline).allowsHitTesting(false) }
+        .onHover { hover(pin, $0) }
+        .animation(reduceMotion ? nil : MiniBoxTheme.hoverAnimation, value: active)
+    }
+
+    private func deleteButton(_ pin: MiniBoxVisualPin) -> some View {
+        Button { delete(pin) } label: {
+            Image(systemName: "trash").frame(width: 28, height: 28)
+                .foregroundStyle(coral.foregroundColor).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Excluir comentário \(pin.number)").help("Excluir comentário")
+    }
+
+    private func composer(_ pin: MiniBoxVisualPin) -> some View {
+        let parsed = Self.parseCategoryTag(from: note)
+        let empty = parsed.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                number(pin, active: true)
+                Text("(\(pin.xPct, specifier: "%.1f")%, \(pin.yPct, specifier: "%.1f")%)")
+                    .font(scale.font(.mono)).foregroundStyle(muted)
+                    .padding(.horizontal, 8).padding(.vertical, 4).background(inset, in: Capsule())
+                Spacer()
+                deleteButton(pin)
+            }
+            HStack(spacing: 5) {
+                ForEach(Self.categories, id: \.self) { tag in
+                    let active = parsed.category == tag
+                    Button {
+                        note = (active ? "" : "[\(tag)] ") + parsed.body
+                        focused = true
+                    } label: {
+                        Text(tag).font(scale.font(11, weight: .semibold))
+                            .padding(.horizontal, 9).frame(minHeight: scale.controlHeight(28))
+                            .foregroundStyle(active ? positive.foregroundColor : neutral.foregroundColor)
+                            .background(active ? positive.backgroundColor : inset, in: Capsule())
+                    }
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            TextField("O que ajustar aqui?", text: $note)
+                .textFieldStyle(.plain).font(scale.font(.body)).focused($focused)
+                .padding(10).background(canvasColor, in: RoundedRectangle(cornerRadius: 7))
+                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(focused ? positive.borderColor : neutral.borderColor) }
+                .onSubmit { save(pin) }
+            HStack(spacing: 12) {
+                Spacer()
+                Button("Cancelar") { editing = nil }.keyboardShortcut(.cancelAction)
+                Button { save(pin) } label: {
+                    Label("Salvar", systemImage: "return").font(scale.font(12, weight: .semibold))
+                        .padding(.horizontal, 12).frame(minHeight: scale.controlHeight(30))
+                        .foregroundStyle(empty ? muted : mint.foregroundColor)
+                        .background(empty ? inset : mint.backgroundColor, in: Capsule())
+                }
+                .disabled(empty).keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .padding(16).frame(width: 344 * scale.text).background(panel)
+        .foregroundStyle(neutral.foregroundColor).buttonStyle(.plain)
+        .environment(\.colorScheme, .dark)
+        .onAppear { focused = true }
+        .onExitCommand { editing = nil }
+    }
+
     private func edit(_ pin: MiniBoxVisualPin) {
-        highlighted = pin.id
         guard mock.allowPins else { return }
+        if pin.variantID != selected.id && pin.variantID != comparison?.id { select(pin.variantID) }
         note = pin.note
         editing = pin
     }
 
     private func save(_ pin: MiniBoxVisualPin) {
-        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let parsed = Self.parseCategoryTag(from: note)
+        let body = parsed.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        let text = (parsed.category.map { "[\($0)] " } ?? "") + body
         let saved = MiniBoxVisualPin(id: pin.id, number: pin.number, variantID: pin.variantID,
                                      xPct: pin.xPct, yPct: pin.yPct, viewportX: pin.viewportX, viewportY: pin.viewportY, note: text)
         if let index = pins.firstIndex(where: { $0.id == pin.id }) {
@@ -605,38 +948,73 @@ public struct MiniBoxVisualMockReviewView: View {
     }
 
     private func delete(_ pin: MiniBoxVisualPin) {
-        pins.removeAll { $0.id == pin.id }
         editing = nil
+        hoveredPinID = nil
+        pins.removeAll { $0.id == pin.id }
+    }
+}
+
+// Each frame owns its own decoded image. Letterboxing stays outside the annotation surface.
+private struct MockImage<Annotations: View>: View {
+    let variant: MiniBoxVisualMockVariant
+    let size: CGSize
+    @ViewBuilder let annotations: (CGSize) -> Annotations
+    @State private var image: NSImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                let ratio = min(size.width / image.size.width, size.height / image.size.height)
+                let rendered = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
+                Image(nsImage: image).resizable()
+                    .frame(width: rendered.width, height: rendered.height)
+                    .overlay { annotations(rendered) }
+            } else if failed {
+                Text("Imagem indisponível")
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: variant) {
+            image = nil
+            failed = false
+            let data = await variant.imageData()
+            guard !Task.isCancelled else { return }
+            if let data, let decoded = NSImage(data: data), decoded.size.width > 0, decoded.size.height > 0 {
+                image = decoded
+            } else {
+                failed = true
+            }
+        }
+    }
+}
+
+/// One scroll surface keeps both viewports aligned. At 100%, pan the same slice inside each column.
+private struct PairedFrames<Left: View, Right: View>: View {
+    let width: CGFloat
+    let gap: CGFloat
+    let contentWidth: CGFloat
+    @ViewBuilder let left: Left
+    @ViewBuilder let right: Right
+    @State private var pan: CGFloat = 0
+
+    var body: some View {
+        let overflow = max(0, contentWidth - width)
+        HStack(spacing: gap) {
+            column(left)
+            column(right)
+        }
+        .offset(x: pan)
+        .frame(width: 2 * width + gap + overflow, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            min(overflow, max(0, -proxy.frame(in: .scrollView).minX))
+        } action: { pan = $0 }
     }
 
-    private func summary(_ scroll: ScrollViewProxy) -> some View {
-        DisclosureGroup("Comentários (\(visiblePins.count))", isExpanded: $expanded) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(visiblePins) { pin in
-                        HStack {
-                            Button {
-                                highlighted = pin.id
-                                scroll.scrollTo(pin.id, anchor: .center)
-                                edit(pin)
-                            } label: {
-                                Text("#\(pin.number)  \(pin.note)").lineLimit(1)
-                                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            if mock.allowPins {
-                                Button("Excluir comentário", systemImage: "xmark") { delete(pin) }
-                                    .labelStyle(.iconOnly).frame(width: 28, height: 28)
-                                    .foregroundStyle(coral.foregroundColor)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .background(highlighted == pin.id ? inset : Color.clear)
-                    }
-                }
-            }
-            .frame(height: CGFloat(min(3, visiblePins.count)) * 28)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+    private func column(_ content: some View) -> some View {
+        content.offset(x: -pan)
+            .frame(width: width, alignment: contentWidth > width ? .leading : .center)
+            .clipped().contentShape(Rectangle())
     }
 }
