@@ -62,11 +62,9 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
                 host.sizingOptions = []
                 existing.contentView = host
             }
-            // Never create a separate macOS Fullscreen Space that yanks the user to another desktop.
-            existing.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-            if existing.isMiniaturized { existing.deminiaturize(nil) }
-            existing.orderFrontRegardless()
-            existing.makeKeyAndOrderFront(nil)
+            // Stay on the current Space, above floating Radar panels, and never yank the user between Spaces.
+            existing.level = .floating
+            existing.showHere()
             return
         }
 
@@ -83,7 +81,8 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
         win.minSize = NSSize(width: 900, height: 600)
-        // Stay on the current Space (even over other fullscreen apps) and never yank the user between Spaces.
+        // Stay on the current Space, above floating Radar panels, and never yank the user between Spaces.
+        win.level = .floating
         win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))
@@ -91,8 +90,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         win.contentView = host
         MiniBoxWindowDragInstaller.install(on: win)
         window = win
-        win.orderFrontRegardless()
-        win.makeKeyAndOrderFront(nil)
+        win.showHere()
     }
 
     /// Instant edge-to-edge fill on the current monitor & Space (no macOS Fullscreen Space switch!).
@@ -198,6 +196,7 @@ private struct TickerTheaterStageView: View {
 
         return VStack(spacing: 0) {
             theaterTopBar(for: item)
+                .zIndex(20)
             Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
 
             Group {

@@ -290,6 +290,7 @@ struct TickerFluidReadingView: View {
 
         VStack(spacing: 0) {
             header
+                .zIndex(20)
             Rectangle().fill(palette.divider).frame(height: 0.75)
 
             if let item {
@@ -500,6 +501,7 @@ struct TickerFluidLensView: View {
         let isInteractiveStage = payload.kind == .visualMock || payload.kind == .localPrototype
         VStack(alignment: .leading, spacing: 0) {
             header
+                .zIndex(20)
             Rectangle().fill(palette.divider).frame(height: 0.75)
             if isInteractiveStage {
                 content

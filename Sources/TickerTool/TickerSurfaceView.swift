@@ -197,13 +197,13 @@ private struct TickerSurfaceContent: View {
             } else {
                 placeBar(isCard: isCard, count: count)
             }
-        }.zIndex(1)
+        }.zIndex(20)
     }
 
     private func floatingHeader(isCard: Bool, count: Int, compact: Bool) -> some View {
         HStack(spacing: compact ? 2 : metrics.space(4)) {
             if controller.showingOutside || isCard {
-                MiniBoxBarButton(icon: "chevron.backward", "Voltar à lista", action: controller.closeDetail)
+                MiniBoxBarButton(icon: "chevron.backward", "Voltar à lista", tooltipAlignment: .bottomLeading, action: controller.closeDetail)
             }
             if !isCard && !compact {
                 Image(systemName: "dot.scope").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(TickerTheme.radar)
