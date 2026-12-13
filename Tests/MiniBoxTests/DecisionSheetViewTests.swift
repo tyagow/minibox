@@ -274,13 +274,16 @@ struct DecisionSheetViewTests {
     func rendersAtEveryScale(mode: MiniBoxDecisionSheetView.DisplayMode) async {
         var heights: [CGFloat] = []
         for (name, metrics) in F.scales {
-            for answers in [F.brainReview.initialAnswers(), F.mixedAnswers, [:]] {
+            var mixedHeight: CGFloat = 0
+            for (idx, answers) in [F.brainReview.initialAnswers(), F.mixedAnswers, [:]].enumerated() {
                 let size = Self.layout(Self.sheetView(answers, mode: mode), width: 560, metrics: metrics)
                 #expect(size.width.isFinite && size.height.isFinite && size.height > 120, "\(mode) at \(name)")
+                if idx == 1 { mixedHeight = size.height }
+                await Task.yield()
             }
             let theater = Self.layout(Self.sheetView(F.mixedAnswers, mode: mode, theater: true), width: 880, metrics: metrics)
             #expect(theater.height > 120, "theater \(mode) at \(name)")
-            heights.append(Self.layout(Self.sheetView(F.mixedAnswers, mode: mode), width: 560, metrics: metrics).height)
+            heights.append(mixedHeight)
             await Task.yield()
         }
         #expect(heights[2] > heights[0] * 1.2, "1.44× XL must grow the sheet: \(heights)")
