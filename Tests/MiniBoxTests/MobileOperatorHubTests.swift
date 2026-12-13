@@ -1,0 +1,268 @@
+import CryptoKit
+import Foundation
+import MiniBoxCore
+import Testing
+@testable import TickerTool
+
+@MainActor @Suite("Mobile operator hub")
+struct MobileOperatorHubTests {
+    typealias JSON = [String: Any]
+    private let root: URL
+    private let storage: MiniBoxProtectedSecretStore
+    private let store: TickerStore
+    private let hub: TickerMobileOperatorServer
+    private let key = P256.Signing.PrivateKey()
+    private let origin = "https://mac.example.ts.net:8443"
+
+    init() {
+        root = URL(fileURLWithPath: "/private/tmp", isDirectory: true).appendingPathComponent("mobile-\(UUID())")
+        storage = MiniBoxProtectedSecretStore(directoryURL: root.appendingPathComponent("devices"))
+        store = TickerStore(storageURL: root.appendingPathComponent("board.json"))
+        hub = TickerMobileOperatorServer(store: store, pairing: .init(storage: storage))
+    }
+
+    private func cleanup() {
+        hub.stop()
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func json(_ bytes: Data) throws -> JSON {
+        try #require(JSONSerialization.jsonObject(with: bytes) as? JSON)
+    }
+
+    private func call(_ path: String, _ token: String = "", _ body: JSON? = nil, method: String = "POST",
+                      status: Int = 200) async throws -> JSON {
+        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) } ?? Data()
+        let result = await hub.handle(.init(method: body == nil ? "GET" : method, path: path,
+                                            headers: ["Authorization": "Bearer " + token], body: data))
+        #expect(result.statusCode == status, "\(path) got \(result.statusCode)")
+        return try json(result.body)
+    }
+
+    private func enrollment(now: Date = Date()) throws -> JSON {
+        try hub.pairing.beginPairing(origin: origin, now: now)
+        let session = try #require(hub.pairing.session)
+        let qr = try json(session.qr)
+        #expect(session.code.count == 6 && session.expiresAt.timeIntervalSince(now) == 90)
+        #expect(qr["short_code"] as? String == session.code)
+        return ["device_name": "iPhone", "pairing_secret": try #require(qr["pairing_secret"] as? String),
+                "public_key_der_base64": key.publicKey.derRepresentation.base64EncodedString()]
+    }
+
+    private func pair() async throws -> String {
+        let result = try await call("/api/pair", "", enrollment())
+        return try #require(result["bearer_token"] as? String)
+    }
+
+    private func row(_ token: String, _ id: UUID, archived: Bool = false) async throws -> JSON {
+        let snapshot = try await call("/api/items", token)
+        let rows = try #require(snapshot[archived ? "archived" : "active"] as? [JSON])
+        return try #require(rows.first(where: { $0["id"] as? String == id.uuidString }))
+    }
+
+    @Test("Enrollment is single-use, rate-limited, digest-only, scoped and revocable")
+    func enrollmentSecurity() async throws {
+        defer { cleanup() }
+        #expect(hub.status == .stopped)
+        _ = try await call("/api/pair", "", enrollment(now: Date().addingTimeInterval(-91)), status: 401)
+        var body = try enrollment()
+        var bad = body
+        bad["pairing_secret"] = "wrong"
+        for _ in 0..<5 { _ = try await call("/api/pair", "", bad, status: 401) }
+        _ = try await call("/api/pair", "", body, status: 429)
+        body = try enrollment()
+        bad = body
+        bad["public_key_der_base64"] = Data([1]).base64EncodedString()
+        _ = try await call("/api/pair", "", bad, status: 400)
+        body["requested_scopes"] = ["radar.read"]
+        let result = try await call("/api/pair", "", body)
+        let token = try #require(result["bearer_token"] as? String)
+        #expect(Data(base64Encoded: token)?.count == 32)
+        _ = try await call("/api/pair", "", body, status: 401)
+        let record = try #require(storage.read(service: "com.tiago.minibox.mobile", account: "hub-v1"))
+        #expect(!record.contains(token) && record.contains(MiniBoxContextVault.sha256Hex(token)))
+        let loaded = TickerMobilePairingStore(storage: storage)
+        let device = try loaded.authenticate("Bearer " + token)
+        #expect(loaded.hubID == hub.pairing.hubID)
+        #expect(throws: MobileFailure.unauthorized) { try loaded.authenticate("Bearer " + token, now: device.expiresAt) }
+        _ = try await call("/api/items/\(UUID())/archive", token, [:], method: "PUT", status: 403)
+        let browser = await hub.handle(.init(method: "GET", path: "/api/items",
+            headers: ["Origin": "null", "Authorization": "Bearer " + token]))
+        #expect(browser.statusCode == 403)
+        try hub.revoke(device.id)
+        _ = try await call("/api/items", token, status: 401)
+        #expect(TickerMobilePairingStore(storage: storage).devices.isEmpty)
+    }
+
+    @Test("Snapshot and evidence agree, only active mock bytes are available, archive is conditional and reversible")
+    func board() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let markup = "<h1>Mock</h1>"
+        let mock = try TickerVisualMockIngestion().ingest(raw: ["variants": [["id": "a", "label": "A", "html": markup]]])
+        let item = try #require(store.post(text: "Update", details: "Prova", fullContent: "Prova", visual: .init(visualMock: mock)))
+        let active = try await row(token, item.id)
+        let revision = try #require(active["revision"] as? String)
+        let path = "/api/items/\(item.id)"
+        let evidence = try await call(path + "/evidence", token)
+        #expect(evidence["canonical_body"] as? String == "Prova")
+        #expect(evidence["body_digest"] as? String == MiniBoxContextVault.sha256Hex("Prova"))
+        #expect(evidence["revision"] as? String == revision)
+        let manifest = try #require(active["visual_mock"] as? JSON)
+        let variant = try #require((manifest["variants"] as? [JSON])?.first)
+        #expect(variant["sha256"] as? String == MiniBoxContextVault.sha256Hex(markup))
+        #expect(variant["html"] == nil && variant["stored_path"] == nil)
+        let assets = "/api/previews/\(item.id)/assets/"
+        let request = TickerHTTPRequest(method: "GET", path: assets + "a", headers: ["Authorization": "Bearer " + token])
+        let asset = await hub.handle(request)
+        #expect(asset.body == Data(markup.utf8))
+        _ = try await call(assets + "unknown", token, status: 404)
+        _ = try await call(assets + "%2e%2e%2fprivate", token, status: 404)
+        let archive: JSON = ["archived": true, "operation_id": UUID().uuidString, "expected_revision": revision]
+        _ = try await call(path + "/archive", token, archive, method: "PUT")
+        #expect(store.items.isEmpty && store.archivedItems.first?.id == item.id)
+        let replay = try await call(path + "/archive", token, archive, method: "PUT")
+        #expect(replay["idempotent"] as? Bool == true)
+        _ = try await call(assets + "a", token, status: 404)
+        let history = try await row(token, item.id, archived: true)
+        var restore: JSON = ["archived": false, "operation_id": UUID().uuidString, "expected_revision": revision]
+        _ = try await call(path + "/archive", token, restore, method: "PUT", status: 409)
+        restore["expected_revision"] = history["revision"]
+        restore["operation_id"] = UUID().uuidString
+        _ = try await call(path + "/archive", token, restore, method: "PUT")
+        #expect(store.items.first?.id == item.id && store.archivedItems.isEmpty)
+    }
+
+    private func question() throws -> TickerItem {
+        try #require(store.post(text: "Escolha", interaction: .init(actions: [
+            .init(id: "yes", label: "Sim"), .init(id: "no", label: "Não")
+        ])))
+    }
+
+    private func signed(_ token: String, item: TickerItem, action: String, raw: Bool = false) async throws -> JSON {
+        let card = try await row(token, item.id)
+        let name = try #require(card["interaction_id"] as? String)
+        var command: JSON = ["action_id": action, "operation_id": UUID().uuidString,
+                             "expected_revision": card["revision"] as Any, "expected_round_hash": card["round_hash"] as Any]
+        let payload = "{\"action_id\":\"\(action)\",\"input_text\":\"ok\"}"
+        command["payload_sha256"] = MiniBoxContextVault.sha256Hex(payload)
+        let challenge = try await call("/api/interactions/\(name)/challenge", token, command)
+        let encoded = try #require(challenge["canonical_bytes_to_sign_base64"] as? String)
+        let bytes = try #require(Data(base64Encoded: encoded))
+        let nonce = try #require(challenge["nonce_base64"] as? String)
+        #expect(bytes.suffix(32).base64EncodedString() == nonce)
+        let signature = try key.signature(for: bytes)
+        command["signature_base64"] = (raw ? signature.rawRepresentation : signature.derRepresentation).base64EncodedString()
+        command["challenge_id"] = challenge["challenge_id"]
+        command["payload_sha256"] = nil
+        command["input_text"] = "ok"
+        return command
+    }
+
+    @Test("Signed one-shot decisions serialize with the actual HUD draft and survive reconnect")
+    func decisions() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let item = try question()
+        let interaction = try #require(item.interaction?.interactionID)
+        let path = "/api/interactions/\(interaction)/respond"
+        let current = try await row(token, item.id)
+        _ = try await call("/api/items/\(item.id)/archive", token, [
+            "archived": true, "operation_id": UUID().uuidString, "expected_revision": current["revision"] as Any
+        ], method: "PUT", status: 409)
+        let valid = try await signed(token, item: item, action: "yes")
+        var forged = valid
+        forged["signature_base64"] = Data(repeating: 0, count: 64).base64EncodedString()
+        _ = try await call(path, token, forged, status: 403)
+        _ = try await call(path, token, valid, status: 403)
+        var changed = try await signed(token, item: item, action: "yes")
+        changed["input_text"] = "alterado"
+        _ = try await call(path, token, changed, status: 403)
+        let stale = try await signed(token, item: item, action: "yes")
+        _ = store.updateInteraction(interactionID: interaction) {
+            $0.threadMessages.append(.init(role: .agent, author: "Agent", text: "Nova rodada"))
+        }
+        _ = try await call(path, token, stale, status: 409)
+        let live = try #require(store.item(interactionID: interaction))
+        let draft = store.decisions.draft(for: live)
+        let winner = try await signed(token, item: live, action: "yes", raw: true)
+        let other = try await signed(token, item: live, action: "no")
+        let receipt = try await call(path, token, winner)
+        let response = try #require(store.item(interactionID: interaction)?.interaction?.response)
+        #expect(receipt["response_id"] as? String == response.id.uuidString)
+        #expect(response.inputText == "ok" && response.actionID == "yes")
+        #expect(TickerResponseInboxStore(board: store).contains(response.id.uuidString, itemID: item.id))
+        #expect(store.decisions.commit(draft, actionID: "no", explicitClick: true, store: store) == nil)
+        _ = try await call(path, token, other, status: 409)
+        let replay = try await call(path, token, winner)
+        #expect(replay["response_id"] as? String == response.id.uuidString)
+        var reuse = winner
+        reuse["input_text"] = "changed"
+        _ = try await call(path, token, reuse, status: 409)
+        let op = try #require(winner["operation_id"] as? String)
+        let restarted = TickerMobileOperatorServer(store: store, pairing: .init(storage: storage))
+        let result = await restarted.handle(.init(method: "GET", path: "/api/operations/" + op, headers: ["Authorization": "Bearer " + token]))
+        #expect(try json(result.body)["status"] as? String == "accepted")
+        let otherDevice = try await pair()
+        let hidden = try await call("/api/operations/" + op, otherDevice)
+        #expect(hidden["status"] as? String == "unknown")
+        let second = try question()
+        let lost = try await signed(token, item: second, action: "no")
+        let mac = store.decisions.commit(store.decisions.draft(for: second), actionID: "yes", explicitClick: true, store: store)
+        guard case .committed = mac else { Issue.record("Mac failed to commit"); return }
+        let name = try #require(second.interaction?.interactionID)
+        _ = try await call("/api/interactions/\(name)/respond", token, lost, status: 409)
+
+        let stream = UUID()
+        let remote = try #require(store.post(text: "Remote", streamID: stream, interaction: .init(
+            ownerPrincipalID: "stream:\(stream)", actions: [.init(id: "yes", label: "Sim")])))
+        let remoteName = try #require(remote.interaction?.interactionID)
+        let remoteAnswer = try await signed(token, item: remote, action: "yes")
+        store.decisions.draft(for: remote).isSendingRemote = true
+        _ = try await call("/api/interactions/\(remoteName)/respond", token, remoteAnswer, status: 409)
+    }
+
+    @Test("Loopback HTTP and SSE deliver content-free resets and board changes")
+    func socket() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let port = Int.random(in: 50000...62000)
+        hub.start(port: port)
+        for _ in 0..<100 where !hub.status.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(hub.status == .running(port: port, external: false))
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 5
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let base = URL(string: "http://127.0.0.1:\(port)/api/")!
+        var request = URLRequest(url: base.appendingPathComponent("v1/capabilities"))
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        let (_, response) = try await session.data(for: request)
+        let http = try #require(response as? HTTPURLResponse)
+        #expect(http.statusCode == 200)
+        #expect(http.value(forHTTPHeaderField: "X-MiniBox-Protocol-Generation") == String(MiniBoxCapabilityRegistry.currentGeneration))
+        #expect(http.value(forHTTPHeaderField: "Access-Control-Allow-Headers") == nil)
+        request.url = base.appendingPathComponent("events/stream")
+        request.setValue("old", forHTTPHeaderField: "Last-Event-ID")
+        let (bytes, _) = try await session.bytes(for: request)
+        var lines = bytes.lines.makeAsyncIterator()
+        _ = try await lines.next()
+        let reset = try await lines.next()
+        #expect(reset == "event: reset")
+        let empty = try await lines.next()
+        #expect(empty == "data: {}")
+        let item = try #require(store.post(text: "Private"))
+        let id = try await lines.next()
+        #expect(id?.hasPrefix("id: ") == true)
+        let change = try await lines.next()
+        let data = try await lines.next()
+        #expect(change == "event: board.changed" && data == "data: {}")
+        _ = store.archive(id: item.id)
+        _ = try await lines.next()
+        let archive = try await lines.next()
+        #expect(archive == "event: board.changed")
+        let history = try await row(token, item.id, archived: true)
+        #expect(history["archived_at"] is String)
+    }
+}
