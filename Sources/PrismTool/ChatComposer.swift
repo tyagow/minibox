@@ -94,18 +94,9 @@ extension ChatView {
         let ready = !managed || splash.activeTier != nil && (pinned ?? resident) == splash.activeTier
         let label = resident.map { "\($0.shortBadge) · \(profile.effort.label)" } ?? profile.badgeLabel
         let badge = String(label.drop { !$0.isLetter && !$0.isNumber })
-        return Button { window.showModelSwitcherPopover.toggle() } label: {
-            HStack(spacing: metrics.space(6)) {
-                if changing { ProgressView().controlSize(.mini) }
-                else { Circle().fill(ready ? MiniBoxTheme.signalGreen : .white.opacity(0.42)).frame(width: 6, height: 6) }
-                Text(changing ? "Carregando…" : badge).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down").imageScale(.small).opacity(0.6)
-            }
-            .font(metrics.font(.caption).weight(.medium)).foregroundStyle(.white.opacity(0.8))
-            .padding(.horizontal, metrics.space(10)).frame(minHeight: metrics.controlHeight(26))
-            .background(.white.opacity(0.07), in: Capsule()).contentShape(Capsule())
+        return ComposerModelPillButton(badge: badge, isChanging: changing, isReady: ready) {
+            window.showModelSwitcherPopover.toggle()
         }
-        .buttonStyle(.plain).help("Modelo: \(badge) (⌘M)")
         .task(id: local && !session.isRunning) { if local && !session.isRunning { await splash.refresh() } }
     }
 
@@ -118,18 +109,53 @@ extension ChatView {
         }.buttonStyle(.plain).help(help)
     }
 
-    func roundButton(_ symbol: String, _ help: String, foreground: Color, fill: Color, action: @escaping () -> Void) -> some View {
+    func roundButton(_ symbol: String, _ help: String, foreground: Color, fill: Color, border: Color = .clear, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: metrics.icon(12), weight: .bold)).foregroundStyle(foreground)
-                .frame(width: metrics.controlHeight(30), height: metrics.controlHeight(30))
-                .background(fill, in: Circle()).contentShape(Circle())
+                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
+                .background(fill, in: Circle())
+                .overlay(Circle().strokeBorder(border, lineWidth: 1))
+                .contentShape(Circle())
         }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
+
+    private func composerDivider(padding: CGFloat = 4) -> some View {
+        Rectangle()
+            .fill(ChatStyle.hairline)
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, metrics.space(padding))
+    }
+
+    @ViewBuilder
+    private func composerTrailingControls(listening: Bool, hasText: Bool) -> some View {
+        HStack(spacing: metrics.space(6)) {
+            if listening {
+                PrismVoiceWaveform(level: voiceController.audioLevel, isListening: true)
+                chip(voiceController.language.shortLabel, "Trocar o idioma do ditado") { voiceController.toggleLanguage() }
+            }
+            if session.isRunning {
+                roundButton("stop.fill", "Parar", foreground: ChatStyle.ink, fill: MiniBoxTheme.Obsidian.ink) { session.cancel() }
+            } else {
+                ComposerMicButton(isListening: listening, action: toggleVoiceDictation)
+                roundButton(
+                    "arrow.up",
+                    "Enviar (Return)",
+                    foreground: hasText ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint.opacity(0.55),
+                    fill: hasText ? session.chatMode.color : ChatStyle.raised,
+                    border: hasText ? .clear : ChatStyle.hairline,
+                    action: submitCommand
+                )
+                .disabled(!hasText)
+            }
+        }
+        .fixedSize()
     }
 
     var commandBar: some View {
         let listening = voiceController.state.isListening
         let hasText = !session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let shape = RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
+        let groups = composerActionGroups
 
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
             MiniBoxContextBar(draft: commandTextBinding, showsPicker: false)
@@ -141,40 +167,66 @@ extension ChatView {
                 }.font(metrics.font(.caption))
             }
 
-            dock.frame(maxWidth: .infinity).zIndex(1)
-
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 // Return sends. Shift+Return adds a line.
                 TextField(commandPlaceholder, text: commandTextBinding, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(metrics.font(.body))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(1...6)
                     .focused($isCommandFocused)
                     .onSubmit { submitCommand() }
 
-                HStack(spacing: metrics.space(6)) {
-                    modelPill
-                    Spacer(minLength: 0)
-                    if listening {
-                        PrismVoiceWaveform(level: voiceController.audioLevel, isListening: true)
-                        chip(voiceController.language.shortLabel, "Trocar o idioma do ditado") { voiceController.toggleLanguage() }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.space(4)) {
+                        modelPill
+                        composerDivider()
+                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 28, dividerHeight: 16, dividerPadding: 4)
+                        Spacer(minLength: metrics.space(4))
+                        composerTrailingControls(listening: listening, hasText: hasText)
                     }
-                    if session.isRunning {
-                        roundButton("stop.fill", "Parar", foreground: .black, fill: .white.opacity(0.94)) { session.cancel() }
-                    } else {
-                        roundButton(listening ? "stop.fill" : "mic.fill", listening ? "Parar o ditado" : "Ditar (⌥⇧V)",
-                                    foreground: .white.opacity(0.85), fill: listening ? MiniBoxTheme.vermilion : .white.opacity(0.07),
-                                    action: toggleVoiceDictation)
-                        roundButton("arrow.up", "Enviar (Return)", foreground: hasText ? .black : .white.opacity(0.4),
-                                    fill: hasText ? session.chatMode.color : .white.opacity(0.07), action: submitCommand).disabled(!hasText)
+                    HStack(spacing: metrics.space(3)) {
+                        modelPill
+                        composerDivider(padding: 2)
+                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 16, dividerPadding: 2)
+                        Spacer(minLength: metrics.space(2))
+                        composerTrailingControls(listening: listening, hasText: hasText)
+                    }
+                    VStack(alignment: .leading, spacing: metrics.space(6)) {
+                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 16, dividerPadding: 2)
+                        HStack(spacing: metrics.space(6)) {
+                            modelPill
+                            Spacer(minLength: metrics.space(4))
+                            composerTrailingControls(listening: listening, hasText: hasText)
+                        }
                     }
                 }
+                .popover(isPresented: .init(get: { panel != nil }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
+                    if let panel { panelContent(panel) }
+                }
             }
-            .padding(.horizontal, metrics.space(14)).padding(.top, metrics.space(13)).padding(.bottom, metrics.space(10))
-            .background(Color(red: 0.095, green: 0.102, blue: 0.128), in: shape)
-            .overlay(shape.strokeBorder(listening ? MiniBoxTheme.vermilion.opacity(0.62) : session.chatMode.color.opacity(isCommandFocused ? 0.5 : 0.26)))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: session.chatMode)
+            .padding(.horizontal, metrics.space(14)).padding(.top, metrics.space(12)).padding(.bottom, metrics.space(9))
+            .background(ChatStyle.elevated, in: shape)
+            .overlay {
+                if listening {
+                    shape.strokeBorder(MiniBoxTheme.vermilion.opacity(0.62), lineWidth: 1)
+                } else if isCommandFocused {
+                    shape.strokeBorder(
+                        session.chatMode == .fast ? Color.white.opacity(0.16) : session.chatMode.color.opacity(0.42),
+                        lineWidth: 1
+                    )
+                } else {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [ChatStyle.specularTop, ChatStyle.specularBottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: session.chatMode)
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)
@@ -488,6 +540,30 @@ extension ChatView {
         ToastHUD.shared.show(title: title, symbolName: "doc.on.clipboard.fill", accent: MiniBoxTheme.signalGreen)
     }
 
+}
+
+struct ComposerMicButton: View {
+    @Environment(\.miniboxScale) private var metrics
+    let isListening: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        let help = isListening ? "Parar o ditado" : "Ditar (⌥⇧V)"
+        let primaryToken = MiniBoxTheme.actionToken(for: .primary)
+        Button(action: action) {
+            Image(systemName: isListening ? "stop.fill" : "mic.fill")
+                .font(.system(size: metrics.icon(12), weight: .semibold))
+                .foregroundStyle(isListening ? primaryToken.foregroundColor : isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint)
+                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
+                .background(isListening ? primaryToken.backgroundColor : isHovering ? ChatStyle.hover : .clear, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+        .onHover { isHovering = $0 }
+    }
 }
 
 struct PrismVoiceWaveform: View {

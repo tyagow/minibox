@@ -47,6 +47,21 @@ struct MainWindowView<SettingsPage: View>: View {
     }
 }
 
+enum MainRailPalette {
+    static let voidSRGB = MiniBoxTheme.SRGB(r: 7 / 255, g: 8 / 255, b: 11 / 255)
+    static let raisedSRGB = MiniBoxTheme.SRGB(r: 25 / 255, g: 29 / 255, b: 38 / 255)
+    static let darkInkSRGB = MiniBoxTheme.SRGB(r: 7 / 255, g: 16 / 255, b: 19 / 255)
+    static let badgeCoralSRGB = MiniBoxTheme.SRGB(r: 1.0, g: 0.54, b: 0.39)
+    static let badgeAmberSRGB = MiniBoxTheme.SRGB(r: 0.95, g: 0.64, b: 0.14)
+
+    static let void = voidSRGB.color
+    static let raised = raisedSRGB.color
+    static let hairline = Color.white.opacity(0.07)
+    static let hover = Color.white.opacity(0.05)
+    static let specularTop = Color.white.opacity(0.09)
+    static let specularBottom = Color.white.opacity(0.03)
+}
+
 struct MainRail: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -68,9 +83,9 @@ struct MainRail: View {
         }
         .padding(.horizontal, metrics.space(7)).padding(.bottom, metrics.space(8))
         .frame(width: Self.width(metrics)).frame(maxHeight: .infinity)
-        .background(MiniBoxTheme.Obsidian.card)
+        .background(MainRailPalette.void)
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
-        .overlay(alignment: .trailing) { Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(width: 1) }
+        .overlay(alignment: .trailing) { Rectangle().fill(MainRailPalette.hairline).frame(width: 1) }
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.78), value: navigation.place)
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.70), value: update)
     }
@@ -119,8 +134,8 @@ private struct RailButton: View {
         Button(action: action) {
             VStack(spacing: metrics.space(isShort ? 2 : 5)) {
                 icon
-                Text(name).font(metrics.font(11.5, weight: isOn ? .bold : .semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                    .foregroundStyle(isOn || isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
+                Text(name).font(metrics.font(12, weight: isOn ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(isOn ? MiniBoxTheme.Obsidian.ink : isHovering ? MiniBoxTheme.Obsidian.muted : MiniBoxTheme.Obsidian.faint)
             }
             .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(isShort ? 46 : 58))
             .background { background }
@@ -140,9 +155,9 @@ private struct RailButton: View {
 
     private var icon: some View {
         Image(systemName: symbol).font(.system(size: metrics.icon(20), weight: .semibold))
-            .foregroundStyle(color.opacity(isOn || isHovering ? 1 : 0.82))
+            .foregroundStyle(isOn ? color : isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
             .symbolEffect(.bounce, value: bounces)
-            .scaleEffect(isHovering && !reduceMotion ? 1.12 : 1)
+            .scaleEffect(isHovering && !reduceMotion ? 1.06 : 1)
             .frame(height: metrics.icon(25))
             .overlay(alignment: .topTrailing) {
                 if count > 0 { badge.offset(x: metrics.icon(13), y: -metrics.icon(5)).transition(.scale.combined(with: .opacity)) }
@@ -150,20 +165,33 @@ private struct RailButton: View {
     }
 
     private var badge: some View {
-        Text(count > 99 ? "99+" : "\(count)").font(metrics.font(10.5, weight: .bold)).monospacedDigit()
+        let side = 16 * metrics.text
+        return Text(count > 99 ? "99+" : "\(count)").font(metrics.font(11, weight: .semibold)).monospacedDigit()
             .foregroundStyle(MiniBoxTheme.Obsidian.darkInk).contentTransition(.numericText())
-            .padding(.horizontal, metrics.space(5)).frame(minWidth: 17 * metrics.text, minHeight: 17 * metrics.text)
+            .padding(.horizontal, count > 9 ? metrics.space(4.5) : 0).frame(minWidth: side, minHeight: side)
             .background(countColor, in: Capsule())
-            .padding(1.5).background(MiniBoxTheme.Obsidian.card, in: Capsule())
+            .padding(1.5).background(isOn ? MainRailPalette.raised : MainRailPalette.void, in: Capsule())
             .fixedSize()
     }
 
     @ViewBuilder private var background: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(11), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
         if isOn {
-            shape.fill(color.opacity(0.17)).overlay(shape.strokeBorder(color.opacity(0.30)))
+            shape.fill(MainRailPalette.raised)
+                .overlay(
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [MainRailPalette.specularTop, MainRailPalette.specularBottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+                )
                 .matchedGeometryEffect(id: "place", in: glide)
-        } else if isHovering { shape.fill(.white.opacity(0.07)) }
+        } else if isHovering {
+            shape.fill(MainRailPalette.hover)
+        }
     }
 
     private func bounce() { if !reduceMotion { bounces += 1 } }
