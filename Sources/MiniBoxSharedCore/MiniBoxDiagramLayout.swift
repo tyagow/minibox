@@ -5,7 +5,7 @@ import Foundation
 public enum MiniBoxDiagramLens: String, Sendable {
     case flow, steps, lanes, bars
 
-    static func all(for diagram: MiniBoxDiagram) -> [Self] {
+    public static func all(for diagram: MiniBoxDiagram) -> [Self] {
         switch diagram.kind {
         case .flow: diagram.groups.count > 1 ? [.flow, .steps, .lanes] : [.flow, .steps]
         case .mindmap: [.steps, .flow]
@@ -15,7 +15,7 @@ public enum MiniBoxDiagramLens: String, Sendable {
         }
     }
 
-    func title(for kind: MiniBoxDiagram.Kind) -> String {
+    public func title(for kind: MiniBoxDiagram.Kind) -> String {
         switch self {
         case .flow: "Fluxo"
         case .steps: kind == .timeline ? "Linha do tempo" : kind == .mindmap ? "Ramos" : "Passo a passo"
@@ -24,7 +24,7 @@ public enum MiniBoxDiagramLens: String, Sendable {
         }
     }
 
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .flow: "point.topleft.down.to.point.bottomright.curvepath"
         case .steps: "list.number"
@@ -35,23 +35,42 @@ public enum MiniBoxDiagramLens: String, Sendable {
 }
 
 /// Where everything goes. Pure arithmetic: same diagram, lens and width, same result.
-struct MiniBoxDiagramLayout: Equatable {
-    struct Route: Equatable { var edge: Int?; var points: [CGPoint]; var isSideways = false }
-    struct Heading: Equatable { let text: String; let rect: CGRect }
+public struct MiniBoxDiagramLayout: Equatable, Sendable {
+    public struct Route: Equatable, Sendable {
+        public var edge: Int?
+        public var points: [CGPoint]
+        public var isSideways = false
 
-    private(set) var size = CGSize.zero
-    private(set) var frames: [String: CGRect] = [:]
-    private(set) var routes: [Route] = []
-    private(set) var headings: [Heading] = []
+        public init(edge: Int? = nil, points: [CGPoint], isSideways: Bool = false) {
+            self.edge = edge
+            self.points = points
+            self.isSideways = isSideways
+        }
+    }
+
+    public struct Heading: Equatable, Sendable {
+        public let text: String
+        public let rect: CGRect
+
+        public init(text: String, rect: CGRect) {
+            self.text = text
+            self.rect = rect
+        }
+    }
+
+    public private(set) var size = CGSize.zero
+    public private(set) var frames: [String: CGRect] = [:]
+    public private(set) var routes: [Route] = []
+    public private(set) var headings: [Heading] = []
     /// Second line of a node, such as "Sim → passo 4".
-    private(set) var notes: [String: String] = [:]
-    private(set) var badges: [String: CGPoint] = [:]
+    public private(set) var notes: [String: String] = [:]
+    public private(set) var badges: [String: CGPoint] = [:]
 
-    static let inset = CGSize(width: 12, height: 9)
+    public static let inset = CGSize(width: 12, height: 9)
 
     /// `measure` returns the height of a text in a width. `unit` follows the text size.
-    init(_ diagram: MiniBoxDiagram, lens: MiniBoxDiagramLens, width: CGFloat, unit: CGFloat,
-         measure: (_ text: String, _ width: CGFloat, _ isNote: Bool) -> CGFloat) {
+    public init(_ diagram: MiniBoxDiagram, lens: MiniBoxDiagramLens, width: CGFloat, unit: CGFloat,
+                measure: (_ text: String, _ width: CGFloat, _ isNote: Bool) -> CGFloat) {
         for node in diagram.nodes { notes[node.id] = node.detail?.isEmpty == false ? node.detail : nil }
         func height(_ node: MiniBoxDiagram.Node, _ note: String?, _ width: CGFloat) -> CGFloat {
             let text = width - Self.inset.width * 2 * unit - (node.shape == .step ? 0 : 18 * unit)
