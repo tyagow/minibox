@@ -51,6 +51,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     private var mainView: AnyView {
         let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: commands.search) { [unowned self] in
             SettingsHome(navigation: settingsNavigation)
+                .safeAreaInset(edge: .bottom, spacing: 0) { MobileSettingsView() }
         }
         return AnyView(view.miniBoxDisplay())
     }
@@ -66,6 +67,10 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         }
         commands.shortcuts.forEach(registry.registerSystemShortcut)
         AppRegistration.registerAll(into: registry)
+        if UserDefaults.standard.bool(forKey: TickerMobileOperatorServer.enabledKey) {
+            let port = UserDefaults.standard.object(forKey: TickerMobileOperatorServer.portKey) as? Int ?? 4790
+            TickerMobileOperatorServer.shared.start(port: port)
+        }
         (registry.app(withID: "snapshot") as? SnapShotMiniApp)?.onOpenGallery = { [weak self] in self?.main.show(.snapshot) }
         (registry.app(withID: "prism") as? PrismMiniApp)?.onOpenMainWindow = { [weak self] in self?.main.show(.chat) }
         if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
@@ -96,6 +101,10 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         center.start()
 
         if UserDefaults.standard.bool(forKey: AppPreferences.openHubOnLaunchKey) { main.show() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        TickerMobileOperatorServer.shared.stop()
     }
 
     /// The app stays in the menu bar.

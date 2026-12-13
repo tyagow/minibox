@@ -4,9 +4,11 @@ import PackageDescription
 let package = Package(
     name: "MiniBox",
     platforms: [
-        .macOS(.v14)
+        .macOS(.v14),
+        .iOS(.v17)
     ],
     products: [
+        .library(name: "MiniBoxSharedCore", targets: ["MiniBoxSharedCore"]),
         .library(name: "MiniBoxCore", targets: ["MiniBoxCore"]),
         .library(name: "MiniBoxCatalog", targets: ["MiniBoxCatalog"]),
         .library(name: "SnapShotTool", targets: ["SnapShotTool"]),
@@ -16,7 +18,13 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "MiniBoxSharedCore",
+            dependencies: [],
+            path: "Sources/MiniBoxSharedCore"
+        ),
+        .target(
             name: "MiniBoxCore",
+            dependencies: ["MiniBoxSharedCore"],
             path: "Sources/MiniBoxCore",
             linkerSettings: [
                 .linkedFramework("Carbon"),
@@ -98,6 +106,7 @@ let package = Package(
             name: "MiniBoxTests",
             dependencies: [
                 "QuietTestDesk",
+                "MiniBoxSharedCore",
                 "MiniBoxCore",
                 "MiniBoxCatalog",
                 "MiniBoxApp",

@@ -68,7 +68,7 @@ public struct MiniBoxDiagram: Equatable, Sendable {
     }
 
     /// Edges that close a loop.
-    var backEdges: Set<Int> {
+    public var backEdges: Set<Int> {
         var state: [String: Int] = [:]
         var back = Set<Int>()
         let out = Dictionary(grouping: edges.indices, by: { edges[$0].from })

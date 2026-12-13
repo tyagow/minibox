@@ -1,0 +1,603 @@
+import Foundation
+import MiniBoxSharedCore
+import Observation
+
+/// The single main-actor owner of the phone's view of the Mac board.
+///
+/// Invariants (plan §§4, 7):
+/// - The Mac board is authoritative. The phone mirrors snapshots and never computes competing hashes.
+/// - One SSE stream per foreground Hub; snapshot fetches are coalesced (one in flight, one queued).
+/// - Writes are enabled only after a fresh snapshot was applied since the last activation.
+/// - A response is signed once per operation. Uncertain outcomes are read back, never re-signed.
+@MainActor
+@Observable
+public final class MobileRadarStore {
+    // MARK: Published state
+
+    public private(set) var pairing: MobileHubPairing?
+    public private(set) var capabilities: MobileHubCapabilities?
+    public private(set) var board: MobileBoard = .empty
+    public private(set) var connection: MobileConnectionState = .unpaired
+    public private(set) var lastAppliedAt: Date?
+    public private(set) var biometry: MobileBiometryStatus = .unavailable(message: MobileBiometryStatus.readOnlyMessage)
+    public private(set) var evidence: [UUID: MobileEvidence] = [:]
+    public private(set) var evidenceErrors: [UUID: String] = [:]
+    public private(set) var scenes: [UUID: VisualSceneReframeHistory] = [:]
+    public private(set) var receipts: [UUID: MobileReceiptPhase] = [:]
+    public private(set) var pendingArchive: Set<UUID> = []
+    public private(set) var banner: String?
+    public private(set) var newSinceSelection = 0
+    public private(set) var inference: MobileInferencePairing?
+
+    public var selectedID: UUID?
+    public var theaterMode = false
+
+    // MARK: Dependencies
+
+    private let keychain = MobileKeychain()
+    private var protectedStore: MobileProtectedStore?
+    private var client: MobileHubClient?
+    private var stream: MobileEventStream?
+    private var inferenceClient: MobileInferenceClient?
+    private let compiler = MobileSceneCompiler()
+    private var activatedAt: Date = .distantPast
+    private var refreshInFlight = false
+    private var refreshQueued = false
+    private var submitting: Set<UUID> = []
+    /// Foreground scenes (iPad can show several windows). One stream serves all of them.
+    private var foregroundScenes: Set<UUID> = []
+    public let liveActivity = MobileLiveActivityController()
+
+    public init() {
+        protectedStore = try? MobileProtectedStore()
+        biometry = MobileBiometryStatus.current()
+        loadPairing()
+    }
+
+    // MARK: Derived
+
+    public var isPaired: Bool { pairing != nil }
+
+    public var visibleCards: [MobileRadarCard] {
+        board.orderedActive.filter { !pendingArchive.contains($0.id) }
+    }
+
+    public var selectedCard: MobileRadarCard? {
+        guard let selectedID else { return visibleCards.first }
+        return visibleCards.first { $0.id == selectedID } ?? visibleCards.first
+    }
+
+    public func pendingDecisionCount(now: Date = .now) -> Int { board.pendingDecisionCount(at: now) }
+
+    public var statusLine: String {
+        MobileStatusLine.text(pendingDecisions: pendingDecisionCount(), activeAgents: board.activeAgents)
+    }
+
+    /// Writes need a live stream and a snapshot applied after the last activation.
+    public var writesEnabled: Bool {
+        guard connection == .live, let lastAppliedAt else { return false }
+        return lastAppliedAt >= activatedAt
+    }
+
+    public var canDecide: Bool {
+        writesEnabled && biometry.canSign && (pairing?.allows(.decisionRespond) ?? false)
+    }
+
+    public var hasInference: Bool { inference != nil }
+
+    // MARK: Pairing
+
+    private func loadPairing() {
+        guard let stored = try? keychain.loadPairing(), let bearer = try? keychain.loadBearer() else {
+            connection = .unpaired
+            return
+        }
+        pairing = stored
+        client = MobileHubClient(origin: stored.origin, bearer: bearer)
+        connection = .offline
+        if let loaded = try? keychain.loadInference() {
+            inference = loaded.pairing
+            inferenceClient = MobileInferenceClient(pairing: loaded.pairing, bearer: loaded.bearer)
+        }
+        Task { await restoreOfflineState() }
+    }
+
+    private func restoreOfflineState() async {
+        guard let protectedStore, board.cursor.isEmpty, let cached = await protectedStore.loadSnapshot() else { return }
+        board = cached
+    }
+
+    /// The Enclave key is tagged by the Hub's exact origin, so QR and manual pairing use the same key.
+    private static func signerTag(_ origin: URL) -> String {
+        "\(origin.host ?? "hub"):\(origin.port ?? 443)"
+    }
+
+    /// Public key for the enrollment transcript. Created in the Secure Enclave on first use.
+    public func devicePublicKey(for offer: MobilePairingOffer) throws -> Data {
+        try MobileSecureEnclaveSigner(hubID: Self.signerTag(offer.origin)).publicKeyCreatingIfNeeded()
+    }
+
+    public func shortCode(for offer: MobilePairingOffer, publicKey: Data) -> String {
+        MobilePairingCode.shortCode(hubID: offer.hubID, origin: offer.origin,
+                                    pairingSecret: offer.pairingSecret, devicePublicKey: publicKey)
+    }
+
+    /// Completes pairing after Tiago approved the matching code on the Mac.
+    public func completePairing(offer: MobilePairingOffer, publicKey: Data, deviceName: String) async throws {
+        let pairingClient = MobileHubClient(origin: offer.origin, bearer: nil)
+        let result = try await pairingClient.pair(offer: offer, deviceName: deviceName, publicKey: publicKey)
+        await pairingClient.invalidate()
+        let record = MobileHubPairing(origin: offer.origin, hubID: result.hubID, hubName: result.hubName,
+                                      deviceID: result.deviceID, pairedAt: .now, expiresAt: result.expiresAt,
+                                      grantedScopes: result.grantedScopes)
+        try keychain.savePairing(record, bearer: result.bearerToken)
+        pairing = record
+        client = MobileHubClient(origin: record.origin, bearer: result.bearerToken)
+        connection = .offline
+        await activate()
+    }
+
+    public func pairInference(originText: String, modelID: String, token: String) async throws {
+        let origin = try MobileOriginPolicy.canonicalOrigin(originText, requireTailnet: true)
+        let m5 = MobileInferencePairing(origin: origin, modelID: modelID.trimmingCharacters(in: .whitespaces))
+        let candidate = MobileInferenceClient(pairing: m5, bearer: token)
+        guard await candidate.isReady() else {
+            throw MobileHubError.inferenceUnavailable("o modelo \(m5.modelID) não respondeu em /v1/models")
+        }
+        try keychain.saveInference(m5, bearer: token)
+        inference = m5
+        inferenceClient = candidate
+    }
+
+    /// Unpair or observed revocation: end the activity, delete credentials, cached bodies and drafts.
+    public func unpair(reason: String? = nil) async {
+        await stream?.stop()
+        stream = nil
+        await client?.invalidate()
+        client = nil
+        if let origin = pairing?.origin { MobileSecureEnclaveSigner(hubID: Self.signerTag(origin)).deleteKey() }
+        try? keychain.deleteAll()
+        await protectedStore?.wipe()
+        await liveActivity.end()
+        pairing = nil
+        inference = nil
+        inferenceClient = nil
+        board = .empty
+        evidence = [:]
+        scenes = [:]
+        receipts = [:]
+        connection = .unpaired
+        banner = reason
+    }
+
+    // MARK: Lifecycle
+
+    /// A scene became active. Idempotent per scene; the first one opens the stream.
+    public func sceneBecameActive(_ sceneID: UUID) async {
+        foregroundScenes.insert(sceneID)
+        if stream != nil {
+            activatedAt = .now
+            requestRefresh()
+            return
+        }
+        await activate()
+    }
+
+    /// A scene went to the background. The stream stops when no scene is in the foreground.
+    public func sceneLeftForeground(_ sceneID: UUID) async {
+        foregroundScenes.remove(sceneID)
+        guard foregroundScenes.isEmpty else { return }
+        await deactivate()
+    }
+
+    /// Prefetches evidence for the cards next to the selection, so proof is ready offline.
+    public func prefetchAround(_ id: UUID?) {
+        let cards = visibleCards
+        guard let id, let index = cards.firstIndex(where: { $0.id == id }) else { return }
+        for neighbor in [index + 1, index - 1] where cards.indices.contains(neighbor) {
+            let card = cards[neighbor]
+            if evidence[card.id]?.revision != card.revision {
+                Task { await loadEvidence(for: card) }
+            }
+        }
+    }
+
+    /// Reconnect and reconcile before enabling writes.
+    public func activate() async {
+        biometry = MobileBiometryStatus.current()
+        activatedAt = .now
+        guard let client else { connection = .unpaired; return }
+        do {
+            let caps = try await client.capabilities()
+            guard caps.mobileVersion == MobileHubCapabilities.supportedMobileVersion else {
+                banner = "Versão do MiniBox no Mac incompatível. Atualize os dois aparelhos."
+                connection = .offline
+                return
+            }
+            capabilities = caps
+        } catch let error as MobileHubError {
+            handle(error)
+            return
+        } catch {
+            connection = .offline
+            return
+        }
+        await liveActivity.adoptExisting()
+        await self.stream?.stop()
+        let stream = MobileEventStream(client: client)
+        self.stream = stream
+        await stream.start(lastEventID: board.cursor.isEmpty ? nil : board.cursor) { [weak self] signal in
+            self?.handle(signal)
+        }
+    }
+
+    /// Scene left the foreground: never keep a socket alive in the background.
+    public func deactivate() async {
+        await stream?.stop()
+        stream = nil
+        if connection == .live { connection = .offline }
+    }
+
+    private func handle(_ signal: MobileEventStream.Signal) {
+        switch signal {
+        case .connected:
+            connection = .live
+        case .invalidated, .reset:
+            requestRefresh()
+        case .reconnecting(let attempt, _):
+            connection = .reconnecting(attempt: attempt)
+        case .stopped(let error):
+            handle(error)
+        }
+    }
+
+    private func handle(_ error: MobileHubError) {
+        switch error {
+        case .unauthorized:
+            connection = .unauthorized
+            Task { await unpair(reason: error.message) }
+        case .forbidden:
+            banner = error.message
+        default:
+            if connection == .live { connection = .offline }
+            banner = error.message
+        }
+    }
+
+    public func dismissBanner() { banner = nil }
+
+    // MARK: Snapshot (coalesced)
+
+    /// One in-flight conditional snapshot; a newer invalidation queues exactly one more.
+    public func requestRefresh() {
+        if refreshInFlight {
+            refreshQueued = true
+            return
+        }
+        refreshInFlight = true
+        Task {
+            repeat {
+                refreshQueued = false
+                await fetchSnapshot()
+            } while refreshQueued
+            refreshInFlight = false
+        }
+    }
+
+    private func fetchSnapshot() async {
+        guard let client else { return }
+        do {
+            let next = try await client.snapshot()
+            apply(next)
+        } catch let error as MobileHubError {
+            handle(error)
+        } catch {
+            connection = .offline
+        }
+    }
+
+    private func apply(_ next: MobileBoard) {
+        // Drop an older result that raced a newer one.
+        guard next.serverTime >= board.serverTime || board.cursor.isEmpty else { return }
+        let previousIDs = Set(board.active.map(\.id))
+        board = next
+        lastAppliedAt = .now
+        newSinceSelection += next.active.filter { !previousIDs.contains($0.id) }.count
+        // Evidence and scenes for a changed revision are discarded.
+        let digests = Dictionary(uniqueKeysWithValues: next.active.compactMap { card in card.bodyDigest.map { (card.id, $0) } })
+        evidence = evidence.filter { digests[$0.key] == $0.value.digest }
+        scenes = scenes.filter { evidence[$0.key] != nil }
+        Task { await compiler.retain(currentDigests: digests) }
+        Task { [cursor = next.cursor] in await stream?.acknowledge(cursor: cursor) }
+        Task { try? await protectedStore?.saveSnapshot(next) }
+        Task { await liveActivity.update(pending: pendingDecisionCount(), activeAgents: next.activeAgents,
+                                         nextExpiry: next.active.compactMap(\.expiresAt).min()) }
+        if let selectedID, !next.active.contains(where: { $0.id == selectedID }) {
+            // Never evict an open decision silently.
+            banner = "O item aberto saiu do Radar no Mac."
+        }
+    }
+
+    public func clearNewCount() { newSinceSelection = 0 }
+
+    /// BGAppRefreshTask body: one bounded fetch, no stream, always returns.
+    public func backgroundRefresh() async -> Bool {
+        guard let client else { return false }
+        guard let next = try? await client.snapshot() else { return false }
+        apply(next)
+        return true
+    }
+
+    // MARK: Evidence and Tier-0 scenes
+
+    public func loadEvidence(for card: MobileRadarCard) async {
+        if evidence[card.id]?.revision == card.revision { return }
+        if let digest = card.bodyDigest, let cached = await protectedStore?.loadEvidence(itemID: card.id, digest: digest) {
+            evidence[card.id] = cached
+            await compileScene(for: card, evidence: cached)
+        }
+        guard let client else {
+            if evidence[card.id] == nil { evidenceErrors[card.id] = "Prova indisponível offline." }
+            return
+        }
+        do {
+            let fresh = try await client.evidence(itemID: card.id, revision: card.revision, expectedDigest: card.bodyDigest)
+            evidence[card.id] = fresh
+            evidenceErrors[card.id] = nil
+            try? await protectedStore?.saveEvidence(fresh)
+            await compileScene(for: card, evidence: fresh)
+        } catch let error as MobileHubError {
+            if evidence[card.id] == nil {
+                if case .transport = error {
+                    evidenceErrors[card.id] = "Prova indisponível offline."
+                } else {
+                    evidenceErrors[card.id] = error.message
+                }
+            }
+            if error == .unauthorized { handle(error) }
+        } catch {
+            if evidence[card.id] == nil { evidenceErrors[card.id] = "Prova indisponível offline." }
+        }
+    }
+
+    private func compileScene(for card: MobileRadarCard, evidence: MobileEvidence) async {
+        let result = await compiler.compile(itemID: card.id, digest: evidence.digest, title: card.title, body: evidence.body)
+        // Apply only if the revision did not move while compiling.
+        guard self.evidence[card.id]?.digest == evidence.digest else { return }
+        if var history = scenes[card.id], history.current.document == result.document {
+            history.push(result)
+            scenes[card.id] = history
+        } else {
+            scenes[card.id] = VisualSceneReframeHistory(current: result)
+        }
+    }
+
+    public func selectLens(_ lens: VisualLensID, for cardID: UUID) async {
+        guard var history = scenes[cardID], let digest = evidence[cardID]?.digest else { return }
+        let next = await compiler.reframe(history.current, itemID: cardID, digest: digest, to: lens)
+        history.push(next)
+        scenes[cardID] = history
+    }
+
+    public func undoLens(for cardID: UUID) {
+        guard var history = scenes[cardID] else { return }
+        history.undo()
+        scenes[cardID] = history
+    }
+
+    // MARK: Archive
+
+    /// Explicit archive or restore. Excludes pending decisions; needs a live, reconciled connection.
+    public func setArchived(_ archived: Bool, card: MobileRadarCard) async {
+        guard card.canArchive, !card.isPendingDecision else {
+            banner = "Decisões abertas não podem ser arquivadas."
+            return
+        }
+        guard writesEnabled, pairing?.allows(.archiveWrite) == true, let client else {
+            banner = "Arquivar exige conexão com o Mac."
+            return
+        }
+        pendingArchive.insert(card.id)
+        do {
+            if let committed = try await client.setArchived(archived, itemID: card.id, revision: card.revision,
+                                                            operationID: UUID()) {
+                apply(committed)
+            } else {
+                requestRefresh()
+            }
+        } catch let error as MobileHubError {
+            banner = error.message
+            if error == .conflict { requestRefresh() }
+        } catch {
+            banner = MobileHubError.transport("").message
+        }
+        pendingArchive.remove(card.id)
+    }
+
+    // MARK: Previews
+
+    /// Fetches one manifest-listed preview asset; byte limit, digest and content type are checked by the client.
+    public func previewAsset(card: MobileRadarCard, variant: MobileVisualVariant) async throws -> Data {
+        guard let client, pairing?.allows(.previewRead) == true else { throw MobileHubError.forbidden }
+        return try await client.previewAsset(itemID: card.id, variant: variant)
+    }
+
+    // MARK: Signed response
+
+    public enum SubmitOutcome: Equatable, Sendable {
+        case receipt(MobileReceiptPhase)
+        case refused(String)
+    }
+
+    /// Challenge → verify bytes → fresh biometric Enclave signature → submit once → receipt.
+    /// `frozenRevision` is the revision the human reviewed; any change aborts before signing.
+    public func submit(card: MobileRadarCard, frozenRevision: String, action: MobileRadarAction,
+                       inputText: String? = nil, decisionChoices: [String: MobileDecisionChoice]? = nil,
+                       selectedVariantID: String? = nil, pins: [MobileVisualPin]? = nil) async -> SubmitOutcome {
+        guard let pairing, let client else { return .refused("Pareie com o Mac primeiro.") }
+        guard canDecide else {
+            return .refused(biometry.canSign ? "Aguardando conexão atualizada com o Mac." : MobileBiometryStatus.readOnlyMessage)
+        }
+        guard let current = board.active.first(where: { $0.id == card.id }), current.revision == frozenRevision,
+              current.isAnswerable(at: .now), let interactionID = current.interactionID else {
+            return .refused("O item mudou ou expirou. Revise a prova de novo.")
+        }
+        guard current.actions.contains(action) else { return .refused("Ação não autorizada pelo Mac.") }
+        if action.requiresEvidence, evidence[card.id]?.revision != frozenRevision {
+            return .refused("Prova ausente ou desatualizada. A ação fica bloqueada.")
+        }
+        guard !submitting.contains(card.id) else { return .refused("Envio em andamento.") }
+        submitting.insert(card.id)
+        defer { submitting.remove(card.id) }
+
+        let operationID = UUID()
+        let answers = decisionChoices.flatMap { choices in
+            current.decisionSheet.map { MobileWireBridge.decisionAnswersMap(choices, order: $0.items) }
+        }
+        let roundHash = current.roundID ?? ""
+        let command = MobileRespondCommand(interactionID: interactionID, roundID: roundHash, itemID: current.id,
+                                           revision: frozenRevision, actionID: action.id, inputText: inputText,
+                                           decisionAnswers: answers, selectedVariantID: selectedVariantID,
+                                           visualPins: pins.map(MobileWireBridge.pinsWire))
+        let commandBytes: Data
+        do { commandBytes = try command.canonicalBytes() } catch { return .refused("Falha ao preparar a resposta.") }
+        let bodySHA = MobileDigest.sha256Hex(commandBytes)
+
+        let challenge: MobileChallengeSnakeResponse
+        do {
+            challenge = try await client.challenge(interactionID: interactionID, request: MobileWireBridge.challengeRequest(
+                operationID: operationID, actionID: action.id,
+                revision: frozenRevision, roundHash: roundHash, bodySHA256: bodySHA))
+        } catch let error as MobileHubError {
+            if error == .conflict || error == .gone { requestRefresh() }
+            return .refused(error.message)
+        } catch {
+            return .refused(MobileHubError.transport("").message)
+        }
+        guard let bytes = MobileWireBridge.verifiedChallengeBytes(
+            challenge, hubID: pairing.hubID, deviceID: pairing.deviceID, interactionID: interactionID,
+            operationID: operationID, bodySHA256: bodySHA, revision: frozenRevision, roundHash: roundHash) else {
+            return .refused(MobileHubError.challengeMismatch.message)
+        }
+
+        let signature: Data
+        do {
+            signature = try await MobileSecureEnclaveSigner(hubID: Self.signerTag(pairing.origin))
+                .sign(bytes, reason: "Confirmar “\(action.label)” · \(current.source)")
+        } catch MobileSecurityError.biometryCancelled {
+            return .refused("Cancelado. Nada foi enviado.")
+        } catch {
+            return .refused("A biometria falhou. Nada foi enviado.")
+        }
+        // Face ID can take seconds: re-check the revision before anything leaves the phone.
+        guard board.active.first(where: { $0.id == card.id })?.revision == frozenRevision else {
+            return .refused("O item mudou durante a confirmação. Nada foi enviado.")
+        }
+
+        receipts[card.id] = .saved
+        do {
+            let response = try await client.respond(
+                interactionID: interactionID,
+                request: MobileWireBridge.signedRespondRequest(challengeID: MobileWireBridge.challengeID(challenge),
+                                                               operationID: operationID, signature: signature,
+                                                               command: command),
+                operationID: operationID)
+            let receipt = MobileWireBridge.receipt(from: response)
+            receipts[card.id] = receipt.phase
+            if let key = draftKey(for: current) { await protectedStore?.deleteDraft(key) }
+            requestRefresh()
+            return .receipt(receipt.phase)
+        } catch let error as MobileHubError {
+            switch error {
+            case .server, .transport:
+                // A disconnected request may have taken effect: read back, never re-sign.
+                let phase = (try? await client.operation(operationID))?.phase ?? .unknown
+                receipts[card.id] = phase
+                requestRefresh()
+                return .receipt(phase)
+            case .conflict, .gone:
+                receipts[card.id] = nil
+                requestRefresh()
+                return .refused(error.message)
+            default:
+                receipts[card.id] = nil
+                return .refused(error.message)
+            }
+        } catch {
+            receipts[card.id] = .unknown
+            return .receipt(.unknown)
+        }
+    }
+
+    // MARK: Drafts
+
+    public func draftKey(for card: MobileRadarCard) -> MobileDraftKey? {
+        guard let pairing else { return nil }
+        return MobileDraftKey(hubID: pairing.hubID, deviceID: pairing.deviceID, itemID: card.id,
+                              roundID: card.roundID ?? card.interactionID ?? "none", revision: card.revision)
+    }
+
+    public func loadDraft(for card: MobileRadarCard) async -> MobileDraft? {
+        guard let key = draftKey(for: card) else { return nil }
+        return await protectedStore?.loadDraft(key)
+    }
+
+    /// Saves unsent input. Returns a warning when the 20-draft bound evicted older drafts.
+    @discardableResult
+    public func saveDraft(_ draft: MobileDraft) async -> String? {
+        guard let protectedStore else { return nil }
+        let evicted = (try? await protectedStore.saveDraft(draft)) ?? []
+        return evicted.isEmpty ? nil : "\(evicted.count) rascunho(s) antigo(s) removido(s): limite de 20 ou 7 dias."
+    }
+
+    // MARK: Inference
+
+    public func askMyAI(question: String, about card: MobileRadarCard) -> AsyncThrowingStream<String, any Error>? {
+        guard let inferenceClient else { return nil }
+        let body = evidence[card.id]?.body ?? card.summary ?? card.title
+        let scoped = String(body.prefix(14_000))
+        let system = """
+        Você é a IA privada do Tiago no M5 Max. Responda em português, curto e direto, usando só o texto do card. \
+        Não execute ações, não aprove nada e diga "não consta no card" quando faltar informação.
+        """
+        let user = "Card: \(card.title)\nFonte: \(card.source)\n\n\(scoped)\n\nPergunta: \(question)"
+        let client = inferenceClient
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await delta in await client.stream(system: system, user: user) { continuation.yield(delta) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Tier-1 semantic lens: stream into a bounded buffer, then verify over the same Tier-0 base.
+    public func semanticLens(instruction: String, for cardID: UUID) async -> String? {
+        guard let inferenceClient, var history = scenes[cardID] else { return "Sua IA não está pareada." }
+        let base = history.current
+        let user = VisualSceneCompiler.buildTier1UserMessage(document: base.document, evidence: base.evidence,
+                                                              userInstruction: instruction)
+        var buffer = ""
+        do {
+            for try await delta in await inferenceClient.stream(system: VisualSceneCompiler.tier1SystemPrompt,
+                                                                user: user, maxTokens: 220) {
+                buffer += delta
+                if buffer.utf8.count > 8_192 { break }
+            }
+        } catch let error as MobileHubError {
+            return error.message
+        } catch {
+            return "Sua IA não respondeu. A lente local continua."
+        }
+        let verified = await compiler.applyTier1(buffer, over: base)
+        guard scenes[cardID]?.current == base else { return "O card mudou. A resposta foi descartada." }
+        if verified == base { return "A resposta não passou na verificação. A lente local continua." }
+        history.push(verified)
+        scenes[cardID] = history
+        return nil
+    }
+}
