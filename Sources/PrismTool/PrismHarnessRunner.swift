@@ -1058,6 +1058,22 @@ public actor PrismHarnessRunner {
                 onPartial: onPartial
             )
 
+        case .antigravityCLI:
+            if let workspaceURL {
+                onStatus?("Antigravity Full Power · \(workspaceURL.lastPathComponent)…")
+            } else {
+                onStatus?("Running Antigravity CLI (\(effectiveProfile.model))…")
+            }
+            (raw, ttftMs) = try await runAntigravityCLI(
+                tier: tier,
+                profile: effectiveProfile,
+                system: system,
+                user: user,
+                workspaceURL: workspaceURL,
+                startTime: startTime,
+                onPartial: onPartial
+            )
+
         case .piCLI:
             if let workspaceURL {
                 onStatus?("Pi Full Power · \(workspaceURL.lastPathComponent)…")
@@ -1672,6 +1688,43 @@ public actor PrismHarnessRunner {
             executablePath: bin,
             arguments: args,
             stdinText: user,
+            workingDirectory: workspaceURL,
+            timeoutSeconds: profile.timeoutSeconds,
+            startTime: startTime,
+            onStdoutChunk: onPartial
+        )
+        guard status == 0 else {
+            throw PrismRunnerError.processFailed(status, stderr.isEmpty ? stdout : stderr)
+        }
+        return (stdout, firstByteMs ?? Self.elapsedMs(since: startTime))
+    }
+
+    private func runAntigravityCLI(
+        tier: PrismTier,
+        profile: PrismProfile,
+        system: String,
+        user: String,
+        workspaceURL: URL?,
+        startTime: ContinuousClock.Instant,
+        onPartial: (@Sendable (String) -> Void)?
+    ) async throws -> (String, Int) {
+        let bin = try resolveExecutable("agy")
+        var args = ["--output-format", "text", "--disable-slash-commands"]
+        if !profile.model.isEmpty && profile.model != "default" && profile.model != "auto" {
+            args.append(contentsOf: ["--model", profile.model])
+        }
+        if let workspaceURL {
+            args.append(contentsOf: ["--add-dir", workspaceURL.path])
+        } else if tier != .agentAction {
+            args.append("--sandbox")
+        }
+        let combinedPrompt = "\(system)\n\n---\n\n\(user)"
+        args.append("-p=\(combinedPrompt)")
+
+        let (stdout, stderr, status, firstByteMs) = try await runProcess(
+            executablePath: bin,
+            arguments: args,
+            stdinText: "",
             workingDirectory: workspaceURL,
             timeoutSeconds: profile.timeoutSeconds,
             startTime: startTime,

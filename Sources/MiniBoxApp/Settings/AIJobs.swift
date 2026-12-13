@@ -86,6 +86,7 @@ final class AIJobs {
         switch profile.backend {
         case .codexCLI: "Codex"
         case .claudeCLI: "Claude Code"
+        case .antigravityCLI: "Antigravity"
         case .piCLI: "Pi"
         case .customCLI: "Comando próprio"
         case .openRouter: "OpenRouter"
@@ -125,7 +126,7 @@ final class AIJobs {
         if let remote { add(remote, .own) }
         add(.init(backend: .splashLocal), .own)
         for backend in [MiniBoxAIBackend.anthropic, .openAI, .gemini, .grok, .openRouter] { add(saved(backend), .cloud) }
-        for backend in [MiniBoxAIBackend.codexCLI, .claudeCLI, .piCLI] where programs.contains(backend) { add(saved(backend), .program) }
+        for backend in [MiniBoxAIBackend.codexCLI, .claudeCLI, .antigravityCLI, .piCLI] where programs.contains(backend) { add(saved(backend), .program) }
         // An AI that a job uses now is always in the list, also when it came from an older version.
         for job in AIJob.allCases {
             let profile = config.routing[keyPath: job.route]
@@ -186,7 +187,7 @@ final class AIJobs {
     func refresh() async {
         let finds = isInstalled
         programs = await Task.detached {
-            Set([MiniBoxAIBackend.codexCLI: "codex", .claudeCLI: "claude", .piCLI: "pi"].filter { finds($0.value) }.keys)
+            Set([MiniBoxAIBackend.codexCLI: "codex", .claudeCLI: "claude", .antigravityCLI: "agy", .piCLI: "pi"].filter { finds($0.value) }.keys)
         }.value
         await local.refresh()
         if let remote, answers[Self.key(remote)] != .testing {

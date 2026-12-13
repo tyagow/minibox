@@ -5,6 +5,7 @@ Format follows a clean, anti-bloat release log (newest first).
 
 ## [Unreleased]
 
+- **Antigravity CLI (`agy`) without API keys** — Added native `antigravityCLI` backend using your logged-in `agy` CLI (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `claude-opus-5-5`, `claude-sonnet-5-5`) across Chat, Radar card model switcher (with full CLI model submenus for Codex, Claude Code, Antigravity, and Pi), and Settings → IA.
 - **Secure same-origin 2-way remote streams** — Remote defense/monitoring streams (such as Active Defense) can now send interactive approval cards with explicit confirmation; responses go strictly to `<stream.baseURL>/interactions/<id>/respond` over HTTPS with Keychain Bearer auth and no HTTP redirects, never trusting arbitrary `callback_url` values, with zero fake success on `401`/`403`/`409`.
 - **Native Obsidian Markdown Radar cards** — Rich cards open immediately with formatted headings, GFM tables, checklists, quotes, and copyable code blocks via `MiniBoxMarkdownView` instead of hiding behind a collapsed raw monospace dump.
 - **Model switcher inside Radar cards** — Every Radar card composer now includes a model selector pill (Automático Privado, M5 Max, Este Mac, xAI Grok, Claude, Gemini, OpenAI, OpenRouter, and local CLIs) so you can pick any configured AI when discussing a card.

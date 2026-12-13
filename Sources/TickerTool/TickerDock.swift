@@ -193,7 +193,7 @@ struct TickerDock: View {
         let ownServer = MiniBoxPrivateEndpoint.preferredFlashProfile()
         let splashTiers = MiniBoxSplashTier.allCases.filter { MiniBoxSplashTierState.shared.installedTiers.contains($0) }
         let cloudBackends: [MiniBoxAIBackend] = [.grok, .anthropic, .gemini, .openAI, .openRouter]
-        let cliBackends: [MiniBoxAIBackend] = [.codexCLI, .claudeCLI, .piCLI]
+        let cliBackends: [MiniBoxAIBackend] = [.codexCLI, .claudeCLI, .antigravityCLI, .piCLI]
 
         return Menu {
             Button {
@@ -259,13 +259,19 @@ struct TickerDock: View {
                 }
             }
 
-            Section("CLI local") {
+            Section("CLI local (sem chave API)") {
                 ForEach(cliBackends, id: \.self) { backend in
-                    let isSelected = controller.selectedTalkModel?.backend == backend
-                    Button {
-                        controller.selectedTalkModel = MiniBoxAIProfile(backend: backend, model: backend.defaultModel, effort: .low)
-                    } label: {
-                        if isSelected { Label(backend.shortName, systemImage: "checkmark") } else { Text(backend.shortName) }
+                    let models = MiniBoxModelCatalog.curatedModels(for: backend)
+                    Menu(backend.shortName) {
+                        ForEach(models.prefix(8)) { option in
+                            let isSelected = controller.selectedTalkModel?.backend == backend
+                                && controller.selectedTalkModel?.model == option.id
+                            Button {
+                                controller.selectedTalkModel = MiniBoxAIProfile(backend: backend, model: option.id, effort: .low)
+                            } label: {
+                                if isSelected { Label(option.displayName, systemImage: "checkmark") } else { Text(option.displayName) }
+                            }
+                        }
                     }
                 }
             }

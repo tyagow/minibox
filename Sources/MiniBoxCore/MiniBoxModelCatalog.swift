@@ -292,6 +292,15 @@ public final class MiniBoxModelCatalog {
                 MiniBoxModelOption(id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6"),
                 MiniBoxModelOption(id: "claude-opus-4-6", displayName: "Claude Opus 4.6")
             ]
+        case .antigravityCLI:
+            return [
+                MiniBoxModelOption(id: "gemini-4-neon-medium", displayName: "Gemini 4 Neon (Medium)", badge: "CLI"),
+                MiniBoxModelOption(id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", badge: "CLI"),
+                MiniBoxModelOption(id: "gemini-4-carbon-medium", displayName: "Gemini 4 Carbon (Medium)", badge: "Fast"),
+                MiniBoxModelOption(id: "gemini-4-hydrogen-medium", displayName: "Gemini 4 Hydrogen (Medium)", badge: "CLI"),
+                MiniBoxModelOption(id: "claude-opus-5-5-medium", displayName: "Claude Opus 5.5 (Medium)", badge: "CLI"),
+                MiniBoxModelOption(id: "claude-sonnet-5-5-medium", displayName: "Claude Sonnet 5.5 (Medium)", badge: "CLI")
+            ]
         case .piCLI:
             return [
                 MiniBoxModelOption(id: "default", displayName: "Pi Default", badge: "CLI"),
@@ -410,7 +419,7 @@ public final class MiniBoxModelCatalog {
             try validateHTTP(resp, provider: backend.shortName)
             return parseOpenAICompatibleModels(data: data, badge: backend.isLocal ? "Local" : "Live")
 
-        case .codexCLI, .claudeCLI, .piCLI, .customCLI:
+        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI:
             return []
         }
     }
