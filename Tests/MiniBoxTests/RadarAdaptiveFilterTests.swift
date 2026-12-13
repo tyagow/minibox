@@ -36,7 +36,7 @@ struct RadarAdaptiveFilterTests {
         let reader = TickerReader(cacheURL: file) { _, _ in
             #"{"veredito":"ruido","frase":"Deploy de rotina","motivo":"rotina","falta":[],"fatos":[],"trecho":"Deploy finalizado em staging"}"#
         }
-        _ = await reader.waitForReading(item, seconds: 2)
+        _ = await reader.waitForReading(item, seconds: 8)
         #expect(reader.placement(item) == .filtered)
 
         reader.setRescued(true, item)

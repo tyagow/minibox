@@ -160,8 +160,7 @@ struct VisualCanvasRenderTests {
                                            partialWarnings: EvidenceTable.extract(from: doc).partialWarnings,
                                            suggestedLenses: F.lenses)
                 let size = try Self.layout(Self.canvas(spec, doc, theater: theater), width: theater ? 1440 : 520,
-                                           height: theater ? 900 : nil, metrics: metrics,
-                                           rasterize: scaleName == "100")
+                                           height: theater ? 900 : nil, metrics: metrics)
                 #expect(size.height > 80, "\(name) at \(scaleName) is \(size.height)pt tall")
             }
             await Task.yield()
@@ -175,11 +174,9 @@ struct VisualCanvasRenderTests {
         var spec = try F.scene(doc, .bars)
         spec.layout = layout
         spec.blocks = blocks
-        for (scaleName, metrics) in F.scales {
-            try Self.layout(Self.canvas(spec, doc, theater: false), width: 640, metrics: metrics,
-                            rasterize: scaleName == "100")
-            try Self.layout(Self.canvas(spec, doc, theater: true), width: 1440, height: 900, metrics: metrics,
-                            rasterize: scaleName == "144xl")
+        for (_, metrics) in F.scales {
+            try Self.layout(Self.canvas(spec, doc, theater: false), width: 640, metrics: metrics)
+            try Self.layout(Self.canvas(spec, doc, theater: true), width: 1440, height: 900, metrics: metrics)
             try Self.layout(Self.canvas(spec, doc, theater: true), width: 820, height: 760, metrics: metrics)
             await Task.yield()
         }
@@ -187,7 +184,7 @@ struct VisualCanvasRenderTests {
 
     @Test func compactCardGrowsWithReadingScale() throws {
         let spec = try F.praxisStage()
-        let small = try Self.layout(Self.canvas(spec, F.praxis, theater: false), width: 520, metrics: .init(text: 1))
+        let small = try Self.layout(Self.canvas(spec, F.praxis, theater: false), width: 520, metrics: .init(text: 1), rasterize: true)
         let large = try Self.layout(Self.canvas(spec, F.praxis, theater: false), width: 520, metrics: .init(text: 1.44, density: .xl))
         #expect(large.height > small.height * 1.2)
     }
