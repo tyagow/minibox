@@ -80,7 +80,9 @@ extension TickerHUDController {
         if incomingDecisionID == item.id { incomingDecisionID = nil }
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)
-        expandTemporarily()
+        if !(place == .floating && presentationMode.isFluid) {
+            expandTemporarily()
+        }
         if byUser, let interaction = current.interaction, current.streamID == nil, interaction.status == .pending {
             TickerResponseBroker.shared.markViewed(interactionID: interaction.interactionID, store: store)
         }
@@ -94,6 +96,10 @@ extension TickerHUDController {
         if byUser {
             reader.recordUsed(current)
             if !current.isRead { store.markRead(id: current.id) }
+        }
+        if place == .floating && presentationMode.isFluid {
+            config.isHUDVisible = true
+            fluid.openReading(for: current)
         }
     }
 
@@ -124,6 +130,9 @@ extension TickerHUDController {
         decisionVoice.stopListening(commitFinal: false)
         state.select(nil, userInitiated: true)
         showingOutside = false
+        if place == .floating && presentationMode.isFluid {
+            fluid.closeReading()
+        }
         if !commandOpen {
             restoreTemporaryFrame()
             resume()
@@ -141,7 +150,7 @@ extension TickerHUDController {
         if commandOpen { return true }
         guard let item = focusedDecision else { return false }
         let draft = store.decisions.draft(for: item)
-        return !draft.inputText.isEmpty || draft.hasUnconfirmedObserverDraft || decisionVoice.state.isListening
+        return !draft.inputText.isEmpty || draft.hasUnconfirmedObserverDraft || draft.isSendingRemote || decisionVoice.state.isListening
     }
 
     var incomingDecision: TickerItem? {

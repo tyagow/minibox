@@ -8,17 +8,20 @@ public struct MiniBoxWindowDragPolicy {
     public var resizeInset: CGFloat
     public var shouldAllowDrag: (() -> Bool)?
     public var onBegin: (() -> Void)?
+    public var onMove: ((NSWindow) -> Void)?
     public var onEnd: ((NSWindow) -> Void)?
 
     public init(
         resizeInset: CGFloat = 6,
         shouldAllowDrag: (() -> Bool)? = nil,
         onBegin: (() -> Void)? = nil,
+        onMove: ((NSWindow) -> Void)? = nil,
         onEnd: ((NSWindow) -> Void)? = nil
     ) {
         self.resizeInset = resizeInset
         self.shouldAllowDrag = shouldAllowDrag
         self.onBegin = onBegin
+        self.onMove = onMove
         self.onEnd = onEnd
     }
 
@@ -112,6 +115,7 @@ public final class MiniBoxWindowDrag {
                 NSCursor.closedHand.push()
             }
             window.setFrameOrigin(NSPoint(x: press.origin.x + x, y: press.origin.y + y))
+            policies.object(forKey: window)?.policy.onMove?(window)
             return true
         default:
             guard let press else { return false }

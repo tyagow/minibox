@@ -162,6 +162,11 @@ private struct TickerSurfaceContent: View {
             if waiting.count > 1 {
                 Text("+\(waiting.count - 1)").monospacedDigit().foregroundStyle(palette.secondaryText).help("Outras esperando você")
             }
+            if floating {
+                icon(controller.presentationMode.mode.symbolName, controller.presentationMode.mode.toggleLabel) {
+                    controller.togglePresentationMode()
+                }
+            }
             icon("chevron.down", "Abrir o Radar") { controller.present(view) }
             if floating { icon("xmark", "Esconder") { controller.hideHUD() } }
         }
@@ -199,6 +204,9 @@ private struct TickerSurfaceContent: View {
                 icon(controller.isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                      controller.isMaximized ? "Tamanho anterior (⌘⇧F)" : "Aumentar (⌘⇧F)", action: controller.toggleMaximize)
             } else { listTools }
+            icon(controller.presentationMode.mode.symbolName, controller.presentationMode.mode.toggleLabel) {
+                controller.togglePresentationMode()
+            }
             icon("chevron.up", "Recolher para a barra", action: controller.collapse)
             icon("xmark", "Esconder") { controller.hideHUD() }
         }

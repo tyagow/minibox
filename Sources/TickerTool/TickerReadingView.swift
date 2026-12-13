@@ -9,6 +9,7 @@ struct TickerReadingView: View {
     let item: TickerItem
     let controller: TickerHUDController
     let palette: TickerHUDPalette
+    var suppressDetachedLens: FluidLensKind? = nil
     @State private var showRawSource = false
     @State private var copied = false
 
@@ -52,7 +53,13 @@ struct TickerReadingView: View {
             if canAnswer { missing }
             // Natural top-to-bottom page flow: visual evidence -> Markdown page -> interactive inputs above buttons.
             if hasVisualOrReadOnlyBlocks {
-                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .evidenceOnly)
+                TickerDynamicCardView(
+                    item: item,
+                    style: palette.visualStyle,
+                    store: store,
+                    section: .evidenceOnly,
+                    suppressDetachedLens: suppressDetachedLens
+                )
             }
             if !richBody.isEmpty {
                 renderedBody
@@ -85,7 +92,7 @@ struct TickerReadingView: View {
                 (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).lineLimit(1)
                     .foregroundStyle(palette.secondaryText).help("#" + item.channel)
                 if item.streamID != nil, item.isAnswerablePendingInteraction {
-                    Text("2-Way seguro")
+                    Text("Pede confirmação")
                         .font(metrics.font(10.5, weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.signalGreen)
                         .padding(.horizontal, metrics.space(7))

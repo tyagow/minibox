@@ -12,7 +12,6 @@ struct TickerDock: View {
     @Bindable var draft: TickerDecisionSession.Draft
     @State private var host = TickerHostWindowBox()
     @State private var copied = false
-    @State private var isSendingRemote = false
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
 
     private var store: TickerStore { controller.store }
@@ -48,7 +47,7 @@ struct TickerDock: View {
     private var dock: some View {
         VStack(alignment: .leading, spacing: metrics.space(8)) {
             status
-            if isSendingRemote {
+            if draft.isSendingRemote {
                 HStack(spacing: metrics.space(8)) {
                     ProgressView().controlSize(.small)
                     Text("Enviando decisão segura para \(item.source)…")
@@ -66,7 +65,7 @@ struct TickerDock: View {
             if let error = voice.state.errorMessage ?? draft.commitFeedback {
                 Text(error).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.signalAmber).fixedSize(horizontal: false, vertical: true)
             }
-            if isOpen, prepared == nil, !isSendingRemote { buttons }
+            if isOpen, prepared == nil, !draft.isSendingRemote { buttons }
         }
         .foregroundStyle(palette.primaryText)
         .background(TickerHostWindowBinder(box: host))
@@ -437,7 +436,7 @@ struct TickerDock: View {
     }
 
     private func send(_ action: TickerCardAction, confirmed: Bool = false) {
-        guard !draft.isSuperseded, !isSendingRemote, !voice.state.isListening, voice.state != .requestingPermission else { return }
+        guard !draft.isSuperseded, !draft.isSendingRemote, !voice.state.isListening, voice.state != .requestingPermission else { return }
         if action.requiresInput, !hasInput {
             draft.pendingInputActionID = action.id
             host.window?.makeKeyAndOrderFront(nil)
@@ -463,8 +462,9 @@ struct TickerDock: View {
     }
 
     private func sendRemote(_ action: TickerCardAction) {
+        guard !draft.isSendingRemote else { return }
         let noteText = text.isEmpty ? nil : text
-        isSendingRemote = true
+        draft.isSendingRemote = true
         draft.commitFeedback = nil
         Task {
             let result = await TickerRemoteStreamManager.shared.respond(
@@ -473,7 +473,7 @@ struct TickerDock: View {
                 actionLabel: action.label,
                 inputText: noteText
             )
-            isSendingRemote = false
+            draft.isSendingRemote = false
             switch result {
             case .success:
                 draft.preparedActionID = nil
@@ -516,7 +516,7 @@ struct TickerDraftFocus: ViewModifier {
         // Wait for the destination hosting view to be attached before claiming its field editor.
         for _ in 0..<12 {
             guard !Task.isCancelled else { return }
-            if let window = host.window, window.isVisible {
+            if let window = host.window, window.isVisible, window.canBecomeKey, !draft.isSuperseded {
                 window.makeKeyAndOrderFront(nil)
                 focused.wrappedValue = field
                 break

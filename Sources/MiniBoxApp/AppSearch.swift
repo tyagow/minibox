@@ -1,6 +1,7 @@
 import MiniBoxCore
 import SnapShotTool
 import SwiftUI
+import TickerTool
 
 /// What the app adds to the search: the places, the actions of each mini-app, its own actions and the captures.
 @MainActor
@@ -57,6 +58,20 @@ enum AppSearch {
                   symbol: "circle.hexagongrid.fill", badge: hotkey(commands.shortcuts[2], registry), weight: 4, perform: commands.center),
             Entry(id: "action.dot", title: "Mostrar ou esconder o ponto da Central", subtitle: "O ponto na borda da tela", words: "dot",
                   symbol: "smallcircle.filled.circle", weight: 1, perform: commands.toggleDot),
+            Entry(
+                id: "action.fluid-mode",
+                title: MiniBoxPresentationModeStore.shared.mode.toggleLabel,
+                subtitle: "Alterna entre janelas fluidas independentes e janela única",
+                words: "livre fluido clássico janelas soltas spatial fluid",
+                symbol: MiniBoxPresentationModeStore.shared.mode.symbolName,
+                weight: 5
+            ) {
+                if let radar = registry.app(withID: "ticker") as? TickerMiniApp {
+                    radar.hudController.togglePresentationMode()
+                } else {
+                    MiniBoxPresentationModeStore.shared.toggle()
+                }
+            },
             Entry(id: "action.news", title: "Novidades do MiniBox", subtitle: "Versão \(version)", words: "changelog versão histórico",
                   symbol: "list.bullet.rectangle", weight: 2, perform: commands.news),
             Entry(id: "action.update", title: "Procurar atualização", subtitle: "Versão \(version)", words: "update atualizar versão nova",

@@ -282,4 +282,165 @@ struct SurfacePreviewTests {
             }
         }
     }
+
+    /// Composite multi-window proof of Modo Livre (Faixa + Leitura + Lente + Resposta) over dark & light desktops at 1.0x, 1.25x, 1.44x XL.
+    @Test func fluidMode() async throws {
+        let suite = "minibox.test.preview.fluid.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        let reader = TickerReader { _, _ in
+            Self.answer(
+                "precisa",
+                "Latência caiu 32% no canário 10%. Todos os 389 testes passaram e dá para desfazer em 1 clique.",
+                "espera você",
+                facts: [("Latência", "184 ms"), ("Testes", "389/389")]
+            )
+        }
+        let store = TickerStore(storageURL: url)
+        let hud = TickerHUDController(
+            store: store,
+            config: .init(defaults: defaults),
+            urgency: .init(defaults: defaults),
+            defaults: defaults,
+            reader: reader
+        )
+        let visual = TickerVisualPayload(
+            metrics: [
+                TickerMetricCard(label: "TTFT M5 Max", value: "184 ms", delta: "-32%", tone: .good),
+                TickerMetricCard(label: "Testes", value: "389/389", delta: "0 falhas", tone: .good)
+            ],
+            series: TickerChartSeries(
+                title: "Latência p95",
+                unit: "ms",
+                points: [
+                    .init(label: "09h", value: 274),
+                    .init(label: "10h", value: 248),
+                    .init(label: "11h", value: 212),
+                    .init(label: "12h", value: 184)
+                ],
+                threshold: 250
+            )
+        )
+        let yes = TickerCardAction(id: "deploy", label: "Publicar", style: .primary)
+        let wait = TickerCardAction(id: "wait", label: "Esperar")
+        let item = try #require(store.post(
+            text: "Publicar versão 5.3 com Modo Livre?",
+            fullContent: "O canário em 10% estabilizou sem regressões.\n\n| Etapa | Resultado |\n|---|---|\n| Canário 10% | 184 ms p95 |\n| Regressões | 0 |\n\nReversão imediata disponível no painel.",
+            source: "Claude Code",
+            channel: "releases",
+            priority: .breaking,
+            visual: visual,
+            interaction: TickerInteractionState(interactionID: "ix-fluid-preview", actions: [yes, wait])
+        ))
+        _ = await reader.waitForReading(item, seconds: 5)
+        hud.open(item)
+        let lensPayload = try #require(TickerFluidLensPayload.extract(from: item))
+
+        let desktopSize = CGSize(width: 1440, height: 900)
+        let visible = CGRect(origin: .zero, size: desktopSize)
+
+        for (label, text, density) in [("100", 1.0, MiniBoxVisualDensity.balanced), ("125", 1.25, .balanced), ("144xl", 1.44, .xl)] {
+            hud.config.displayScale.set(readingScale: text, density: density, persist: false)
+            let metrics = hud.config.displayScale.metrics
+            let stripSize = FluidSpatialLayout.preferredSize(for: .strip, scale: metrics)
+            let stripRect = FluidSpatialLayout.clamp(
+                CGRect(x: visible.midX - stripSize.width / 2, y: visible.maxY - stripSize.height - 16,
+                       width: stripSize.width, height: stripSize.height),
+                to: visible
+            )
+            let readingRect = FluidSpatialLayout.solveReadingFrame(
+                anchor: stripRect,
+                preferredSize: FluidSpatialLayout.preferredSize(for: .reading, scale: metrics),
+                in: visible
+            )
+            let lensRect = FluidSpatialLayout.solveLensFrame(
+                reading: readingRect,
+                anchor: stripRect,
+                preferredSize: FluidSpatialLayout.preferredSize(for: .lens, lensKind: lensPayload.kind, scale: metrics),
+                in: visible
+            )
+            let answerRect = FluidSpatialLayout.solveAnswerFrame(
+                anchor: readingRect,
+                occupied: [stripRect, readingRect] + (lensRect.map { [$0] } ?? []),
+                preferredSize: FluidSpatialLayout.preferredSize(for: .answer, scale: metrics),
+                in: visible
+            )
+
+            for (backdropName, isLight) in [("dark", false), ("light", true)] {
+                let composite = ZStack(alignment: .topLeading) {
+                    // Simulated macOS desktop (IDE dark vs bright daylight browser)
+                    Group {
+                        if isLight {
+                            LinearGradient(
+                                colors: [Color(red: 0.89, green: 0.92, blue: 0.96), Color(red: 0.80, green: 0.85, blue: 0.91)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        } else {
+                            LinearGradient(
+                                colors: [Color(red: 0.05, green: 0.06, blue: 0.09), Color(red: 0.08, green: 0.09, blue: 0.13)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        }
+                    }
+
+                    // Convert AppKit (+Y up) coordinates into SwiftUI (+Y down) canvas positions.
+                    let swiftUIPos: (CGRect) -> CGPoint = { rect in
+                        CGPoint(x: rect.midX, y: desktopSize.height - rect.midY)
+                    }
+
+                    TickerFluidStripView(controller: hud)
+                        .frame(width: stripRect.width, height: stripRect.height)
+                        .shadow(color: .black.opacity(0.38), radius: 18, y: 10)
+                        .position(swiftUIPos(stripRect))
+
+                    TickerFluidReadingView(
+                        controller: hud,
+                        itemID: item.id,
+                        detachedLensKind: lensRect != nil ? lensPayload.kind : nil,
+                        canDetachLens: true,
+                        onToggleLens: {},
+                        onClose: {}
+                    )
+                    .frame(width: readingRect.width, height: readingRect.height)
+                    .shadow(color: .black.opacity(0.42), radius: 24, y: 14)
+                    .position(swiftUIPos(readingRect))
+
+                    if let lensRect {
+                        TickerFluidLensView(
+                            payload: lensPayload,
+                            sourceLabel: item.source,
+                            displayScale: hud.config.displayScale,
+                            accent: hud.config.accentSwatch.color,
+                            onDockInline: {}
+                        )
+                        .frame(width: lensRect.width, height: lensRect.height)
+                        .shadow(color: .black.opacity(0.38), radius: 20, y: 12)
+                        .position(swiftUIPos(lensRect))
+                    }
+
+                    PrismFluidAnswerView(
+                        title: "Diferença de performance",
+                        preview: "A segunda abordagem reduz a latência em 32% porque evita realocar o buffer da janela durante o movimento de mola a 120 Hz.",
+                        modelLabel: "147 tok/s",
+                        onOpenConversation: {},
+                        onDismiss: {}
+                    )
+                    .frame(width: answerRect.width, height: answerRect.height)
+                    .shadow(color: .black.opacity(0.36), radius: 20, y: 12)
+                    .position(swiftUIPos(answerRect))
+                }
+                .frame(width: desktopSize.width, height: desktopSize.height)
+                .environment(\.miniboxScale, metrics)
+
+                try await Self.write(composite, desktopSize, "fluid-\(label)-\(backdropName)")
+            }
+        }
+    }
 }
