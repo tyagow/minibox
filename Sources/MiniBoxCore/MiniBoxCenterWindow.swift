@@ -222,7 +222,13 @@ public final class MiniBoxCenterController: NSObject {
         let isMoving = motion.step(time, layout, hot: model.hot, pointer: reads ? mouse : nil, isOpen: model.isOpen,
                                    showsNames: !isDragging, gone: model.gone, waiting: model.waiting, isCalm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if motion.drops != model.drops { model.drops = motion.drops }
-        if !isMoving, !model.isOpen { stop() }
+        if !isMoving, !model.isOpen {
+            stop()
+        } else if !isMoving, model.isOpen {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 15, preferred: 15)
+        } else {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        }
     }
 
     private func stop() {

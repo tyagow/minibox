@@ -243,8 +243,13 @@ public struct FluidResizeChromeModifier: ViewModifier {
     @State private var gripHovered = false
 
     public func body(content: Content) -> some View {
-        content.overlay {
-            ZStack {
+        let edgeSet = Set(edges)
+        let hasCorners = edgeSet.contains(.topLeading) || edgeSet.contains(.topTrailing)
+            || edgeSet.contains(.bottomLeading) || edgeSet.contains(.bottomTrailing)
+        let sideInset: CGFloat = hasCorners ? 22 : 4
+
+        content
+            .overlay(alignment: .bottomTrailing) {
                 if showCornerGrip {
                     Path { path in
                         for step in [CGFloat(5), 9.5] {
@@ -258,45 +263,64 @@ public struct FluidResizeChromeModifier: ViewModifier {
                     )
                     .frame(width: 11, height: 11)
                     .padding(5)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
-
-                ForEach(edges, id: \.self) { edge in
-                    let isSide = edge == .leading || edge == .trailing
-                    let isHorizontal = edge == .top || edge == .bottom
-                    let width: CGFloat? = isHorizontal ? nil : (isSide ? 8 : 22)
-                    let height: CGFloat? = isSide ? nil : (isHorizontal ? 8 : 22)
-                    let align: Alignment = switch edge {
-                    case .leading: .leading
-                    case .trailing: .trailing
-                    case .top: .top
-                    case .bottom: .bottom
-                    case .topLeading: .topLeading
-                    case .topTrailing: .topTrailing
-                    case .bottomLeading: .bottomLeading
-                    case .bottomTrailing: .bottomTrailing
-                    }
-                    FluidResizeHandle(
-                        edge: edge,
-                        minSize: minSize,
-                        maxSize: maxSize,
-                        onBegin: onBegin,
-                        onResize: onResize,
-                        onEnd: onEnd,
-                        onDoubleClickReset: edge == .bottomTrailing ? onDoubleClickReset : nil
-                    )
-                    .frame(width: width, height: height)
-                    .padding(.horizontal, isHorizontal ? 22 : 0)
-                    .padding(.vertical, isSide ? 22 : 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align)
-                    .onHover { hovering in
-                        if edge == .bottomTrailing { gripHovered = hovering }
-                    }
+            }
+            .overlay(alignment: .leading) {
+                if edgeSet.contains(.leading) {
+                    edgeHandle(.leading).frame(width: 7).padding(.vertical, sideInset)
                 }
             }
-        }
+            .overlay(alignment: .trailing) {
+                if edgeSet.contains(.trailing) {
+                    edgeHandle(.trailing).frame(width: 7).padding(.vertical, sideInset)
+                }
+            }
+            .overlay(alignment: .top) {
+                if edgeSet.contains(.top) {
+                    edgeHandle(.top).frame(height: 7).padding(.horizontal, 22)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if edgeSet.contains(.bottom) {
+                    edgeHandle(.bottom).frame(height: 7).padding(.horizontal, 22)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if edgeSet.contains(.topLeading) {
+                    edgeHandle(.topLeading).frame(width: 20, height: 20)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if edgeSet.contains(.topTrailing) {
+                    edgeHandle(.topTrailing).frame(width: 20, height: 20)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if edgeSet.contains(.bottomLeading) {
+                    edgeHandle(.bottomLeading).frame(width: 20, height: 20)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if edgeSet.contains(.bottomTrailing) {
+                    edgeHandle(.bottomTrailing)
+                        .frame(width: 22, height: 22)
+                        .onHover { hovering in gripHovered = hovering }
+                }
+            }
+    }
+
+    private func edgeHandle(_ edge: FluidResizeEdge) -> some View {
+        FluidResizeHandle(
+            edge: edge,
+            minSize: minSize,
+            maxSize: maxSize,
+            onBegin: onBegin,
+            onResize: onResize,
+            onEnd: onEnd,
+            onDoubleClickReset: edge == .bottomTrailing ? onDoubleClickReset : nil
+        )
     }
 }
 

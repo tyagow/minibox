@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import MiniBoxCore
 @testable import PrismTool
@@ -196,6 +197,18 @@ struct FluidConstellationTests {
         #expect(lens.becomesKeyOnlyIfNeeded == true)
         #expect(reading.canBecomeKey == true)
         #expect(reading.becomesKeyOnlyIfNeeded == false)
+
+        // Regression: passive non-key Fluid panels (`Faixa`, `Resposta`) MUST accept first mouse so Buttons fire on click #1.
+        let coord = FluidSceneCoordinator()
+        let hosted = coord.upsert(
+            role: .strip,
+            targetFrame: CGRect(x: 100, y: 700, width: 440, height: 50),
+            focusPolicy: .passive,
+            accessibilityTitle: "Faixa",
+            content: Text("Test")
+        )
+        #expect(hosted.contentView?.acceptsFirstMouse(for: nil) == true)
+        coord.dismissAll(immediate: true)
     }
 
     @MainActor
@@ -257,5 +270,425 @@ struct FluidConstellationTests {
             )
         )
         #expect(TickerFluidLensPayload.extract(from: withMetrics)?.kind == .metrics)
+    }
+
+    @MainActor
+    @Test func archivedRemoteStreamItemDoesNotResurrectOnIdenticalReplay() throws {
+        final class MemoryTokens: TickerTokenStoring, @unchecked Sendable {
+            private var map: [UUID: String] = [:]
+            func setToken(_ token: String, forStreamID id: UUID) { map[id] = token }
+            func token(forStreamID id: UUID) -> String? { map[id] }
+            func removeToken(forStreamID id: UUID) { map.removeValue(forKey: id) }
+        }
+
+        let suite = "minibox.test.stream.archive.\(UUID())"
+        let boardURL = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-board.json")
+        let streamsURL = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-streams.json")
+        defer {
+            try? FileManager.default.removeItem(at: boardURL)
+            try? FileManager.default.removeItem(at: streamsURL)
+        }
+
+        let store = TickerStore(storageURL: boardURL)
+        let manager = TickerRemoteStreamManager(store: store, tokenStore: MemoryTokens(), storageURL: streamsURL)
+        let stream = try manager.addStream(
+            name: "Active Defense",
+            baseURL: "https://defense.example.ts.net",
+            subscriberToken: "tok_test_123",
+            subscribeAllChannels: true
+        )
+        manager.disconnect(streamID: stream.id)
+
+        let eventJSON = """
+        {
+          "channel": "security",
+          "text": "[CONTAINED] waf_attack on 35.88.61.64",
+          "details": "Blocked by WAF",
+          "full_content": "Evidence line 1\\nEvidence line 2",
+          "source": "Active Defense",
+          "priority": "urgent",
+          "status": "mitigated",
+          "dedupe_key": "inc_3c85d5e4e380"
+        }
+        """
+        let event = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data(eventJSON.utf8))
+
+        let posted = try #require(manager.ingest(event: event, streamID: stream.id))
+        #expect(store.activeItems.count == 1)
+        #expect(store.archive(id: posted.id) != nil)
+        #expect(store.activeItems.isEmpty)
+        #expect(store.archivedItems.count == 1)
+
+        // Identical SSE replay must NOT resurrect the archived item.
+        let replayed = manager.ingest(event: event, streamID: stream.id)
+        #expect(replayed == nil)
+        #expect(store.activeItems.isEmpty)
+
+        // Genuinely updated content on the same dedupe key DOES surface cleanly.
+        let updatedJSON = """
+        {
+          "channel": "security",
+          "text": "[ESCALATED] waf_attack on 35.88.61.64",
+          "details": "New wave detected",
+          "full_content": "Evidence line 1\\nWave 2 escalated",
+          "source": "Active Defense",
+          "priority": "breaking",
+          "status": "active",
+          "dedupe_key": "inc_3c85d5e4e380"
+        }
+        """
+        let updatedEvent = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data(updatedJSON.utf8))
+        let resurfaced = manager.ingest(event: updatedEvent, streamID: stream.id)
+        #expect(resurfaced != nil)
+        #expect(store.activeItems.count == 1)
+    }
+
+    @MainActor
+    @Test func informationalBlocksDigestAndKeylessArchiveSurviveRestartAndSnapshotReplay() throws {
+        final class MemoryTokens: TickerTokenStoring, @unchecked Sendable {
+            private var map: [UUID: String] = [:]
+            func setToken(_ token: String, forStreamID id: UUID) { map[id] = token }
+            func token(forStreamID id: UUID) -> String? { map[id] }
+            func removeToken(forStreamID id: UUID) { map.removeValue(forKey: id) }
+        }
+
+        let suite = "minibox.test.stream.hardened.\(UUID())"
+        let boardURL = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-board.json")
+        let streamsURL = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-streams.json")
+        defer {
+            try? FileManager.default.removeItem(at: boardURL)
+            try? FileManager.default.removeItem(at: streamsURL)
+        }
+
+        let tokens = MemoryTokens()
+        let store = TickerStore(storageURL: boardURL)
+        let manager = TickerRemoteStreamManager(store: store, tokenStore: tokens, storageURL: streamsURL)
+        let stream = try manager.addStream(
+            name: "Active Defense",
+            baseURL: "https://defense.example.ts.net",
+            subscriberToken: "tok_test_456",
+            subscribeAllChannels: true
+        )
+        manager.disconnect(streamID: stream.id)
+
+        // 1. Informational event with valid callout block (gets a fresh synthetic UUID on each replay).
+        let blockEventJSON = """
+        {
+          "channel": "security",
+          "text": "[INFO] WAF Coverage Audit",
+          "details": "30 unprotected origins",
+          "source": "Active Defense",
+          "priority": "normal",
+          "dedupe_key": "audit_blocks_1",
+          "blocks": [
+            { "type": "callout", "tone": "warn", "text": "Unprotected: 30" }
+          ]
+        }
+        """
+        let blockEvent = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data(blockEventJSON.utf8))
+        let postedBlocks = try #require(manager.ingest(event: blockEvent, streamID: stream.id))
+        #expect(postedBlocks.interaction?.blocks.count == 1)
+        #expect(store.archive(id: postedBlocks.id) != nil)
+        #expect(manager.ingest(event: blockEvent, streamID: stream.id) == nil)
+
+        // 2. Priority escalation with identical prose MUST surface!
+        let escalatedPriorityJSON = """
+        {
+          "channel": "security",
+          "text": "[INFO] WAF Coverage Audit",
+          "details": "30 unprotected origins",
+          "source": "Active Defense",
+          "priority": "breaking",
+          "dedupe_key": "audit_blocks_1",
+          "blocks": [
+            { "type": "markdown", "markdown": "Unprotected: 30" }
+          ]
+        }
+        """
+        let escalatedEvent = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data(escalatedPriorityJSON.utf8))
+        let escalatedItem = manager.ingest(event: escalatedEvent, streamID: stream.id)
+        #expect(escalatedItem != nil)
+        if let escalatedItem { _ = store.archive(id: escalatedItem.id) }
+
+        // 3. Volatile Status Digest timestamp change must NOT resurrect archived digest.
+        let digest1 = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "Status Digest (10:11 UTC)",
+          "details": "All sensors nominal",
+          "source": "Active Defense",
+          "priority": "normal",
+          "dedupe_key": "digest_main"
+        }
+        """.utf8))
+        let digest2 = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "Status Digest (10:26 UTC)",
+          "details": "All sensors nominal",
+          "source": "Active Defense",
+          "priority": "normal",
+          "dedupe_key": "digest_main"
+        }
+        """.utf8))
+        let postedDigest = try #require(manager.ingest(event: digest1, streamID: stream.id))
+        #expect(store.archive(id: postedDigest.id) != nil)
+        #expect(manager.ingest(event: digest2, streamID: stream.id) == nil)
+
+        // 4. Keyless event stays suppressed across store restart, and historical snapshot replay doesn't resurrect archived revision.
+        let keylessEvent = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "Keyless notice from WAF",
+          "source": "Active Defense",
+          "priority": "normal"
+        }
+        """.utf8))
+        let postedKeyless = try #require(manager.ingest(event: keylessEvent, streamID: stream.id))
+        #expect(store.archive(id: postedKeyless.id) != nil)
+
+        // Simulate app restart with fresh TickerStore and TickerRemoteStreamManager reading persisted board + streams.
+        let reloadedStore = TickerStore(storageURL: boardURL)
+        let reloadedManager = TickerRemoteStreamManager(store: reloadedStore, tokenStore: tokens, storageURL: streamsURL)
+        reloadedManager.disconnect(streamID: stream.id)
+        #expect(reloadedManager.ingest(event: keylessEvent, streamID: stream.id) == nil)
+
+        // Historical snapshot with [oldRevision, alreadyArchivedLatestRevision] must NOT resurrect.
+        let oldRev = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "[INFO] WAF Coverage Audit (old draft)",
+          "details": "25 unprotected origins",
+          "source": "Active Defense",
+          "priority": "normal",
+          "dedupe_key": "audit_blocks_1"
+        }
+        """.utf8))
+        reloadedManager.ingestSnapshot(events: [oldRev, escalatedEvent], streamID: stream.id)
+        #expect(reloadedStore.activeItems.isEmpty)
+
+        // Explicit restore clears the suppression fingerprint.
+        #expect(reloadedStore.restoreArchived(id: postedKeyless.id) == true)
+        #expect(reloadedStore.activeItems.count == 1)
+    }
+
+    @MainActor
+    @Test func archivingInOneRadarControllerReconcilesSecondHostFrozenItems() throws {
+        let suite = "minibox.test.dualhost.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let boardURL = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-board.json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: boardURL)
+        }
+
+        let store = TickerStore(storageURL: boardURL)
+        let reader = TickerReader { _, _ in "{}" }
+        let floating = TickerHUDController(store: store, config: .init(defaults: defaults), urgency: .init(defaults: defaults), place: .floating, defaults: defaults, reader: reader)
+        let main = TickerHUDController(store: store, config: .init(defaults: defaults), urgency: .init(defaults: defaults), place: .main, defaults: defaults, reader: reader)
+
+        let item = try #require(store.post(text: "Alert to archive", source: "Active Defense", priority: .urgent))
+        floating.open(item)
+        #expect(floating.frozenItems?.contains(where: { $0.id == item.id }) == true)
+        #expect(floating.state.selectedItemID == item.id)
+
+        // Archive from the SECOND host (main window) and verify floating immediately drops it.
+        main.archiveItem(item)
+        #expect(floating.frozenItems?.contains(where: { $0.id == item.id }) != true)
+        #expect(floating.state.selectedItemID == nil)
+    }
+
+    @MainActor
+    @Test func overlappingVisualMockPinsAreSeparatedIntoDistinctHitTargets() {
+        let pins = [
+            MiniBoxVisualPin(id: "p1", number: 1, variantID: "A", xPct: 50, yPct: 50, viewportX: 400, viewportY: 300, note: "First"),
+            MiniBoxVisualPin(id: "p2", number: 2, variantID: "A", xPct: 51, yPct: 50, viewportX: 408, viewportY: 300, note: "Second"),
+        ]
+        let centers = MiniBoxVisualMockReviewView.resolvedPinCenters(pins, in: CGSize(width: 600, height: 420))
+        let p1 = centers["p1"]!
+        let p2 = centers["p2"]!
+        #expect(hypot(p2.x - p1.x, p2.y - p1.y) >= 28)
+        // 3 coincident corner pins must still separate >= 28pt.
+        let cornerPins = [
+            MiniBoxVisualPin(id: "c1", number: 1, variantID: "A", xPct: 0, yPct: 0, viewportX: 0, viewportY: 0, note: "Corner 1"),
+            MiniBoxVisualPin(id: "c2", number: 2, variantID: "A", xPct: 0, yPct: 0, viewportX: 0, viewportY: 0, note: "Corner 2"),
+            MiniBoxVisualPin(id: "c3", number: 3, variantID: "A", xPct: 0, yPct: 0, viewportX: 0, viewportY: 0, note: "Corner 3"),
+        ]
+        let cornerCenters = MiniBoxVisualMockReviewView.resolvedPinCenters(cornerPins, in: CGSize(width: 600, height: 420))
+        let pts = ["c1", "c2", "c3"].compactMap { cornerCenters[$0] }
+        #expect(pts.count == 3)
+        for i in 0..<pts.count {
+            for j in (i + 1)..<pts.count {
+                #expect(hypot(pts[j].x - pts[i].x, pts[j].y - pts[i].y) >= 28)
+            }
+        }
+    }
+
+    @MainActor
+    @Test func auditProbesBSUpgradeCorruptBoardNewestFirstAndCrossStreamIsolation() throws {
+        final class MemoryTokens: TickerTokenStoring, @unchecked Sendable {
+            private var map: [UUID: String] = [:]
+            func setToken(_ token: String, forStreamID id: UUID) { map[id] = token }
+            func token(forStreamID id: UUID) -> String? { map[id] }
+            func removeToken(forStreamID id: UUID) { map.removeValue(forKey: id) }
+        }
+
+        let suite = "minibox.test.audit.probes.\(UUID())"
+        let boardURL = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-board.json")
+        let streamsURL = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-streams.json")
+        defer {
+            try? FileManager.default.removeItem(at: boardURL)
+            try? FileManager.default.removeItem(at: streamsURL)
+        }
+
+        let tokens = MemoryTokens()
+        let store = TickerStore(storageURL: boardURL)
+        let manager = TickerRemoteStreamManager(store: store, tokenStore: tokens, storageURL: streamsURL)
+        let stream1 = try manager.addStream(name: "Active Defense", baseURL: "https://defense.example.ts.net", subscriberToken: "tok_1", subscribeAllChannels: true)
+        let stream2 = try manager.addStream(name: "Active Defense EU", baseURL: "https://defense-eu.example.ts.net", subscriberToken: "tok_2", subscribeAllChannels: true)
+        manager.disconnect(streamID: stream1.id)
+        manager.disconnect(streamID: stream2.id)
+
+        // Probe B (Opus + Astra): [NEEDS DECISION] with actions -> [CONTAINED] without actions -> archive -> replay [CONTAINED] must NOT resurrect.
+        let decisionEv = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "[NEEDS DECISION] Block 80.253.249.42",
+          "details": "412 requests in 60s",
+          "source": "Active Defense",
+          "priority": "breaking",
+          "status": "active",
+          "dedupe_key": "inc_probe_b",
+          "interaction": {
+            "interaction_id": "ix_probe_b",
+            "status": "pending",
+            "actions": [
+              { "id": "block", "label": "Block IP", "style": "destructive" }
+            ]
+          }
+        }
+        """.utf8))
+        let containedEv = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "[CONTAINED] 80.253.249.42 mitigated",
+          "source": "Active Defense",
+          "priority": "normal",
+          "status": "mitigated",
+          "dedupe_key": "inc_probe_b"
+        }
+        """.utf8))
+        _ = try #require(manager.ingest(event: decisionEv, streamID: stream1.id))
+        let mergedB = try #require(manager.ingest(event: containedEv, streamID: stream1.id))
+        #expect(store.archive(id: mergedB.id) != nil)
+        #expect(manager.ingest(event: containedEv, streamID: stream1.id) == nil)
+
+        // Probe S: partial update omits `details` -> archive -> replay partial update must NOT resurrect.
+        let fullS = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "Partial update incident",
+          "details": "Initial rich details",
+          "source": "Active Defense",
+          "priority": "urgent",
+          "dedupe_key": "inc_probe_s"
+        }
+        """.utf8))
+        let slimS = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "Partial update incident (updated)",
+          "source": "Active Defense",
+          "priority": "normal",
+          "dedupe_key": "inc_probe_s"
+        }
+        """.utf8))
+        _ = try #require(manager.ingest(event: fullS, streamID: stream1.id))
+        let mergedS = try #require(manager.ingest(event: slimS, streamID: stream1.id))
+        #expect(store.archive(id: mergedS.id) != nil)
+        #expect(manager.ingest(event: slimS, streamID: stream1.id) == nil)
+
+        // Astra P1 #4: Expired interaction reopened as pending with same actions MUST surface.
+        let expiredEv = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "[NEEDS DECISION] Reopen test",
+          "source": "Active Defense",
+          "priority": "urgent",
+          "dedupe_key": "inc_reopen",
+          "interaction": {
+            "interaction_id": "ix_reopen_1",
+            "status": "expired",
+            "actions": [{ "id": "block", "label": "Block", "style": "destructive" }]
+          }
+        }
+        """.utf8))
+        let reopenedEv = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "[NEEDS DECISION] Reopen test",
+          "source": "Active Defense",
+          "priority": "urgent",
+          "dedupe_key": "inc_reopen",
+          "interaction": {
+            "interaction_id": "ix_reopen_1",
+            "status": "pending",
+            "actions": [{ "id": "block", "label": "Block", "style": "destructive" }]
+          }
+        }
+        """.utf8))
+        let postedExp = try #require(manager.ingest(event: expiredEv, streamID: stream1.id))
+        #expect(store.archive(id: postedExp.id) != nil)
+        #expect(manager.ingest(event: reopenedEv, streamID: stream1.id) != nil)
+
+        // Astra P1 #5: Newest-first snapshot [archivedNewer, olderDraft] must NOT resurrect archived incident.
+        let newestFirstOlder = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "[ACTIVE] 80.253.249.42 initial alert",
+          "source": "Active Defense",
+          "priority": "urgent",
+          "dedupe_key": "inc_probe_b",
+          "timestamp": "2026-12-13T10:00:00Z"
+        }
+        """.utf8))
+        let newestFirstArchived = try JSONDecoder().decode(TickerRemoteEventPayload.self, from: Data("""
+        {
+          "channel": "security",
+          "text": "[CONTAINED] 80.253.249.42 mitigated",
+          "source": "Active Defense",
+          "priority": "normal",
+          "status": "mitigated",
+          "dedupe_key": "inc_probe_b",
+          "timestamp": "2026-12-13T10:15:00Z"
+        }
+        """.utf8))
+        let countBeforeSnapshot = store.activeItems.count
+        manager.ingestSnapshot(events: [newestFirstArchived, newestFirstOlder], streamID: stream1.id)
+        #expect(store.activeItems.count == countBeforeSnapshot)
+
+        // Astra P1 #6: Direct store posts from two distinct streams sharing raw dedupeKey stay isolated.
+        let s1Direct = try #require(store.post(text: "Raw key alert", source: "S1", streamID: stream1.id, dedupeKey: "raw_shared_key"))
+        #expect(store.archive(id: s1Direct.id) != nil)
+        let s2Direct = store.post(text: "Raw key alert", source: "S1", streamID: stream2.id, dedupeKey: "raw_shared_key")
+        #expect(s2Direct != nil)
+
+        // Astra P0 #1 (Upgrade backfill) + Opus P1-1 (Probe C: one corrupt fingerprint entry must NOT wipe the board!).
+        let rawData = try Data(contentsOf: boardURL)
+        var jsonObj = try #require(try JSONSerialization.jsonObject(with: rawData) as? [String: Any])
+        // Simulate older board + corrupt fingerprint entry.
+        jsonObj["archivedRemoteFingerprints"] = [
+            "corrupt_key": ["not_a_valid_fingerprint": 123]
+        ]
+        let mutatedData = try JSONSerialization.data(withJSONObject: jsonObj)
+        try mutatedData.write(to: boardURL, options: .atomic)
+
+        let recoveredStore = TickerStore(storageURL: boardURL)
+        #expect(!recoveredStore.activeItems.isEmpty)
+        #expect(!recoveredStore.archivedItems.isEmpty)
+        // Backfilled archive fingerprint from archivedItems still suppresses identical replay of `inc_probe_b`!
+        let recoveredManager = TickerRemoteStreamManager(store: recoveredStore, tokenStore: tokens, storageURL: streamsURL)
+        recoveredManager.disconnect(streamID: stream1.id)
+        #expect(recoveredManager.ingest(event: containedEv, streamID: stream1.id) == nil)
     }
 }

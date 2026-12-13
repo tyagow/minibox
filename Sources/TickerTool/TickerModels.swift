@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import MiniBoxCore
 import Observation
@@ -987,6 +988,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     public var expiresAt: Date?
     public var isPinned: Bool
     public var isRead: Bool
+    public var lastRemoteIncomingDigest: String?
 
     public init(
         id: UUID = UUID(),
@@ -1046,7 +1048,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         case id, text, details, fullContent, source, channel, category, messageType, priority
         case authenticatedPrincipalID, authenticatedSource
         case incidentStatus, visual, interaction, streamID
-        case urlString, dedupeKey, symbolName, createdAt, updatedAt, expiresAt, isPinned, isRead
+        case urlString, dedupeKey, symbolName, createdAt, updatedAt, expiresAt, isPinned, isRead, lastRemoteIncomingDigest
     }
 
     public init(from decoder: Decoder) throws {
@@ -1075,6 +1077,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.expiresAt = try c.decodeIfPresent(Date.self, forKey: .expiresAt)
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.isRead = try c.decodeIfPresent(Bool.self, forKey: .isRead) ?? false
+        self.lastRemoteIncomingDigest = try c.decodeIfPresent(String.self, forKey: .lastRemoteIncomingDigest)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1102,6 +1105,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(expiresAt, forKey: .expiresAt)
         try c.encode(isPinned, forKey: .isPinned)
         try c.encode(isRead, forKey: .isRead)
+        try c.encodeIfPresent(lastRemoteIncomingDigest, forKey: .lastRemoteIncomingDigest)
     }
 
     public static func sanitizeFullContent(_ raw: String?) -> String? {
@@ -1608,6 +1612,29 @@ public struct TickerPostOutcome: Equatable, Sendable {
     }
 }
 
+public struct TickerRemoteArchiveFingerprint: Codable, Equatable, Sendable {
+    public let key: String
+    public let contentDigest: String
+    public let secondaryContentDigest: String?
+    public let archivedAt: Date
+
+    public init(
+        key: String,
+        contentDigest: String,
+        secondaryContentDigest: String? = nil,
+        archivedAt: Date = Date()
+    ) {
+        self.key = key
+        self.contentDigest = contentDigest
+        self.secondaryContentDigest = (secondaryContentDigest == contentDigest) ? nil : secondaryContentDigest
+        self.archivedAt = archivedAt
+    }
+
+    public func matches(_ digest: String) -> Bool {
+        digest == contentDigest || digest == secondaryContentDigest
+    }
+}
+
 @MainActor
 @Observable
 public final class TickerStore {
@@ -1630,11 +1657,47 @@ public final class TickerStore {
 
     public private(set) var items: [TickerItem] = []
     public private(set) var archivedItems: [TickerItem] = []
+    public private(set) var archivedRemoteFingerprints: [String: TickerRemoteArchiveFingerprint] = [:]
 
-    // Keep both sides of a move in the same atomic write.
+    public nonisolated static let maxArchivedRemoteFingerprints = 1000
+
+    // Keep both sides of a move and remote archive suppression in the same atomic write.
     private struct Board: Codable {
         let items: [TickerItem]
         let archivedItems: [TickerItem]
+        let archivedRemoteFingerprints: [String: TickerRemoteArchiveFingerprint]
+
+        init(
+            items: [TickerItem],
+            archivedItems: [TickerItem],
+            archivedRemoteFingerprints: [String: TickerRemoteArchiveFingerprint] = [:]
+        ) {
+            self.items = items
+            self.archivedItems = archivedItems
+            self.archivedRemoteFingerprints = archivedRemoteFingerprints
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case items, archivedItems, archivedRemoteFingerprints
+        }
+
+        private struct LossyEntry<Value: Decodable>: Decodable {
+            let value: Value?
+            init(from decoder: Decoder) {
+                value = try? Value(from: decoder)
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            items = try c.decode([TickerItem].self, forKey: .items)
+            archivedItems = (try? c.decodeIfPresent([TickerItem].self, forKey: .archivedItems)) ?? []
+            if let rawMap = try? c.decodeIfPresent([String: LossyEntry<TickerRemoteArchiveFingerprint>].self, forKey: .archivedRemoteFingerprints) {
+                archivedRemoteFingerprints = rawMap.compactMapValues(\.value)
+            } else {
+                archivedRemoteFingerprints = [:]
+            }
+        }
     }
 
     private func reconcileBoard() { decisions.reconcile(items) }
@@ -1644,8 +1707,203 @@ public final class TickerStore {
     public let feedsStorageURL: URL
     @ObservationIgnored
     public var onItemPosted: (@MainActor (_ item: TickerItem, _ wasUpdated: Bool) -> Void)?
+    private struct ArchiveObserverEntry {
+        weak var owner: AnyObject?
+        let handler: @MainActor (Set<UUID>) -> Void
+    }
+
+    @ObservationIgnored
+    private var archiveObservers: [UUID: ArchiveObserverEntry] = [:]
     @ObservationIgnored
     public var focusPromotionEvaluator: (@MainActor (TickerItem) -> Bool)?
+
+    public func registerArchiveObserver(
+        id: UUID,
+        owner: AnyObject? = nil,
+        handler: @escaping @MainActor (Set<UUID>) -> Void
+    ) {
+        archiveObservers = archiveObservers.filter { $0.value.owner != nil }
+        archiveObservers[id] = ArchiveObserverEntry(owner: owner ?? self, handler: handler)
+    }
+
+    public func removeArchiveObserver(id: UUID) {
+        archiveObservers.removeValue(forKey: id)
+    }
+
+    /// Normalizes only known volatile digest header timestamps (e.g. `Status Digest (10:11 UTC)`).
+    public nonisolated static func normalizeVolatileRemoteText(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let patterns = [
+            #"(?i)(status\s+digest\s*\()\d{1,2}:\d{2}(?::\d{2})?\s*UTC(\))"#,
+            #"(?i)(status\s+digest\s*\()\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}(?::\d{2})?\s*UTC?(\))"#,
+        ]
+        var result = trimmed
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(result.startIndex..<result.endIndex, in: result)
+                result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "$1<time>$2")
+            }
+        }
+        return result
+    }
+
+    /// Canonical stream-scoped suppression key. Uses `dedupeKey` when available (always stream-scoped), or a deterministic keyless fallback.
+    public nonisolated static func remoteArchiveKey(
+        streamID: UUID,
+        dedupeKey: String?,
+        channel: String,
+        source: String,
+        text: String
+    ) -> String {
+        let prefix = "stream:\(streamID.uuidString):"
+        if let key = dedupeKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            return key.hasPrefix(prefix) ? key : prefix + key
+        }
+        let normChannel = TickerItem.normalizeChannel(channel)
+        let normSource = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normText = normalizeVolatileRemoteText(text).lowercased()
+        let digest = sha256Hex("\(normChannel)|\(normSource)|\(normText)")
+        return "\(prefix)keyless:\(digest)"
+    }
+
+    /// Canonical SHA-256 digest of all substantive remote event fields (excluding synthetic informational UUIDs).
+    public nonisolated static func remoteSubstantiveDigest(
+        text: String,
+        details: String?,
+        fullContent: String?,
+        channel: String,
+        priority: TickerPriority,
+        incidentStatus: TickerIncidentStatus?,
+        urlString: String?,
+        visual: TickerVisualPayload?,
+        interaction: TickerInteractionState?
+    ) -> String {
+        struct Payload: Encodable {
+            let text: String
+            let details: String
+            let fullContent: String
+            let channel: String
+            let priority: String
+            let incidentStatus: String
+            let urlString: String
+            let visual: TickerVisualPayload?
+            let actionableInteractionID: String
+            let actionableStatus: String
+            let actionableExpiresEpoch: Int?
+            let actions: [TickerCardAction]
+            let blocks: [TickerWidgetBlock]
+            let input: TickerCardInputSpec?
+        }
+
+        let cleanDetails = details?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanFull = TickerItem.sanitizeFullContent(fullContent) ?? ""
+        let cleanVisual: TickerVisualPayload? = (visual?.isEmpty == false) ? visual : nil
+        let actionableID: String
+        let actionableStatus: String
+        let actionableExpiresEpoch: Int?
+        if let ix = interaction, !ix.actions.isEmpty {
+            actionableID = ix.interactionID
+            actionableStatus = ix.effectiveStatus.rawValue
+            actionableExpiresEpoch = ix.expiresAt.map { Int($0.timeIntervalSince1970.rounded()) }
+        } else {
+            actionableID = ""
+            actionableStatus = ""
+            actionableExpiresEpoch = nil
+        }
+        let payload = Payload(
+            text: normalizeVolatileRemoteText(text),
+            details: cleanDetails,
+            fullContent: cleanFull,
+            channel: TickerItem.normalizeChannel(channel),
+            priority: priority.rawValue,
+            incidentStatus: incidentStatus?.rawValue ?? "",
+            urlString: urlString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            visual: cleanVisual,
+            actionableInteractionID: actionableID,
+            actionableStatus: actionableStatus,
+            actionableExpiresEpoch: actionableExpiresEpoch,
+            actions: interaction?.actions ?? [],
+            blocks: interaction?.blocks ?? [],
+            input: interaction?.input
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = (try? encoder.encode(payload)) ?? Data(payload.text.utf8)
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private nonisolated static func sha256Hex(_ input: String) -> String {
+        let digest = SHA256.hash(data: Data(input.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func archiveFingerprint(for item: TickerItem) -> TickerRemoteArchiveFingerprint? {
+        guard let streamID = item.streamID else { return nil }
+        let key = remoteArchiveKey(
+            streamID: streamID,
+            dedupeKey: item.dedupeKey,
+            channel: item.channel,
+            source: item.source,
+            text: item.text
+        )
+        let digest = remoteSubstantiveDigest(
+            text: item.text,
+            details: item.details,
+            fullContent: item.fullContent,
+            channel: item.channel,
+            priority: item.priority,
+            incidentStatus: item.incidentStatus,
+            urlString: item.urlString,
+            visual: item.visual,
+            interaction: item.interaction
+        )
+        return TickerRemoteArchiveFingerprint(
+            key: key,
+            contentDigest: digest,
+            secondaryContentDigest: item.lastRemoteIncomingDigest,
+            archivedAt: Date()
+        )
+    }
+
+    /// True if a remote payload matches a currently persisted archive suppression fingerprint.
+    public func matchesArchivedRemoteFingerprint(
+        streamID: UUID,
+        dedupeKey: String?,
+        channel: String,
+        source: String,
+        text: String,
+        details: String?,
+        fullContent: String?,
+        priority: TickerPriority,
+        incidentStatus: TickerIncidentStatus?,
+        urlString: String?,
+        visual: TickerVisualPayload?,
+        interaction: TickerInteractionState?
+    ) -> Bool {
+        let archiveKey = Self.remoteArchiveKey(
+            streamID: streamID,
+            dedupeKey: dedupeKey,
+            channel: channel,
+            source: source,
+            text: text
+        )
+        guard let existingFingerprint = archivedRemoteFingerprints[archiveKey] else { return false }
+        let digest = Self.remoteSubstantiveDigest(
+            text: text,
+            details: details,
+            fullContent: fullContent,
+            channel: channel,
+            priority: priority,
+            incidentStatus: incidentStatus,
+            urlString: urlString,
+            visual: visual,
+            interaction: interaction
+        )
+        return existingFingerprint.matches(digest)
+    }
 
     public static var defaultStorageURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -1870,6 +2128,18 @@ public final class TickerStore {
             expiresAt = nil
         }
 
+        let incomingRemoteDigest: String? = streamID != nil ? Self.remoteSubstantiveDigest(
+            text: cleaned,
+            details: details,
+            fullContent: fullContent,
+            channel: channel,
+            priority: priority,
+            incidentStatus: incidentStatus,
+            urlString: urlString,
+            visual: visual,
+            interaction: interaction
+        ) : nil
+
         let cleanedKey = dedupeKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let key = cleanedKey, !key.isEmpty,
            let existingIdx = items.firstIndex(where: { existing in
@@ -1952,6 +2222,7 @@ public final class TickerStore {
 
             if substantiveChanged {
                 existing = candidate
+                existing.lastRemoteIncomingDigest = incomingRemoteDigest
                 existing.updatedAt = now
                 existing.isRead = false
                 existing.expiresAt = expiresAt ?? existing.expiresAt
@@ -1964,20 +2235,47 @@ public final class TickerStore {
                 return TickerPostOutcome(item: existing, wasUpdated: true)
             }
 
-            // Content identical: preserve `isRead` and `updatedAt`; refresh the TTL expiry only when it moved.
+            // Content identical: preserve `isRead` and `updatedAt`; refresh lastRemoteIncomingDigest or TTL only if changed.
+            var metadataChanged = false
+            if let incomingRemoteDigest, existing.lastRemoteIncomingDigest != incomingRemoteDigest {
+                existing.lastRemoteIncomingDigest = incomingRemoteDigest
+                metadataChanged = true
+            }
             if let ttl = ttlMinutes, ttl > 0, !existing.isPinned {
                 let safeTTL = min(ttl, Self.maxTTLMinutes)
                 let refreshedExpiry = now.addingTimeInterval(TimeInterval(safeTTL) * 60.0)
                 if existing.expiresAt != refreshedExpiry {
                     existing.expiresAt = refreshedExpiry
-                    items[existingIdx] = existing
-                    guard save() else {
-                        items[existingIdx] = previous
-                        return nil
-                    }
+                    metadataChanged = true
+                }
+            }
+            if metadataChanged {
+                items[existingIdx] = existing
+                guard save() else {
+                    items[existingIdx] = previous
+                    return nil
                 }
             }
             return TickerPostOutcome(item: existing, wasUpdated: true)
+        }
+
+        // Store-boundary archive suppression for remote stream posts:
+        // Never resurrect an explicitly archived remote event unless substantive content, status, priority, visual, or actions changed.
+        var clearedArchiveKey: String?
+        if let streamID, let incomingRemoteDigest {
+            let archiveKey = Self.remoteArchiveKey(
+                streamID: streamID,
+                dedupeKey: cleanedKey,
+                channel: channel,
+                source: source,
+                text: cleaned
+            )
+            if let existingFingerprint = archivedRemoteFingerprints[archiveKey] {
+                if existingFingerprint.matches(incomingRemoteDigest) {
+                    return nil
+                }
+                clearedArchiveKey = archiveKey
+            }
         }
 
         var item = TickerItem(
@@ -2005,13 +2303,19 @@ public final class TickerStore {
 
         item.authenticatedPrincipalID = principal?.id
         item.authenticatedSource = principal?.displayName
+        item.lastRemoteIncomingDigest = incomingRemoteDigest
         let previousItems = items
+        let previousFingerprints = archivedRemoteFingerprints
+        if let clearedArchiveKey {
+            archivedRemoteFingerprints.removeValue(forKey: clearedArchiveKey)
+        }
         items.insert(item, at: 0)
         if items.count > Self.maxStoredItems {
             items = Self.trimmed(items)
         }
         guard save() else {
             items = previousItems
+            archivedRemoteFingerprints = previousFingerprints
             return nil
         }
         onItemPosted?(item, false)
@@ -2218,17 +2522,34 @@ public final class TickerStore {
         guard !batch.isEmpty else { return [] }
         let previous = items
         let history = archivedItems
+        let previousFingerprints = archivedRemoteFingerprints
         let ids = Set(batch.map(\.id))
         items.removeAll { ids.contains($0.id) }
         // A full board must fit in one undo, even when the archive was already full.
         archivedItems = Array((batch + history).prefix(Self.maxStoredItems))
+        for item in batch {
+            if let fp = Self.archiveFingerprint(for: item) {
+                archivedRemoteFingerprints[fp.key] = fp
+            }
+        }
+        if archivedRemoteFingerprints.count > Self.maxArchivedRemoteFingerprints {
+            let newest = archivedRemoteFingerprints.values
+                .sorted { $0.archivedAt > $1.archivedAt }
+                .prefix(Self.maxArchivedRemoteFingerprints)
+            archivedRemoteFingerprints = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0) })
+        }
         guard save() else {
             items = previous
             archivedItems = history
+            archivedRemoteFingerprints = previousFingerprints
             return []
         }
         for item in batch where item.interaction?.status.isOpen == true {
             TickerResponseBroker.shared.notifyDismissed(item: item)
+        }
+        archiveObservers = archiveObservers.filter { $0.value.owner != nil }
+        for entry in archiveObservers.values {
+            entry.handler(ids)
         }
         return batch
     }
@@ -2344,10 +2665,17 @@ public final class TickerStore {
             items = Self.trimmed(items)
         }
         let retained = Set(items.map(\.id))
+        let previousFingerprints = archivedRemoteFingerprints
+        for item in restored where retained.contains(item.id) {
+            if let fp = Self.archiveFingerprint(for: item) {
+                archivedRemoteFingerprints.removeValue(forKey: fp.key)
+            }
+        }
         archivedItems.removeAll { retained.contains($0.id) }
         if !save() {
             items = previous
             archivedItems = history
+            archivedRemoteFingerprints = previousFingerprints
         }
     }
 
@@ -2397,6 +2725,7 @@ public final class TickerStore {
 
     private func load() {
         archivedItems = []
+        archivedRemoteFingerprints = [:]
         guard let data = try? Data(contentsOf: storageURL) else {
             items = []
             return
@@ -2406,6 +2735,13 @@ public final class TickerStore {
         if let board = try? decoder.decode(Board.self, from: data) {
             items = board.items
             archivedItems = Array(board.archivedItems.prefix(Self.maxStoredItems))
+            archivedRemoteFingerprints = board.archivedRemoteFingerprints
+            // Backfill fingerprints for remote items archived on older app versions prior to fingerprint persistence.
+            for archived in archivedItems {
+                if let fp = Self.archiveFingerprint(for: archived), archivedRemoteFingerprints[fp.key] == nil {
+                    archivedRemoteFingerprints[fp.key] = fp
+                }
+            }
         } else if let decoded = try? decoder.decode([TickerItem].self, from: data) {
             items = decoded
         } else {
@@ -2422,8 +2758,9 @@ public final class TickerStore {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
-            let data = try archivedItems.isEmpty ? encoder.encode(items)
-                : encoder.encode(Board(items: items, archivedItems: archivedItems))
+            let data = try (archivedItems.isEmpty && archivedRemoteFingerprints.isEmpty)
+                ? encoder.encode(items)
+                : encoder.encode(Board(items: items, archivedItems: archivedItems, archivedRemoteFingerprints: archivedRemoteFingerprints))
             try data.write(to: storageURL, options: .atomic)
             lastPersistenceError = nil
             reconcileBoard()

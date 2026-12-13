@@ -473,6 +473,10 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
     public let blocks: [TickerWidgetBlock]
     /// Optional same-origin 2-way approval interaction (strictly no `callback_url`).
     public let interaction: TickerRemoteInteractionPayload?
+    /// Optional upstream event timestamp for deterministic newest-revision resolution across oldest-first or newest-first snapshots.
+    public let eventDate: Date?
+    /// Optional upstream event id/sequence string.
+    public let eventSequenceID: String?
 
     private enum CodingKeys: String, CodingKey {
         case text, title, headline
@@ -489,6 +493,8 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
         case visual
         case blocks
         case interaction
+        case timestamp, updatedAt, updated_at, createdAt, created_at, ts
+        case eventID, event_id, id
     }
 
     public init(from decoder: Decoder) throws {
@@ -537,6 +543,38 @@ public struct TickerRemoteEventPayload: Decodable, Equatable, Sendable {
             }
         }
         self.interaction = try? c.decodeIfPresent(TickerRemoteInteractionPayload.self, forKey: .interaction)
+        let dateKeys: [CodingKeys] = [.updated_at, .updatedAt, .timestamp, .created_at, .createdAt, .ts]
+        var parsedDate: Date?
+        for key in dateKeys {
+            if let str = try? c.decodeIfPresent(String.self, forKey: key), let date = Self.parseEventDate(str) {
+                parsedDate = date
+                break
+            }
+            if let epoch = try? c.decodeIfPresent(Double.self, forKey: key) {
+                parsedDate = Date(timeIntervalSince1970: epoch > 10_000_000_000 ? epoch / 1000.0 : epoch)
+                break
+            }
+        }
+        self.eventDate = parsedDate
+        var parsedSeq: String?
+        for key in [CodingKeys.event_id, .eventID, .id] {
+            if let seq = try? c.decodeIfPresent(String.self, forKey: key), !seq.isEmpty {
+                parsedSeq = seq
+                break
+            }
+        }
+        self.eventSequenceID = parsedSeq
+    }
+
+    private static func parseEventDate(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let frac = ISO8601DateFormatter()
+        frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = frac.date(from: trimmed) { return d }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: trimmed)
     }
 
     private static func mapPriority(_ raw: String?) -> TickerPriority {
@@ -1186,28 +1224,126 @@ public final class TickerRemoteStreamManager {
         guard (200..<300).contains(http.statusCode) else { return }
 
         let snapshot = Self.decodeSnapshotPayload(from: data)
-        for event in snapshot.events {
-            ingest(event: event, streamID: stream.id)
-        }
+        ingestSnapshot(events: snapshot.events, streamID: stream.id)
         if let cursor = snapshot.cursor, !cursor.isEmpty,
-           let idx = streams.firstIndex(where: { $0.id == stream.id }) {
+           let idx = streams.firstIndex(where: { $0.id == stream.id }),
+           streams[idx].lastEventID != cursor {
             streams[idx].lastEventID = cursor
             save()
         }
     }
 
-    public func handleSSEFrame(_ frame: TickerSSEFrame, streamID: UUID) {
-        lastHeartbeatByStream[streamID] = Date()
-        if let eventID = frame.id, !eventID.isEmpty,
-           let idx = streams.firstIndex(where: { $0.id == streamID }) {
-            streams[idx].lastEventID = eventID
+    /// Collapses a snapshot batch by dedupe key keeping only the latest revision per key,
+    /// handling both oldest-first and newest-first server orderings so stale revisions never resurrect an archived incident.
+    public func ingestSnapshot(events: [TickerRemoteEventPayload], streamID: UUID) {
+        guard !events.isEmpty else { return }
+        let stream = streams.first(where: { $0.id == streamID })
+        let datedIndices = events.enumerated().compactMap { idx, ev in ev.eventDate.map { (idx, $0) } }
+        let isSnapshotNewestFirst: Bool
+        if let first = datedIndices.first, let last = datedIndices.last, first.0 != last.0 {
+            isSnapshotNewestFirst = first.1 > last.1
+        } else {
+            isSnapshotNewestFirst = false
         }
 
+        var groupedIndicesByKey: [String: [Int]] = [:]
+        for (idx, event) in events.enumerated() {
+            if let key = event.dedupeKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+                groupedIndicesByKey[key, default: []].append(idx)
+            }
+        }
+
+        var winningIndexByKey: [String: Int] = [:]
+        for (key, indices) in groupedIndicesByKey {
+            if indices.count == 1 {
+                winningIndexByKey[key] = indices[0]
+                continue
+            }
+            let withDates = indices.compactMap { idx in events[idx].eventDate.map { (idx, $0) } }
+            if let newest = withDates.max(by: { lhs, rhs in
+                if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
+                return isSnapshotNewestFirst ? lhs.0 > rhs.0 : lhs.0 < rhs.0
+            }) {
+                winningIndexByKey[key] = newest.0
+                continue
+            }
+            // Untimestamped multi-revision group: if one revision already matches the persisted archive fingerprint,
+            // do not let an untimestamped sibling revision resurrect the archived incident.
+            if let stream, let archivedIdx = indices.first(where: { idx in
+                let ev = events[idx]
+                let scopedKey = "stream:\(streamID.uuidString):\(key)"
+                let resolvedIx = resolveInteraction(for: ev, stream: stream, streamID: streamID)
+                return store.matchesArchivedRemoteFingerprint(
+                    streamID: streamID,
+                    dedupeKey: scopedKey,
+                    channel: TickerItem.normalizeChannel(ev.channel),
+                    source: ev.source ?? stream.name,
+                    text: ev.text,
+                    details: ev.details,
+                    fullContent: ev.fullContent,
+                    priority: ev.priority,
+                    incidentStatus: ev.status,
+                    urlString: ev.urlString,
+                    visual: ev.visual,
+                    interaction: resolvedIx
+                )
+            }) {
+                winningIndexByKey[key] = archivedIdx
+            } else {
+                winningIndexByKey[key] = isSnapshotNewestFirst ? indices.first! : indices.last!
+            }
+        }
+
+        for (idx, event) in events.enumerated() {
+            if let key = event.dedupeKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty,
+               winningIndexByKey[key] != idx {
+                continue
+            }
+            ingest(event: event, streamID: streamID)
+        }
+    }
+
+    private func resolveInteraction(
+        for event: TickerRemoteEventPayload,
+        stream: TickerRemoteStream,
+        streamID: UUID
+    ) -> TickerInteractionState? {
+        let streamOwner = "stream:\(streamID.uuidString)"
+        if let remoteIx = event.interaction, !remoteIx.interactionID.isEmpty, !remoteIx.actions.isEmpty {
+            let mergedBlocks = remoteIx.blocks.isEmpty ? event.blocks : remoteIx.blocks
+            return TickerInteractionState(
+                interactionID: remoteIx.interactionID,
+                status: remoteIx.status,
+                provenance: remoteIx.provenance ?? stream.name,
+                ownerPrincipalID: streamOwner,
+                expiresAt: remoteIx.expiresAt,
+                actions: remoteIx.actions,
+                blocks: mergedBlocks,
+                input: remoteIx.input,
+                callbackURL: nil
+            )
+        } else if !event.blocks.isEmpty {
+            return TickerInteractionState(
+                status: .pending,
+                provenance: stream.name,
+                ownerPrincipalID: streamOwner,
+                expiresAt: nil,
+                actions: [],
+                blocks: event.blocks,
+                callbackURL: nil
+            )
+        }
+        return nil
+    }
+
+    public func handleSSEFrame(_ frame: TickerSSEFrame, streamID: UUID) {
+        lastHeartbeatByStream[streamID] = Date()
         let data = Data(frame.data.utf8)
         let eventName = frame.event.lowercased()
 
         switch eventName {
         case "heartbeat", "ping":
+            advanceCursorIfChanged(frame.id, for: streamID)
             return
         case "dismiss", "delete", "resolve":
             // Strict stream isolation: a remote stream may ONLY dismiss items belonging to its own streamID
@@ -1234,14 +1370,23 @@ public final class TickerRemoteStreamManager {
             }
         case "snapshot":
             let events = Self.decodeEventArray(from: data)
-            for event in events {
-                ingest(event: event, streamID: streamID)
-            }
+            ingestSnapshot(events: events, streamID: streamID)
         default:
             if let event = try? JSONDecoder().decode(TickerRemoteEventPayload.self, from: data) {
                 ingest(event: event, streamID: streamID)
             }
         }
+        if store.lastPersistenceError == nil {
+            advanceCursorIfChanged(frame.id, for: streamID)
+        }
+    }
+
+    private func advanceCursorIfChanged(_ eventID: String?, for streamID: UUID) {
+        guard let eventID, !eventID.isEmpty,
+              let idx = streams.firstIndex(where: { $0.id == streamID }),
+              streams[idx].lastEventID != eventID else { return }
+        streams[idx].lastEventID = eventID
+        save()
     }
 
     @discardableResult
@@ -1252,35 +1397,8 @@ public final class TickerRemoteStreamManager {
         guard stream.accepts(channel: channel, priority: event.priority) else { return nil }
 
         let scopedDedupeKey = event.dedupeKey.map { "stream:\(streamID.uuidString):\($0)" }
-        let streamOwner = "stream:\(streamID.uuidString)"
-        let resolvedInteraction: TickerInteractionState?
-        if let remoteIx = event.interaction, !remoteIx.interactionID.isEmpty, !remoteIx.actions.isEmpty {
-            let mergedBlocks = remoteIx.blocks.isEmpty ? event.blocks : remoteIx.blocks
-            resolvedInteraction = TickerInteractionState(
-                interactionID: remoteIx.interactionID,
-                status: remoteIx.status,
-                provenance: remoteIx.provenance ?? stream.name,
-                ownerPrincipalID: streamOwner,
-                expiresAt: remoteIx.expiresAt,
-                actions: remoteIx.actions,
-                blocks: mergedBlocks,
-                input: remoteIx.input,
-                callbackURL: nil
-            )
-        } else if !event.blocks.isEmpty {
-            // Informational read-only blocks only (no actions, no callbackURL).
-            resolvedInteraction = TickerInteractionState(
-                status: .pending,
-                provenance: stream.name,
-                ownerPrincipalID: streamOwner,
-                expiresAt: nil,
-                actions: [],
-                blocks: event.blocks,
-                callbackURL: nil
-            )
-        } else {
-            resolvedInteraction = nil
-        }
+        let resolvedInteraction = resolveInteraction(for: event, stream: stream, streamID: streamID)
+
         let item = store.post(
             text: event.text,
             details: event.details,

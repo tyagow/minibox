@@ -74,6 +74,12 @@ public final class FluidPanel: NSPanel {
     }
 }
 
+/// First-mouse hosting view so passive non-key Fluid panels (`Faixa`, `Resposta`) deliver clicks to SwiftUI Buttons on click #1.
+@MainActor
+private final class FluidHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Weak trampoline keeping `CADisplayLink` free of retain cycles and safe under Swift 6.1 strict concurrency.
 @MainActor
 private final class FluidDisplayLinkProxy: NSObject {
@@ -181,13 +187,13 @@ public final class FluidSceneCoordinator {
             existing.panel.onKeyDown = onKeyDown
             existing.panel.onPerformKeyEquivalent = onPerformKeyEquivalent
 
-            // Preserve existing NSHostingView when type matches so SwiftUI @State / @FocusState survives updates.
+            // Preserve existing FluidHostingView when type matches so SwiftUI @State / @FocusState survives updates.
             let hostView: NSView
-            if let typedHost = existing.panel.contentView as? NSHostingView<Content> {
+            if let typedHost = existing.panel.contentView as? FluidHostingView<Content> {
                 typedHost.rootView = content
                 hostView = typedHost
             } else {
-                let host = NSHostingView(rootView: content)
+                let host = FluidHostingView(rootView: content)
                 host.sizingOptions = []
                 existing.panel.contentView = host
                 hostView = host
@@ -232,7 +238,7 @@ public final class FluidSceneCoordinator {
         panel.onKeyDown = onKeyDown
         panel.onPerformKeyEquivalent = onPerformKeyEquivalent
 
-        let host = NSHostingView(rootView: content)
+        let host = FluidHostingView(rootView: content)
         host.sizingOptions = []
         panel.contentView = host
 

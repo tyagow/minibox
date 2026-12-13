@@ -68,95 +68,52 @@ struct TickerFluidStripView: View {
         let urgent = lead.map { controller.reader.placement($0) == .needsYou || controller.reader.reading(for: $0) == nil } == true
         let shape = Capsule(style: .continuous)
 
-        HStack(spacing: metrics.space(9)) {
+        HStack(spacing: metrics.space(6)) {
             if controller.archiveNoticeCount > 0 {
                 HStack(spacing: metrics.space(8)) {
                     Image(systemName: "archivebox").foregroundStyle(palette.secondaryText)
                     Text(controller.archiveNoticeCount == 1 ? "Arquivado" : "\(controller.archiveNoticeCount) arquivadas")
                         .font(metrics.font(13, weight: .semibold))
+                        .lineLimit(1)
                     Button("Desfazer") { _ = controller.undoArchive() }
                         .font(metrics.font(12, weight: .semibold))
                         .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .fixedSize()
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
             } else {
-                Button {
-                    if let item = lead ?? answered {
-                        controller.open(item)
-                    } else if let first = items.first {
-                        controller.open(first)
-                    } else {
-                        controller.setPresentationMode(.classic)
+                // Progressive ViewThatFits guarantees trailing icons (Clássico + ×) NEVER clip offscreen,
+                // even with long quick-answer labels or when resizing down to 340pt at 1.44× XL.
+                ViewThatFits(in: .horizontal) {
+                    if let lead {
+                        stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
+                                  showQuickAnswers: true, showNovo: true, showSource: true, showExtraCount: true)
                     }
-                } label: {
-                    HStack(spacing: metrics.space(9)) {
-                        Circle()
-                            .fill(urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen)
-                            .frame(width: metrics.icon(8.5), height: metrics.icon(8.5))
-                            .scaleEffect(pulseTick > 0 && !reduceMotion ? 1.0 : 1.0)
-                            .overlay {
-                                if urgent {
-                                    Circle()
-                                        .stroke(TickerTheme.radar.opacity(0.45), lineWidth: 2)
-                                        .frame(width: metrics.icon(13), height: metrics.icon(13))
-                                }
-                            }
-                        if let item = lead ?? answered {
-                            let isFresh = answered == nil && (!item.isRead || controller.incomingDecisionID == item.id)
-                            if isFresh {
-                                Text("NOVO")
-                                    .font(metrics.font(9.5, weight: .bold))
-                                    .tracking(0.5)
-                                    .foregroundStyle(urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen)
-                                    .padding(.horizontal, metrics.space(6))
-                                    .padding(.vertical, metrics.space(2))
-                                    .background((urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen).opacity(0.18), in: Capsule())
-                                    .fixedSize()
-                            }
-                            Text(item.source)
-                                .font(metrics.font(13, weight: .semibold))
-                                .foregroundStyle(palette.secondaryText)
-                                .lineLimit(1)
-                                .fixedSize()
-                            Text(answered != nil ? TickerAILayerEngine.statusLabel(for: item) : controller.news(item) ?? controller.line(item))
-                                .font(metrics.font(13.5, weight: .semibold))
-                                .foregroundStyle(palette.primaryText)
-                                .lineLimit(1)
-                        } else {
-                            Text(unread == 0 ? "Tudo em dia" : "Tudo em dia · \(unread) para saber")
-                                .font(metrics.font(13, weight: .medium))
-                                .foregroundStyle(palette.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-                    .contentShape(Rectangle())
+                    stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
+                              showQuickAnswers: false, showNovo: true, showSource: true, showExtraCount: true)
+                    stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
+                              showQuickAnswers: false, showNovo: false, showSource: true, showExtraCount: false)
+                    stripTier(lead: lead, answered: answered, waitingCount: waiting.count, unread: unread, urgent: urgent,
+                              showQuickAnswers: false, showNovo: false, showSource: false, showExtraCount: false)
                 }
-                .help(lead?.text ?? "Abrir o Radar")
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                .layoutPriority(1)
             }
 
-            Spacer(minLength: 0)
-
-            if let lead, controller.archiveNoticeCount == 0 {
-                TickerQuickAnswers(controller: controller, item: lead)
+            HStack(spacing: metrics.space(2)) {
+                stripIcon("macwindow", "Usar modo Clássico") {
+                    controller.setPresentationMode(.classic)
+                }
+                stripIcon("xmark", "Esconder") {
+                    controller.hideHUD()
+                }
             }
-            if waiting.count > 1 {
-                Text("+\(waiting.count - 1)")
-                    .font(metrics.font(11.5, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.primaryText)
-                    .padding(.horizontal, metrics.space(7))
-                    .padding(.vertical, metrics.space(2.5))
-                    .background(TickerTheme.radar.opacity(0.22), in: Capsule())
-                    .help("Outras esperando você")
-            }
-
-            stripIcon("macwindow", "Usar modo Clássico") {
-                controller.setPresentationMode(.classic)
-            }
-            stripIcon("xmark", "Esconder") {
-                controller.hideHUD()
-            }
+            .fixedSize()
+            .layoutPriority(3)
         }
-        .padding(.leading, metrics.space(16))
+        .padding(.leading, metrics.space(14))
         .padding(.trailing, metrics.space(10))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.card, in: shape)
@@ -183,12 +140,107 @@ struct TickerFluidStripView: View {
         .miniBoxDisplay(store: controller.config.displayScale, editing: false, showsToast: true)
     }
 
+    @ViewBuilder
+    private func stripTier(
+        lead: TickerItem?,
+        answered: TickerItem?,
+        waitingCount: Int,
+        unread: Int,
+        urgent: Bool,
+        showQuickAnswers: Bool,
+        showNovo: Bool,
+        showSource: Bool,
+        showExtraCount: Bool
+    ) -> some View {
+        let minHeadlineWidth: CGFloat = showQuickAnswers ? 120 : (showSource ? 96 : 0)
+        HStack(spacing: metrics.space(7)) {
+            Button {
+                if let item = lead ?? answered {
+                    controller.open(item)
+                } else if let first = items.first {
+                    controller.open(first)
+                } else {
+                    controller.setPresentationMode(.classic)
+                }
+            } label: {
+                HStack(spacing: metrics.space(7)) {
+                    Circle()
+                        .fill(urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen)
+                        .frame(width: metrics.icon(8.5), height: metrics.icon(8.5))
+                        .overlay {
+                            if urgent {
+                                Circle()
+                                    .stroke(TickerTheme.radar.opacity(0.45), lineWidth: 2)
+                                    .frame(width: metrics.icon(13), height: metrics.icon(13))
+                            }
+                        }
+                        .frame(width: metrics.icon(15), height: metrics.icon(15))
+                    if let item = lead ?? answered {
+                        let isFresh = answered == nil && (!item.isRead || controller.incomingDecisionID == item.id)
+                        if isFresh && showNovo {
+                            Text("NOVO")
+                                .font(metrics.font(9.5, weight: .bold))
+                                .tracking(0.5)
+                                .foregroundStyle(urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen)
+                                .padding(.horizontal, metrics.space(6))
+                                .padding(.vertical, metrics.space(2))
+                                .background((urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen).opacity(0.18), in: Capsule())
+                                .fixedSize()
+                        }
+                        if showSource {
+                            Text(item.source)
+                                .font(metrics.font(12.5, weight: .semibold))
+                                .foregroundStyle(palette.secondaryText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .frame(maxWidth: 120 * max(1.0, metrics.text), alignment: .leading)
+                        }
+                        Text(answered != nil ? TickerAILayerEngine.statusLabel(for: item) : controller.news(item) ?? controller.line(item))
+                            .font(metrics.font(13, weight: .semibold))
+                            .foregroundStyle(palette.primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(minWidth: minHeadlineWidth, alignment: .leading)
+                    } else {
+                        Text(unread == 0 ? "Tudo em dia" : "Tudo em dia · \(unread) para saber")
+                            .font(metrics.font(13, weight: .medium))
+                            .foregroundStyle(palette.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .help(lead?.text ?? "Abrir o Radar")
+
+            if showQuickAnswers, let lead {
+                TickerQuickAnswers(controller: controller, item: lead)
+                    .fixedSize()
+            }
+            if showExtraCount && waitingCount > 1 {
+                Text("+\(waitingCount - 1)")
+                    .font(metrics.font(11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.primaryText)
+                    .padding(.horizontal, metrics.space(7))
+                    .padding(.vertical, metrics.space(2.5))
+                    .background(TickerTheme.radar.opacity(0.22), in: Capsule())
+                    .fixedSize()
+                    .help("Outras esperando você")
+            }
+        }
+    }
+
     private func stripIcon(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let side = min(metrics.controlHeight(28), 32)
+        return Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: metrics.icon(12.5), weight: .semibold))
+                .font(.system(size: min(metrics.icon(12.5), 15), weight: .semibold))
                 .foregroundStyle(palette.secondaryText)
-                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
+                .frame(width: side, height: side)
                 .contentShape(Rectangle())
         }
         .help(help)

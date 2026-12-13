@@ -193,7 +193,7 @@ private struct TickerSurfaceContent: View {
             }
             if !isCard {
                 Image(systemName: "dot.scope").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(TickerTheme.radar)
-                    .symbolEffect(.pulse, isActive: count > 0 && !reduceMotion).accessibilityHidden(true)
+                    .symbolEffect(.bounce, value: reduceMotion ? 0 : count).accessibilityHidden(true)
             }
             Text(count == 0 ? "Tudo em dia" : TickerPlacement.needsYou.label(count))
                 .font(metrics.font(14, weight: .semibold)).foregroundStyle(palette.primaryText).lineLimit(1)
@@ -564,6 +564,7 @@ private struct TickerSurfaceContent: View {
 
     private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
         let inset = metrics.space(18)
+        let columnMaxWidth: CGFloat = item.visual?.visualMock != nil ? 1040 : 760
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -572,7 +573,7 @@ private struct TickerSurfaceContent: View {
                         TickerConversationView(controller: controller, palette: palette, item: item)
                             .padding(.bottom, metrics.space(4)).id(Self.talkEnd)
                     }
-                    .frame(maxWidth: 760, alignment: .leading)
+                    .frame(maxWidth: columnMaxWidth, alignment: .leading)
                     .padding(inset).frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
