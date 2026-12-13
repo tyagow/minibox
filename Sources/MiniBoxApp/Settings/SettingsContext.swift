@@ -311,6 +311,7 @@ enum KeyCheck {
         case .openAI: ("https://api.openai.com/v1/models", "Authorization", "Bearer \(key)")
         case .anthropic: ("https://api.anthropic.com/v1/models", "x-api-key", key)
         case .gemini: ("https://generativelanguage.googleapis.com/v1beta/models", "x-goog-api-key", key)
+        case .grok: ("https://api.x.ai/v1/models", "Authorization", "Bearer \(key)")
         case .openRouter: ("https://openrouter.ai/api/v1/key", "Authorization", "Bearer \(key)")
         }
         guard let url = URL(string: address) else { return nil }
@@ -327,6 +328,7 @@ extension MiniBoxAIKeyProvider {
         case .openAI: "OpenAI"
         case .anthropic: "Anthropic"
         case .gemini: "Google Gemini"
+        case .grok: "xAI Grok"
         case .openRouter: "OpenRouter"
         }
     }

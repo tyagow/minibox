@@ -131,7 +131,7 @@ extension TickerHUDController {
     }
 
     var focusedDecision: TickerItem? {
-        frozenItems?.first { $0.id == state.selectedItemID && $0.hasPendingInteraction && $0.streamID == nil }
+        frozenItems?.first { $0.id == state.selectedItemID && $0.isAnswerablePendingInteraction }
     }
 
     /// No agent may move, resize or hide a window the user is working in.

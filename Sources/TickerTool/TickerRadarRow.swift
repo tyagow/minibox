@@ -37,10 +37,11 @@ extension TickerHUDController {
 
     /// One click answers only a simple question that the reading understood and found complete.
     func quickActions(_ item: TickerItem) -> [TickerCardAction] {
+        guard item.streamID == nil else { return [] }
         let draft = store.decisions.draft(for: item)
         guard let interaction = item.interaction, interaction.blocks.isEmpty, interaction.input == nil,
               (1...2).contains(interaction.actions.count),
-              !interaction.actions.contains(where: { $0.requiresInput || TickerProtocolContract.isRisky($0) }),
+              !interaction.actions.contains(where: { $0.requiresInput || $0.requiresConfirmation || TickerProtocolContract.isRisky($0) }),
               let reading = reader.reading(for: item), reading.missing.isEmpty, !reading.isPartial,
               !draft.hasUnconfirmedObserverDraft, draft.inputText.isEmpty else { return [] }
         return interaction.actions
@@ -69,7 +70,7 @@ struct TickerQuickAnswers: View {
     let item: TickerItem
 
     var body: some View {
-        if item.hasPendingInteraction, item.streamID == nil {
+        if item.isAnswerablePendingInteraction {
             let actions = controller.quickActions(item)
             if actions.isEmpty {
                 TickerPill(title: "Responder", isPrimary: true) { controller.open(item) }

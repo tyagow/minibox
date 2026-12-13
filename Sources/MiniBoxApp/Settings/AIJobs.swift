@@ -124,7 +124,7 @@ final class AIJobs {
         }
         if let remote { add(remote, .own) }
         add(.init(backend: .splashLocal), .own)
-        for backend in [MiniBoxAIBackend.anthropic, .openAI, .gemini, .openRouter] { add(saved(backend), .cloud) }
+        for backend in [MiniBoxAIBackend.anthropic, .openAI, .gemini, .grok, .openRouter] { add(saved(backend), .cloud) }
         for backend in [MiniBoxAIBackend.codexCLI, .claudeCLI, .piCLI] where programs.contains(backend) { add(saved(backend), .program) }
         // An AI that a job uses now is always in the list, also when it came from an older version.
         for job in AIJob.allCases {

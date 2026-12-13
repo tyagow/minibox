@@ -68,7 +68,10 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         AppRegistration.registerAll(into: registry)
         (registry.app(withID: "snapshot") as? SnapShotMiniApp)?.onOpenGallery = { [weak self] in self?.main.show(.snapshot) }
         (registry.app(withID: "prism") as? PrismMiniApp)?.onOpenMainWindow = { [weak self] in self?.main.show(.chat) }
-        (registry.app(withID: "ticker") as? TickerMiniApp)?.onOpenConnections = { [weak self] in self?.showSettings(.agents) }
+        if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
+            tickerApp.onOpenConnections = { [weak self] in self?.showSettings(.agents) }
+            tickerApp.onOpenAISettings = { [weak self] in self?.showSettings(.ai) }
+        }
         settingsNavigation.context.openChat = { [weak self] in self?.main.show(.chat) }
         registry.registerURLHandler(host: "stream") { [weak self] url in
             guard let invite = TickerRemoteStreamInvite.parse(url.absoluteString) else { return false }

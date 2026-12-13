@@ -243,6 +243,13 @@ public final class MiniBoxModelCatalog {
                 MiniBoxModelOption(id: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite", badge: "Light"),
                 MiniBoxModelOption(id: "gemini-2.0-flash", displayName: "Gemini 2.0 Flash")
             ]
+        case .grok:
+            return [
+                MiniBoxModelOption(id: "grok-4", displayName: "Grok 4", badge: "Flagship"),
+                MiniBoxModelOption(id: "grok-4-fast", displayName: "Grok 4 Fast", badge: "Fast"),
+                MiniBoxModelOption(id: "grok-3", displayName: "Grok 3"),
+                MiniBoxModelOption(id: "grok-3-mini", displayName: "Grok 3 Mini", badge: "Light")
+            ]
         case .openRouter:
             return [
                 MiniBoxModelOption(id: "anthropic/claude-sonnet-4.6", displayName: "Claude Sonnet 4.6", badge: "Anthropic"),
@@ -356,6 +363,14 @@ public final class MiniBoxModelCatalog {
             let (data, resp) = try await URLSession.shared.data(for: req)
             try validateHTTP(resp, provider: "Gemini")
             return parseGeminiModels(data: data)
+
+        case .grok:
+            guard let url = URL(string: "\(endpointURL)/models") else { return [] }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+            if let apiKey { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            try validateHTTP(resp, provider: "Grok")
+            return parseOpenAICompatibleModels(data: data, badge: "xAI")
 
         case .openRouter:
             guard let url = URL(string: "\(endpointURL)/models") else { return [] }

@@ -1122,6 +1122,11 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         interaction?.isPendingAction == true
     }
 
+    /// True when the user can actively respond to this card (local 2-way MCP or remote stream with actions).
+    public var isAnswerablePendingInteraction: Bool {
+        hasPendingInteraction && (streamID == nil || !(interaction?.actions.isEmpty ?? true))
+    }
+
     public static func normalizeChannel(_ raw: String?) -> String {
         guard let raw else { return "general" }
         let cleaned = raw
@@ -1896,12 +1901,19 @@ public final class TickerStore {
             if let visual, !visual.isEmpty { candidate.visual = visual }
             if let incomingInteraction = interaction {
                 if let existingInteraction = existing.interaction,
-                   existingInteraction.status == .responded {
-                    // Never overwrite an already-responded interaction on dedupeKey upsert.
+                   existingInteraction.status == .responded,
+                   incomingInteraction.effectiveStatus.isOpen {
+                    // Never revert an already-responded interaction back to open on a stale replay.
                     candidate.interaction = existingInteraction
                 } else {
                     candidate.interaction = incomingInteraction
                 }
+            } else if streamID != nil,
+                      var existingInteraction = existing.interaction,
+                      existingInteraction.effectiveStatus.isOpen {
+                // Remote stream published a newer event for the same dedupeKey with no pending decision.
+                existingInteraction.status = .cancelled
+                candidate.interaction = existingInteraction
             }
             if let streamID { candidate.streamID = streamID }
             if let urlString { candidate.urlString = urlString }
@@ -2100,6 +2112,54 @@ public final class TickerStore {
         }
         let previous = items[idx]
         item.updatedAt = Date()
+        items[idx] = item
+        guard save() else {
+            items[idx] = previous
+            return nil
+        }
+        return item
+    }
+
+    /// Commits a server-verified remote stream 2-way response ONLY after the origin returned HTTP 2xx + `ok: true`.
+    /// Never writes to local MCP `TickerResponseInboxStore` or fires local agent waiters.
+    @discardableResult
+    public func recordRemoteStreamResponse(
+        itemID: UUID,
+        streamID: UUID,
+        interactionID: String,
+        response: TickerUserResponse,
+        detail: String?
+    ) -> TickerItem? {
+        guard let idx = items.firstIndex(where: { $0.id == itemID && $0.streamID == streamID }),
+              var interaction = items[idx].interaction,
+              interaction.interactionID == interactionID,
+              interaction.ownerPrincipalID == "stream:\(streamID.uuidString)" else {
+            return nil
+        }
+        var item = items[idx]
+        interaction.status = .responded
+        interaction.response = response
+        interaction.deliveredToAgentAt = Date()
+        interaction.deliveryError = nil
+        interaction.agentReceipt = TickerAgentReceipt(
+            phase: .completed,
+            declaredByAgent: true,
+            detail: detail,
+            updatedAt: Date()
+        )
+        let messageText = response.inputText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        interaction.threadMessages.append(
+            TickerThreadMessage(
+                role: .human,
+                author: "Você",
+                text: (messageText?.isEmpty == false ? messageText! : response.actionLabel),
+                actionLabel: response.actionLabel
+            )
+        )
+        item.interaction = interaction
+        item.isRead = true
+        item.updatedAt = Date()
+        let previous = items[idx]
         items[idx] = item
         guard save() else {
             items[idx] = previous

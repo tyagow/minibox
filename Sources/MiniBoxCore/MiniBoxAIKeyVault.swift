@@ -8,6 +8,7 @@ public enum MiniBoxAIKeyProvider: String, CaseIterable, Identifiable, Codable, S
     case openAI = "openai"
     case anthropic = "anthropic"
     case gemini = "gemini"
+    case grok = "grok"
     case openRouter = "openrouter"
 
     public var id: String { rawValue }
@@ -17,6 +18,7 @@ public enum MiniBoxAIKeyProvider: String, CaseIterable, Identifiable, Codable, S
         case .openAI: return "OpenAI"
         case .anthropic: return "Anthropic"
         case .gemini: return "Google Gemini"
+        case .grok: return "xAI Grok"
         case .openRouter: return "OpenRouter"
         }
     }
@@ -26,6 +28,7 @@ public enum MiniBoxAIKeyProvider: String, CaseIterable, Identifiable, Codable, S
         case .openAI: return "OPENAI_API_KEY"
         case .anthropic: return "ANTHROPIC_API_KEY"
         case .gemini: return "GEMINI_API_KEY"
+        case .grok: return "XAI_API_KEY"
         case .openRouter: return "OPENROUTER_API_KEY"
         }
     }
@@ -33,6 +36,7 @@ public enum MiniBoxAIKeyProvider: String, CaseIterable, Identifiable, Codable, S
     public var alternateEnvVars: [String] {
         switch self {
         case .gemini: return ["GOOGLE_API_KEY"]
+        case .grok: return ["GROK_API_KEY"]
         default: return []
         }
     }
@@ -42,6 +46,7 @@ public enum MiniBoxAIKeyProvider: String, CaseIterable, Identifiable, Codable, S
         case .openAI: return "https://api.openai.com/v1"
         case .anthropic: return "https://api.anthropic.com/v1"
         case .gemini: return "https://generativelanguage.googleapis.com/v1beta/openai"
+        case .grok: return "https://api.x.ai/v1"
         case .openRouter: return "https://openrouter.ai/api/v1"
         }
     }
@@ -51,6 +56,7 @@ public enum MiniBoxAIKeyProvider: String, CaseIterable, Identifiable, Codable, S
         case .openAI: return "sk-..."
         case .anthropic: return "sk-ant-..."
         case .gemini: return "AIza..."
+        case .grok: return "xai-..."
         case .openRouter: return "sk-or-..."
         }
     }
