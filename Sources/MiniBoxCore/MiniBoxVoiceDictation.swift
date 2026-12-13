@@ -232,9 +232,7 @@ public final class MiniBoxVoiceDictationController {
 
         let forwarder = MiniBoxSpeechAudioForwarder(request: request)
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            forwarder.append(buffer)
-        }
+        Self.installForwardingTap(on: inputNode, format: format, forwarder: forwarder)
 
         do {
             engine.prepare()
@@ -311,6 +309,18 @@ public final class MiniBoxVoiceDictationController {
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
+    }
+
+    /// CoreAudio calls the tap on its realtime thread. The closure is built outside the main actor
+    /// so Swift does not insert a main-actor check there, which would stop the app.
+    private nonisolated static func installForwardingTap(
+        on inputNode: AVAudioInputNode,
+        format: AVAudioFormat,
+        forwarder: MiniBoxSpeechAudioForwarder
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable buffer, _ in
+            forwarder.append(buffer)
+        }
     }
 
     private nonisolated static func requestMicrophoneAccess() async -> Bool {
