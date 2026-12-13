@@ -24,17 +24,21 @@ public struct MiniBoxReading: Codable, Equatable, Sendable {
     public let missing: [String]
     public let facts: [Fact]
     public let quote: String?
+    /// Optional compiled anti-slop visual presentation (grounded against source text).
+    public let presentation: VetoPresentation?
     /// The model did not see the whole message, so "noise" is not a safe conclusion.
     public let isPartial: Bool
 
     public init(verdict: Verdict, sentence: String, reason: String = "", missing: [String] = [],
-                facts: [Fact] = [], quote: String? = nil, isPartial: Bool = false) {
+                facts: [Fact] = [], quote: String? = nil, presentation: VetoPresentation? = nil,
+                isPartial: Bool = false) {
         self.verdict = isPartial && verdict == .noise ? .goodToKnow : verdict
         self.sentence = sentence
         self.reason = reason
         self.missing = missing
         self.facts = facts
         self.quote = quote
+        self.presentation = presentation
         self.isPartial = isPartial
     }
 
@@ -54,8 +58,15 @@ public struct MiniBoxReading: Codable, Equatable, Sendable {
     Se ele fez uma pergunta na conversa, a "frase" é a resposta para ela.
     "fatos": até 4 dados decisivos, cada um {"nome","valor"}, com o valor copiado igual ao texto original.
     "trecho": a frase original, copiada letra por letra, que prova a sua frase.
+    "modelo": escolha o melhor formato visual entre "decision" (decisão/risco), "metric" (2-4 números/variações), "compare" (comparação A vs B), "timeline" (2-5 etapas) ou "brief" (até 3 pontos curtos).
+    "dados": objeto curto do formato escolhido (copie todos os números e valores exatamente do texto original):
+    - decision: {"risco":"até 12 palavras","reversivel":"sim|nao|parcial","fatos":[{"n":"","v":"","t":"ok|warn|bad|neutral"}]}
+    - metric: {"itens":[{"n":"","v":"","d":"","t":"ok|warn|bad|neutral"}],"nota":"até 12 palavras"}
+    - compare: {"colunas":["A","B"],"linhas":[{"k":"","a":"","b":"","vence":"a|b"}]}
+    - timeline: {"etapas":[{"q":"","o":"","s":"ok|warn|bad|neutral"}]}
+    - brief: {"pontos":["até 14 palavras"],"fatos":[{"n":"","v":""}]}
 
-    Responda só com JSON: {"veredito":"","frase":"","motivo":"","falta":[],"fatos":[],"trecho":""}
+    Responda só com JSON: {"veredito":"","frase":"","motivo":"","falta":[],"fatos":[],"trecho":"","modelo":"brief","dados":{}}
     """
 
     /// Builds the private-filter system prompt including any active user or learned filter rules.
@@ -94,8 +105,9 @@ public struct MiniBoxReading: Codable, Equatable, Sendable {
         let excerpt = clean(text(answer["trecho"]), limit: 400)
         let quote = exists(excerpt) ? excerpt : nil
         let missing = (answer["falta"] as? [Any] ?? []).map { clean(text($0), limit: 60) }.filter { !$0.isEmpty && !isHisOwn($0) }
+        let presentation = VetoPresentationCompiler.parseAndVerify(answer: answer, source: source, verifiedFacts: facts)
         return .init(verdict: verdict, sentence: sentence, reason: clean(text(answer["motivo"]), limit: 80), missing: Array(missing.prefix(3)),
-                     facts: facts, quote: quote, isPartial: isPartial)
+                     facts: facts, quote: quote, presentation: presentation, isPartial: isPartial)
     }
 
     /// A small model sometimes lists the user's own decision as a missing fact. Only he can give that, so nobody must ask for it.

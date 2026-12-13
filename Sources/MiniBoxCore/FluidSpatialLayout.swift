@@ -53,6 +53,43 @@ public enum FluidLensKind: String, Equatable, Hashable, Codable, Sendable {
     }
 }
 
+/// Pure content-aware sizing descriptor so every Fluid window opens at the exact calm size for its data.
+public struct FluidContentProfile: Equatable, Sendable {
+    public enum Shape: String, Codable, Hashable, Sendable {
+        /// Short 1–3 line update or binary call with zero heavy tables/mocks.
+        case compactBrief
+        /// Decision with facts/risks, metric tiles, or timeline steps.
+        case standardDecision
+        /// Comparison table, code diff, rich evidence, or expanded original prose.
+        case wideData
+        /// Visual mock canvas (HTML/SVG/PNG) with pin-comment review.
+        case visualMock
+    }
+
+    public let shape: Shape
+    public let estimatedBodyHeight: CGFloat
+    public let hasActionBar: Bool
+    public let isChatDrawerOpen: Bool
+    public let isRawExpanded: Bool
+    public let preferredViewport: CGSize?
+
+    public init(
+        shape: Shape,
+        estimatedBodyHeight: CGFloat,
+        hasActionBar: Bool = true,
+        isChatDrawerOpen: Bool = false,
+        isRawExpanded: Bool = false,
+        preferredViewport: CGSize? = nil
+    ) {
+        self.shape = shape
+        self.estimatedBodyHeight = estimatedBodyHeight
+        self.hasActionBar = hasActionBar
+        self.isChatDrawerOpen = isChatDrawerOpen
+        self.isRawExpanded = isRawExpanded
+        self.preferredViewport = preferredViewport
+    }
+}
+
 /// Pure, deterministic AppKit-coordinate (+Y up) spatial layout & 3-phase drag physics solver.
 public enum FluidSpatialLayout {
     public static let defaultGutter: CGFloat = 12
@@ -61,6 +98,94 @@ public enum FluidSpatialLayout {
     public static let rippleMaxShift: CGFloat = 12
     public static let magneticSnapDistance: CGFloat = 14
     public static let dropDisplaceOverlapThreshold: CGFloat = 0.15
+
+    /// Minimum manual resize dimensions per role.
+    public static func minSize(for role: FluidSatelliteRole) -> CGSize {
+        switch role {
+        case .strip: CGSize(width: 340, height: 48)
+        case .reading: CGSize(width: 360, height: 200)
+        case .lens: CGSize(width: 248, height: 150)
+        case .answer: CGSize(width: 300, height: 132)
+        }
+    }
+
+    /// Maximum resize dimensions constrained to the active screen.
+    public static func maxSize(for role: FluidSatelliteRole, in visible: CGRect) -> CGSize {
+        let safe = visible.insetBy(dx: screenMargin, dy: screenMargin)
+        return switch role {
+        case .strip: CGSize(width: min(860, safe.width), height: 64)
+        case .reading: CGSize(width: min(1120, safe.width), height: min(920, safe.height))
+        case .lens: CGSize(width: min(960, safe.width), height: min(860, safe.height))
+        case .answer: CGSize(width: min(720, safe.width), height: min(560, safe.height))
+        }
+    }
+
+    /// Dynamic content-aware preferred size for `Leitura` (never one rigid fixed box!).
+    public static func preferredReadingSize(
+        profile: FluidContentProfile,
+        scale: MiniBoxScaleMetrics,
+        in visible: CGRect
+    ) -> CGSize {
+        let safe = visible.insetBy(dx: screenMargin, dy: screenMargin)
+        let widthBoost = min(1.16, 1 + max(0, scale.text - 1) * 0.36)
+        let heightBoost = min(1.24, 1 + max(0, scale.text - 1) * 0.52)
+
+        let baseWidth: CGFloat
+        let minH: CGFloat
+        let maxAutoH: CGFloat
+        switch profile.shape {
+        case .compactBrief:
+            baseWidth = 424
+            minH = 210
+            maxAutoH = 340
+        case .standardDecision:
+            baseWidth = 480
+            minH = 268
+            maxAutoH = 480
+        case .wideData:
+            baseWidth = 600
+            minH = 320
+            maxAutoH = 620
+        case .visualMock:
+            let vpW = profile.preferredViewport?.width ?? 760
+            baseWidth = min(900, max(640, vpW + 44))
+            minH = 440
+            maxAutoH = 740
+        }
+
+        let headerH: CGFloat = 40
+        let footerH: CGFloat = profile.hasActionBar ? 56 : 44
+        let drawerDelta: CGFloat = profile.isChatDrawerOpen ? 124 : 0
+        let rawDelta: CGFloat = profile.isRawExpanded ? 190 : 0
+        let rawHeight = (headerH + profile.estimatedBodyHeight + footerH + drawerDelta + rawDelta) * heightBoost
+        let clampedH = min(min(safe.height * 0.84, maxAutoH * heightBoost + drawerDelta + rawDelta), max(minH * heightBoost, rawHeight))
+        let clampedW = min(safe.width * 0.88, (baseWidth * widthBoost).rounded())
+        return CGSize(width: clampedW.rounded(), height: clampedH.rounded())
+    }
+
+    /// Dynamic content-aware size for `Resposta` (shrinks cleanly for 1-line answers, expands for richer ones).
+    public static func preferredAnswerSize(characterCount: Int, scale: MiniBoxScaleMetrics, in visible: CGRect) -> CGSize {
+        let safe = visible.insetBy(dx: screenMargin, dy: screenMargin)
+        let widthBoost = min(1.14, 1 + max(0, scale.text - 1) * 0.32)
+        let heightBoost = min(1.20, 1 + max(0, scale.text - 1) * 0.45)
+        let lines = max(2, min(6, Int(ceil(Double(characterCount) / 56.0))))
+        let baseH: CGFloat = 104 + CGFloat(lines) * 20
+        return CGSize(
+            width: min(safe.width * 0.6, (388 * widthBoost).rounded()),
+            height: min(safe.height * 0.45, (baseH * heightBoost).rounded())
+        )
+    }
+
+    /// Resizes a panel while keeping its top edge (`maxY` in AppKit +Y coords) anchored so buttons never jump under the cursor.
+    public static func resizeAnchoredTop(current: CGRect, newSize: CGSize, in visible: CGRect) -> CGRect {
+        let anchored = CGRect(
+            x: current.midX - newSize.width / 2,
+            y: current.maxY - newSize.height,
+            width: newSize.width,
+            height: newSize.height
+        )
+        return clamp(anchored, to: visible)
+    }
 
     /// Preferred default dimensions scaled cleanly for `1.0x`, `1.25x`, and `1.44x XL` without crowding 1440px screens.
     public static func preferredSize(for role: FluidSatelliteRole, lensKind: FluidLensKind? = nil, scale: MiniBoxScaleMetrics) -> CGSize {

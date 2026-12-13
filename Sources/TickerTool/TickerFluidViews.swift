@@ -50,6 +50,9 @@ struct TickerFluidStripView: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var controller: TickerHUDController
+    var onResizeBegin: () -> Void = {}
+    var onResize: (CGRect) -> Void = { _ in }
+    var onResizeEnd: (CGRect) -> Void = { _ in }
     @State private var isHovered = false
     @State private var pulseTick = 0
 
@@ -98,6 +101,17 @@ struct TickerFluidStripView: View {
                                 }
                             }
                         if let item = lead ?? answered {
+                            let isFresh = answered == nil && (!item.isRead || controller.incomingDecisionID == item.id)
+                            if isFresh {
+                                Text("NOVO")
+                                    .font(metrics.font(9.5, weight: .bold))
+                                    .tracking(0.5)
+                                    .foregroundStyle(urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen)
+                                    .padding(.horizontal, metrics.space(6))
+                                    .padding(.vertical, metrics.space(2))
+                                    .background((urgent ? TickerTheme.radar : MiniBoxTheme.signalGreen).opacity(0.18), in: Capsule())
+                                    .fixedSize()
+                            }
                             Text(item.source)
                                 .font(metrics.font(13, weight: .semibold))
                                 .foregroundStyle(palette.secondaryText)
@@ -147,6 +161,15 @@ struct TickerFluidStripView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.card, in: shape)
         .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.20 : 0.12), lineWidth: 1).allowsHitTesting(false))
+        .fluidResizeHandles(
+            edges: FluidResizeEdge.horizontalOnly,
+            minSize: FluidSpatialLayout.minSize(for: .strip),
+            maxSize: CGSize(width: 860, height: 64),
+            showCornerGrip: false,
+            onBegin: onResizeBegin,
+            onResize: onResize,
+            onEnd: onResizeEnd
+        )
         .miniBoxWindowDragHandle()
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.1)) {
@@ -185,6 +208,12 @@ struct TickerFluidReadingView: View {
     let canDetachLens: Bool
     let onToggleLens: () -> Void
     let onClose: () -> Void
+    var onDrawerExpandedChange: ((Bool) -> Void)? = nil
+    var onOriginalExpandedChange: ((Bool) -> Void)? = nil
+    var onResizeBegin: () -> Void = {}
+    var onResize: (CGRect) -> Void = { _ in }
+    var onResizeEnd: (CGRect) -> Void = { _ in }
+    var onResetAutoSize: (() -> Void)? = nil
 
     @State private var isHovered = false
     @State private var appeared = false
@@ -217,18 +246,21 @@ struct TickerFluidReadingView: View {
 
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: metrics.space(20)) {
+                        VStack(alignment: .leading, spacing: metrics.space(16)) {
                             TickerReadingView(
                                 item: item,
                                 controller: controller,
                                 palette: palette,
-                                suppressDetachedLens: detachedLensKind
+                                suppressDetachedLens: detachedLensKind,
+                                calmAntiSlop: true,
+                                onOriginalExpandedChange: onOriginalExpandedChange
                             )
                             TickerConversationView(controller: controller, palette: palette, item: item)
                                 .padding(.bottom, metrics.space(4))
                                 .id(Self.talkEnd)
                         }
-                        .padding(metrics.space(18))
+                        .padding(.horizontal, metrics.space(22))
+                        .padding(.vertical, metrics.space(16))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .scrollBounceBehavior(.basedOnSize)
@@ -241,21 +273,38 @@ struct TickerFluidReadingView: View {
                 }
                 .disabled(stale)
 
-                TickerDock(controller: controller, palette: palette, item: item, draft: draft)
-                    .padding(.horizontal, metrics.space(18))
-                    .padding(.vertical, metrics.space(12))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.card)
-                    .overlay(alignment: .top) { Rectangle().fill(palette.divider).frame(height: 0.75) }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                    .disabled(stale)
+                TickerDock(
+                    controller: controller,
+                    palette: palette,
+                    item: item,
+                    draft: draft,
+                    progressiveHoverComposer: true,
+                    onDrawerExpandedChange: onDrawerExpandedChange
+                )
+                .padding(.horizontal, metrics.space(22))
+                .padding(.vertical, metrics.space(10))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.card)
+                .overlay(alignment: .top) { Rectangle().fill(palette.divider).frame(height: 0.75) }
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+                .disabled(stale)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.canvas, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.19 : 0.11), lineWidth: 1).allowsHitTesting(false))
+        .fluidResizeHandles(
+            edges: FluidResizeEdge.allEdgesAndCorners,
+            minSize: FluidSpatialLayout.minSize(for: .reading),
+            maxSize: CGSize(width: 1120, height: 920),
+            showCornerGrip: true,
+            onBegin: onResizeBegin,
+            onResize: onResize,
+            onEnd: onResizeEnd,
+            onDoubleClickReset: onResetAutoSize
+        )
         .scaleEffect(appeared || reduceMotion ? 1.0 : 0.985)
         .opacity(appeared || reduceMotion ? 1.0 : 0.01)
         .onAppear {
@@ -276,41 +325,90 @@ struct TickerFluidReadingView: View {
     }
 
     private var header: some View {
-        let waitingCount = (controller.frozenItems ?? controller.visibleItems)
-            .filter { controller.reader.placement($0) == .needsYou }.count
+        let kept = controller.isKeptOpen(itemID)
+        let queue = controller.queue
+        let currentIndex = queue.firstIndex { $0.id == itemID }
+        let isRecent = item.map { Date().timeIntervalSince($0.updatedAt) < 180 } ?? false
         return HStack(spacing: metrics.space(8)) {
             Circle()
-                .fill(TickerTheme.radar)
+                .fill(item?.hasPendingInteraction == true ? TickerTheme.radar : MiniBoxTheme.signalGreen)
                 .frame(width: metrics.icon(8), height: metrics.icon(8))
-            Text(waitingCount > 1 ? "Leitura · \(waitingCount) esperando" : "Leitura")
-                .font(metrics.font(13, weight: .semibold))
-                .foregroundStyle(palette.primaryText)
-                .lineLimit(1)
+            if let item {
+                Text(item.source + " · " + TickerRelativeAge.format(item.updatedAt))
+                    .font(metrics.font(12, weight: .semibold))
+                    .foregroundStyle(palette.secondaryText)
+                    .lineLimit(1)
+                if isRecent {
+                    Text("NOVO")
+                        .font(metrics.font(9.5, weight: .bold))
+                        .tracking(0.5)
+                        .foregroundStyle(item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen)
+                        .padding(.horizontal, metrics.space(6))
+                        .padding(.vertical, metrics.space(2))
+                        .background((item.hasPendingInteraction ? TickerTheme.radar : MiniBoxTheme.signalGreen).opacity(0.16), in: Capsule())
+                        .fixedSize()
+                }
+                if item.streamID != nil, item.isAnswerablePendingInteraction {
+                    Text("Pede confirmação")
+                        .font(metrics.font(10, weight: .semibold))
+                        .foregroundStyle(MiniBoxTheme.signalGreen)
+                        .padding(.horizontal, metrics.space(6))
+                        .padding(.vertical, metrics.space(2))
+                        .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
+                }
+            }
             Spacer(minLength: 0)
+            if queue.count > 1, let idx = currentIndex {
+                HStack(spacing: metrics.space(2)) {
+                    headerIcon("chevron.left", "Card anterior (K)") {
+                        controller.moveSelection(by: -1)
+                    }
+                    Text("\(idx + 1)/\(queue.count)")
+                        .font(metrics.font(11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.tertiaryText)
+                    headerIcon("chevron.right", "Próximo card (J)") {
+                        controller.moveSelection(by: 1)
+                    }
+                }
+            }
             if canDetachLens {
                 Button(action: onToggleLens) {
                     HStack(spacing: metrics.space(4)) {
                         Image(systemName: detachedLensKind != nil ? "rectangle.inset.filled" : "rectangle.split.2x1")
-                            .font(.system(size: metrics.icon(11.5), weight: .semibold))
+                            .font(.system(size: metrics.icon(11), weight: .semibold))
                         Text(detachedLensKind != nil ? "Acoplar" : "Lente")
-                            .font(metrics.font(11.5, weight: .semibold))
+                            .font(metrics.font(11, weight: .semibold))
                     }
                     .foregroundStyle(detachedLensKind != nil ? MiniBoxTheme.signalGreen : palette.secondaryText)
                     .padding(.horizontal, metrics.space(8))
-                    .padding(.vertical, metrics.space(4))
+                    .padding(.vertical, metrics.space(3.5))
                     .background(Color.white.opacity(0.07), in: Capsule())
                 }
-                .help(detachedLensKind != nil ? "Trazer evidência de volta para dentro da leitura" : "Destacar evidência em janela própria")
+                .help(detachedLensKind != nil ? "Trazer evidência para dentro do card" : "Destacar evidência em janela própria")
             }
-            headerIcon("macwindow", "Usar modo Clássico") {
-                controller.setPresentationMode(.classic)
+            Button {
+                controller.toggleKeepOpen(itemID)
+            } label: {
+                Image(systemName: kept ? "pin.fill" : "pin")
+                    .font(.system(size: metrics.icon(12), weight: .semibold))
+                    .foregroundStyle(kept ? MiniBoxTheme.signalGreen : palette.tertiaryText)
+                    .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
+                    .contentShape(Rectangle())
+            }
+            .help(kept ? "Fixado: continua aberto após responder" : "Manter aberto após responder")
+            .accessibilityLabel(kept ? "Desafixar card" : "Manter aberto após responder")
+            if let item {
+                headerIcon("archivebox", "Arquivar (E)") {
+                    controller.archiveItem(item)
+                }
             }
             headerIcon("xmark", "Recolher (Esc)", action: onClose)
         }
-        .padding(.leading, metrics.space(16))
+        .padding(.leading, metrics.space(18))
         .padding(.trailing, metrics.space(10))
         .frame(maxWidth: .infinity)
-        .frame(height: metrics.controlHeight(40))
+        .frame(height: metrics.controlHeight(38))
         .background(palette.card)
         .miniBoxWindowDragHandle()
     }
@@ -339,6 +437,9 @@ struct TickerFluidLensView: View {
     let displayScale: MiniBoxDisplayScale
     let accent: Color
     let onDockInline: () -> Void
+    var onResizeBegin: () -> Void = {}
+    var onResize: (CGRect) -> Void = { _ in }
+    var onResizeEnd: (CGRect) -> Void = { _ in }
 
     @State private var isHovered = false
     @State private var appeared = false
@@ -364,6 +465,15 @@ struct TickerFluidLensView: View {
         .background(palette.card, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.20 : 0.12), lineWidth: 1).allowsHitTesting(false))
+        .fluidResizeHandles(
+            edges: FluidResizeEdge.allEdgesAndCorners,
+            minSize: FluidSpatialLayout.minSize(for: .lens),
+            maxSize: CGSize(width: 960, height: 860),
+            showCornerGrip: true,
+            onBegin: onResizeBegin,
+            onResize: onResize,
+            onEnd: onResizeEnd
+        )
         .scaleEffect(appeared || reduceMotion ? 1.0 : 0.98)
         .opacity(appeared || reduceMotion ? 1.0 : 0.01)
         .onAppear {

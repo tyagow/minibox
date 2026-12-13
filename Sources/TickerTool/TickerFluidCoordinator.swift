@@ -6,15 +6,20 @@ import SwiftUI
 @MainActor
 final class TickerFluidCoordinator {
     private static let stripOriginKey = "minibox.ticker.fluidStripOrigin"
+    private static let stripWidthKey = "minibox.ticker.fluidStripWidth"
 
     private weak var controller: TickerHUDController?
     private let defaults: UserDefaults
     let scene: FluidSceneCoordinator
 
     private var savedStripOrigin: CGPoint?
+    private var savedStripWidth: CGFloat?
     private var readingItemID: UUID?
     private var activeLensKind: FluidLensKind?
     private var lensDockedInlineIDs: Set<UUID> = []
+    private var drawerOpen = false
+    private var originalExpanded = false
+    private var manualItemSizes: [UUID: CGSize] = [:]
 
     init(controller: TickerHUDController, defaults: UserDefaults, scene: FluidSceneCoordinator) {
         self.controller = controller
@@ -23,6 +28,8 @@ final class TickerFluidCoordinator {
         if let raw = defaults.string(forKey: Self.stripOriginKey) {
             savedStripOrigin = NSPointFromString(raw)
         }
+        let w = defaults.double(forKey: Self.stripWidthKey)
+        if w >= 340 { savedStripWidth = CGFloat(w) }
     }
 
     var isVisible: Bool {
@@ -44,7 +51,10 @@ final class TickerFluidCoordinator {
     func showStrip(userInitiated: Bool) {
         guard let controller, controller.place == .floating, NSApp != nil else { return }
         let visible = activeVisibleFrame()
-        let size = FluidSpatialLayout.preferredSize(for: .strip, scale: controller.config.displayScale.metrics)
+        var size = FluidSpatialLayout.preferredSize(for: .strip, scale: controller.config.displayScale.metrics)
+        if let savedStripWidth {
+            size.width = min(FluidSpatialLayout.maxSize(for: .strip, in: visible).width, max(340, savedStripWidth))
+        }
         let origin = savedStripOrigin ?? CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.maxY - size.height - 14).rounded())
         let target = FluidSpatialLayout.clamp(CGRect(origin: origin, size: size), to: visible)
 
@@ -55,11 +65,62 @@ final class TickerFluidCoordinator {
             accessibilityTitle: "Radar — Faixa",
             isProtected: false,
             isManuallyPositioned: savedStripOrigin != nil,
+            isManuallyResized: savedStripWidth != nil,
             profile: userInitiated ? .reposition : .bloom,
             onManualMove: { [weak self] moved in
                 self?.saveStripOrigin(moved.origin)
             },
-            content: TickerFluidStripView(controller: controller)
+            onManualResize: { [weak self] resized in
+                self?.saveStripWidth(resized.width)
+                self?.saveStripOrigin(resized.origin)
+            },
+            content: TickerFluidStripView(
+                controller: controller,
+                onResizeBegin: { [weak self] in self?.scene.beginResize(role: .strip) },
+                onResize: { [weak self] frame in self?.scene.continueResize(role: .strip, frame: frame) },
+                onResizeEnd: { [weak self] frame in self?.scene.endResize(role: .strip, frame: frame) }
+            )
+        )
+    }
+
+    /// Computes the calm, content-aware size profile for a Radar item (short brief vs decision vs wide compare/table).
+    func contentProfile(for item: TickerItem, drawerOpen: Bool, originalExpanded: Bool, detachedLens: FluidLensKind?) -> FluidContentProfile {
+        let reading = controller?.reader.reading(for: item)
+        let presentation = reading?.presentation
+        let hasInputs = item.interaction?.blocks.contains(where: \.isInput) == true
+        let hasInlineVisual = item.visual != nil && detachedLens == nil
+        let bodyText = [item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n")
+        let hasTable = bodyText.contains("\n|") || presentation?.kind == .compare
+
+        let shape: FluidContentProfile.Shape
+        let bodyH: CGFloat
+        let preferredViewport: CGSize?
+        if let visualMock = item.visual?.visualMock {
+            shape = .visualMock
+            preferredViewport = CGSize(width: visualMock.viewport.width, height: visualMock.viewport.height)
+            bodyH = min(560, max(360, CGFloat(visualMock.viewport.height) * 0.72 + 120))
+        } else if hasTable || originalExpanded || (item.interaction?.blocks.contains(where: { if case .codeDiff = $0 { return true }; return false }) == true && detachedLens != .codeDiff) {
+            shape = .wideData
+            preferredViewport = nil
+            bodyH = hasInlineVisual ? 340 : 260
+        } else if presentation?.kind == .metric || presentation?.kind == .timeline || hasInputs || hasInlineVisual || (presentation?.facts.count ?? 0) >= 2 {
+            shape = .standardDecision
+            preferredViewport = nil
+            bodyH = (hasInlineVisual ? 290 : 215) + (hasInputs ? 90 : 0)
+        } else {
+            shape = .compactBrief
+            preferredViewport = nil
+            let bulletCount = presentation?.points.count ?? 0
+            bodyH = 125 + CGFloat(min(3, bulletCount)) * 28
+        }
+
+        return FluidContentProfile(
+            shape: shape,
+            estimatedBodyHeight: bodyH,
+            hasActionBar: item.isAnswerablePendingInteraction,
+            isChatDrawerOpen: drawerOpen,
+            isRawExpanded: originalExpanded,
+            preferredViewport: preferredViewport
         )
     }
 
@@ -68,16 +129,25 @@ final class TickerFluidCoordinator {
         if !scene.isVisible(.strip) {
             showStrip(userInitiated: true)
         }
+        let isNewItem = (readingItemID != item.id)
         readingItemID = item.id
+        if isNewItem {
+            drawerOpen = false
+            originalExpanded = false
+        }
 
         let visible = activeVisibleFrame()
-        let anchor = scene.frame(for: .strip) ?? CGRect(x: visible.midX - 220, y: visible.maxY - 64, width: 440, height: 50)
+        let anchor = scene.frame(for: .strip) ?? CGRect(x: visible.midX - 240, y: visible.maxY - 64, width: 480, height: 50)
         let scale = controller.config.displayScale.metrics
-        let readingSize = FluidSpatialLayout.preferredSize(for: .reading, scale: scale)
-        let readingRect = FluidSpatialLayout.solveReadingFrame(anchor: anchor, preferredSize: readingSize, in: visible)
 
         let extracted = TickerFluidLensPayload.extract(from: item)
         let wantsLens = extracted != nil && !lensDockedInlineIDs.contains(item.id)
+
+        let profile = contentProfile(for: item, drawerOpen: drawerOpen, originalExpanded: originalExpanded, detachedLens: wantsLens ? extracted?.kind : nil)
+        let autoReadingSize = FluidSpatialLayout.preferredReadingSize(profile: profile, scale: scale, in: visible)
+        let readingSize = manualItemSizes[item.id] ?? autoReadingSize
+        let readingRect = FluidSpatialLayout.solveReadingFrame(anchor: anchor, preferredSize: readingSize, in: visible)
+
         let lensRect: CGRect? = wantsLens ? extracted.flatMap { payload in
             let lensSize = FluidSpatialLayout.preferredSize(for: .lens, lensKind: payload.kind, scale: scale)
             let occupied = scene.occupiedFrames(excluding: [.strip, .reading, .lens])
@@ -103,6 +173,21 @@ final class TickerFluidCoordinator {
             },
             onClose: { [weak controller] in
                 controller?.closeDetail()
+            },
+            onDrawerExpandedChange: { [weak self] expanded in
+                self?.handleDynamicExpansion(item: item, drawer: expanded, original: nil)
+            },
+            onOriginalExpandedChange: { [weak self] expanded in
+                self?.handleDynamicExpansion(item: item, drawer: nil, original: expanded)
+            },
+            onResizeBegin: { [weak self] in self?.scene.beginResize(role: .reading) },
+            onResize: { [weak self] frame in self?.scene.continueResize(role: .reading, frame: frame) },
+            onResizeEnd: { [weak self] frame in
+                self?.manualItemSizes[item.id] = frame.size
+                self?.scene.endResize(role: .reading, frame: frame)
+            },
+            onResetAutoSize: { [weak self] in
+                self?.resetReadingAutoSize(for: item)
             }
         )
 
@@ -113,6 +198,7 @@ final class TickerFluidCoordinator {
             focusPolicy: .keyOnClick,
             accessibilityTitle: "Radar — Leitura",
             isProtected: controller.isProtected,
+            isManuallyResized: manualItemSizes[item.id] != nil,
             profile: .bloom,
             onEscape: { [weak controller] in
                 controller?.closeDetail()
@@ -134,7 +220,10 @@ final class TickerFluidCoordinator {
                 accent: controller.config.accentSwatch.color,
                 onDockInline: { [weak self] in
                     self?.dockLensInline(for: item)
-                }
+                },
+                onResizeBegin: { [weak self] in self?.scene.beginResize(role: .lens) },
+                onResize: { [weak self] frame in self?.scene.continueResize(role: .lens, frame: frame) },
+                onResizeEnd: { [weak self] frame in self?.scene.endResize(role: .lens, frame: frame) }
             )
             scene.upsert(
                 role: .lens,
@@ -152,6 +241,27 @@ final class TickerFluidCoordinator {
         } else {
             scene.dismiss(role: .lens, retractTo: readingRect)
         }
+    }
+
+    private func handleDynamicExpansion(item: TickerItem, drawer: Bool?, original: Bool?) {
+        guard let controller, readingItemID == item.id else { return }
+        if let drawer { drawerOpen = drawer }
+        if let original { originalExpanded = original }
+        let visible = activeVisibleFrame()
+        let profile = contentProfile(for: item, drawerOpen: drawerOpen, originalExpanded: originalExpanded, detachedLens: activeLensKind)
+        var targetSize = FluidSpatialLayout.preferredReadingSize(profile: profile, scale: controller.config.displayScale.metrics, in: visible)
+        if let manual = manualItemSizes[item.id] {
+            // Preserve user's chosen width, only grow height smoothly if drawer/original needs room.
+            targetSize.width = manual.width
+            targetSize.height = max(manual.height, targetSize.height)
+        }
+        scene.updateContentSize(role: .reading, size: targetSize, respectManualResize: false)
+    }
+
+    private func resetReadingAutoSize(for item: TickerItem) {
+        manualItemSizes.removeValue(forKey: item.id)
+        scene.clearManualResize(.reading)
+        handleDynamicExpansion(item: item, drawer: nil, original: nil)
     }
 
     func closeReading(immediate: Bool = false) {
@@ -237,6 +347,11 @@ final class TickerFluidCoordinator {
     private func saveStripOrigin(_ origin: CGPoint) {
         savedStripOrigin = origin
         defaults.set(NSStringFromPoint(origin), forKey: Self.stripOriginKey)
+    }
+
+    private func saveStripWidth(_ width: CGFloat) {
+        savedStripWidth = width
+        defaults.set(Double(width), forKey: Self.stripWidthKey)
     }
 
     private func activeVisibleFrame() -> CGRect {
