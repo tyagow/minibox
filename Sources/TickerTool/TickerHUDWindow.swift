@@ -48,6 +48,17 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     @ObservationIgnored private var movingTo: NSRect?
     var showFiltered = false
     var showingOutside = false
+    /// Per-AI channel plus date, type and status. Empty by default, so the Radar shows what it always showed.
+    var channelFilter = TickerAIChannelFilterState()
+    /// `visibleItems` until a channel filter is set; then only what matches it (archived items included when asked).
+    var channelFilteredItems: [TickerItem] {
+        guard channelFilter.isActive else { return visibleItems }
+        return channelFilter.filter(visibleItems, archived: store.archivedItems, now: Date())
+    }
+    /// One entry per AI that sent something, waiting channels first.
+    var channelSummaries: [TickerAIChannelSummary] {
+        channelFilter.channels(from: store.items, archived: store.archivedItems)
+    }
     private var lastArchiveIDs: Set<UUID> = []
     private var archivedSelection: UUID?
     private(set) var archiveNoticeCount = 0

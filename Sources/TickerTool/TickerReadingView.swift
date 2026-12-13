@@ -165,6 +165,16 @@ struct TickerReadingView: View {
         )
     }
 
+    /// A card that lists decisions in prose but has no native decision buttons.
+    @ViewBuilder
+    private var passiveDecisionSection: some View {
+        if !suppressDecisionSheet, let hint = TickerPassiveDecisionAdapter.analyze(item) {
+            TickerPassiveDecisionAdapterView(hint: hint, source: item.source, palette: palette) { reply in
+                store.decisions.draft(for: item).inputText = reply
+            }
+        }
+    }
+
     @ViewBuilder
     private var decisionSheetSection: some View {
         if !suppressDecisionSheet, let parsed = item.interaction?.decisionSheet {
@@ -362,7 +372,8 @@ struct TickerReadingView: View {
 
     @ViewBuilder
     private var missingRemote2WayNotice: some View {
-        if needsDecisionWithoutRemoteActions {
+        // The passive decision banner already explains the missing buttons; one notice is enough.
+        if needsDecisionWithoutRemoteActions, TickerPassiveDecisionAdapter.analyze(item) == nil {
             HStack(alignment: .top, spacing: metrics.space(8)) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: metrics.icon(12), weight: .semibold))
@@ -392,6 +403,7 @@ struct TickerReadingView: View {
             if calmAntiSlop {
                 if canAnswer { missing }
                 decisionSheetSection
+                passiveDecisionSection
                 visualMockSection
                 localPrototypeSection
                 if shouldShowLivingVisualCanvas {
@@ -418,6 +430,7 @@ struct TickerReadingView: View {
                 }
                 if canAnswer { missing }
                 decisionSheetSection
+                passiveDecisionSection
                 visualMockSection
                 localPrototypeSection
                 if shouldShowLivingVisualCanvas {
