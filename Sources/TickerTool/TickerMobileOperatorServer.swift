@@ -4,6 +4,7 @@ import Foundation
 import MiniBoxCore
 import Network
 import Observation
+import OSLog
 
 /// The board, HUD drafts and local broker already run on MainActor. A local
 /// validation, reservation and commit is a single turn with no suspension.
@@ -89,13 +90,24 @@ public final class TickerMobileOperatorServer {
         // A phone camera that opens an old QR, or this address typed in a browser, gets a plain
         // page that says what to do instead of a bare "forbidden". The page holds no data.
         if Self.isBrowserVisit(request) { return Self.browserPage }
+        let response: TickerHTTPResponse
         do {
-            return try await route(request)
+            response = try await route(request)
         } catch let error as MobileFailure {
-            return Self.failure(error)
+            response = Self.failure(error)
         } catch {
-            return Self.failure(.invalid)
+            response = Self.failure(.invalid)
         }
+        Self.log.notice("mobile \(request.method, privacy: .public) \(Self.route(request.path), privacy: .public) -> \(response.statusCode, privacy: .public) loopback=\(request.isLoopback, privacy: .public)")
+        return response
+    }
+
+    private static let log = Logger(subsystem: "com.tiago.minibox", category: "mobile")
+
+    /// The path with ids replaced, so the log shows the route and never a card id.
+    nonisolated static func route(_ path: String) -> String {
+        path.split(separator: "/").map { UUID(uuidString: String($0)) == nil && $0.count < 40 ? String($0) : ":id" }
+            .joined(separator: "/")
     }
 
     private func route(_ request: TickerHTTPRequest) async throws -> TickerHTTPResponse {
