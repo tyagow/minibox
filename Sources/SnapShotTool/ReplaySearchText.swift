@@ -34,13 +34,17 @@ enum ReplaySearchText {
 
     // MARK: Prices
 
-    private static let price = try! NSRegularExpression(
-        pattern: #"(R\$|US\$|U\$|\$|€|£|¥)\s?\d|\d[\d.,]*\s?(R\$|reais|BRL|USD|EUR|dólares|dolares|€)|\b\d{1,3}([.,]\d{3})*[.,]\d{2}\b"#,
-        options: [.caseInsensitive])
+    /// A pattern that fails to compile matches nothing; the search keeps working without it.
+    private static func regex(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+        try? NSRegularExpression(pattern: pattern, options: options)
+    }
+
+    private static let price = regex(
+        #"(R\$|US\$|U\$|\$|€|£|¥)\s?\d|\d[\d.,]*\s?(R\$|reais|BRL|USD|EUR|dólares|dolares|€)|\b\d{1,3}([.,]\d{3})*[.,]\d{2}\b"#, [.caseInsensitive])
 
     /// True when the line shows an amount of money, like "R$ 1.299,90", "$49.99" or "120 USD".
     static func hasPrice(_ text: String) -> Bool {
-        price.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        price?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     // MARK: Secrets
@@ -57,22 +61,23 @@ enum ReplaySearchText {
         #"\bAIza[0-9A-Za-z_\-]{30,}"#,
         #"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"#,
         #"(?i)\bbearer\s+[A-Za-z0-9._\-~+/]{12,}=*"#
-    ].map { try! NSRegularExpression(pattern: $0) }
+    ].compactMap { regex($0) }
 
     /// "senha: abc123", "password = hunter2", "API_KEY=…", "token: …": the label stays, the value goes.
-    private static let labelled = try! NSRegularExpression(
-        pattern: #"(?i)\b(senha|password|passwd|passcode|pwd|pin|token|secret|segredo|api[_\s-]?key|chave(?:\s+de\s+api)?|access[_\s-]?key|client[_\s-]?secret|private[_\s-]?key)(\s*[:=]\s*|\s+)(\S+)"#)
+    private static let labelled = regex(
+        #"(?i)\b(senha|password|passwd|passcode|pwd|pin|token|secret|segredo|api[_\s-]?key|chave(?:\s+de\s+api)?|access[_\s-]?key|client[_\s-]?secret|private[_\s-]?key)(\s*[:=]\s*|\s+)(\S+)"#)
 
     /// Dots of a password field, typed or shown as a mask.
-    private static let dots = try! NSRegularExpression(pattern: #"[•●∙·*]{4,}"#)
+    private static let dots = regex(#"[•●∙·*]{4,}"#)
 
     /// Card numbers: 13 to 19 digits, maybe split by spaces or dashes.
-    private static let cardLike = try! NSRegularExpression(pattern: #"\b\d(?:[ -]?\d){12,18}\b"#)
+    private static let cardLike = regex(#"\b\d(?:[ -]?\d){12,18}\b"#)
 
     /// Returns the line with every secret replaced by dots, or nil when nothing worth keeping is left.
     static func redact(_ line: String) -> String? {
         var text = line
-        func replace(_ regex: NSRegularExpression, group: Int = 0, when keep: (String) -> Bool = { _ in true }) {
+        func replace(_ regex: NSRegularExpression?, group: Int = 0, when keep: (String) -> Bool = { _ in true }) {
+            guard let regex else { return }
             let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed()
             for match in matches {
                 let range = match.range(at: group)

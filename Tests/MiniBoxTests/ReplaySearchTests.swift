@@ -372,6 +372,38 @@ struct ReplaySearchTests {
         #expect(await library.search("invoice", now: segment.end).results.first?.excerpt.contains("Fatura") == true)
     }
 
+    // MARK: Meaning
+
+    @Test func wordsCloseInMeaningFindAMomentWithoutTheSameWords() async throws {
+        let library = ReplaySearchLibrary(root: ReplaySearchFixtures.folder())
+        let segment = UUID()
+        let time = ReplaySearchFixtures.base
+        let line = ReplaySearchLine(text: "Dog walker schedule for Tuesday", box: .init(x: 0.1, y: 0.1, width: 0.5, height: 0.03), tint: .none,
+                                    hasPrice: false, first: time, last: time, firstSegment: segment, segments: [segment])
+        let moment = ReplaySearchMoment(id: UUID(), displayID: "A", displayName: "A", bundleID: "com.apple.Notes", appName: "Notes",
+                                        windowTitle: "Semana", start: time, end: time, segments: [segment], lines: [line], thumbnails: [],
+                                        vector: nil, vectorLanguage: nil)
+        await library.commit([moment], segment: .init(id: segment, displayID: "A", start: time, end: time.addingTimeInterval(30)))
+        #expect(await library.search("passeador de cachorro", now: time).results.isEmpty)
+        let found = await library.search("passeador de cachorro", now: time, semantic: StubMeaning()).results.first
+        #expect(found?.excerpt == "Dog walker schedule for Tuesday")
+        #expect(found?.marks.isEmpty == false)
+    }
+
+    @Test(.enabled(if: ReplayNaturalLanguageModel.shared.vector(for: "teste") != nil))
+    func onDeviceSentenceMeaningIsReadyAndNormalized() throws {
+        let model = ReplayNaturalLanguageModel.shared
+        let error = try #require(model.vector(for: "the build failed with a compiler error"))
+        let length = sqrt(error.vector.reduce(Float(0)) { $0 + $1 * $1 })
+        #expect(abs(length - 1) < 0.01)
+        let wanted = model.queryVectors(for: "compilation error")
+        let other = try #require(model.vector(for: "a sunny beach holiday with friends"))
+        func similarity(_ a: [Float], _ b: [Float]) -> Float { zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } }
+        if let query = wanted[error.language], other.language == error.language {
+            #expect(similarity(query, error.vector) > similarity(query, other.vector))
+        }
+    }
+
     // MARK: Reading the sentence
 
     @Test func readsTimeAppsAndAnchors() {
@@ -589,6 +621,15 @@ private final class CountingRecognizer: ReplayTextRecognizing, @unchecked Sendab
         return []
     }
     func calls() -> [[ClosedRange<Double>]] { lock.lock(); defer { lock.unlock() }; return log }
+}
+
+/// A meaning model that knows two pairs of words, so the semantic path is tested without the real model.
+private struct StubMeaning: ReplaySemanticModel {
+    func vector(for text: String) -> (language: String, vector: [Float])? { nil }
+    func queryVectors(for text: String) -> [String: [Float]] { [:] }
+    func neighbors(of word: String) -> [String] {
+        ["cachorro": ["dog", "puppy"], "passeador": ["walker"]][word] ?? []
+    }
 }
 
 /// Deterministic words in Portuguese and English for the speed test.
