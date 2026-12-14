@@ -336,10 +336,12 @@ public final class MobileRadarStore {
             connection = .reconnecting(attempt: 0)
         case .invalidated, .reset:
             requestRefresh()
-        case .reconnecting(let attempt, let error):
+        case .reconnecting(let attempt, _):
             streamConnected = false
-            let reachable = (lastAppliedAt ?? .distantPast) >= activatedAt
-            connection = attempt < 3 || reachable ? .reconnecting(attempt: attempt) : .offline(error)
+            // A proxy may block events while the board endpoint still works.
+            if attempt >= 3 { requestRefresh() }
+            if case .offline = connection { return } // Keep retry visible until a request succeeds.
+            connection = .reconnecting(attempt: attempt)
         case .stopped(let error):
             stream = nil
             streamConnected = false
@@ -423,6 +425,8 @@ public final class MobileRadarStore {
                 backoff.reset()
                 clearSnapshotIssue()
                 connection = .live
+            } else if case .offline = connection {
+                connection = .reconnecting(attempt: 1)
             }
             apply(next)
         } catch {

@@ -131,6 +131,10 @@ final class MobileConnectionStateTests: XCTestCase {
         store.sceneBecameActive(scene)
         let applied = await eventually(6) { store.board.active.count == 1 }
         XCTAssertTrue(applied, "/api/items hits: \(hub.hitCount("/api/items")), state \(store.connection)")
+        let retried = await eventually(6) { self.hub.hitCount("/api/items") >= 2 }
+        XCTAssertTrue(retried, "Recheck the board if the stream remains unavailable")
+        XCTAssertFalse(store.writesEnabled)
+        if case .offline = store.connection { XCTFail("The board is reachable") }
     }
 
     func testHealthyStreamStaysLiveForSeventySeconds() async throws {
