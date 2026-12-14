@@ -41,11 +41,18 @@ enum PrismRichMarkdownParser {
         let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = trimmed.prefix(15).lowercased()
         if prefix.hasPrefix("<html") || prefix.hasPrefix("<!doctype html") {
-            if !isRunning || trimmed.localizedCaseInsensitiveContains("</html>") { return [.visual(.html(trimmed))] }
+            let lower = trimmed.lowercased()
+            let hasClosing = lower.contains("</html>")
+            let endsWithClosing = lower.hasSuffix("</html>")
+            if endsWithClosing || (!isRunning && !hasClosing) {
+                return [.visual(.html(trimmed))]
+            }
         }
         // Most turns are plain Markdown. Avoid splitting the whole thread on every streaming update.
         guard markdown.contains("|") || markdown.contains("```") || markdown.contains("~~~")
-            || markdown.localizedCaseInsensitiveContains("<svg") else {
+            || markdown.localizedCaseInsensitiveContains("<svg")
+            || markdown.localizedCaseInsensitiveContains("<html")
+            || markdown.localizedCaseInsensitiveContains("<!doctype html") else {
             return trimmed.isEmpty ? [] : [.prose(trimmed)]
         }
         let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
@@ -60,10 +67,19 @@ enum PrismRichMarkdownParser {
             prose.removeAll(keepingCapacity: true)
             var start = text.startIndex
             // Skip inline code examples. Fenced code never enters this buffer.
-            if text.localizedCaseInsensitiveContains("<svg") {
-                for match in text.matches(of: /(?is)`[^`\n]*`|<svg\b[^>]*>.*?<\/svg\s*>/) where match.0.first == "<" {
+            let mayContainVisual = text.localizedCaseInsensitiveContains("<svg")
+                || text.localizedCaseInsensitiveContains("<html")
+                || text.localizedCaseInsensitiveContains("<!doctype html")
+            if mayContainVisual {
+                let pattern = /(?is)`[^`\n]*`|<!doctype\s+html\b[^>]*>\s*(?:<!--.*?-->\s*)*(?:<html\b|<head\b|<body\b)[^>]*>.*?<\/html\s*>|<html\b[^>]*>.*?<\/html\s*>|<svg\b[^>]*>.*?<\/svg\s*>/
+                for match in text.matches(of: pattern) where match.0.first == "<" {
                     appendText(text[start..<match.range.lowerBound])
-                    result.append(.visual(.svg(String(match.0))))
+                    let raw = String(match.0)
+                    if raw.prefix(4).lowercased() == "<svg" {
+                        result.append(.visual(.svg(raw)))
+                    } else {
+                        result.append(.visual(.html(raw)))
+                    }
                     start = match.range.upperBound
                 }
             }
@@ -74,18 +90,26 @@ enum PrismRichMarkdownParser {
         while index < lines.count {
             if let fence = PrismMarkdownFence(lines, at: index) {
                 flushProse()
-                switch fence.language?.lowercased() {
-                case "mermaid" where isRunning && !fence.closed:
-                    // The finished lines are drawn while the next one is still arriving.
-                    let ready = fence.code.split(whereSeparator: \.isNewline).dropLast().joined(separator: "\n")
-                    result.append(MiniBoxDiagram(mermaid: ready) == nil ? .pendingMermaid : .visual(.mermaid(ready)))
-                case "mermaid":
-                    result.append(.visual(.mermaid(fence.code)))
-                case "html" where fence.closed || !isRunning:
+                let normalizedLang = fence.language?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lowerLang = normalizedLang?.lowercased()
+                let isFenceReady = fence.closed || !isRunning
+                if lowerLang == "mermaid" {
+                    if isRunning && !fence.closed {
+                        // The finished lines are drawn while the next one is still arriving.
+                        let ready = fence.code.split(whereSeparator: \.isNewline).dropLast().joined(separator: "\n")
+                        result.append(MiniBoxDiagram(mermaid: ready) == nil ? .pendingMermaid : .visual(.mermaid(ready)))
+                    } else {
+                        result.append(.visual(.mermaid(fence.code)))
+                    }
+                } else if Self.isHTMLLanguage(normalizedLang), isFenceReady {
                     result.append(.visual(.html(fence.code)))
-                case "svg" where fence.closed || !isRunning:
+                } else if Self.isSVGLanguage(normalizedLang), isFenceReady {
                     result.append(.visual(.svg(fence.code)))
-                default:
+                } else if (normalizedLang == nil || normalizedLang?.isEmpty == true),
+                          isFenceReady,
+                          Self.looksLikeHTMLDocument(fence.code) {
+                    result.append(.visual(.html(fence.code)))
+                } else {
                     result.append(.codeBlock(language: fence.language, code: fence.code))
                 }
                 index = fence.next
@@ -107,6 +131,39 @@ enum PrismRichMarkdownParser {
         }
         flushProse()
         return result
+    }
+
+    static func isHTMLLanguage(_ language: String?) -> Bool {
+        guard let raw = language?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let lower = raw.lowercased()
+        let base = lower.split(whereSeparator: { $0 == ":" || $0 == ";" || $0 == "," }).first.map(String.init) ?? lower
+        return base == "html" || base == "htm" || base == "xhtml"
+    }
+
+    static func isSVGLanguage(_ language: String?) -> Bool {
+        guard let raw = language?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let lower = raw.lowercased()
+        let base = lower.split(whereSeparator: { $0 == ":" || $0 == ";" || $0 == "," }).first.map(String.init) ?? lower
+        return base == "svg"
+    }
+
+    static func looksLikeHTMLDocument(_ code: String) -> Bool {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("<!doctype html") || lower.hasPrefix("<html") {
+            return true
+        }
+        return lower.contains("<style") && (
+            lower.contains("<div")
+            || lower.contains("<section")
+            || lower.contains("<main")
+            || lower.contains("<body")
+        )
     }
 
     // Repair only matching Mermaid fences, leaving examples in other languages
