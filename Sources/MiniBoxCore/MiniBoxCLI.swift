@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Child processes own their logins. Never persist their output, environment or account identity.
 public enum MiniBoxCLI: String, CaseIterable, Sendable, Identifiable {
@@ -73,15 +74,27 @@ public enum MiniBoxCLI: String, CaseIterable, Sendable, Identifiable {
         Self.resolve(rawValue, path: path) ?? (self == .cursor ? Self.resolve("agent", path: path) : nil)
     }
 
-    @MainActor private static var verified: [MiniBoxCLI: Status] = [:]
+    private static let verified = OSAllocatedUnfairLock<[String: Status]>(initialState: [:])
+
+    func lastStatus(path: String?) -> Status? {
+        Self.verified.withLock { $0[rawValue + ":" + (path ?? "")] }
+    }
+
+    func recordLogin(_ state: State, path: String?) {
+        let key = rawValue + ":" + (path ?? "")
+        Self.verified.withLock { cache in
+            cache[key] = Status(state, version: cache[key]?.version ?? "")
+        }
+    }
 
     public func probe(path: String? = nil, interactive: Bool = false) async -> Status {
         let status = await checkStatus(path: path, interactive: interactive)
-        if path == nil, self == .gemini || self == .antigravity {
-            return await MainActor.run {
-                if !interactive, status.state == .unknown, let previous = Self.verified[self],
+        if self == .gemini || self == .antigravity {
+            let key = rawValue + ":" + (path ?? "")
+            return Self.verified.withLock { cache in
+                if !interactive, status.state == .unknown, let previous = cache[key],
                    previous.version == status.version { return previous }
-                Self.verified[self] = status
+                cache[key] = status
                 return status
             }
         }
@@ -93,7 +106,7 @@ public enum MiniBoxCLI: String, CaseIterable, Sendable, Identifiable {
         let command = CLIProcess(bin)
         let output = try? await command.run(["--version"], timeout: 6)
         let version = output?.text.firstMatch(of: /\d+\.\d+\.\d+/).map { String($0.output) } ?? ""
-        let args: [String]
+        var args: [String]
         switch self {
         case .claude: args = ["auth", "status", "--json"]
         case .codex: args = ["login", "status"]
@@ -122,16 +135,35 @@ public enum MiniBoxCLI: String, CaseIterable, Sendable, Identifiable {
             default: return .unknown
             }
         }
+        if self == .pi { args[3] = Self.piProviders(settings: Self.piSettings()).first ?? args[3] }
         var state = await check(args)
         if self == .pi && state != .connected {
             var other = args
-            for provider in ["anthropic", "google-gemini-cli", "github-copilot"] {
+            for provider in Self.piProviders(settings: Self.piSettings()).dropFirst() {
                 other[3] = provider
                 state = await check(other)
                 if state == .connected || Task.isCancelled { break }
             }
         }
         return Status(state, version: version)
+    }
+
+    /// Pi's own default provider comes first: a local provider such as splash needs no cloud login.
+    /// Only `settings.json` is read, for its `defaultProvider` key. Never the credentials file.
+    static func piProviders(settings: Data?) -> [String] {
+        let fixed = ["openai-codex", "anthropic", "google-gemini-cli", "github-copilot"]
+        let json = settings.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        guard let preferred = (json?["defaultProvider"] as? String)?.trimmingCharacters(in: .whitespaces),
+              !preferred.isEmpty, preferred.allSatisfy({ $0.isLetter || $0.isNumber || "-_.".contains($0) })
+        else { return fixed }
+        return [preferred] + fixed.filter { $0 != preferred }
+    }
+
+    static func piSettings() -> Data? {
+        let env = ProcessInfo.processInfo.environment
+        let dir = env["PI_CODING_AGENT_DIR"].map { URL(fileURLWithPath: $0) } ??
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pi/agent")
+        return try? Data(contentsOf: dir.appendingPathComponent("settings.json"))
     }
 
     public func waitForLogin(path: String? = nil, attempts: Int = 60) async throws -> Status {

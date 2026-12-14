@@ -51,6 +51,53 @@ struct MiniBoxCLIConnectionsTests {
         }
     }
 
+    @Test func piAsksItsOwnDefaultProviderFirst() {
+        let local = Data(#"{"defaultProvider":"splash","defaultModel":"qwen"}"#.utf8)
+        #expect(MiniBoxCLI.piProviders(settings: local) == ["splash", "openai-codex", "anthropic", "google-gemini-cli", "github-copilot"])
+        let cloud = Data(#"{"defaultProvider":"anthropic"}"#.utf8)
+        #expect(MiniBoxCLI.piProviders(settings: cloud) == ["anthropic", "openai-codex", "google-gemini-cli", "github-copilot"])
+        #expect(MiniBoxCLI.piProviders(settings: nil).first == "openai-codex")
+        #expect(MiniBoxCLI.piProviders(settings: Data(#"{"defaultProvider":"x; rm -rf"}"#.utf8)).first == "openai-codex")
+    }
+
+    @Test func antigravityEdit() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MiniBoxImageProviderStore(secretStorage: InMemoryMiniBoxImageSecretStorage(), antigravitySearchPath: dir.path)
+        let engine = MiniBoxImageGenerationEngine(store: store, antigravityBrain: dir)
+        let model = try #require(MiniBoxImageModel.models(for: .antigravity).first)
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let request = MiniBoxImageEditRequest(prompt: "Uma lua", model: model, aspectRatio: .landscape16x9, sourceImageData: png)
+        #expect(!store.isConfigured(.antigravity))
+        try script(dir.appendingPathComponent("agy"), #"""
+        set -e
+        root=$(dirname "$0")
+        test -f reference-0.png
+        case "$2" in *generate_image*"horizontal landscape 16:9"*reference-0.png*"Uma lua"*) ;; *) exit 1;; esac
+        echo '{"event":"init","conversation_id":"main","init":{"tools":["generate_image"]}}'
+        echo '{"event":"step_update","step_update":{"state":"ACTIVE","subagent_info":{"subagents":[{"type_name":"image-generator","conversation_id":"child"}]}}}'
+        mkdir -p "$root/main" "$root/child"
+        test -f "$root/child/new.png" || cp reference-0.png "$root/child/new.png"
+        echo '{"event":"step_update","step_update":{"state":"ERROR","tool_name":"run_command"}}'
+        echo '{"event":"result","result":{"status":"SUCCESS","denied_actions":[{"action":"command"}]}}'
+        """#)
+        #expect(store.isConfigured(.antigravity) && store.resolveCredentials(for: .antigravity) == nil)
+        let (events, sink) = AsyncStream<MiniBoxImageProgress.Phase>.makeStream()
+        let result = try await engine.generateOrEdit(request) { sink.yield($0.phase) }
+        sink.finish()
+        var phases: [MiniBoxImageProgress.Phase] = []
+        for await phase in events { phases.append(phase) }
+        #expect(phases == [.submitting, .queued, .rendering, .downloading, .completed])
+        #expect(result.imageData == png && result.mimeType == "image/png" && result.provider == .antigravity)
+
+        // A second success with no new file must never return the previous edit.
+        do {
+            _ = try await engine.generateOrEdit(request)
+            Issue.record("Reused an old image")
+        } catch MiniBoxImageGenerationError.noImageReturned { }
+    }
+
     @Test func externalServer() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

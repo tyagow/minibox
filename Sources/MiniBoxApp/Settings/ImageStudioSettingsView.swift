@@ -5,6 +5,7 @@ struct ImageStudioSettingsView: View {
     let context: SettingsContext
     @Environment(\.miniboxScale) private var scale
     @State private var store: MiniBoxImageProviderStore
+    @State private var sources: [MiniBoxImageProvider: MiniBoxImageCredentialSource] = [:]
     @State private var model: MiniBoxImageModel
     @State private var ratio: MiniBoxImageAspectRatio
     @AppStorage private var resolution: MiniBoxImageResolution
@@ -20,42 +21,62 @@ struct ImageStudioSettingsView: View {
         _resolution = AppStorage(wrappedValue: .standard1K, "minibox.studio.resolution", store: context.defaults)
     }
 
+    private var ready: [MiniBoxImageProvider] {
+        MiniBoxImageProvider.allCases.filter { provider in
+            if provider == .antigravity {
+                switch context.jobs.connections[.antigravity]?.state {
+                case .connected, .unknown: return true
+                default: return false
+                }
+            }
+            return (provider == .higgsfield && context.mcpServers.contains(.higgsfield)) || sources[provider]?.isConfigured == true
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: scale.space(12)) {
+        let connected = ready
+        VStack(alignment: .leading, spacing: scale.space(10)) {
+            ForEach(MiniBoxImageProvider.allCases) { provider in
+                ImageProviderRow(context: context, provider: provider, store: store, source: sources[provider] ?? .none)
+            }
+            Text("Com o Antigravity conectado, você não precisa do Gemini CLI para criar imagens.")
+                .font(scale.font(.callout)).foregroundStyle(SettingsLook.muted)
+            Divider().padding(.vertical, scale.space(4))
             Picker("Modelo padrão", selection: $model) {
-                ForEach(MiniBoxImageProvider.allCases) { provider in
+                ForEach(connected + MiniBoxImageProvider.allCases.filter { !connected.contains($0) }) { provider in
                     Section(provider.displayName) {
                         ForEach(MiniBoxImageModel.models(for: provider)) { item in
-                            Text(item.displayName).tag(item)
+                            Text(item.displayName + (connected.contains(provider) ? "" : " · não conectado")).tag(item)
                         }
                     }
                 }
             }
             .onChange(of: model) { if store.selectedModel != model { store.selectedModel = model } }
-            .onChange(of: context.revision) { model = store.selectedModel }
             Text(description).foregroundStyle(SettingsLook.muted)
             HStack(spacing: scale.space(16)) {
                 Picker("Proporção", selection: $ratio) {
                     ForEach(MiniBoxImageAspectRatio.allCases) { Text($0.label).tag($0) }
                 }
                 .onChange(of: ratio) { store.selectedAspectRatio = ratio }
-                Picker("Resolução", selection: $resolution) {
-                    ForEach(MiniBoxImageResolution.allCases) { Text($0.label).tag($0) }
+                if model.supportsImageSizeConfig {
+                    Picker("Resolução", selection: $resolution) {
+                        ForEach(MiniBoxImageResolution.allCases) { Text($0.label).tag($0) }
+                    }
                 }
             }
             if !model.supportsImageSizeConfig {
                 Text("Este modelo define a resolução automaticamente.")
                     .font(scale.font(.caption)).foregroundStyle(SettingsLook.muted)
             }
-            DisclosureGroup("Avançado · Chaves para geração de imagens") {
-                ForEach(MiniBoxImageProvider.allCases) { provider in
-                    Rectangle().fill(SettingsLook.line).frame(height: 1)
-                    ImageProviderRow(provider: provider, store: store, revision: context.revision)
-                }
-            }
         }
         .font(scale.font(.body))
         .padding(scale.space(16))
+        .onChange(of: context.revision, initial: true) {
+            model = store.selectedModel
+            for provider in MiniBoxImageProvider.allCases where provider != .antigravity {
+                sources[provider] = store.credentialSource(for: provider)
+            }
+        }
     }
 
     private var description: String {
@@ -91,11 +112,12 @@ final class ImageConnectionCheck {
 }
 
 private struct ImageProviderRow: View {
+    let context: SettingsContext
     let provider: MiniBoxImageProvider
     let store: MiniBoxImageProviderStore
-    let revision: Int
+    let source: MiniBoxImageCredentialSource
     @Environment(\.miniboxScale) private var scale
-    @State private var source = MiniBoxImageCredentialSource.none
+    @State private var expanded = false
     @State private var key = ""
     @State private var secret = ""
     @State private var check = ImageConnectionCheck()
@@ -107,53 +129,115 @@ private struct ImageProviderRow: View {
             (!isPair || !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: scale.space(8)) {
-            HStack {
-                Text(provider.displayName).font(scale.font(14, weight: .semibold))
-                Spacer()
-                Text(badge).font(scale.font(.caption))
-                    .foregroundStyle(source.isConfigured ? SettingsLook.good : SettingsLook.muted)
+    private var browser: Bool { isPair && context.mcpServers.contains(.higgsfield) }
+    private var cli: MiniBoxCLI.State? { context.jobs.connections[.antigravity]?.state }
+    private var connected: Bool { provider == .antigravity ? cli == .connected : browser || source.isConfigured }
+
+    private var detail: String {
+        if provider == .antigravity {
+            return switch cli {
+            case .missing: "Não instalado · abra Outros CLIs para ver como instalar."
+            case .signedOut: "Entre no Antigravity em IA e verifique de novo."
+            case .connected: "Usa sua conta do Antigravity · sem chave"
+            case .unknown: "Usa sua conta do Antigravity · sem chave. Confirme o acesso."
+            case nil: "Verificando se o Antigravity está instalado…"
             }
+        }
+        if browser { return "Conectado pelo navegador · usa créditos do Higgsfield." }
+        if source.isConfigured { return badge }
+        return isPair ? "O conector abre o navegador. As imagens usam créditos." : "Não conectado · use uma chave de API."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: scale.space(6)) {
+            HStack(spacing: scale.space(10)) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Circle().fill(connected ? SettingsLook.good : SettingsLook.muted).frame(width: 8, height: 8)
+                        Text(provider.shortName).font(scale.font(14, weight: .semibold))
+                    }
+                    Text(detail).font(scale.font(.callout)).foregroundStyle(SettingsLook.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                action
+            }
+            if isPair {
+                DisclosureGroup("Usar chave de API", isExpanded: $expanded) { fields }
+                    .font(scale.font(.callout))
+            } else if expanded && provider != .antigravity {
+                fields
+            }
+            switch check.state {
+            case .idle, .testing: EmptyView()
+            case .success: Text("Conexão confirmada.").foregroundStyle(SettingsLook.good)
+            case .failure(let reason): Text(reason).foregroundStyle(SettingsLook.warning)
+            }
+        }
+        .padding(scale.space(12))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsLook.edge))
+        .buttonStyle(SettingsButtonStyle(kind: .normal))
+        .onChange(of: source) { if check.state == .success { check.state = .idle } }
+    }
+
+    @ViewBuilder private var action: some View {
+        if isPair {
+            let busy = context.mcpBusy == .higgsfield
+            Button(busy ? "Conectando…" : browser ? "Verificar" : "Entrar no Higgsfield") {
+                Task {
+                    check.state = .idle
+                    do { try await context.connect(.higgsfield) }
+                    catch { check.state = .failure(error.localizedDescription) }
+                }
+            }
+            .buttonStyle(SettingsButtonStyle(kind: browser ? .normal : .go))
+            .disabled(context.mcpBusy != nil)
+        } else if provider == .antigravity {
+            Button(testing ? "Verificando…" : "Verificar") {
+                Task {
+                    check.state = .testing
+                    let status = await MiniBoxCLI.antigravity.probe(interactive: true)
+                    context.jobs.connections[.antigravity] = status
+                    check.state = status.state == .unknown ? .failure("Não foi possível confirmar o acesso.") : .idle
+                }
+            }.disabled(testing)
+        } else {
+            Button(expanded ? "Fechar" : source.isConfigured ? "Gerenciar chave" : "Adicionar chave") {
+                expanded.toggle()
+                if !expanded { key = ""; secret = "" }
+            }
+        }
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: scale.space(6)) {
+            if browser {
+                Text("Para usar a chave, remova a conexão do Higgsfield em Ferramentas externas.")
+                    .foregroundStyle(SettingsLook.muted)
+            }
+            field(isPair ? "Key ID" : "Chave de API", $key)
+            if isPair { field("Key Secret", $secret) }
             HStack {
-                field(isPair ? "Key ID" : "Chave de API", $key)
-                if isPair { field("Key Secret", $secret) }
                 Button("Salvar") { save() }.disabled(!ready)
                 if source == .keychain {
                     Button("Limpar") {
                         store.clearCredentials(for: provider)
                         refresh()
-                        if source == .keychain { check.state = .failure("Não foi possível remover a chave.") }
-                    }
-                    .help("Remover as credenciais do Estúdio neste Mac")
-                }
-            }
-            .disabled(testing)
-            HStack {
-                if let url = URL(string: provider.docsURL) {
-                    Link(destination: url) {
-                        Label(linkTitle, systemImage: "arrow.up.right")
+                        if store.credentialSource(for: provider) == .keychain { check.state = .failure("Não foi possível remover a chave.") }
                     }
                 }
-                Spacer()
-                Button(testing ? "Testando…" : "Testar \(provider.shortName)") {
-                    Task { await check.test(provider, engine: MiniBoxImageGenerationEngine(store: store)) }
+                if source.isConfigured {
+                    Button(testing ? "Testando…" : "Testar chave") {
+                        Task { await check.test(provider, engine: MiniBoxImageGenerationEngine(store: store)) }
+                    }
+                    .disabled(!key.isEmpty || !secret.isEmpty)
                 }
-                .disabled(testing || !source.isConfigured || !key.isEmpty || !secret.isEmpty)
             }
-            switch check.state {
-            case .idle, .testing: EmptyView()
-            case .success:
-                Text("Conexão confirmada.").foregroundStyle(MiniBoxTheme.actionToken(for: .positive).foregroundColor)
-            case .failure(let reason):
-                Text(reason).foregroundStyle(SettingsLook.warning)
+            if let url = URL(string: provider.docsURL) {
+                Link(destination: url) { Label(linkTitle, systemImage: "arrow.up.right") }.foregroundStyle(SettingsLook.good)
             }
         }
-        .buttonStyle(ImageStudioActionStyle())
-        .onChange(of: revision, initial: true) {
-            let current = store.credentialSource(for: provider)
-            if source != current { source = current; check = ImageConnectionCheck() }
-        }
+        .disabled(testing)
     }
 
     private func field(_ title: String, _ text: Binding<String>) -> some View {
@@ -175,6 +259,7 @@ private struct ImageProviderRow: View {
 
     private var linkTitle: String {
         switch provider {
+        case .antigravity: "Abrir Antigravity"
         case .gemini: "Obter chave no Google AI Studio"
         case .higgsfield: "Abrir Higgsfield Console"
         case .openAI: "Obter chave na OpenAI"
@@ -185,13 +270,14 @@ private struct ImageProviderRow: View {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let password = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         switch provider {
+        case .antigravity: return
         case .gemini: store.setGeminiAPIKey(value)
         case .openAI: store.setOpenAIAPIKey(value)
         case .higgsfield: store.setHiggsfieldCredentials(keyID: value, keySecret: password)
         }
         let expected: MiniBoxImageCredentials = isPair ? .higgsfield(keyID: value, keySecret: password) : .apiKey(value)
         refresh()
-        if source != .keychain || store.resolveCredentials(for: provider) != expected {
+        if store.credentialSource(for: provider) != .keychain || store.resolveCredentials(for: provider) != expected {
             check.state = .failure("Não foi possível salvar. Informe as credenciais de novo.")
         }
     }
@@ -199,22 +285,7 @@ private struct ImageProviderRow: View {
     private func refresh() {
         key = ""
         secret = ""
-        source = store.credentialSource(for: provider)
+        context.touch()
         check.state = .idle
-    }
-}
-
-private struct ImageStudioActionStyle: ButtonStyle {
-    @Environment(\.miniboxScale) private var scale
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(scale.font(12.5, weight: .semibold))
-            .foregroundStyle(enabled ? MiniBoxTheme.actionToken(for: .positive).foregroundColor : SettingsLook.muted)
-            .padding(.horizontal, scale.space(6))
-            .frame(minHeight: 28 * scale.text)
-            .background(configuration.isPressed ? SettingsLook.raised : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(Rectangle())
     }
 }
