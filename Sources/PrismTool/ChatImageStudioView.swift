@@ -193,7 +193,9 @@ public final class ChatImageStudioState {
     public static let exportFormatKey = "minibox.prism.studioExportFormat"
     public static let exportScaleKey = "minibox.prism.studioExportScale"
 
-    public private(set) var versions: [ImageStudioVersion] = []
+    public internal(set) var versions: [ImageStudioVersion] = []
+    /// Tools, selection, adjustments, layers and the undo stack of the pro Estúdio.
+    public let pro = ImageStudioProState()
     public var selectedVersionID: UUID?
     public var compareVersionID: UUID?
     public var isComparingBeforeAfter = false
@@ -241,7 +243,7 @@ public final class ChatImageStudioState {
     public internal(set) var progressMessage: String?
     public internal(set) var lastError: String?
     /// The provider that needs a key after the last attempt, so the view can offer "Configurar chave".
-    public private(set) var providerNeedingKey: MiniBoxImageProvider?
+    public internal(set) var providerNeedingKey: MiniBoxImageProvider?
     public private(set) var lastElapsedSeconds: Double?
     @ObservationIgnored public private(set) var activeTask: Task<Void, Never>?
     @ObservationIgnored private var jobToken = 0
@@ -286,6 +288,9 @@ public final class ChatImageStudioState {
 
     @ObservationIgnored let store: MiniBoxImageProviderStore
     @ObservationIgnored private let engine: MiniBoxImageGenerationEngine
+    /// Runs every image job. The engine in the app; a stub in tests, so no test reaches a provider.
+    @ObservationIgnored let runner: any ImageStudioImageRunning
+    @ObservationIgnored let timings: ImageStudioTimingBook
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored var pasteboard: NSPasteboard = .general
     @ObservationIgnored var saveFolder: URL
@@ -293,11 +298,15 @@ public final class ChatImageStudioState {
     public init(
         store: MiniBoxImageProviderStore = .shared,
         engine: MiniBoxImageGenerationEngine? = nil,
+        runner: (any ImageStudioImageRunning)? = nil,
         defaults: UserDefaults = .standard,
         library: ImageStudioLibrary? = .shared
     ) {
         self.store = store
-        self.engine = engine ?? MiniBoxImageGenerationEngine(store: store)
+        let engine = engine ?? MiniBoxImageGenerationEngine(store: store)
+        self.engine = engine
+        self.runner = runner ?? engine
+        timings = ImageStudioTimingBook(defaults: defaults)
         self.defaults = defaults
         self.library = library
         saveFolder = library?.exportFolder ?? ImageStudioLibrary.defaultRoot.appendingPathComponent("Exportadas", isDirectory: true)
@@ -374,6 +383,7 @@ public final class ChatImageStudioState {
         cropRect = nil
         isMaskBrushActive = false
         clearMask()
+        pro.reset()
     }
 
     func openLatestCapture() async {
@@ -410,6 +420,7 @@ public final class ChatImageStudioState {
         compareVersionID = nil
         cropRect = nil
         if selectedVersion?.isOriginal == true { isComparingBeforeAfter = false }
+        resetAdjustments()
     }
 
     /// Adds an edit made from `parentID` and selects it. Labels count up: v1, v2, v3. The version is written to the library.
@@ -420,6 +431,7 @@ public final class ChatImageStudioState {
         model: MiniBoxImageModel,
         parentID: UUID?
     ) -> ImageStudioVersion {
+        recordUndo()
         let version = ImageStudioVersion(
             imageData: imageData,
             label: parentID == nil ? "Original" : "v\(versions.count)",
@@ -443,6 +455,7 @@ public final class ChatImageStudioState {
     /// Adds a version made without an engine (crop, turn, mirror, size, copy) and selects it.
     @discardableResult
     func appendLocalVersion(imageData: Data, title: String, parentID: UUID) -> ImageStudioVersion {
+        recordUndo()
         let version = ImageStudioVersion(imageData: imageData, label: "v\(versions.count)", prompt: title,
                                          modelDisplayName: ImageStudioVersion.localModelName, parentVersionID: parentID)
         versions.append(version)
@@ -707,6 +720,7 @@ public final class ChatImageStudioState {
 
     private func removeFromCanvas(_ ids: Set<UUID>) {
         guard versions.contains(where: { ids.contains($0.id) }) else { return }
+        forgetVersions(ids)
         let selected = selectedVersion
         versions.removeAll { ids.contains($0.id) }
         if let selected, ids.contains(selected.id) {
@@ -724,7 +738,8 @@ public final class ChatImageStudioState {
 
     // MARK: Mask
 
-    public var hasMask: Bool { maskStrokes.contains { !$0.isEmpty } }
+    /// A painted stroke or a pro selection.
+    public var hasMask: Bool { maskStrokes.contains { !$0.isEmpty } || hasSelection }
 
     /// Begins a stroke at a normalized image point. `imageWidth` turns the brush radius into image space.
     public func beginMaskStroke(at point: CGPoint, imageWidth: CGFloat) {
@@ -742,6 +757,16 @@ public final class ChatImageStudioState {
     public func clearMask() {
         maskStrokes = []
         maskStrokeWidths = []
+        pro.mask = nil
+        pro.maskSource = nil
+        pro.lassoPoints = []
+    }
+
+    /// Takes the last stroke off once the pro brush has turned it into selection.
+    func removeLastMaskStroke() {
+        guard !maskStrokes.isEmpty else { return }
+        maskStrokes.removeLast()
+        if !maskStrokeWidths.isEmpty { maskStrokeWidths.removeLast() }
     }
 
     nonisolated static func clampUnit(_ point: CGPoint) -> CGPoint {
@@ -749,8 +774,15 @@ public final class ChatImageStudioState {
     }
 
     /// A black picture with the painted area in white, at `size` pixels. Nil without strokes.
+    /// The pro selection and any painted strokes together, at `size` pixels.
     public func renderMaskPNGData(size: CGSize) -> Data? {
-        Self.renderMask(strokes: maskStrokes, radii: maskStrokeWidths, size: size)
+        let strokes = Self.renderMask(strokes: maskStrokes, radii: maskStrokeWidths, size: size)
+        guard let selection = pro.mask, !selection.isEmpty else { return strokes }
+        var combined = selection.scaled(width: Int(size.width.rounded()), height: Int(size.height.rounded()))
+        if let strokes, let image = ImageStudioImageOps.cgImage(from: strokes), let painted = ImageStudioMask(image: image) {
+            combined = combined.combined(with: painted, .add)
+        }
+        return combined.grayImage.flatMap(Self.pngData(from:))
     }
 
     nonisolated static func renderMask(strokes: [[CGPoint]], radii: [CGFloat], size: CGSize) -> Data? {
@@ -853,16 +885,24 @@ public final class ChatImageStudioState {
             referenceImages: model.supportsEdit ? [] : [reference].compactMap { $0 }
         )
 
+        prompt = ""
+        return runImageJob(request, label: text, model: model, parentID: base?.id, session: session, clearsSelection: mask != nil)
+    }
+
+    /// Runs one image job with the runner: progress in the pill, the result as the next version (a layer over `parentID`),
+    /// one short line in the conversation, and the time it took kept for the next estimate.
+    @discardableResult
+    func runImageJob(_ request: MiniBoxImageEditRequest, label text: String, model: MiniBoxImageModel, parentID: UUID?,
+                     session: PrismCardSession?, clearsSelection: Bool, onEnd: (@MainActor () -> Void)? = nil) -> Task<Void, Never> {
+        cancel()
         jobToken &+= 1
         let token = jobToken
         isGenerating = true
         lastError = nil
         providerNeedingKey = nil
         progressMessage = "Enviando para \(model.provider.shortName)…"
-        prompt = ""
-        let engine = self.engine
+        let runner = self.runner
         let profile = session?.resolvedExecutionProfile(for: .quickSummary) ?? PrismConfigStore.shared.routing.summary
-        let parentID = base?.id
 
         let onProgress: @Sendable (MiniBoxImageProgress) -> Void = { [weak self] progress in
             Task { @MainActor in
@@ -871,19 +911,22 @@ public final class ChatImageStudioState {
             }
         }
         let task = Task { @MainActor [weak self] in
+            // A newer job owns the canvas now: only this job's own end (done, failed or stopped) calls `onEnd`.
+            defer { if let self, self.jobToken == token || !self.isGenerating { onEnd?() } }
             do {
-                let result = try await engine.generateOrEdit(request, modelProfile: profile, onProgress: onProgress)
+                let result = try await runner.run(request, profile: profile, onProgress: onProgress)
                 try Task.checkCancellation()
                 guard let self, self.jobToken == token else { return }
                 let onCanvas = parentID.map { id in self.versions.contains { $0.id == id } } ?? self.versions.isEmpty
                 if onCanvas || self.library == nil {
                     let version = self.appendVersion(imageData: result.imageData, prompt: text, model: model, parentID: parentID)
-                    if mask != nil { self.clearMask(); self.isMaskBrushActive = false }
+                    if clearsSelection { self.clearMask(); self.isMaskBrushActive = false }
                     session?.recordImageStudioTurn(prompt: text, version: version, elapsedSeconds: result.elapsedSeconds, note: result.textNote)
                 } else {
                     self.storeArrivedElsewhere(result.imageData, prompt: text, model: model, parentID: parentID)
                 }
                 self.lastElapsedSeconds = result.elapsedSeconds
+                self.timings.record(model.id, seconds: result.elapsedSeconds)
                 self.finish(token)
             } catch {
                 guard let self, self.jobToken == token else { return }
@@ -1261,8 +1304,16 @@ struct ChatImageStudioView: View {
     private func canvasView(_ canvas: CGSize) -> some View {
         let opening = state.library.flatMap { library in state.openingItem.map { (library, $0) } }
         let version = opening == nil ? state.selectedVersion : nil
-        let layout = ImageStudioCanvasLayout.make(canvas: canvas, imageAspect: opening.flatMap { Self.aspect(of: $0.1) } ?? version.flatMap(StudioImageCache.aspect),
-                                                  showsRail: version != nil, showsStrip: opening == nil && state.versions.count > 1)
+        let showsPro = version != nil && state.cropRect == nil
+        let inspectorColumn = showsPro && state.pro.isInspectorOpen && canvas.width >= ImageStudioCanvasLayout.inspectorColumnMin
+        let inspectorFloats = showsPro && state.pro.isInspectorOpen && !inspectorColumn
+        // Side by side shows two pictures in one frame, so the frame is twice as wide for its height.
+        let pairs = showsPro && state.pro.isSideBySide && state.compareVersion != nil
+        let aspect = opening.flatMap { Self.aspect(of: $0.1) } ?? version.flatMap(StudioImageCache.aspect).map { pairs ? $0 * 2 : $0 }
+        let layout = ImageStudioCanvasLayout.make(canvas: canvas, imageAspect: aspect,
+                                                  showsRail: version != nil, showsStrip: opening == nil && state.versions.count > 1,
+                                                  showsTools: version != nil,
+                                                  inspector: inspectorColumn ? ImageStudioCanvasLayout.inspectorWidth : 0)
         return ZStack(alignment: .topLeading) {
             if let version {
                 ImageStudioHeroView(state: state, version: version, size: layout.hero.size)
@@ -1302,6 +1353,26 @@ struct ChatImageStudioView: View {
                     .offset(x: rail.minX, y: rail.minY)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
+            if let tools = layout.tools {
+                ImageStudioToolPalette(state: state)
+                    .frame(width: tools.width, height: tools.height, alignment: .top)
+                    .offset(x: tools.minX, y: tools.minY)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+            if let panel = layout.inspector {
+                ImageStudioInspector(state: state, session: session, onConfigure: onConfigure)
+                    .frame(width: panel.width, height: panel.height)
+                    .offset(x: panel.minX, y: panel.minY)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else if inspectorFloats {
+                let width = min(ImageStudioCanvasLayout.inspectorWidth, max(220, layout.heroArea.width - 24))
+                ImageStudioInspector(state: state, session: session, onConfigure: onConfigure) {
+                    withAnimation(StudioDusk.spring(reduceMotion)) { state.pro.isInspectorOpen = false }
+                }
+                .frame(width: width, height: max(200, layout.heroArea.height - 12))
+                .offset(x: layout.heroArea.maxX - width - 6, y: layout.heroArea.minY + 6)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
             if let strip = layout.strip {
                 ImageStudioVersionStrip(state: state, cache: state.library?.thumbnails ?? Self.memoryThumbnails, compact: strip.width < 560)
                     .frame(maxWidth: strip.width)
@@ -1326,6 +1397,10 @@ struct ChatImageStudioView: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { ImageStudioDrop.accept($0, state: state) }
         .animation(StudioDusk.spring(reduceMotion), value: state.versions.count > 1)
         .animation(StudioDusk.spring(reduceMotion), value: version == nil)
+        .animation(StudioDusk.spring(reduceMotion), value: state.pro.isInspectorOpen)
+        .onChange(of: state.cropRect == nil) { _, closed in
+            if closed, state.pro.tool == .crop { state.pro.tool = .select }
+        }
         .animation(StudioDusk.spring(reduceMotion, response: 0.24), value: isDropTargeted)
     }
 
@@ -1350,9 +1425,16 @@ struct ChatImageStudioView: View {
                 // A narrow canvas gives the room to the title; zoom stays on pinch and ⌘= / ⌘− / ⌘0.
                 if layout.header.width >= 600 { zoomPill }
                 zoomKeys
+                historyButtons
             } else {
                 Text("Estúdio").font(metrics.font(17, weight: .semibold)).foregroundStyle(StudioDusk.ink)
                 Spacer(minLength: 8)
+            }
+            if state.cropRect == nil, state.selectedVersion != nil {
+                StudioToolButton(symbol: "sidebar.right", name: state.pro.isInspectorOpen ? "Esconder o painel" : "Mostrar o painel",
+                                 tooltipSide: .bottom, isOn: state.pro.isInspectorOpen) {
+                    withAnimation(StudioDusk.spring(reduceMotion)) { state.pro.isInspectorOpen.toggle() }
+                }
             }
             if state.cropRect == nil {
                 StudioToolButton(symbol: "bubble.left.and.text.bubble.right", name: "Chat e HTML", tooltipSide: .bottom,
@@ -1405,6 +1487,16 @@ struct ChatImageStudioView: View {
         return model.map(ImageStudioCatalog.dialName) ?? version.modelDisplayName
     }
 
+    /// Undo and redo. ⌘Z and ⇧⌘Z come through the key catcher, so a focused text field keeps its own undo.
+    private var historyButtons: some View {
+        HStack(spacing: 4) {
+            StudioToolButton(symbol: "arrow.uturn.backward", name: "Desfazer", shortcut: "⌘Z", tooltipSide: .bottom) { state.undo() }
+                .disabled(!state.pro.canUndo)
+            StudioToolButton(symbol: "arrow.uturn.forward", name: "Refazer", shortcut: "⇧⌘Z", tooltipSide: .bottom) { state.redo() }
+                .disabled(!state.pro.canRedo)
+        }
+    }
+
     private func startRename() {
         guard state.selectedVersion != nil else { return }
         renameText = state.selectedTitle
@@ -1421,6 +1513,7 @@ struct ChatImageStudioView: View {
     private var zoomKeys: some View {
         ZStack {
             Button("Aumentar") { state.zoomIn() }.keyboardShortcut("=", modifiers: .command)
+            Button("Aumentar ") { state.zoomIn() }.keyboardShortcut("+", modifiers: .command)
             Button("Diminuir") { state.zoomOut() }.keyboardShortcut("-", modifiers: .command)
             Button("Ajustar à tela") { state.zoomToFit() }.keyboardShortcut("0", modifiers: .command)
         }
@@ -1512,7 +1605,7 @@ struct ChatImageStudioView: View {
     private func toolRail(height: CGFloat) -> some View {
         let rail = VStack(spacing: 6) {
             StudioToolButton(symbol: "crop", name: "Recortar", shortcut: "⌘K", isOn: state.cropRect != nil) {
-                withAnimation(StudioDusk.spring(reduceMotion)) { if state.cropRect == nil { state.beginCrop() } else { state.cancelCrop() } }
+                withAnimation(StudioDusk.spring(reduceMotion)) { state.selectTool(state.cropRect == nil ? .crop : .select) }
             }
             .keyboardShortcut("k", modifiers: [.command])
             StudioToolButton(symbol: "rotate.right", name: "Girar 90°", shortcut: "⌘R") { run(.rotate(clockwise: true)) }
@@ -1530,7 +1623,7 @@ struct ChatImageStudioView: View {
                              name: "Máscara: pinte a área que a IA muda", isOn: state.isMaskBrushActive, tint: StudioDusk.coral) {
                 withAnimation(StudioDusk.spring(reduceMotion)) {
                     state.cropRect = nil
-                    state.isMaskBrushActive.toggle()
+                    state.selectTool(state.isMaskBrushActive ? .select : .brush)
                 }
             }
             railDivider
@@ -1724,6 +1817,7 @@ struct ChatImageStudioView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { promptFocused = true }
+        .onChange(of: state.pro.promptRequest) { _, request in if request != nil { promptFocused = true } }
     }
 
     // MARK: Progress, errors and the brush
@@ -1972,6 +2066,7 @@ struct ChatImageStudioView: View {
 
     private var promptPlaceholder: String {
         if state.selectedVersion == nil { return "Descreva a imagem que você quer criar…" }
+        if let action = state.pro.promptRequest { return "\(action.title): o que entra no lugar? Enter faz" }
         if state.hasMask { return "Diga o que muda na área pintada" }
         if state.isMaskBrushActive { return "Pinte a área e diga o que muda" }
         return "Descreva a edição…"
@@ -1980,7 +2075,11 @@ struct ChatImageStudioView: View {
     private func send() {
         guard canSend else { return }
         if voice.state.isListening { voice.stopListening(commitFinal: false) }
-        state.generateOrEdit(prompt: state.prompt, session: session)
+        if let action = state.pro.promptRequest {
+            state.runAIAction(action, prompt: state.prompt, session: session)
+        } else {
+            state.generateOrEdit(prompt: state.prompt, session: session)
+        }
     }
 
     private func runPreset(_ preset: ImageStudioPreset) {

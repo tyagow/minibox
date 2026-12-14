@@ -757,8 +757,11 @@ struct ImageStudioRenderTests {
         #expect(abs(corner.hueComponent * 360 - 215) < 12, "corner hue \(corner.hueComponent * 360)")
         // The library takes the left column; the picture sits in the canvas beside it.
         let column = ImageStudioSidebarMetrics.clamp(state.sidebarWidth, available: size.width) + ImageStudioSidebarMetrics.inset
-        let layout = ImageStudioCanvasLayout.make(canvas: CGSize(width: size.width - column, height: size.height), imageAspect: 1.6,
-                                                  showsRail: true, showsStrip: true)
+        // Wide enough for the pro tools on the left and the inspector column on the right.
+        let canvasSize = CGSize(width: size.width - column, height: size.height)
+        #expect(canvasSize.width >= ImageStudioCanvasLayout.inspectorColumnMin)
+        let layout = ImageStudioCanvasLayout.make(canvas: canvasSize, imageAspect: 1.6, showsRail: true, showsStrip: true,
+                                                  showsTools: true, inspector: ImageStudioCanvasLayout.inspectorWidth)
         let scale = CGFloat(rep.pixelsWide) / size.width
         let heroPoint = try #require(rep.colorAt(x: Int((column + layout.hero.minX + 20) * scale),
                                                  y: Int((layout.hero.minY + layout.hero.height * 0.2) * scale)))
