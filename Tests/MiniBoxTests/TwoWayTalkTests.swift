@@ -137,7 +137,7 @@ struct TwoWayTalkTests {
             #expect(try w.item(item.id).interaction?.deliveredToAgentAt != nil)
 
             let id = question.id.uuidString
-            _ = try await w.call("ticker_reply", ["interaction_id": state.interactionID, "response_id": id, "message": "Ninguém desde setembro."])
+            _ = try await w.call("ticker_reply", ["interaction_id": state.interactionID, "response_id": id, "mode": "ask", "message": "Ninguém desde setembro."])
             let current = try w.item(item.id)
             #expect(current.hasPendingInteraction && current.interaction?.actions.map(\.id) == ["approve", "wait"])
             #expect(w.hud.conversation(current).map(\.speaker) == [.user, .sender])

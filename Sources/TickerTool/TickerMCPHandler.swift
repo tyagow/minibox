@@ -829,6 +829,7 @@ public final class TickerMCPHandler {
             "instructions_endpoint": "/api/v1/instructions",
             "interactions_endpoint": "/api/interactions",
             "inbox_endpoint": "/api/inbox",
+            "inbox_wait_endpoint": "/api/inbox/wait",
             "skill_endpoint": "/api/v1/skill.md",
             "templates_endpoint": "/api/templates",
             "responses_stream_endpoint": "/api/responses/stream",
@@ -2254,6 +2255,7 @@ public final class TickerMCPHandler {
     private static func waitingRow(_ entry: TickerInboxResponseEntry) -> [String: Any] {
         ["interaction_id": entry.interactionID, "item_id": entry.itemID.uuidString, "response_id": entry.responseID.uuidString,
          "action_id": entry.actionID, "action_label": entry.actionLabel, "input_text": entry.note as Any? ?? NSNull(),
+         "responder": entry.responder as Any? ?? NSNull(),
          "responded_at": iso8601String(entry.respondedAt)]
     }
 
@@ -2264,7 +2266,7 @@ public final class TickerMCPHandler {
             let pending = entries.filter { $0.acknowledgedAt == nil }
             if !pending.isEmpty {
                 result["pending_human_replies"] = pending.map(Self.waitingRow)
-                result["protocol_warning"] = "You have \(pending.count) unacknowledged human reply(ies) from Tiago. Read ticker_inbox. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'). For need_more_context, answer with ticker_reply. Nothing was approved by that message."
+                result["protocol_warning"] = "You have \(pending.count) unacknowledged replies. Read ticker_inbox. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'). For need_more_context, answer with ticker_reply. Nothing was approved by that message."
             }
         } else {
             result["protocol_warning"] = "Cannot read pending human replies. Check ticker_inbox before continuing."
@@ -4874,6 +4876,7 @@ public extension TickerInstructionPackBuilder {
             "protocol": TickerProtocolContract.initializeInstructions,
             "endpoints": [
                 "inbox": "\(baseURL)/api/inbox",
+                "inbox_wait": "\(baseURL)/api/inbox/wait",
                 "capabilities": "\(baseURL)/api/v1/capabilities",
                 "skill": "\(baseURL)/api/v1/skill.md",
                 "protocol_health": "\(baseURL)/api/v1/protocol-health",

@@ -96,7 +96,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
 
         1. Read `minibox_agent_instructions`. Check `ticker_inbox` at turn start and end. Use `ticker_post` for updates.
         2. Use `ticker_ask` to wait or `ticker_post_interactive` to keep working independently. Supply `text`, concrete `full_content` and `template: "decision_sheet"` for structured decisions (or `"visual_review"` for UI/design mocks). Set `multi_turn: true` for discussion.
-        3. Follow `next`. Save `item_id` and `interaction_id`. While pending repeat `ticker_get_response` with that interaction and `wait_ms: 25000`. For clarification use `ticker_reply` with the current interaction_id, response_id and message.
+        3. Save item_id and interaction_id. Use ticker_get_response for one card. \(MiniBoxCapabilityRegistry.listenerRule)
         4. Read the choice, note, and any `selected_variant_id` / `visual_pins`. Call `ticker_update(id: item_id, response_id: response_id, agent_receipt_phase: "received")`. After verification call it again with `completed` or `failed` and truthful `agent_receipt_detail`.
 
         ### Visual Mock Example (`ticker_post_interactive` with `visual_review`)
@@ -136,14 +136,14 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         curl -fsS -X POST '\(base)/api/interactions' -H 'Content-Type: application/json' -d '{"text":"Aplicar o limite em staging?","template":"approval","full_content":"Staging only. Change queue limit from 20 to 30. Dry run passed. Risk of higher memory use. Restore 20 to roll back."}'
         ```
 
-        Substitute the returned IDs for the placeholders. Repeat only the GET while pending. Check the inbox at turn start and end. Match your own interaction and item before handling a response.
+        Substitute the returned IDs for the placeholders. For one card, wait with GET. Leave a listener before going idle. Check the inbox at turn start and end. Match your own interaction and item before handling a response.
 
         ```sh
         curl -fsS '\(base)/api/interactions/<interaction_id>?wait_ms=25000'
         curl -fsS '\(base)/api/inbox'
         ```
 
-        Read `response.decision_answers` for sheets. Read `response.action_id` and `response.input_text` (inbox rows use `action_id` and `note`). Acknowledge the exact `response_id` first. For a multi-turn follow-up, POST the response_id and message to /api/interactions/<interaction_id>/reply.
+        Read `response.decision_answers` for sheets. Read `response.action_id` and `response.input_text` (inbox rows use `action_id` and `note`). Acknowledge the exact `response_id` first. For a multi-turn follow-up, POST mode=ask, response_id and message to /api/interactions/<interaction_id>/reply.
 
         ```sh
         curl -fsS -X PATCH '\(base)/api/items/<item_id>' -H 'Content-Type: application/json' -d '{"response_id":"<response_id>","agent_receipt_phase":"received"}'

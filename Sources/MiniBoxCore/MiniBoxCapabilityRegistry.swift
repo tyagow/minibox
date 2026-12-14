@@ -37,7 +37,10 @@ public struct MiniBoxCapability: Codable, Equatable, Hashable, Sendable, Identif
 }
 
 public enum MiniBoxCapabilityRegistry: Sendable {
-    public static let currentGeneration: Int = 4
+    public static let currentGeneration: Int = 5
+    public static let listenerRule = """
+    Use a unique local session_id throughout. Before ending a turn with an open card, you must leave a listener or supply a t3code origin with the actual environment_id and thread_id. Run next.listen (scripts/minibox-listen.sh --session-id <id>) as a background command that resumes you on exit. Restart it after handling replies if cards remain open. ticker_wait or GET /api/inbox/wait?session_id=<id>&wait_ms=55000 waits for new replies and questions_for_you. Use ticker_inbox for recovery. For ticker_reply use mode=inform for progress, mode=ask to reopen, or mode=resolve to close. Without mode, resolve=true closes, otherwise a delivered or acknowledged answer stays answered and other turns reopen. Address another local agent with to_session_id on ticker_ask or ticker_post_interactive. Only that session can use ticker_answer with interaction_id, action_id and optional note. Agent answers do not grant human approval.
+    """
     public static let contextRule = "Use a short human headline in text. Put the full, unabridged prose in full_content with what changed, evidence, cost or risk, and what you need. Include at least 280 characters and at least 80 more than text after collapsing whitespace (64 KiB maximum)."
     public static let postingRule = "ticker_post, ticker_ask and ticker_post_interactive reject thin posts. \(contextRule) Only a tiny ticker_post status (template=progress, up to 90 characters, no extra payload) may omit full_content. Use ticker_heartbeat for liveness."
     public static let replyRule = "Keep the same authenticated identity or reuse a unique local session_id on every call. Check ticker_inbox even for plain updates and whenever pending_human_replies appears. need_more_context is a message, never approval. Answer the note with ticker_reply using its interaction_id and response_id, even without multi_turn."
@@ -90,6 +93,11 @@ public enum MiniBoxCapabilityRegistry: Sendable {
         .init(
             id: "required_context_and_replies", sinceGeneration: 4, title: "Full context and replies on every card",
             summary: postingRule, howToUse: replyRule
+        ),
+        .init(
+            id: "session_delivery", sinceGeneration: 5, title: "Session delivery and agent questions",
+            summary: "Receive replies while idle and preserve answered cards during progress updates.",
+            howToUse: listenerRule
         )
     ]
 
