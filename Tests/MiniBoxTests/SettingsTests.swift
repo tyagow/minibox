@@ -61,6 +61,7 @@ final class SettingsDesk {
             scale: config.displayScale, updater: MiniBoxUpdater(defaults: defaults, currentVersion: .init(major: 5, minor: 2, patch: 0)),
             loginItem: .init(isOn: { false }, set: { _ in }), shortcutWorks: { !taken.contains($0) }))
         context.undo.manager = undoManager
+        context.edgeVoiceProbe = { true }
     }
 
     let undoManager = UndoManager()
@@ -447,7 +448,7 @@ struct SettingsPreviewTests {
             try await picture(navigation, 1.25, NSSize(width: 1180, height: 820), "ajustes-125-\(pane.rawValue)")
         }
         for (scale, size, name) in [(1.0, NSSize(width: 980, height: 640), "100"), (1.44, NSSize(width: 900, height: 640), "144")] {
-            for pane in [SettingsPane.ai, .radar, .display, .advanced, .shortcuts] {
+            for pane in [SettingsPane.ai, .radar, .voice, .display, .advanced, .shortcuts] {
                 navigation.open(pane)
                 try await picture(navigation, scale, size, "ajustes-\(name)-\(pane.rawValue)")
             }

@@ -4,7 +4,7 @@ import PrismTool
 import SwiftUI
 import TickerTool
 
-/// The entries of IA, Agentes, Radar and Chat e voz.
+/// The entries of IA, Agentes, Radar, Chat and Voz.
 extension SettingsContext {
     // MARK: IA
 
@@ -402,9 +402,19 @@ extension SettingsContext {
         }
     }
 
-    // MARK: Chat e voz
+    // MARK: Chat
 
     var chatEntries: [SettingEntry] {
+        [
+            elsewhere("chat-reading", "Modo de leitura: alívio, um por vez ou completo", "leitura alívio completo passo", "Fica na barra de ferramentas do Chat."),
+            elsewhere("chat-memory", "Memória, contexto e pastas", "memória contexto skills pasta biblioteca blocos projeto", "Fica ao lado do campo de pergunta.")
+        ] + [.replay]
+    }
+
+    // MARK: Voz
+
+    /// One voice reads for the whole suite: the Radar cards, the Chat answers and the Resumo em áudio.
+    var voiceEntries: [SettingEntry] {
         let group = "Voz que lê para você", voice = voice
         func choice<T: RawRepresentable>(_ path: ReferenceWritableKeyPath<AudioBriefConfigStore, T>, _ names: [(T, String)]) -> SettingControl
         where T.RawValue: LosslessStringConvertible {
@@ -413,38 +423,87 @@ extension SettingsContext {
             })
         }
         let source: String = switch voice.voiceProvider {
-        case .edgeNeural: "Natural e grátis. Precisa de internet; sem ela, usa a do Mac."
-        case .macOSNative: "Funciona sem internet. Nada sai do seu Mac."
-        case .openAI: "Paga, pela sua conta OpenAI."
+        case .edgeNeural: "Natural e grátis, da Microsoft. Precisa de internet. Sem ela, avisa e não lê com outra voz."
+        case .openAI: "Natural e paga, pela sua conta OpenAI."
+        case .macOSNative: "Robótica. Funciona sem internet e nada sai do seu Mac."
         }
-        let hasKey = jobs.vault.keySource(for: .openAI).isConfigured
-        let provider: SettingState = voice.voiceProvider == .openAI && !hasKey
-            ? .problem("Falta a chave da OpenAI. Por enquanto lê a voz do Mac.") : .good(source)
-        let fix: [SettingControl] = provider.kind == .problem ? [pasteButton(.openAI, style: .fix)] : []
         let language = defaults.string(forKey: MiniBoxVoiceDictationController.languageDefaultsKey) ?? MiniBoxVoiceLanguage.ptBR.rawValue
         return [
-            .init(id: "voice-source", pane: .chat, group: group, title: "Voz", words: "áudio audio brief voz neural edge openai tts prism macos",
-                  state: notes["key-openai"].flatMap { provider.kind == .problem ? $0 : nil } ?? provider,
-                  controls: fix + [choice(\.voiceProvider, [(.edgeNeural, "Natural"), (.macOSNative, "Do Mac"), (.openAI, "OpenAI")])]),
+            voiceStatusEntry(group),
+            .init(id: "voice-source", pane: .voice, group: group, title: "Tipo de voz",
+                  words: "áudio audio brief voz neural edge microsoft openai tts prism macos mac robótica robotica sistema say",
+                  state: .plain(source),
+                  controls: [choice(\.voiceProvider, [(.edgeNeural, "Natural (Edge)"), (.openAI, "OpenAI"), (.macOSNative, "Voz do Mac (robótica)")])]),
             voiceEntry("voice-pt", "Em português", group, Self.portuguese),
             voiceEntry("voice-en", "Em inglês", group, Self.english),
-            .init(id: "voice-speed", pane: .chat, group: group, title: "Velocidade", words: "rapidez rate ritmo",
+            .init(id: "voice-speed", pane: .voice, group: group, title: "Velocidade", words: "rapidez rate ritmo",
                   state: .plain("Também muda no tocador, durante a leitura."),
                   controls: [choice(\.speedPreset, [(.normal, "Normal"), (.brisk, "Rápida"), (.fast, "Muito rápida")])]),
-            .init(id: "voice-length", pane: .chat, group: group, title: "Tamanho do resumo falado", words: "duração segundos target seconds",
+            .init(id: "voice-length", pane: .voice, group: "Resumo em áudio", title: "Tamanho do resumo falado", words: "duração segundos target seconds",
                   state: .plain("Textos curtos são lidos inteiros."),
                   controls: [choice(\.lengthPreset, [(.quick, "20 s"), (.standard, "30 s"), (.detailed, "45 s")])]),
-            .init(id: "voice-language", pane: .chat, group: group, title: "Idioma do resumo", words: "língua tradução inglês português",
+            .init(id: "voice-language", pane: .voice, group: "Resumo em áudio", title: "Idioma do resumo", words: "língua tradução inglês português",
                   state: .plain(voice.languageMode == .auto ? "O mesmo do texto original." : "Traduz antes de ler."),
                   controls: [choice(\.languageMode, [(.auto, "Igual ao texto"), (.portugueseBR, "Português"), (.englishUS, "Inglês")])]),
-            .init(id: "voice-dictation", pane: .chat, group: "Sua voz", title: "Você dita em", words: "ditado microfone idioma falar dictation",
+            .init(id: "voice-dictation", pane: .voice, group: "Sua voz", title: "Você dita em", words: "ditado microfone idioma falar dictation",
                   state: .plain("Vale para o Chat e para as respostas do Radar."),
                   controls: [.segments(.init(options: [.init(id: "pt-BR", title: "Português"), .init(id: "en-US", title: "Inglês")], selected: language) { [defaults] in
                 defaults.set($0, forKey: MiniBoxVoiceDictationController.languageDefaultsKey)
-            })]),
-            elsewhere("chat-reading", "Modo de leitura: alívio, um por vez ou completo", "leitura alívio completo passo", "Fica na barra de ferramentas do Chat."),
-            elsewhere("chat-memory", "Memória, contexto e pastas", "memória contexto skills pasta biblioteca blocos projeto", "Fica ao lado do campo de pergunta.")
-        ] + [.replay]
+            })])
+        ]
+    }
+
+    /// Which voice will really read, and why. A problem has its fix beside it.
+    var voiceStatus: SettingState {
+        let voice = voice
+        let names = "\(voice.spokenVoiceName(for: "pt-BR")) em português e \(voice.spokenVoiceName(for: "en-US")) em inglês"
+        if let failure = chat?.speechEngine.lastError { return .problem("A última leitura falhou: \(failure)") }
+        switch voice.voiceProvider {
+        case .edgeNeural:
+            if !edgeVoiceInstalled { return .problem("A voz natural precisa do programa edge-tts, que não está neste Mac. Instale com brew install uv. Até lá, nada é lido.") }
+            return .good("Lê com \(names), porque é a voz escolhida aqui. Vale para o Radar, o Chat e o resumo em áudio.")
+        case .openAI:
+            guard jobs.vault.keySource(for: .openAI).isConfigured else {
+                return .problem("Falta a chave da OpenAI. Até você colar a chave ou escolher a voz natural, nada é lido.")
+            }
+            return .good("Lê com \(names), porque é a voz escolhida aqui. Vale para o Radar, o Chat e o resumo em áudio.")
+        case .macOSNative:
+            return .plain("Lê com a voz do Mac (robótica), porque você a escolheu aqui. Vale para o Radar, o Chat e o resumo em áudio.")
+        }
+    }
+
+    /// Edge neural runs through `edge-tts` (or `uv`). Tests and previews may say where it is.
+    var edgeVoiceInstalled: Bool { edgeVoiceProbe() }
+
+    private func voiceStatusEntry(_ group: String) -> SettingEntry {
+        let voice = voice, state = notes["key-openai"].flatMap { voiceStatus.kind == .problem ? $0 : nil } ?? voiceStatus
+        var controls: [SettingControl] = []
+        if state.kind == .problem {
+            // One way out per problem, beside it.
+            if voice.voiceProvider == .openAI, !jobs.vault.keySource(for: .openAI).isConfigured {
+                controls.append(pasteButton(.openAI, style: .fix))
+            } else if chat?.speechEngine.lastError != nil, voice.voiceProvider != .edgeNeural {
+                controls.append(.button("Usar a voz natural", style: .fix) {
+                    let old = voice.voiceProvider
+                    voice.voiceProvider = .edgeNeural
+                    return { voice.voiceProvider = old }
+                })
+            } else if chat?.speechEngine.lastError != nil {
+                controls.append(.button("Tentar de novo", symbol: "play.fill", style: .fix) { [self] in
+                    chat?.speechEngine.speak(text: Self.portuguese.sample, language: Self.portuguese.code, config: voice)
+                    return nil
+                })
+            } else {
+                controls.append(.button("Copiar o comando", symbol: "doc.on.doc", style: .fix, help: "Copia brew install uv para colar no Terminal") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("brew install uv", forType: .string)
+                    return nil
+                })
+            }
+        }
+        return .init(id: "voice-status", pane: .voice, group: group, title: "Voz que vai falar",
+                     words: "voz status qual voz ouvir ler em voz alta radar chat resumo robótica natural thalita andrew erro falhou",
+                     state: state, controls: controls)
     }
 
     private func elsewhere(_ id: String, _ title: String, _ words: String, _ place: String) -> SettingEntry {
@@ -457,9 +516,9 @@ extension SettingsContext {
         let natural: [NeuralVoicePreset]
     }
     private static let portuguese = SpokenLanguage(
-        code: "pt-BR", sample: "Olá! Esta é a voz do Chat. Descanse os olhos enquanto eu conto o essencial.", natural: AudioBriefVoiceCatalog.edgePTBR)
+        code: "pt-BR", sample: "Olá! Esta é a voz do MiniBox. Eu leio o Radar e o Chat para você descansar os olhos.", natural: AudioBriefVoiceCatalog.edgePTBR)
     private static let english = SpokenLanguage(
-        code: "en-US", sample: "Hi, this is the Chat voice. Rest your eyes while I tell you the key points.", natural: AudioBriefVoiceCatalog.edgeENUS)
+        code: "en-US", sample: "Hi, this is the MiniBox voice. I read the Radar and the Chat so you can rest your eyes.", natural: AudioBriefVoiceCatalog.edgeENUS)
 
     private func voicePath(_ code: String) -> ReferenceWritableKeyPath<AudioBriefConfigStore, String> {
         let isPortuguese = code == "pt-BR"
@@ -475,13 +534,16 @@ extension SettingsContext {
         let presets: [(id: String, name: String)] = switch voice.voiceProvider {
         case .edgeNeural: language.natural.map { ($0.id, Self.firstName($0.name)) }
         case .openAI: AudioBriefVoiceCatalog.openAIVoices.map { ($0.id, $0.name) }
-        case .macOSNative: [("", "A melhor do Mac")] + macVoices(language.code)
+        case .macOSNative: [("", "A melhor do Mac (robótica)")] + macVoices(language.code)
         }
         let engine = chat?.speechEngine
         let isSpeaking = engine.map { $0.state == .speaking || $0.state == .synthesizing } ?? false
-        return .init(id: id, pane: .chat, group: group, title: title, words: "voz thalita antonio francisca andrew ava brian emma ouvir testar marin nova",
-                     state: .plain(Self.character[selected] ?? "Clique em Ouvir para conhecer."), controls: [
-            .button(isSpeaking ? "Parar" : "Ouvir", symbol: isSpeaking ? "stop.fill" : "play.fill") {
+        let character = Self.character[selected] ?? "Clique em Ouvir exemplo para conhecer."
+        return .init(id: id, pane: .voice, group: group, title: title,
+                     words: "voz thalita antonio francisca andrew ava brian emma ouvir exemplo testar marin nova",
+                     state: .plain("\(voice.spokenVoiceName(for: language.code)) · \(character)"), controls: [
+            .button(isSpeaking ? "Parar" : "Ouvir exemplo", symbol: isSpeaking ? "stop.fill" : "play.fill",
+                    help: "Lê uma frase curta com esta voz") {
                 isSpeaking ? engine?.stop() : engine?.speak(text: language.sample, language: language.code, config: voice)
                 return nil
             },
@@ -495,7 +557,7 @@ extension SettingsContext {
         "pt-BR-ThalitaMultilingualNeural": "Quente e natural", "pt-BR-AntonioNeural": "Clara e direta", "pt-BR-FranciscaNeural": "Clássica",
         "en-US-AndrewMultilingualNeural": "Natural e nítida", "en-US-AvaMultilingualNeural": "Quente e clara",
         "en-US-BrianMultilingualNeural": "De narrador", "en-US-EmmaMultilingualNeural": "Clara e animada",
-        "en-US-AriaNeural": "De noticiário", "en-US-GuyNeural": "De noticiário", "": "O Mac escolhe a melhor voz instalada."
+        "en-US-AriaNeural": "De noticiário", "en-US-GuyNeural": "De noticiário", "": "O Mac escolhe a voz instalada."
     ]
 }
 

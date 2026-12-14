@@ -78,6 +78,8 @@ public final class PrismMiniApp: MiniApp {
             speechEngine: engine,
             config: audioConfig
         )
+        // Every place that speaks (Radar included) reads with this engine and the voice of Ajustes › Voz.
+        MiniBoxVoice.shared.register(PrismSharedVoice(engine: engine, config: audioConfig))
 
         _ = PrismConfigStore.shared
         _ = PrismSessionStore.shared
