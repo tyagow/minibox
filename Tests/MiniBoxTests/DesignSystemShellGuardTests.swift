@@ -298,7 +298,7 @@ struct DesignSystemShellGuardTests {
         "Sources/TickerTool/TickerPassiveDecisionAdapter.swift": 1,
         "Sources/TickerTool/TickerRadarViews.swift": 2,
         "Sources/TickerTool/TickerReadingLayers.swift": 1,
-        "Sources/TickerTool/TickerSurfaceView.swift": 2,
+        "Sources/TickerTool/TickerSurfaceView.swift": 1,
     ]
 
 }

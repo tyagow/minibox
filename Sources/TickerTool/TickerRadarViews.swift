@@ -330,7 +330,7 @@ struct TickerFilterView: View {
                 TickerShareBar(counts: counts, palette: palette)
                     .radarPanel()
                 if cut.isEmpty {
-                    TickerRadarEmpty(title: "Nenhuma mensagem filtrada")
+                    TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(filtered: true))
                 } else {
                     TickerFilteredSection(controller: controller, palette: palette, items: cut)
                 }
