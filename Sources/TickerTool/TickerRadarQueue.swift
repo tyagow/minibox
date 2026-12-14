@@ -25,7 +25,8 @@ extension TickerHUDController {
             let feed = feedRows(items)
             return feed.groups.filter { !layout.isCollapsed($0) }.flatMap(\.items) + (showFiltered ? feed.cut : [])
         case .columns: return groups(by: columnGrouping, items.filter(shown)).flatMap(\.items)
-        case .focus, .paths: return decisions
+        case .focus: return focusOrder.items
+        case .paths: return decisions
         case .recap: return recap.lanes.flatMap(\.items)
         case .filter: return showFiltered ? filteredItems(items) : []
         }
@@ -97,7 +98,7 @@ extension TickerHUDController {
         return .pick(layout: layout, waitingAgents: Set(waiting.map(\.source)).count, waiting: waiting.count, filteredUrgent: cut.count)
     }
 
-    /// Focus and Paths always have one decision open. The app opens it, so the sender never sees a false "viewed".
+    /// Paths always has one decision open. The app opens it, so the sender never sees a false "viewed".
     func openNextDecision(after id: UUID? = nil) {
         let waiting = visibleItems.filter { reader.placement($0) == .needsYou && $0.id != id }
         if let next = waiting.first { open(next, byUser: false) } else if id != nil || state.selectedItemID == nil { closeDetail() }
@@ -142,6 +143,7 @@ extension TickerHUDController {
         var items = visibleItems
         if !items.contains(where: { $0.id == item.id }) { items.insert(current, at: 0) }
         frozenItems = items
+        if presentation == .focus, focusOrder.items.contains(where: { $0.id == current.id }) { focusPreviewID = current.id }
         state.select(current.id, userInitiated: true)
         // A card that opened by itself protects nothing yet.
         state.isUserEditing = byUser || state.isUserEditing
@@ -262,7 +264,7 @@ extension TickerHUDController {
             return
         }
         let items = frozenItems ?? visibleItems
-        let preview = place == .main && presentation == .focus ? focusOrder.item(at: 0) : nil
+        let preview = presentation == .focus ? focusOrder.item(at: 0) : nil
         let item = items.first { $0.id == state.selectedItemID } ?? preview ?? items.first(where: \.hasPendingInteraction)
         guard let routeCommand else {
             returnCommand(text, reason: "O Chat está desligado. Ligue em Ajustes")
@@ -293,7 +295,6 @@ extension TickerHUDController {
             )
         }
         if let target = command.presentation {
-            if userInitiated { closeDetail() }
             present(target, userInitiated: userInitiated)
         }
         if let isVisible = command.isVisible {
@@ -318,7 +319,6 @@ extension TickerHUDController {
         undo.restore(config: config, urgency: urgency)
         if let addedRuleID = undo.addedRuleID { _ = reader.removeRule(id: addedRuleID) }
         if let previous = undo.presentation {
-            closeDetail()
             present(previous)
         }
     }

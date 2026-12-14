@@ -27,7 +27,7 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .bar: "Quem espera por mim?"
         case .list: "O que precisa de mim?"
         case .columns: "Quem disse o quê?"
-        case .focus: "Qual é a próxima decisão?"
+        case .focus: "um item por vez"
         case .recap: "O que mudou agora há pouco?"
         case .paths: "O que cada opção muda?"
         case .filter: "O que eu não li?"

@@ -43,7 +43,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var incomingDecisionID: UUID?
     var focusPreviewID: UUID?
     var focusOrder: TickerFocusOrder {
-        TickerFocusOrder(displayItems.filter { reader.placement($0) == .needsYou }, selection: focusPreviewID)
+        TickerFocusOrder(displayItems, selection: focusPreviewID, placement: reader.placement)
     }
     /// The item the user answered last. The bar shows its receipt for two minutes.
     var answeredID: UUID?
@@ -148,7 +148,6 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     func presentView(key: String) -> Bool {
         let views = TickerHUDPresentation.allCases.filter { place == .floating || $0 != .bar }
         guard let number = Int(key), views.indices.contains(number - 1) else { return false }
-        closeDetail()
         present(views[number - 1])
         return true
     }
@@ -480,8 +479,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     public func present(_ presentation: TickerHUDPresentation, userInitiated: Bool = true) {
         guard userInitiated || !isProtected, place == .floating || presentation != .bar else { return }
         if userInitiated { wokeItself = false }
+        // Every entry into Foco starts on the deck, even when the same view is chosen again.
+        if presentation == .focus, let selected = state.selectedItemID { focusPreviewID = selected }
+        if userInitiated || presentation == .focus { closeDetail() }
         if presentation != .bar {
-            if presentation != layout.view { focusPreviewID = nil }
+            if presentation != .focus { focusPreviewID = nil }
             lens = nil
             if presentation != .list && presentation != .columns { channelFilter.clear() }
             layout.view = presentation
@@ -824,8 +826,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         sentID = nil
         // The user opened another card, or writes already.
         guard state.selectedItemID == id, !hasUnsavedUserDraft else { return }
-        // One decision at a time: the next one comes without a click.
-        if presentation == .paths || (presentation == .focus && place == .floating) {
+        if presentation == .paths {
             openNextDecision(after: id)
         } else {
             closeDetail()
@@ -834,8 +835,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     /// Back to the thin bar, where the window is now.
     func collapse() {
-        closeDetail()
         if place == .floating && presentationMode.isFluid {
+            closeDetail()
             fluid.showStrip(userInitiated: true)
             return
         }

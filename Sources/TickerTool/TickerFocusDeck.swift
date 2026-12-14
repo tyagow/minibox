@@ -6,8 +6,13 @@ struct TickerFocusOrder {
     let items: [TickerItem]
     let index: Int
 
-    init(_ decisions: [TickerItem], selection: UUID?) {
-        items = decisions.sorted {
+    let news: [TickerItem]
+
+    init(_ visible: [TickerItem], selection: UUID?, placement: (TickerItem) -> TickerPlacement) {
+        let decisions = visible.filter { placement($0) == .needsYou }
+        let reports = visible.filter { placement($0) == .goodToKnow }
+        news = decisions.isEmpty ? [] : reports
+        items = decisions.isEmpty ? reports : decisions.sorted {
             if $0.hasPendingInteraction != $1.hasPendingInteraction { return $0.hasPendingInteraction }
             return $0.priority.sortRank < $1.priority.sortRank
         }
@@ -33,11 +38,10 @@ struct TickerFocusDeck: View {
     @State private var hoveredWing: UUID?
     let controller: TickerHUDController
     let palette: TickerHUDPalette
-    let items: [TickerItem]
 
     var body: some View {
         let order = controller.focusOrder
-        let news = items.filter { controller.reader.placement($0) == .goodToKnow }
+        let news = order.news
         GeometryReader { proxy in
             let compact = proxy.size.height < max(640, 520 * metrics.text)
             let inset: CGFloat = compact ? 8 : 28
@@ -46,7 +50,7 @@ struct TickerFocusDeck: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 8 : 16) {
                     if order.items.isEmpty {
-                        TickerRadarEmpty(title: "Nenhuma decisão pendente")
+                        TickerRadarEmpty(title: "Nenhum item por aqui")
                             .frame(maxHeight: .infinity)
                     } else {
                         heading(order)

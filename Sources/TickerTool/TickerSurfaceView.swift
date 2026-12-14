@@ -22,10 +22,10 @@ enum TickerRadarChrome {
     static let hairline: CGFloat = 1
 
     @MainActor static func backButton(_ controller: TickerHUDController) -> MiniBoxBarButton {
-        let deck = controller.layout.view == .focus && controller.place == .main
+        let deck = controller.layout.view == .focus
         return MiniBoxBarButton(icon: "chevron.backward", deck ? "Voltar ao Foco" : "Voltar à lista", tooltipAlignment: .bottomLeading) {
-            controller.closeDetail()
-            if controller.layout.view == .paths || (controller.layout.view == .focus && controller.place == .floating) { controller.present(.list) }
+            if controller.layout.view == .paths { controller.present(.list) }
+            else { controller.closeDetail() }
         }
     }
 
@@ -75,8 +75,8 @@ private struct TickerSurfaceContent: View {
 
     private var view: TickerHUDPresentation { controller.layout.view }
     // A preview does not open a conversation, freeze the inbox or send a read receipt.
-    private var deck: Bool { inShell && view == .focus }
-    private var isStage: Bool { (view == .focus && !deck) || view == .paths }
+    private var deck: Bool { view == .focus }
+    private var isStage: Bool { view == .paths }
     private var collapsed: Bool { controller.layout.railCollapsed }
     private var motion: Animation { reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86) }
     /// Changes when the stage needs a new decision to show.
@@ -144,7 +144,11 @@ private struct TickerSurfaceContent: View {
                     .opacity(0).accessibilityHidden(true)
             }
         }
-        .onAppear { if controller.focusedDecision != nil { state.isUserEditing = true } }
+        .onAppear {
+            // The main Radar survives a trip to another page. Resume the preview unless a draft needs the reading.
+            if inShell, deck, state.selectedItemID != nil, !controller.hasUnsavedUserDraft { controller.closeDetail() }
+            if controller.focusedDecision != nil { state.isUserEditing = true }
+        }
         .task(id: stageKey) { if isStage, selected == nil { controller.openNextDecision() } }
         .onReceive(NotificationCenter.default.publisher(for: MiniBoxUnifiedSurfaceBus.stopObserverVoiceNotification)) { note in
             guard note.object == nil || (note.object as? NSWindow) === host.window else { return }
@@ -251,6 +255,7 @@ private struct TickerSurfaceContent: View {
         HStack(spacing: compact ? 2 : metrics.space(4)) {
             if controller.showingOutside || isCard {
                 TickerRadarChrome.backButton(controller)
+                    .keyboardShortcut(deck && !controller.hasUnsavedUserDraft ? .cancelAction : nil)
             }
             if !isCard && !compact {
                 Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(RadarGlass.amber)
@@ -445,8 +450,7 @@ private struct TickerSurfaceContent: View {
                     VStack(spacing: metrics.space(9)) {
                         ForEach(TickerHUDPresentation.allCases.filter { $0 != .bar }) { mode in
                             MiniBoxBarButton(icon: mode.symbolName, mode.title + " · " + mode.question,
-                                             color: RadarGlass.orange, isOn: mode == view) {
-                                controller.closeDetail()
+                                             color: RadarGlass.orange, isOn: mode == view && (!deck || selected == nil)) {
                                 controller.present(mode)
                             }
                         }
@@ -560,7 +564,6 @@ private struct TickerSurfaceContent: View {
             ForEach(Array(views.enumerated()), id: \.element) { index, item in
                 let isOn = item == view
                 Button {
-                    controller.closeDetail()
                     controller.present(item)
                 } label: {
                     HStack(spacing: metrics.space(5)) {
@@ -778,7 +781,7 @@ private struct TickerSurfaceContent: View {
     }
 
     @ViewBuilder private func overview(width: CGFloat) -> some View {
-        if deck { TickerFocusDeck(controller: controller, palette: palette, items: items) }
+        if deck { TickerFocusDeck(controller: controller, palette: palette) }
         else if isStage { stage }
         else if items.isEmpty { empty }
         else {

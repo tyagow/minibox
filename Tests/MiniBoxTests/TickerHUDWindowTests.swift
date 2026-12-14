@@ -110,6 +110,10 @@ struct TickerHUDWindowTests {
     @Test func numberKeysFollowTheIcons() throws {
         try isolated { hud, defaults in
             #expect(hud.presentView(key: "3") && hud.layout.view == .columns)
+            let report = try #require(hud.store.post(text: "Revisão semanal", messageType: "report"))
+            hud.open(report)
+            #expect(hud.presentView(key: "4") && hud.layout.view == .focus)
+            #expect(hud.state.selectedItemID == nil && hud.queue.first?.id == report.id)
             #expect(!hud.presentView(key: "8") && !hud.presentView(key: "x"))
             let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
             #expect(main.presentView(key: "1") && main.presentation == .list)
@@ -151,6 +155,8 @@ struct TickerHUDWindowTests {
             #expect(main.focusOrder.layers.map(\.id) == [normal.id, urgent.id])
             #expect(main.focusOrder.item(at: -1)?.id == urgent.id)
             #expect(hud.store.items.allSatisfy { !$0.isRead && $0.interaction?.status == .pending })
+            let report = try #require(hud.store.post(text: "Galeria pronta", messageType: "report"))
+            #expect(main.focusOrder.news.map(\.id) == [report.id] && main.focusOrder.items.count == 2)
         }
     }
 
@@ -158,7 +164,7 @@ struct TickerHUDWindowTests {
         try isolated { hud, defaults in
             let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
             main.present(.focus)
-            let deck = TickerFocusDeck(controller: main, palette: .init(accent: TickerTheme.radar), items: [])
+            let deck = TickerFocusDeck(controller: main, palette: .init(accent: TickerTheme.radar))
             #expect(deck.handlePreviewKey(.return) == .ignored)
             let item = try #require(hud.store.post(text: "Publicar?", interaction: .init(actions: [.init(id: "yes", label: "Sim")])))
             main.focusPreviewID = item.id
@@ -198,12 +204,31 @@ struct TickerHUDWindowTests {
         }
     }
 
-    @Test func focusShowsTheNextDecisionWithoutAClickAndNeverMarksItSeen() throws {
+    @Test func focusOpensOnReportsAndReturnsToTheSamePreview() throws {
+        try isolated { hud, defaults in
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            let report = try #require(hud.store.post(text: "Roteiro revisado", messageType: "report"))
+            let other = try #require(hud.store.post(text: "Legendas prontas", messageType: "report"))
+            main.open(report)
+            main.present(.focus)
+            #expect(main.state.selectedItemID == nil && main.focusOrder.news.isEmpty)
+            #expect(main.focusOrder.layers.map(\.id) == [report.id, other.id])
+            let deck = TickerFocusDeck(controller: main, palette: .init(accent: TickerTheme.radar))
+            #expect(deck.handlePreviewKey(.return) == .handled && main.state.selectedItemID == report.id)
+            TickerRadarChrome.backButton(main).action()
+            #expect(main.state.selectedItemID == nil && main.focusOrder.item(at: 0)?.id == report.id)
+            main.open(other)
+            main.applyCommand(try #require(TickerHUDCommand.parse("modo foco", currentScale: 1)))
+            #expect(main.state.selectedItemID == nil && main.focusOrder.item(at: 0)?.id == other.id)
+        }
+    }
+
+    @Test func pathsShowsTheNextDecisionWithoutAClickAndNeverMarksItSeen() throws {
         try isolated { hud, _ in
             let action = TickerCardAction(id: "ok", label: "OK")
             let first = try #require(hud.store.post(text: "Primeira", interaction: .init(actions: [action])))
             let second = try #require(hud.store.post(text: "Segunda", interaction: .init(actions: [action])))
-            hud.present(.focus)
+            hud.present(.paths)
             hud.openNextDecision()
             #expect(hud.state.selectedItemID == second.id && !hud.isProtected)
             #expect(hud.store.items.allSatisfy { !$0.isRead && $0.interaction?.status == .pending })
