@@ -188,9 +188,8 @@ struct SettingsHome: View {
         guard let target = navigation.target else { return }
         // The rows of a new pane exist only on the next pass.
         Task { @MainActor in
-            let destination = target == SettingEntry.imageStudioID ? "ai-mcp" : target
             withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) {
-                reader.scrollTo(destination, anchor: destination == "ai-mcp" ? .top : .center)
+                reader.scrollTo(target, anchor: [SettingEntry.imageStudioID, "ai-mcp"].contains(target) ? .top : .center)
             }
         }
     }

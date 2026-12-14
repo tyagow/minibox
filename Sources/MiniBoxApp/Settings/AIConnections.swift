@@ -226,7 +226,7 @@ struct MCPSettings: View {
                     }
                 }
             )) {
-                if let list { runner(server, list) }
+                if let list { runner(server, list).frame(maxWidth: .infinity, alignment: .leading) }
             }
         }
     }
