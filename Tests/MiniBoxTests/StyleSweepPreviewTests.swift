@@ -12,17 +12,25 @@ import Testing
 @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MINIBOX_SWEEP_DIR"] != nil))
 struct StyleSweepPreviewTests {
     /// Window-hosted drawing: ImageRenderer leaves scroll content blank.
-    static func write(_ view: some View, _ size: NSSize, _ name: String) async throws {
+    /// `level` draws one transparency step; `blurBehind` stands for the desktop blur an offscreen window cannot sample.
+    static func write(_ view: some View, _ size: NSSize, _ name: String, level: Double? = nil, blurBehind: Bool = false,
+                      bright: Bool = false) async throws {
         let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MINIBOX_SWEEP_DIR"]))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         _ = NSApplication.shared
         let margin: CGFloat = 28
         let canvas = NSSize(width: size.width + margin * 2, height: size.height + margin * 2)
         let scene = ZStack {
-            SweepDesktop()
+            SweepDesktop(bright: bright)
+            if blurBehind {
+                SweepDesktop(bright: bright).frame(width: canvas.width, height: canvas.height).blur(radius: 18)
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous))
+            }
             view.frame(width: size.width, height: size.height)
                 .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
         }
+        .environment(\.miniboxAppearanceLevel, level)
         .frame(width: canvas.width, height: canvas.height)
         .environment(\.colorScheme, .dark)
         .sweepPreviewEnvironment()
@@ -196,9 +204,61 @@ struct StyleSweepPreviewTests {
     }
 }
 
+extension StyleSweepPreviewTests {
+    /// Ajustes › Estilo e tema: the main window, the floating Radar, a desk card and the Chat at Vidro, Fosco and Sólido.
+    @Test func themeSteps() async throws {
+        let suite = "minibox.test.theme.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        }
+        let (hud, item) = try await radar(defaults, url)
+        let metrics = hud.config.displayScale.metrics
+        let palette = TickerHUDPalette(accent: TickerTheme.radar)
+        let desk = SettingsDesk()
+        desk.navigation.open(.style)
+        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
+        let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { 0 }, problems: { 0 })
+        navigation.open(.settings)
+        let chat = ChatCoordinator()
+        chat.speak = { _, _, _ in }
+        let session = ChatCoordinator.blank()
+        session.setExplicitTitle("Onde hospedar o site")
+        session.turns = [PrismConversationTurn(prompt: "Onde hospedar o site?", markdown: "Use **hospedagem estática**. É grátis e não cai.",
+                                               isRunning: false, tier: .quickSummary)]
+        let window = chat.openFloating(with: session)
+        defer { chat.closeFloating() }
+
+        for step in MiniBoxTransparency.allCases {
+            desk.context.appearance.preset = step
+            let main = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}) { SettingsHome(navigation: desk.navigation) }
+                .environment(\.mainGlassNativeBlur, false)
+                .environment(\.miniboxScale, metrics).font(metrics.font(.body))
+            try await Self.write(main, NSSize(width: 1180, height: 780), "janela-principal-\(step.rawValue)", level: step.level, blurBehind: true, bright: true)
+            try await Self.write(TickerSurfaceView(controller: hud).environment(\.miniboxScale, metrics),
+                                 NSSize(width: 520, height: 600), "radar-flutuante-\(step.rawValue)", level: step.level, blurBehind: true, bright: true)
+            try await Self.write(DesktopCardSheet(title: "Radar · Claude Code", content: TickerDesktopReading(item: item, controller: hud, palette: palette),
+                                                  restored: true, close: {}, fit: { _ in }, resize: { _ in })
+                                    .environment(\.miniboxScale, metrics),
+                                 NSSize(width: 640, height: 640), "destacar-na-mesa-\(step.rawValue)", level: step.level, blurBehind: true, bright: true)
+            try await Self.write(ChatView(chat: chat, window: window, onMove: {}).environment(\.miniboxScale, metrics),
+                                 NSSize(width: 820, height: 600), "chat-\(step.rawValue)", level: step.level, blurBehind: true, bright: true)
+        }
+    }
+}
+
 /// An invented desktop, so translucent glass shows what it sits on. Never the real wallpaper.
 private struct SweepDesktop: View {
+    /// A light wallpaper with strong shapes, for the transparency steps: the worst case for see-through glass.
+    var bright = false
+
     var body: some View {
+        if bright { StyleSampleDesktop() } else { dusk }
+    }
+
+    private var dusk: some View {
         ZStack {
             LinearGradient(colors: [Color(red: 0.03, green: 0.10, blue: 0.20), Color(red: 0.23, green: 0.265, blue: 0.385),
                                     Color(red: 0.42, green: 0.30, blue: 0.34)], startPoint: .top, endPoint: .bottom)

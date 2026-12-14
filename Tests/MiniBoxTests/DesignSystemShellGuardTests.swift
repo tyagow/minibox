@@ -69,12 +69,65 @@ struct DesignSystemShellGuardTests {
         }
     }
 
+    // MARK: One transparency (Ajustes › Estilo e tema)
+
+    /// Files that may draw a desktop blur themselves, and why. Everything else uses `MiniBoxGlassBackdrop`.
+    static let materialFiles: [String: String] = [
+        "Sources/MiniBoxCore/MiniBoxAppearance.swift": "MiniBoxGlassBackdrop: the one backdrop, it reads MiniBoxAppearance.",
+        "Sources/MiniBoxCore/MiniBoxTheme.swift": "VisualEffectBlur itself, and the .glass tier of obsidianSurface, a card inside a window.",
+        "Sources/MiniBoxApp/MainWindowView.swift": "GlassVibrancy, drawn only by MainGlassBackdrop, which reads MiniBoxAppearance.",
+    ]
+
+    /// Files that may set a window's own opacity or color, and why. Everything else calls MiniBoxWindowShellHost.prepare.
+    static let windowOpacityFiles: [String: String] = [
+        "Sources/MiniBoxCore/MiniBoxWindowShell.swift": "MiniBoxWindowShellHost.prepare: the one place that clears a window.",
+        "Sources/MiniBoxCore/MiniBoxWindowPolicy.swift": "install gives a titled window the stage color under the system title bar.",
+        "Sources/MiniBoxApp/MainWindow.swift": "The main window is clear; MainGlassBackdrop reads MiniBoxAppearance.",
+        "Sources/SnapShotTool/CaptureOverlayWindow.swift": "The capture overlay covers the screen; it is not a glass surface.",
+        "Sources/MiniBoxCore/MiniBoxTooltip.swift": "The tooltip label panel, 97% solid at every step (MiniBoxTooltipTests).",
+        "Sources/TickerTool/TickerTheaterWindow.swift": "Theater (another lane): the opaque reading stage at every step.",
+        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": "The Theater stage window: opaque at every step.",
+    ]
+
+    /// Files that may paint the window, popover or stage colors directly, and why.
+    static let paintFiles: [String: String] = [
+        "Sources/MiniBoxCore/MiniBoxAppearance.swift": "MiniBoxGlassBackdrop lays the veil and the fill for the chosen level.",
+        "Sources/MiniBoxApp/MainWindowView.swift": "MainGlassBackdrop lays the stage veil for the chosen level.",
+        "Sources/TickerTool/TickerTheaterWindow.swift": "Theater (another lane): the opaque reading stage at every step.",
+        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": "Where the Theater stage is defined and drawn: opaque at every step.",
+    ]
+
+    static let materialPattern = #"VisualEffectBlur\(|NSVisualEffectView\(\)"#
+    static let windowOpacityPattern = #"\b(?:panel|window|win|tip|hudPanel)\.(?:isOpaque|backgroundColor)\s*="#
+    static let paintPattern = #"\b(?:VetoGlass|RadarGlass)\.(?:pane|popover)\b|TheaterGlass\.stage\b"#
+
+    @Test("No surface draws its own desktop blur: every window, panel, popover and HUD uses MiniBoxGlassBackdrop")
+    func materialsComeFromTheBackdrop() { Self.only(Self.materialPattern, in: Self.materialFiles, "a desktop blur") }
+
+    @Test("No surface sets its own window opacity: windows go through MiniBoxWindowShellHost.prepare")
+    func windowOpacityComesFromTheHost() { Self.only(Self.windowOpacityPattern, in: Self.windowOpacityFiles, "a window opacity") }
+
+    @Test("No surface paints the pane, popover or stage colors itself: it reads the transparency through the backdrop")
+    func fillsComeFromTheBackdrop() { Self.only(Self.paintPattern, in: Self.paintFiles, "a glass fill") }
+
+    static func only(_ pattern: String, in allowed: [String: String], _ what: String) {
+        let regex = Self.regex(pattern)
+        let found = Set(sources.filter { count(regex, in: $0.value) > 0 }.map(\.key))
+        for file in found.subtracting(allowed.keys).sorted() {
+            Issue.record("\(file) sets \(what) of its own: use MiniBoxGlassBackdrop, .miniBoxWindowShell() or MiniBoxWindowShellHost.prepare")
+        }
+        for file in Set(allowed.keys).subtracting(found).sorted() {
+            Issue.record("\(file) no longer sets \(what): remove it from the list in DesignSystemShellGuardTests")
+        }
+    }
+
     // MARK: Literals
 
     static let tokenFiles: Set<String> = [
         "Sources/MiniBoxCore/MiniBoxTheme.swift",
         "Sources/MiniBoxCore/MiniBoxDesignTokens.swift",
         "Sources/MiniBoxCore/MiniBoxWindowShell.swift",
+        "Sources/MiniBoxCore/MiniBoxAppearance.swift",
     ]
 
     static let colorPattern = #"\b(?:NS)?Color\((?:red|white|hue|calibratedRed|calibratedWhite|srgbRed|deviceRed|displayP3Red|hex):|\bColor\(\.sRGB,|\bSRGB\(r:"#

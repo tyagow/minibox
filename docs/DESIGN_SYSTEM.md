@@ -36,6 +36,7 @@ color, radius or spring literal (§7).
 | `MiniBoxTheme.Space`, `MiniBoxTheme.Radius` | `Sources/MiniBoxCore/MiniBoxTheme.swift:315`, `:325` | Current spacing and radius scales |
 | `MiniBoxTheme.GlassShell` | `Sources/MiniBoxCore/MiniBoxTheme.swift:542` | The main window's crystal glass |
 | `MiniBoxTheme.VetoGlass`, `MiniBoxWindowShell`, `MiniBoxWindowShellHost` | `Sources/MiniBoxCore/MiniBoxWindowShell.swift:10`, `:85`, `:144` | The navy glass of every window outside the main one (§6.4) |
+| `MiniBoxAppearance`, `MiniBoxGlassBackdrop`, `MiniBoxTransparency` | `Sources/MiniBoxCore/MiniBoxAppearance.swift:97`, `:178`, `:6` | The one transparency setting (Vidro, Fosco, Sólido) and the backdrop every surface draws (§6.5) |
 | `MiniBoxTheme.PlaceAccent`, `MiniBoxTheme.Motion`, `MiniBoxFloatingPanelLayout` | `Sources/MiniBoxCore/MiniBoxDesignTokens.swift` | Place colors, springs, floating-panel placement |
 | `MiniBoxScaleMetrics` | `Sources/MiniBoxSharedCore/MiniBoxDisplayScale.swift:27` | Text scale and density |
 | `MainGlassPalette` | `Sources/MiniBoxApp/MainWindowView.swift:85` | The glass bar and place pills (host only) |
@@ -193,11 +194,37 @@ Every surface outside the main window looks like the Radar glass (mocks A and D)
 | A toast or HUD card | `.miniAppFloatingCard(darkChrome: true)` or `VetoGlass.popover` + `GlassShell.specularRim` | The same navy |
 
 - **Reduce Transparency** turns the pane into the opaque Theater stage (`MiniBoxTheaterGlass.stage`), never into Obsidian black.
-- **Translucent off** (the Chat's “Fundo transparente”): pass `opaque: true`.
+- **Less transparency** is one app-wide setting, not a per-window flag (§6.5). The Chat's old “Fundo transparente” toggle is gone.
 - **Inside the main window** the shell is off (`isOn: false`): the main window already paints the glass behind the place.
 - `MiniBoxWindowPolicy.install` gives a titled window the same top stage color, so the system title bar matches the pane.
 - Exceptions, each with its reason, are listed in `DesignSystemShellGuardTests.windowExceptions`: the main window itself, the tooltip,
   the full-screen capture overlay, Theater and its canvas, and the round Center dot.
+
+### 6.5 Estilo e tema: one transparency for every window
+
+Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema**. The choice applies to every window at once, live.
+
+| Step | Level | What it does |
+|---|---|---|
+| Vidro | 0 | The navy pane over a `.hudWindow` blur. The desktop shows through, blurred. |
+| Fosco | 0.6 | A 60% Theater-stage veil under the pane, blur still on. The desktop almost disappears. |
+| Sólido | 1 | The opaque Theater stage under the pane, no blur. No desktop at all. |
+
+- **One store.** `MiniBoxAppearance.shared` (`@Observable`, main actor) holds `level` (0…1) under the single key
+  `minibox.appearance.transparency`. The fine slider in the Settings page sets any value between the steps.
+  The first launch moves the old keys over once and deletes them: `minibox.ticker.appearanceTheme`, `minibox.ticker.opacity`,
+  `minibox.prism.glassMode` (off becomes Sólido).
+- **One backdrop.** Every surface draws `MiniBoxGlassBackdrop(.window)` or `MiniBoxGlassBackdrop(.popover)`: the window shell,
+  the popover shell, `.miniBoxPopoverGlass()`, `.miniAppFloatingCard`, the toast, the Chat search panel, the slash menu and the
+  Radar panes. Inside a window that already has a blur, pass `blurs: false`. The main window's `MainGlassBackdrop` reads the same level.
+  Because the body reads the store, an open window changes when the setting changes, with no reopen.
+- **Reduce Transparency** (macOS Accessibility) forces Sólido. The picker is then disabled and says why.
+- **Contrast.** Every ink (primary, secondary, tertiary, filtered) stays at 4.5:1 or more over a white and a black desktop at every
+  step, on the pane, the popover and the main-window card. `MiniBoxAppearanceTests` checks each step.
+- **Quick switch.** The glass bar's style button cycles Vidro → Fosco → Sólido; ⌘K has “Trocar estilo: Vidro / Fosco / Sólido”;
+  the Chat's shortcuts popover has the same three-button picker (`MiniBoxTransparencyPicker`).
+- **Exceptions.** Theater and its canvas stay opaque (they already look like Sólido) because the Theater lane owns that code; the
+  one-line change there is to draw `MiniBoxGlassBackdrop(.window)` instead of `MiniBoxTheaterGlass.stage`. The tooltip stays 97% solid.
 
 ---
 
@@ -217,6 +244,11 @@ Add a file to the test's `guarded` list once it is moved onto tokens.
 - A file that makes an `NSWindow`, `NSPanel` or one of their subclasses must also use `.miniBoxWindowShell(`,
   `MiniBoxWindowShellHost.prepare(`, `MiniBoxDesktopCard` or `.miniAppFloatingCard(`, or be in `windowExceptions` with a reason.
 - Every `.popover(` and `.sheet(` is counted per file in `popovers`, with the glass it wears. A new one needs a line.
+- No surface draws its own desktop blur (`VisualEffectBlur(`, `NSVisualEffectView()`), sets its own window opacity
+  (`window.isOpaque =`, `panel.backgroundColor =` …) or paints the pane, popover or stage fill (`VetoGlass.pane`,
+  `VetoGlass.popover`, `TheaterGlass.stage`) outside the files listed with a reason in `materialFiles`, `windowOpacityFiles`
+  and `paintFiles`. A listed file that no longer needs its line fails too, so the lists only shrink. This is what keeps §6.5 working
+  everywhere.
 - Color literals (`Color(red:`, `NSColor(srgbRed:`, `SRGB(r:` …), `cornerRadius: <number>` and springs (`.spring(`, `.bouncy` …)
   are counted per file outside `MiniBoxTheme.swift`, `MiniBoxDesignTokens.swift` and `MiniBoxWindowShell.swift`. The counts
   (2026-12-14: 148 colors in 28 files, 159 radii in 25, 75 springs in 27) can only go down: a file over its number fails, and a
