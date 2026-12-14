@@ -129,14 +129,22 @@ enum ReplayFrameFilter {
 
 // Only the stop timestamp crosses queues. The stream queue owns the persistent encoder, writer and rotation.
 final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    static let defaultSegmentDuration: TimeInterval = 30
+
+    static func segmentDuration(forRetentionMinutes minutes: Int) -> TimeInterval {
+        minutes <= 1 ? 15 : defaultSegmentDuration
+    }
+
     let queue: DispatchQueue
     let display: ReplayDisplay
+    let segmentDuration: TimeInterval
     private let folder: URL
     private let store: ReplayRingBufferStore
     private let generation: Int
     private let failed: @Sendable (Error) -> Void
     private let telemetry: ReplayPipelineTelemetry?
     private let scheduleWallClockRotation: Bool
+    private var rotationTimer: DispatchSourceTimer?
     private var encoder: ReplayHEVCEncoder?
     private var writer: ReplaySegmentWriter?
     private var submittedFramesInSegment = 0
@@ -149,16 +157,22 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var stopped: Bool { haltedAt.withLock { $0 != nil } }
 
     init(display: ReplayDisplay, folder: URL, store: ReplayRingBufferStore, generation: Int,
+         segmentDuration: TimeInterval = ReplayDisplayPipeline.defaultSegmentDuration,
          telemetry: ReplayPipelineTelemetry? = nil, scheduleWallClockRotation: Bool = true,
          failed: @escaping @Sendable (Error) -> Void) {
         self.queue = DispatchQueue(label: "minibox.snapshot.replay.video.\(display.displayID)", qos: .utility)
         self.display = display
+        self.segmentDuration = max(5, segmentDuration)
         self.folder = folder
         self.store = store
         self.generation = generation
         self.telemetry = telemetry
         self.scheduleWallClockRotation = scheduleWallClockRotation
         self.failed = failed
+    }
+
+    deinit {
+        rotationTimer?.cancel()
     }
 
     func updateTargetFrameRate(_ fps: Int) {
@@ -197,7 +211,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
 
         do {
-            if let writer, now.timeIntervalSince(writer.start) >= 15 { rotate(now: now) }
+            if let writer, now.timeIntervalSince(writer.start) >= segmentDuration { rotate(now: now) }
 
             let pts = sample.presentationTimeStamp
             // Fast path 1: ScreenCaptureKit explicitly reported zero dirty rects and current segment already has a keyframe.
@@ -249,9 +263,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
                 submittedFramesInSegment = 0
                 isFirstFrameInSegment = true
                 if scheduleWallClockRotation {
-                    queue.asyncAfter(deadline: .now() + 15) { [weak self, weak next] in
-                        if let self, let next, self.writer === next { self.rotate() }
-                    }
+                    armRotationTimer(for: next)
                 }
             }
 
@@ -277,10 +289,30 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
     }
 
+    private func armRotationTimer(for expectedWriter: ReplaySegmentWriter) {
+        let timer: DispatchSourceTimer
+        if let existing = rotationTimer {
+            timer = existing
+        } else {
+            let created = DispatchSource.makeTimerSource(queue: queue)
+            rotationTimer = created
+            created.resume()
+            timer = created
+        }
+        timer.setEventHandler { [weak self, weak expectedWriter] in
+            if let self, let expectedWriter, self.writer === expectedWriter {
+                self.rotate()
+            }
+        }
+        // Coalesce across displays with 2s leeway to minimize idle timer wakeups.
+        timer.schedule(deadline: .now() + segmentDuration, leeway: .seconds(2))
+    }
+
     private func rotate(now: Date = Date()) {
         guard let current = writer else { return }
         writer = nil
         submittedFramesInSegment = 0
+        rotationTimer?.setEventHandler {}
         telemetry?.recordRotation()
         do {
             try encoder?.flushAndDetachWriter()
@@ -320,6 +352,8 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
             queue.async { [self] in
                 rotate(now: now)
                 if releaseEncoder {
+                    rotationTimer?.cancel()
+                    rotationTimer = nil
                     encoder?.invalidate()
                     encoder = nil
                 }

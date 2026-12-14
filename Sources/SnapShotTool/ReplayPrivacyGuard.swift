@@ -64,6 +64,12 @@ final class ReplayPrivacyGuard: NSObject {
     }
 
     @objc private func receive(_ notification: Notification) {
+        if notification.name == NSWorkspace.didLaunchApplicationNotification,
+           let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+           app.activationPolicy == .prohibited {
+            // Background helper/daemon processes have no GUI windows and never need a filter refresh.
+            return
+        }
         switch notification.name {
         case NSWorkspace.willSleepNotification: sleeping = true
         case NSWorkspace.didWakeNotification: sleeping = false

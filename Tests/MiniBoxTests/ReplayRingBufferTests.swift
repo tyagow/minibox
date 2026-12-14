@@ -87,4 +87,38 @@ struct ReplayRingBufferTests {
             #expect(desk.navigation.results(query).contains { $0.id == "replay" && $0.pane == .snapshot })
         }
     }
+
+    @Test func ringBufferAmortizedO1EvictionAndOutOfOrderInsertions() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("minibox-ring-o1-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplayRingBufferStore(baseURL: root, retentionMinutes: 10)
+        let now = Date()
+
+        // Publish 150 segments including out-of-order end timestamps across 3 displays.
+        for i in 0..<150 {
+            let display = "d\(i % 3)"
+            let temp = try await store.prepare(display).appendingPathComponent("s\(i).partial.mov")
+            try Data([UInt8(i & 0xFF), 1, 2, 3]).write(to: temp)
+            // Older segments from -500s to -50s, with slight out-of-order jitter.
+            let jitter = Double((i % 5) - 2)
+            let end = now.addingTimeInterval(-500.0 + Double(i) * 3.0 + jitter)
+            try await store.publish(tempURL: temp, displayID: display, start: end.addingTimeInterval(-30), end: end, generation: 0)
+        }
+
+        #expect(await store.segmentCount == 150)
+        #expect(await store.bytesOnDisk == 600)
+        let firstOldest = try #require(await store.oldestSegmentEnd)
+        let delay = try #require(await store.nextExpirationDelay(retentionMinutes: 10, now: now))
+        #expect(abs(delay - firstOldest.addingTimeInterval(600).timeIntervalSince(now)) < 0.01)
+
+        // Evict down to 3 minutes -> should drop all segments with end <= now - 180s and trigger ring compaction.
+        try await store.evict(retentionMinutes: 3, now: now)
+        let remaining = await store.segments()
+        #expect(!remaining.isEmpty && remaining.count < 70)
+        #expect(remaining.allSatisfy { $0.end > now.addingTimeInterval(-180) })
+        #expect(await store.bytesOnDisk == Int64(remaining.count * 4))
+        // Verify segmentDuration heuristic
+        #expect(ReplayDisplayPipeline.segmentDuration(forRetentionMinutes: 1) == 15)
+        #expect(ReplayDisplayPipeline.segmentDuration(forRetentionMinutes: 5) == 30)
+    }
 }

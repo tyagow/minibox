@@ -26,9 +26,11 @@ final class ScreenReplayRecorder {
         return config
     }
 
-    func start(store: ReplayRingBufferStore, blocked: Set<String>,
+    func start(store: ReplayRingBufferStore, blocked: Set<String>, retentionMinutes: Int = 5, fps: Int = 2,
                failed: @escaping @Sendable (Error) -> Void) async throws -> [ReplayDisplay] {
         guard CGPreflightScreenCaptureAccess() else { throw ReplayError.permission }
+        targetFPS = max(1, fps)
+        let segmentDuration = ReplayDisplayPipeline.segmentDuration(forRetentionMinutes: retentionMinutes)
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard !halted else { throw CancellationError() }
         // New processes are invisible until the launch notification refreshes this list.
@@ -44,7 +46,9 @@ final class ScreenReplayRecorder {
                                         name: screen?.localizedName ?? "Tela \(source.displayID)", width: size.width, height: size.height)
             let folder = try await store.prepare(display.id)
             guard !halted else { throw CancellationError() }
-            let pipeline = ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: generation, failed: failed)
+            let pipeline = ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: generation,
+                                                 segmentDuration: segmentDuration, failed: failed)
+            pipeline.updateTargetFrameRate(targetFPS)
             let filter = SCContentFilter(display: source, including: included, exceptingWindows: [])
             let config = Self.makeStreamConfiguration(display: display, fps: targetFPS)
             let stream = SCStream(filter: filter, configuration: config, delegate: pipeline)

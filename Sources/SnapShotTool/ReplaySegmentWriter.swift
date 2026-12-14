@@ -120,7 +120,7 @@ final class ReplayHEVCEncoder: @unchecked Sendable {
     static let defaultQuality: Float = 0.28      // Constant quality (VFR-safe; avoids ABR inflation on sparse frames)
     static let defaultMaxBytesPerSecond = 25_000 // ~200 kbps ceiling on heavy motion
     static let defaultKeyFrameInterval = 8       // Cap decode chain at <= 8 encoded frames for fast scrub
-    static let defaultKeyFrameDuration = 15.0    // Don't force redundant IDRs across VFR static gaps within a segment
+    static let defaultKeyFrameDuration = 30.0    // Don't force redundant IDRs across VFR static gaps within a segment
 
     private static let forceKeyFrameOptions: CFDictionary = [
         kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue!

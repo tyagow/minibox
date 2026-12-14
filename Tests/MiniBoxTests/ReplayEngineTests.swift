@@ -33,6 +33,7 @@ struct ReplayEngineTests {
             folder: folder,
             store: store,
             generation: 0,
+            segmentDuration: 15,
             telemetry: telemetry,
             scheduleWallClockRotation: false,
             failed: { error in Issue.record("Unexpected pipeline error: \(error)") }

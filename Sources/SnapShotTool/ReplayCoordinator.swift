@@ -15,6 +15,7 @@ public final class ReplayCoordinator {
     private var startup: Task<Void, Error>?
     private var transition: Task<Void, Error>?
     private var maintenance: Task<Void, Never>?
+    private var bootstrapped = false
     private(set) var revision = 0
     private(set) var indexRevision = 0
     private var paused: String?
@@ -22,7 +23,8 @@ public final class ReplayCoordinator {
     private init() {}
 
     public func bootstrap() {
-        guard maintenance == nil, !ReplayPrivacyGuard.suppressed else { return }
+        guard !bootstrapped, !ReplayPrivacyGuard.suppressed else { return }
+        bootstrapped = true
         privacy.blockedBundleIDs = settings.blockedBundleIDs
         privacy.changed = { [weak self] name in self?.handle(name) }
         privacy.observe()
@@ -30,13 +32,38 @@ public final class ReplayCoordinator {
             try await store.evict(retentionMinutes: settings.minutes)
             try await store.restore()
             bytesOnDisk = await store.bytesOnDisk
+            scheduleMaintenanceIfNeeded()
         }
         restart()
+    }
+
+    /// Demand-driven coalesced eviction timer: 0 wakeups when off & empty; sleeps until the oldest segment expires.
+    private func scheduleMaintenanceIfNeeded() {
+        maintenance?.cancel()
+        maintenance = nil
+        guard settings.enabled || bytesOnDisk > 0 else { return }
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 guard let self else { return }
-                if self.settings.enabled || self.bytesOnDisk > 0 { await self.trim() }
+                let delay: TimeInterval
+                if let nextExpire = await self.store.nextExpirationDelay(retentionMinutes: self.settings.minutes) {
+                    delay = max(15.0, nextExpire + 1.0)
+                } else if self.settings.enabled {
+                    delay = max(30.0, Double(self.settings.minutes * 60))
+                } else {
+                    return
+                }
+                do {
+                    try await Task.sleep(for: .seconds(delay), tolerance: .seconds(5))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                if self.settings.enabled || self.bytesOnDisk > 0 {
+                    await self.trim()
+                } else {
+                    return
+                }
             }
         }
     }
@@ -47,10 +74,11 @@ public final class ReplayCoordinator {
         self.settings = settings
         settings.save(to: .standard)
         privacy.blockedBundleIDs = settings.blockedBundleIDs
-        if maintenance == nil { bootstrap(); return }
+        if !bootstrapped { bootstrap(); return }
         if old.minutes != settings.minutes { Task { await trim() } }
         if case .failed = state { restart() }
         else if old.enabled != settings.enabled || old.blockedBundleIDs != settings.blockedBundleIDs { restart() }
+        scheduleMaintenanceIfNeeded()
     }
 
     private func trim() async {
@@ -83,8 +111,23 @@ public final class ReplayCoordinator {
         let sleep = name == NSWorkspace.willSleepNotification || name == NSWorkspace.screensDidSleepNotification
         if sleep && settings.wipeOnSleep {
             restart(wipe: true)
-        } else if settings.enabled && (privacy.pauseReason != paused || name == NSApplication.didChangeScreenParametersNotification
-                                      || name == NSWorkspace.didLaunchApplicationNotification) {
+        } else if name == NSWorkspace.didLaunchApplicationNotification {
+            if settings.enabled && privacy.pauseReason != paused {
+                restart()
+                return
+            }
+            // Update include-only SCContentFilter in place instead of tearing down streams & HEVC encoders.
+            guard settings.enabled, state == .recording else { return }
+            let token = revision
+            Task { @MainActor [weak self] in
+                guard let self, self.revision == token, let recorder = self.recorder else { return }
+                do {
+                    try await recorder.refreshContentFilters(blocked: self.settings.blockedBundleIDs)
+                } catch {
+                    if self.revision == token { self.restart() }
+                }
+            }
+        } else if settings.enabled && (privacy.pauseReason != paused || name == NSApplication.didChangeScreenParametersNotification) {
             restart()
         }
     }
@@ -124,7 +167,8 @@ public final class ReplayCoordinator {
                 if let paused { state = .paused(paused); return }
                 let engine = ScreenReplayRecorder()
                 recorder = engine
-                let screens = try await engine.start(store: store, blocked: settings.blockedBundleIDs) { [weak self] error in
+                let screens = try await engine.start(store: store, blocked: settings.blockedBundleIDs,
+                                                     retentionMinutes: settings.minutes) { [weak self] error in
                     Task { @MainActor in
                         guard let self, self.revision == token else { return }
                         self.restart(failure: error.localizedDescription)
@@ -133,6 +177,7 @@ public final class ReplayCoordinator {
                 guard token == revision else { return }
                 displays = screens
                 state = .recording
+                scheduleMaintenanceIfNeeded()
             } catch {
                 guard token == revision else { return }
                 await recorder?.stop()
