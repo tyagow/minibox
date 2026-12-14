@@ -478,9 +478,9 @@ struct ReplayEngineTests {
         #expect(ReplayKeyframeIndex.shared.bytesIndexed(under: root) == 0)
     }
 
-    private struct SendableSampleBox: @unchecked Sendable { let sample: CMSampleBuffer }
+    struct SendableSampleBox: @unchecked Sendable { let sample: CMSampleBuffer }
 
-    private static func makeSolid420vBuffer(width: Int, height: Int, luma: UInt8, cb: UInt8, cr: UInt8) throws -> CVPixelBuffer {
+    static func makeSolid420vBuffer(width: Int, height: Int, luma: UInt8, cb: UInt8, cr: UInt8) throws -> CVPixelBuffer {
         var pb: CVPixelBuffer?
         let attrs: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
         let rc = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attrs as CFDictionary, &pb)
@@ -504,7 +504,7 @@ struct ReplayEngineTests {
         return buffer
     }
 
-    private static func makeSample(_ pb: CVPixelBuffer, pts: CMTime, status: SCFrameStatus, dirtyRects: [CGRect]? = nil) throws -> CMSampleBuffer {
+    static func makeSample(_ pb: CVPixelBuffer, pts: CMTime, status: SCFrameStatus, dirtyRects: [CGRect]? = nil) throws -> CMSampleBuffer {
         var desc: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pb, formatDescriptionOut: &desc) == noErr,
               let desc else { throw ReplayError.writing }

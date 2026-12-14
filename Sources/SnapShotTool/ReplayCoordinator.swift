@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Observation
 
@@ -30,6 +31,7 @@ public final class ReplayCoordinator {
     private let privacy = ReplayPrivacyGuard()
     private let store: ReplayRingBufferStore
     var cursor: ReplayCursorTimeline { store.cursor }
+    var cacheRoot: URL { store.baseURL }
     private(set) var liveFrames: [UInt32: ReplayLiveFrames] = [:]
 
     private func connect(_ pipelines: [ReplayDisplayPipeline]) {
@@ -60,7 +62,10 @@ public final class ReplayCoordinator {
         defaults = .standard
         userPaused = UserDefaults.standard.bool(forKey: Self.pauseKey)
         syntheticPipelines = nil
-        self.store = ReplayRingBufferStore()
+        // A test process must never index, evict or wipe the owner's real recording.
+        self.store = ReplayPrivacyGuard.suppressed
+            ? ReplayRingBufferStore(baseURL: URL.temporaryDirectory.appending(path: "minibox.test.replay.\(UUID().uuidString)"))
+            : ReplayRingBufferStore()
         self.isIsolatedForTesting = false
     }
 
@@ -126,9 +131,10 @@ public final class ReplayCoordinator {
         privacy.blockedBundleIDs = settings.blockedBundleIDs
         privacy.changed = { [weak self] name in self?.handle(name) }
         privacy.observe()
+        // A failed launch scan must not fail every later restart: recording works without old movies.
         startup = Task {
-            try await store.evict(retentionMinutes: settings.minutes)
-            try await store.restore()
+            try? await store.evict(retentionMinutes: settings.minutes)
+            try? await store.restore()
             bytesOnDisk = await store.bytesOnDisk
             scheduleMaintenanceIfNeeded()
         }
@@ -185,12 +191,14 @@ public final class ReplayCoordinator {
     private func trim() async {
         let token = revision
         do {
+            // Reconcile with the disk: drop movies removed behind our back, discard orphan partials.
+            try? await store.restore()
             try await store.evict(retentionMinutes: settings.minutes)
             cursor.trim(before: Date().addingTimeInterval(-Double(settings.minutes * 60)))
             bytesOnDisk = await store.bytesOnDisk
             indexRevision = await store.indexRevision
         } catch {
-            if token == revision { restart(failure: error.localizedDescription) }
+            if token == revision { restart(failure: Self.message(for: error)) }
         }
     }
 
@@ -310,7 +318,7 @@ public final class ReplayCoordinator {
                     try await store.clear()
                     startup = nil
                 } catch {
-                    if token == revision { state = .failed(error.localizedDescription) }
+                    if token == revision { state = .failed(Self.message(for: error)) }
                     throw error
                 }
             }
@@ -357,7 +365,7 @@ public final class ReplayCoordinator {
                                                      retentionMinutes: settings.minutes, fps: initialFPS) { [weak self] error in
                     Task { @MainActor in
                         guard let self, self.revision == token else { return }
-                        self.restart(failure: error.localizedDescription)
+                        self.restart(failure: Self.message(for: error))
                     }
                 }
                 guard token == revision else { return }
@@ -369,11 +377,22 @@ public final class ReplayCoordinator {
                 guard token == revision else { return }
                 await recorder?.stop()
                 recorder = nil
-                if token == revision { state = .failed(error.localizedDescription) }
+                if token == revision { state = .failed(Self.message(for: error)) }
             }
         }
         transition = next
         return next
+    }
+
+    /// Text for the Replay screen. File-system and movie-writer errors name private cache paths in
+    /// system wording ("o arquivo … não existe"); the owner sees one plain sentence instead.
+    static func message(for error: Error) -> String {
+        if let replay = error as? ReplayError, let text = replay.errorDescription { return text }
+        let domain = (error as NSError).domain
+        if domain == NSCocoaErrorDomain || domain == NSPOSIXErrorDomain || domain == AVFoundationErrorDomain {
+            return ReplayError.writing.errorDescription ?? ""
+        }
+        return error.localizedDescription
     }
 
     public func clear() async throws {

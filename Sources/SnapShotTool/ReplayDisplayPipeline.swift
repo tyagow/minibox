@@ -338,7 +338,10 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
                                         end: end, generation: generation, keyframes: current.keyframes,
                                         telemetry: telemetry)
             } catch {
+                // A movie that left the disk while closing costs one segment, not the whole Replay.
+                let vanished = !FileManager.default.fileExists(atPath: current.url.path)
                 try? FileManager.default.removeItem(at: current.url)
+                if vanished { return }
                 failed(error)
                 throw error
             }

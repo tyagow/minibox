@@ -116,9 +116,21 @@ final class ReplayPrivacyGuard: NSObject {
     static let screenSaverDidStopNotification = Notification.Name("com.apple.screensaver.didstop")
     static let powerSourceDidChangeNotification = Notification.Name("minibox.snapshot.replay.powerSourceDidChange")
 
+    /// True in any test process. `swift test` runs Swift Testing in `swiftpm-testing-helper`
+    /// without `XCTestConfigurationFilePath`; missing it let every test run bootstrap the shared
+    /// coordinator on the real `~/Library/Caches/Veto/Replay` and unlink the installed app's
+    /// in-progress `.partial.mov` files, which then failed to publish ("o arquivo não existe").
     static var suppressed: Bool {
-        let env = ProcessInfo.processInfo.environment
-        return env["XCTestConfigurationFilePath"] != nil || env["MINIBOX_QUIET_TESTS"] == "1"
+        let info = ProcessInfo.processInfo
+        let env = info.environment
+        let name = info.processName.lowercased()
+        return env["XCTestConfigurationFilePath"] != nil
+            || env["XCTestBundlePath"] != nil
+            || env["SWIFT_TESTING_ENABLED"] != nil
+            || env["MINIBOX_QUIET_TESTS"] == "1"
+            || name.contains("xctest")
+            || name.contains("testing-helper")
+            || name.hasSuffix("packagetests")
     }
 
     // Settings can extend protection, but a deleted default must never expose a password manager.
