@@ -10,19 +10,65 @@ public final class ReplayCoordinator {
     public private(set) var bytesOnDisk: Int64 = 0
 
     private let privacy = ReplayPrivacyGuard()
-    private let store = ReplayRingBufferStore()
+    private let store: ReplayRingBufferStore
+    private let isIsolatedForTesting: Bool
     private var recorder: ScreenReplayRecorder?
     private var startup: Task<Void, Error>?
     private var transition: Task<Void, Error>?
     private var maintenance: Task<Void, Never>?
+    private var idleMonitor: Task<Void, Never>?
+    private var bootstrapped = false
     private(set) var revision = 0
     private(set) var indexRevision = 0
     private var paused: String?
+    private var activeFPS = 2
 
-    private init() {}
+    private init() {
+        self.store = ReplayRingBufferStore()
+        self.isIsolatedForTesting = false
+    }
+
+    /// Isolated coordinator bound to a temporary store for deterministic lifecycle & privacy tests.
+    /// Never writes UserDefaults, never registers system observers, and never opens ScreenCaptureKit streams.
+    init(isolatedStore: ReplayRingBufferStore, initialSettings: ReplaySettings = ReplaySettings(enabled: true)) {
+        self.store = isolatedStore
+        self.settings = initialSettings
+        self.isIsolatedForTesting = true
+        self.bootstrapped = true
+        self.state = initialSettings.enabled ? .recording : .off
+        self.privacy.blockedBundleIDs = initialSettings.blockedBundleIDs
+        self.privacy.changed = { [weak self] name in self?.handle(name) }
+    }
+
+    private func purgeInMemoryScrubCaches() {
+        ReplayKeyframeIndex.shared.removeAll(under: store.baseURL)
+        ReplayHardwareKeyframeDecoder.shared.purge()
+    }
+
+    func receiveNotificationForTesting(_ notification: Notification) async {
+        precondition(isIsolatedForTesting)
+        privacy.receive(notification)
+        _ = try? await transition?.value
+    }
+
+    func applySettingsForTesting(_ newSettings: ReplaySettings) async {
+        precondition(isIsolatedForTesting)
+        let old = self.settings
+        self.settings = newSettings
+        privacy.blockedBundleIDs = newSettings.blockedBundleIDs
+        if !newSettings.enabled {
+            purgeInMemoryScrubCaches()
+        }
+        if case .failed = state {
+            _ = try? await restart().value
+        } else if old.enabled != newSettings.enabled || old.blockedBundleIDs != newSettings.blockedBundleIDs {
+            _ = try? await restart().value
+        }
+    }
 
     public func bootstrap() {
-        guard maintenance == nil, !ReplayPrivacyGuard.suppressed else { return }
+        guard !bootstrapped, !ReplayPrivacyGuard.suppressed else { return }
+        bootstrapped = true
         privacy.blockedBundleIDs = settings.blockedBundleIDs
         privacy.changed = { [weak self] name in self?.handle(name) }
         privacy.observe()
@@ -30,13 +76,38 @@ public final class ReplayCoordinator {
             try await store.evict(retentionMinutes: settings.minutes)
             try await store.restore()
             bytesOnDisk = await store.bytesOnDisk
+            scheduleMaintenanceIfNeeded()
         }
         restart()
+    }
+
+    /// Demand-driven coalesced eviction timer: 0 wakeups when off & empty; sleeps until the oldest segment expires.
+    private func scheduleMaintenanceIfNeeded() {
+        maintenance?.cancel()
+        maintenance = nil
+        guard settings.enabled || bytesOnDisk > 0 else { return }
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 guard let self else { return }
-                if self.settings.enabled || self.bytesOnDisk > 0 { await self.trim() }
+                let delay: TimeInterval
+                if let nextExpire = await self.store.nextExpirationDelay(retentionMinutes: self.settings.minutes) {
+                    delay = max(15.0, nextExpire + 1.0)
+                } else if self.settings.enabled {
+                    delay = max(30.0, Double(self.settings.minutes * 60))
+                } else {
+                    return
+                }
+                do {
+                    try await Task.sleep(for: .seconds(delay), tolerance: .seconds(5))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                if self.settings.enabled || self.bytesOnDisk > 0 {
+                    await self.trim()
+                } else {
+                    return
+                }
             }
         }
     }
@@ -47,10 +118,14 @@ public final class ReplayCoordinator {
         self.settings = settings
         settings.save(to: .standard)
         privacy.blockedBundleIDs = settings.blockedBundleIDs
-        if maintenance == nil { bootstrap(); return }
+        if !settings.enabled {
+            purgeInMemoryScrubCaches()
+        }
+        if !bootstrapped { bootstrap(); return }
         if old.minutes != settings.minutes { Task { await trim() } }
         if case .failed = state { restart() }
         else if old.enabled != settings.enabled || old.blockedBundleIDs != settings.blockedBundleIDs { restart() }
+        scheduleMaintenanceIfNeeded()
     }
 
     private func trim() async {
@@ -68,7 +143,9 @@ public final class ReplayCoordinator {
         if name == NSApplication.willTerminateNotification {
             revision += 1
             maintenance?.cancel()
+            idleMonitor?.cancel()
             recorder?.halt()
+            purgeInMemoryScrubCaches()
             // Termination does not wait for a main-actor Task.
             if settings.wipeOnQuit {
                 let done = DispatchSemaphore(value: 0)
@@ -80,12 +157,78 @@ public final class ReplayCoordinator {
             }
             return
         }
-        let sleep = name == NSWorkspace.willSleepNotification || name == NSWorkspace.screensDidSleepNotification
+        let sleep = name == NSWorkspace.willSleepNotification
+            || name == NSWorkspace.screensDidSleepNotification
+        let privacyPauseEvent = sleep
+            || name == ReplayPrivacyGuard.screenLockedNotification
+            || name == ReplayPrivacyGuard.screenSaverDidStartNotification
+            || name == NSWorkspace.sessionDidResignActiveNotification
+        if privacyPauseEvent {
+            purgeInMemoryScrubCaches()
+        }
         if sleep && settings.wipeOnSleep {
             restart(wipe: true)
-        } else if settings.enabled && (privacy.pauseReason != paused || name == NSApplication.didChangeScreenParametersNotification
-                                      || name == NSWorkspace.didLaunchApplicationNotification) {
+        } else if name == ProcessInfo.thermalStateDidChangeNotification
+                    || name == Notification.Name.NSProcessInfoPowerStateDidChange
+                    || name == ReplayPrivacyGuard.powerSourceDidChangeNotification {
+            reconcilePowerAndIdle()
+        } else if name == NSWorkspace.didLaunchApplicationNotification {
+            if settings.enabled && privacy.pauseReason != paused {
+                restart()
+                return
+            }
+            // Update include-only SCContentFilter in place instead of tearing down streams & HEVC encoders.
+            guard settings.enabled, state == .recording else { return }
+            let token = revision
+            Task { @MainActor [weak self] in
+                guard let self, self.revision == token, let recorder = self.recorder else { return }
+                do {
+                    try await recorder.refreshContentFilters(blocked: self.settings.blockedBundleIDs)
+                } catch {
+                    if self.revision == token { self.restart() }
+                }
+            }
+        } else if settings.enabled && (privacy.pauseReason != paused || name == NSApplication.didChangeScreenParametersNotification) {
             restart()
+        }
+    }
+
+    /// Updates frame rate (2 fps <-> 1 fps) in place on thermal/battery/idle changes,
+    /// or pauses/resumes when crossing a power/idle/lock pause boundary.
+    private func reconcilePowerAndIdle() {
+        guard settings.enabled else { return }
+        let newPause = privacy.pauseReason
+        if newPause != paused {
+            restart()
+            return
+        }
+        guard state == .recording else { return }
+        let desiredFPS = privacy.targetFPS
+        if desiredFPS != activeFPS {
+            activeFPS = desiredFPS
+            let token = revision
+            Task { @MainActor [weak self] in
+                guard let self, self.revision == token else { return }
+                await self.recorder?.updateTargetFrameRate(desiredFPS)
+            }
+        }
+    }
+
+    /// Low-frequency (30s coalesced, 10s leeway) HID idle check, active only when Replay is enabled.
+    private func scheduleIdleMonitorIfNeeded() {
+        idleMonitor?.cancel()
+        idleMonitor = nil
+        guard settings.enabled else { return }
+        idleMonitor = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(30), tolerance: .seconds(10))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, let self, self.settings.enabled else { return }
+                self.reconcilePowerAndIdle()
+            }
         }
     }
 
@@ -119,12 +262,32 @@ public final class ReplayCoordinator {
                 try await startup?.value
                 guard token == revision else { return }
                 if let failure { state = .failed(failure); return }
-                guard settings.enabled else { state = .off; return }
+                guard settings.enabled else {
+                    purgeInMemoryScrubCaches()
+                    state = .off
+                    scheduleIdleMonitorIfNeeded()
+                    scheduleMaintenanceIfNeeded()
+                    return
+                }
                 paused = privacy.pauseReason
-                if let paused { state = .paused(paused); return }
+                if let paused {
+                    purgeInMemoryScrubCaches()
+                    state = .paused(paused)
+                    if !isIsolatedForTesting {
+                        scheduleIdleMonitorIfNeeded()
+                    }
+                    return
+                }
+                if isIsolatedForTesting {
+                    state = .recording
+                    return
+                }
+                let initialFPS = privacy.targetFPS
+                activeFPS = initialFPS
                 let engine = ScreenReplayRecorder()
                 recorder = engine
-                let screens = try await engine.start(store: store, blocked: settings.blockedBundleIDs) { [weak self] error in
+                let screens = try await engine.start(store: store, blocked: settings.blockedBundleIDs,
+                                                     retentionMinutes: settings.minutes, fps: initialFPS) { [weak self] error in
                     Task { @MainActor in
                         guard let self, self.revision == token else { return }
                         self.restart(failure: error.localizedDescription)
@@ -133,6 +296,8 @@ public final class ReplayCoordinator {
                 guard token == revision else { return }
                 displays = screens
                 state = .recording
+                scheduleMaintenanceIfNeeded()
+                scheduleIdleMonitorIfNeeded()
             } catch {
                 guard token == revision else { return }
                 await recorder?.stop()

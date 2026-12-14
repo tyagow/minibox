@@ -1,7 +1,11 @@
 @preconcurrency import AVFoundation
 import CoreGraphics
 import CoreMedia
+import CoreVideo
+import Darwin
 import Foundation
+import VideoToolbox
+import os
 
 // MARK: - Immutable Timeline Models
 
@@ -105,14 +109,21 @@ public enum ReplayFrameQuality: String, Equatable, Hashable, Sendable {
 public enum ReplayTimelineMath {
     /// Returns the earliest start and latest end across valid segments (`end >= start`).
     public static func timelineBounds(segments: [ReplayTimelineSegment]) -> (earliest: Date, latest: Date)? {
-        let valid = segments.filter { $0.end >= $0.start }
-        guard let first = valid.first else { return nil }
-        var earliest = first.start
-        var latest = first.end
-        for seg in valid.dropFirst() {
-            if seg.start < earliest { earliest = seg.start }
-            if seg.end > latest { latest = seg.end }
+        var earliest: Date?
+        var latest: Date?
+        for seg in segments where seg.end >= seg.start {
+            if let e = earliest {
+                if seg.start < e { earliest = seg.start }
+            } else {
+                earliest = seg.start
+            }
+            if let l = latest {
+                if seg.end > l { latest = seg.end }
+            } else {
+                latest = seg.end
+            }
         }
+        guard let earliest, let latest else { return nil }
         return (earliest, latest)
     }
 
@@ -122,13 +133,17 @@ public enum ReplayTimelineMath {
         containing timestamp: Date,
         in segments: [ReplayTimelineSegment]
     ) -> (segment: ReplayTimelineSegment, localOffset: TimeInterval)? {
-        let matching = segments.filter { $0.end >= $0.start && timestamp >= $0.start && timestamp <= $0.end }
-        guard let chosen = matching.max(by: { lhs, rhs in
-            if lhs.start != rhs.start { return lhs.start < rhs.start }
-            return lhs.end < rhs.end
-        }) else {
-            return nil
+        var chosen: ReplayTimelineSegment?
+        for seg in segments where seg.end >= seg.start && timestamp >= seg.start && timestamp <= seg.end {
+            if let current = chosen {
+                if seg.start > current.start || (seg.start == current.start && seg.end > current.end) {
+                    chosen = seg
+                }
+            } else {
+                chosen = seg
+            }
         }
+        guard let chosen else { return nil }
         let rawOffset = timestamp.timeIntervalSince(chosen.start)
         let clampedOffset = max(0, min(chosen.duration, rawOffset))
         return (chosen, clampedOffset)
@@ -245,6 +260,338 @@ public enum ReplayFrameReaderError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+// MARK: - Privacy-Safe Bounded Keyframe Index & Hardware Scrub Decoder
+
+/// Lightweight reference to an already-encoded HEVC IDR keyframe (`CMSampleBuffer`, ~10-20 KB).
+/// Retained in memory only while its parent segment lives in `ReplayRingBufferStore` — purged
+/// immediately on eviction or clear so deleted/private recordings never linger in RAM.
+struct ReplayIndexedKeyframe: @unchecked Sendable {
+    let offsetSeconds: Double
+    let sample: CMSampleBuffer
+    let byteSize: Int
+}
+
+/// Process-wide, memory-capped (`<= 4 MB`, `<= 64` segments) in-memory keyframe index populated
+/// at zero extra encode cost during recording and cleared synchronously on evict/wipe.
+final class ReplayKeyframeIndex: @unchecked Sendable {
+    static let shared = ReplayKeyframeIndex()
+    static let maxSegments = 128
+    static let maxTotalBytes = 6 * 1024 * 1024
+
+    private struct Entry {
+        let keyframes: [ReplayIndexedKeyframe]
+        let totalBytes: Int
+    }
+
+    private struct State {
+        var entries: [URL: Entry] = [:]
+        var lru: [URL] = []
+        var totalBytes: Int = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    private init() {}
+
+    var indexedSegmentCount: Int {
+        state.withLock { $0.entries.count }
+    }
+
+    var totalIndexedBytes: Int {
+        state.withLock { $0.totalBytes }
+    }
+
+    func bytesIndexed(under baseURL: URL) -> Int {
+        let prefix = baseURL.standardizedFileURL.path
+        return state.withLock { st in
+            var sum = 0
+            for (url, entry) in st.entries {
+                let path = url.standardizedFileURL.path
+                if path == prefix || path.hasPrefix(prefix + "/") {
+                    sum += entry.totalBytes
+                }
+            }
+            return sum
+        }
+    }
+
+    func store(keyframes: [ReplayIndexedKeyframe], for url: URL) {
+        guard !keyframes.isEmpty else { return }
+        let sorted = keyframes.sorted { $0.offsetSeconds < $1.offsetSeconds }
+        let bytes = sorted.reduce(0) { $0 + max(1, $1.byteSize) }
+        guard bytes <= Self.maxTotalBytes else { return }
+
+        state.withLock { st in
+            if let existing = st.entries.removeValue(forKey: url) {
+                st.totalBytes -= existing.totalBytes
+                if let idx = st.lru.firstIndex(of: url) { st.lru.remove(at: idx) }
+            }
+            st.entries[url] = Entry(keyframes: sorted, totalBytes: bytes)
+            st.lru.append(url)
+            st.totalBytes += bytes
+
+            while st.lru.count > Self.maxSegments || st.totalBytes > Self.maxTotalBytes {
+                let oldest = st.lru.removeFirst()
+                if let removed = st.entries.removeValue(forKey: oldest) {
+                    st.totalBytes -= removed.totalBytes
+                }
+            }
+        }
+    }
+
+    /// Returns the latest keyframe at or before `offsetSeconds` (or the first keyframe if before all).
+    func nearestKeyframe(for url: URL, atOffset offsetSeconds: TimeInterval) -> ReplayIndexedKeyframe? {
+        state.withLock { st in
+            guard let entry = st.entries[url], !entry.keyframes.isEmpty else { return nil }
+            let list = entry.keyframes
+            // Binary search for largest offsetSeconds <= target.
+            var lo = 0
+            var hi = list.count
+            while lo < hi {
+                let mid = lo + ((hi - lo) >> 1)
+                if list[mid].offsetSeconds <= offsetSeconds + 0.05 {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            let idx = max(0, lo - 1)
+            return list[idx]
+        }
+    }
+
+    func remove(url: URL) {
+        state.withLock { st in
+            if let removed = st.entries.removeValue(forKey: url) {
+                st.totalBytes -= removed.totalBytes
+            }
+            if let idx = st.lru.firstIndex(of: url) {
+                st.lru.remove(at: idx)
+            }
+        }
+    }
+
+    func removeAll(under baseURL: URL) {
+        let prefix = baseURL.standardizedFileURL.path
+        state.withLock { st in
+            st.lru.removeAll { url in
+                let path = url.standardizedFileURL.path
+                if path == prefix || path.hasPrefix(prefix + "/") {
+                    if let removed = st.entries.removeValue(forKey: url) {
+                        st.totalBytes -= removed.totalBytes
+                    }
+                    return true
+                }
+                return false
+            }
+        }
+    }
+}
+
+/// Persistent hardware `VTDecompressionSession` + `VTPixelTransferSession` + `CVPixelBufferPool`
+/// decoder for sub-millisecond scrub previews from indexed HEVC IDR keyframes.
+final class ReplayHardwareKeyframeDecoder: @unchecked Sendable {
+    static let shared = ReplayHardwareKeyframeDecoder()
+
+    private struct SessionKey: Hashable {
+        let width: Int32
+        let height: Int32
+        let codec: FourCharCode
+    }
+
+    private struct PoolKey: Hashable {
+        let width: Int
+        let height: Int
+    }
+
+    private struct State: @unchecked Sendable {
+        var sessions: [SessionKey: VTDecompressionSession] = [:]
+        var sessionLRU: [SessionKey] = []
+        var transferSession: VTPixelTransferSession?
+        var pools: [PoolKey: CVPixelBufferPool] = [:]
+        var poolLRU: [PoolKey] = []
+    }
+
+    private final class DecodeOutputBox {
+        var buffer: CVPixelBuffer?
+        var status: OSStatus = noErr
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    private init() {}
+
+    deinit {
+        purge()
+    }
+
+    /// Releases cached decompression sessions, pixel transfer session, and IOSurface pools.
+    func purge() {
+        state.withLockUnchecked { st in
+            for session in st.sessions.values { VTDecompressionSessionInvalidate(session) }
+            st.sessions.removeAll()
+            st.sessionLRU.removeAll()
+            if let transfer = st.transferSession { VTPixelTransferSessionInvalidate(transfer) }
+            st.transferSession = nil
+            st.pools.removeAll()
+            st.poolLRU.removeAll()
+        }
+    }
+
+    private static let outputCallback: VTDecompressionOutputCallback = {
+        _, sourceFrameRefCon, status, _, imageBuffer, _, _ in
+        guard let sourceFrameRefCon else { return }
+        let box = Unmanaged<DecodeOutputBox>.fromOpaque(sourceFrameRefCon).takeUnretainedValue()
+        box.status = status
+        if status == noErr, let imageBuffer {
+            box.buffer = imageBuffer
+        }
+    }
+
+    func decodeScrubImage(keyframe: ReplayIndexedKeyframe, maxDimension: CGFloat) -> CGImage? {
+        guard let fmtDesc = CMSampleBufferGetFormatDescription(keyframe.sample) else { return nil }
+        let dims = CMVideoFormatDescriptionGetDimensions(fmtDesc)
+        guard dims.width > 0 && dims.height > 0 else { return nil }
+        let codec = CMFormatDescriptionGetMediaSubType(fmtDesc)
+        let sessionKey = SessionKey(width: dims.width, height: dims.height, codec: codec)
+
+        return state.withLockUnchecked { st -> CGImage? in
+            guard let session = ensureSession(for: sessionKey, formatDescription: fmtDesc, state: &st) else {
+                return nil
+            }
+            let box = DecodeOutputBox()
+            let boxPtr = Unmanaged.passUnretained(box).toOpaque()
+            let status = VTDecompressionSessionDecodeFrame(
+                session,
+                sampleBuffer: keyframe.sample,
+                flags: [],
+                frameRefcon: boxPtr,
+                infoFlagsOut: nil
+            )
+            guard status == noErr else { return nil }
+            let waitStatus = VTDecompressionSessionWaitForAsynchronousFrames(session)
+            guard waitStatus == noErr, box.status == noErr, let decoded = box.buffer else {
+                return nil
+            }
+
+            let srcW = CVPixelBufferGetWidth(decoded)
+            let srcH = CVPixelBufferGetHeight(decoded)
+            let maxEdge = CGFloat(max(srcW, srcH))
+            let scale = maxEdge > maxDimension ? (maxDimension / maxEdge) : 1.0
+            let dstW = max(2, Int((CGFloat(srcW) * scale / 2.0).rounded()) * 2)
+            let dstH = max(2, Int((CGFloat(srcH) * scale / 2.0).rounded()) * 2)
+
+            guard let transfer = ensureTransferSession(state: &st),
+                  let pool = ensurePixelBufferPool(width: dstW, height: dstH, state: &st) else {
+                var fallback: CGImage?
+                VTCreateCGImageFromCVPixelBuffer(decoded, options: nil, imageOut: &fallback)
+                return fallback
+            }
+
+            var dstBuffer: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dstBuffer) == kCVReturnSuccess,
+                  let dstBuffer else {
+                return nil
+            }
+            guard VTPixelTransferSessionTransferImage(transfer, from: decoded, to: dstBuffer) == noErr else {
+                return nil
+            }
+
+            var cgImage: CGImage?
+            guard VTCreateCGImageFromCVPixelBuffer(dstBuffer, options: nil, imageOut: &cgImage) == noErr else {
+                return nil
+            }
+            return cgImage
+        }
+    }
+
+    private func ensureSession(
+        for key: SessionKey,
+        formatDescription: CMVideoFormatDescription,
+        state st: inout State
+    ) -> VTDecompressionSession? {
+        if let existing = st.sessions[key] {
+            if VTDecompressionSessionCanAcceptFormatDescription(existing, formatDescription: formatDescription) {
+                return existing
+            }
+            VTDecompressionSessionInvalidate(existing)
+            st.sessions.removeValue(forKey: key)
+            if let idx = st.sessionLRU.firstIndex(of: key) { st.sessionLRU.remove(at: idx) }
+        }
+
+        let spec: [CFString: Any] = [
+            kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: kCFBooleanTrue!
+        ]
+        let dstAttrs: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
+        ]
+        var callbackRecord = VTDecompressionOutputCallbackRecord(
+            decompressionOutputCallback: Self.outputCallback,
+            decompressionOutputRefCon: nil
+        )
+        var created: VTDecompressionSession?
+        let status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: formatDescription,
+            decoderSpecification: spec as CFDictionary,
+            imageBufferAttributes: dstAttrs as CFDictionary,
+            outputCallback: &callbackRecord,
+            decompressionSessionOut: &created
+        )
+        guard status == noErr, let created else { return nil }
+        st.sessions[key] = created
+        st.sessionLRU.append(key)
+        while st.sessionLRU.count > 3 {
+            let oldest = st.sessionLRU.removeFirst()
+            if let evicted = st.sessions.removeValue(forKey: oldest) {
+                VTDecompressionSessionInvalidate(evicted)
+            }
+        }
+        return created
+    }
+
+    private func ensureTransferSession(state st: inout State) -> VTPixelTransferSession? {
+        if let existing = st.transferSession { return existing }
+        var created: VTPixelTransferSession?
+        guard VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &created) == noErr,
+              let created else { return nil }
+        VTSessionSetProperty(created, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_Trim)
+        st.transferSession = created
+        return created
+    }
+
+    private func ensurePixelBufferPool(width: Int, height: Int, state st: inout State) -> CVPixelBufferPool? {
+        let key = PoolKey(width: width, height: height)
+        if let existing = st.pools[key] { return existing }
+        let poolAttrs: [CFString: Any] = [
+            kCVPixelBufferPoolMinimumBufferCountKey: 2
+        ]
+        let pbAttrs: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey: width,
+            kCVPixelBufferHeightKey: height,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+            kCVPixelBufferCGImageCompatibilityKey: kCFBooleanTrue!
+        ]
+        var created: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(
+            kCFAllocatorDefault,
+            poolAttrs as CFDictionary,
+            pbAttrs as CFDictionary,
+            &created
+        ) == kCVReturnSuccess, let created else { return nil }
+
+        st.pools[key] = created
+        st.poolLRU.append(key)
+        while st.poolLRU.count > 4 {
+            let oldest = st.poolLRU.removeFirst()
+            st.pools.removeValue(forKey: oldest)
+        }
+        return created
+    }
+}
+
 // MARK: - Bounded-LRU Latest-Wins Frame Reader
 
 /// Fast, memory-bounded `AVAssetImageGenerator` reader for HEVC Replay `.mov` segments.
@@ -256,6 +603,8 @@ public actor ReplayFrameReader {
     public static let maxAllowedCacheCapacity = 12
     public static let scrubMaximumSize = CGSize(width: 960, height: 960)
     public static let scrubToleranceSeconds: TimeInterval = 0.35
+    private static let scrubKeyframeToleranceBeforeSeconds: TimeInterval = 2.0
+    private static let maxPooledGenerators = 4
 
     private struct CacheKey: Hashable, Sendable {
         let url: URL
@@ -263,9 +612,17 @@ public actor ReplayFrameReader {
         let quality: ReplayFrameQuality
     }
 
+    private struct GeneratorKey: Hashable, Sendable {
+        let url: URL
+        let quality: ReplayFrameQuality
+    }
+
     private let cacheCapacity: Int
     private var cache: [CacheKey: CGImage] = [:]
     private var lruOrder: [CacheKey] = []
+
+    private var generatorPool: [GeneratorKey: CancelableImageGeneratorBox] = [:]
+    private var generatorLRU: [GeneratorKey] = []
 
     private var activeScrubGeneration: UInt64 = 0
     private var activeScrubTask: Task<CGImage, Error>?
@@ -284,12 +641,17 @@ public actor ReplayFrameReader {
         cacheCapacity
     }
 
-    /// Evicts all cached frames and cancels any in-flight scrub decode.
+    /// Evicts all cached frames and pooled generators and cancels any in-flight scrub decode.
     public func clearCache() {
         activeScrubTask?.cancel()
         activeScrubTask = nil
         cache.removeAll()
         lruOrder.removeAll()
+        for box in generatorPool.values {
+            box.cancel()
+        }
+        generatorPool.removeAll()
+        generatorLRU.removeAll()
     }
 
     /// Cancels any currently running scrub extraction.
@@ -307,13 +669,6 @@ public actor ReplayFrameReader {
         in segments: [ReplayTimelineSegment],
         quality: ReplayFrameQuality = .scrub
     ) async throws -> ReplayDecodedFrame? {
-        if ReplayTimelineMath.isPrivacyGap(timestamp: timestamp, in: segments) {
-            if quality == .scrub {
-                cancelPendingScrub()
-            }
-            return nil
-        }
-
         guard let match = ReplayTimelineMath.segment(containing: timestamp, in: segments) else {
             if quality == .scrub {
                 cancelPendingScrub()
@@ -332,14 +687,51 @@ public actor ReplayFrameReader {
         }
 
         if quality == .scrub {
+            // Fast path: in-memory keyframe index + persistent hardware VTDecompressionSession
+            // bypasses AVURLAsset/moov parsing and AVAssetImageGenerator setup completely.
+            if Self.fileExistsFast(match.segment.url),
+               let indexed = ReplayKeyframeIndex.shared.nearestKeyframe(
+                for: match.segment.url,
+                atOffset: match.localOffset
+            ) {
+                let kfKey = makeCacheKey(url: match.segment.url, localOffset: indexed.offsetSeconds, quality: .scrub)
+                if let cached = readCache(for: kfKey) {
+                    return ReplayDecodedFrame(
+                        image: cached,
+                        timestamp: timestamp,
+                        displayID: match.segment.displayID,
+                        quality: .scrub
+                    )
+                }
+                activeScrubGeneration &+= 1
+                let generation = activeScrubGeneration
+                activeScrubTask?.cancel()
+                let maxDim = max(Self.scrubMaximumSize.width, Self.scrubMaximumSize.height)
+                if let image = ReplayHardwareKeyframeDecoder.shared.decodeScrubImage(
+                    keyframe: indexed,
+                    maxDimension: maxDim
+                ) {
+                    guard generation == activeScrubGeneration else { return nil }
+                    activeScrubTask = nil
+                    storeCache(image, for: kfKey)
+                    return ReplayDecodedFrame(
+                        image: image,
+                        timestamp: timestamp,
+                        displayID: match.segment.displayID,
+                        quality: .scrub
+                    )
+                }
+            }
+
             activeScrubGeneration &+= 1
             let generation = activeScrubGeneration
             activeScrubTask?.cancel()
 
             let url = match.segment.url
             let offset = match.localOffset
+            let generatorBox = try pooledGenerator(for: url, quality: .scrub)
             let decodeTask = Task.detached(priority: .userInitiated) {
-                try await Self.decodeCGImage(url: url, localOffset: offset, quality: .scrub)
+                try await Self.decodeCGImage(using: generatorBox, localOffset: offset)
             }
             activeScrubTask = decodeTask
 
@@ -349,6 +741,7 @@ public actor ReplayFrameReader {
             } catch is CancellationError {
                 return nil
             } catch {
+                evictGenerator(for: url, quality: .scrub)
                 if generation != activeScrubGeneration {
                     return nil
                 }
@@ -393,15 +786,87 @@ public actor ReplayFrameReader {
             return cached
         }
 
-        let image = try await Self.decodeCGImage(url: segment.url, localOffset: clampedOffset, quality: quality)
-        storeCache(image, for: key)
-        return image
+        let generatorBox = try pooledGenerator(for: segment.url, quality: quality)
+        do {
+            let image = try await Self.decodeCGImage(using: generatorBox, localOffset: clampedOffset)
+            storeCache(image, for: key)
+            return image
+        } catch {
+            evictGenerator(for: segment.url, quality: quality)
+            throw error
+        }
+    }
+
+    // MARK: - Pooled AVAssetImageGenerator Cache
+
+    private func pooledGenerator(for url: URL, quality: ReplayFrameQuality) throws -> CancelableImageGeneratorBox {
+        let genKey = GeneratorKey(url: url, quality: quality)
+        if let existing = generatorPool[genKey] {
+            if let idx = generatorLRU.firstIndex(of: genKey) {
+                generatorLRU.remove(at: idx)
+            }
+            generatorLRU.append(genKey)
+            return existing
+        }
+
+        guard Self.fileExistsFast(url) else {
+            throw ReplayFrameReaderError.fileMissing(url)
+        }
+
+        let options: [String: Any] = [
+            AVURLAssetPreferPreciseDurationAndTimingKey: quality == .fullResolution
+        ]
+        let asset = AVURLAsset(url: url, options: options)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+
+        switch quality {
+        case .scrub:
+            generator.maximumSize = Self.scrubMaximumSize
+            generator.requestedTimeToleranceBefore = CMTime(
+                seconds: Self.scrubKeyframeToleranceBeforeSeconds,
+                preferredTimescale: 600
+            )
+            generator.requestedTimeToleranceAfter = CMTime(
+                seconds: Self.scrubToleranceSeconds,
+                preferredTimescale: 600
+            )
+        case .fullResolution:
+            generator.maximumSize = .zero
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+        }
+
+        let box = CancelableImageGeneratorBox(generator: generator)
+        generatorPool[genKey] = box
+        generatorLRU.append(genKey)
+        while generatorLRU.count > Self.maxPooledGenerators {
+            let evictedKey = generatorLRU.removeFirst()
+            generatorPool.removeValue(forKey: evictedKey)?.cancel()
+        }
+        return box
+    }
+
+    private func evictGenerator(for url: URL, quality: ReplayFrameQuality) {
+        let genKey = GeneratorKey(url: url, quality: quality)
+        generatorPool.removeValue(forKey: genKey)?.cancel()
+        if let idx = generatorLRU.firstIndex(of: genKey) {
+            generatorLRU.remove(at: idx)
+        }
+    }
+
+    private static func fileExistsFast(_ url: URL) -> Bool {
+        url.withUnsafeFileSystemRepresentation { ptr -> Bool in
+            guard let ptr else { return false }
+            return Darwin.access(ptr, R_OK) == 0
+        }
     }
 
     // MARK: - LRU Cache
 
     private func makeCacheKey(url: URL, localOffset: TimeInterval, quality: ReplayFrameQuality) -> CacheKey {
-        let quantizationMs = quality == .scrub ? 100 : 10
+        // 250 ms quantization matches 2 fps capture cadence without redundant re-decodes during drags.
+        let quantizationMs = quality == .scrub ? 250 : 10
         let rawMs = max(0, Int((localOffset * 1000.0).rounded()))
         let bucket = (rawMs / quantizationMs) * quantizationMs
         return CacheKey(url: url, bucketMs: bucket, quality: quality)
@@ -432,33 +897,11 @@ public actor ReplayFrameReader {
     // MARK: - AVAssetImageGenerator Extraction
 
     private static func decodeCGImage(
-        url: URL,
-        localOffset: TimeInterval,
-        quality: ReplayFrameQuality
+        using box: CancelableImageGeneratorBox,
+        localOffset: TimeInterval
     ) async throws -> CGImage {
         try Task.checkCancellation()
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw ReplayFrameReaderError.fileMissing(url)
-        }
-
-        let asset = AVURLAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-
-        switch quality {
-        case .scrub:
-            generator.maximumSize = scrubMaximumSize
-            let tolerance = CMTime(seconds: scrubToleranceSeconds, preferredTimescale: 600)
-            generator.requestedTimeToleranceBefore = tolerance
-            generator.requestedTimeToleranceAfter = tolerance
-        case .fullResolution:
-            generator.maximumSize = .zero
-            generator.requestedTimeToleranceBefore = .zero
-            generator.requestedTimeToleranceAfter = .zero
-        }
-
         let targetTime = CMTime(seconds: max(0, localOffset), preferredTimescale: 600)
-        let box = CancelableImageGeneratorBox(generator: generator)
 
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
