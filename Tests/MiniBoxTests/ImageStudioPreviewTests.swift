@@ -87,6 +87,54 @@ struct ImageStudioPreviewTests {
         }
     }
 
+    /// The dusk landscape with a dirt jump and a rider in the air: one flat dark silhouette, so magic select has an object.
+    static func riderScene(width: Int, height: Int, seed: Int) -> Data {
+        let base = ImageStudioImageOps.cgImage(from: scene(width: width, height: height, seed: seed))!
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let w = CGFloat(width), h = CGFloat(height)
+        context.draw(base, in: CGRect(x: 0, y: 0, width: w, height: h))
+        // The jump: a dirt lip on the lower left.
+        context.setFillColor(CGColor(srgbRed: 0.36, green: 0.24, blue: 0.16, alpha: 1))
+        let lip = CGMutablePath()
+        lip.move(to: CGPoint(x: w * 0.02, y: 0))
+        lip.addQuadCurve(to: CGPoint(x: w * 0.34, y: h * 0.3), control: CGPoint(x: w * 0.28, y: h * 0.02))
+        lip.addLine(to: CGPoint(x: w * 0.38, y: 0))
+        lip.closeSubpath()
+        context.addPath(lip)
+        context.fillPath()
+        // Rider and bike in the air, clear of the hills: one connected shape in one color.
+        // A teal kit: far from the dusk sky and the purple hills, so the wand stops at the rider.
+        let ink = CGColor(srgbRed: 0.1, green: 0.75, blue: 0.7, alpha: 1)
+        context.setFillColor(ink)
+        context.setStrokeColor(ink)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        let cx = w * 0.55, cy = h * 0.70, u = w * 0.06
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: cx + x * u, y: cy + y * u) }
+        context.setLineWidth(u * 0.16)
+        for wheel in [p(-1.1, -0.2), p(1.1, 0.1)] {
+            context.strokeEllipse(in: CGRect(x: wheel.x - u * 0.62, y: wheel.y - u * 0.62, width: u * 1.24, height: u * 1.24))
+        }
+        context.setLineWidth(u * 0.2)
+        context.addLines(between: [p(-1.1, -0.2), p(-0.1, 0.1), p(1.1, 0.1), p(0.7, 0.9), p(-0.1, 0.1), p(-0.4, 0.75), p(-1.1, -0.2)])
+        context.strokePath()
+        // The rider: legs to the pedals, a body leaning forward, arms to the bar, a helmet.
+        context.setLineWidth(u * 0.34)
+        context.addLines(between: [p(-0.1, 0.1), p(-0.1, 0.9), p(0.4, 1.7), p(0.75, 1.05)])
+        context.strokePath()
+        context.setLineWidth(u * 0.28)
+        context.addLines(between: [p(0.4, 1.7), p(0.85, 1.25), p(0.7, 0.9)])
+        context.strokePath()
+        let head = p(0.62, 2.12)
+        context.fillEllipse(in: CGRect(x: head.x - u * 0.32, y: head.y - u * 0.32, width: u * 0.64, height: u * 0.64))
+        context.setLineWidth(u * 0.24)
+        context.addLines(between: [p(0.4, 1.7), p(0.58, 1.95)])
+        context.strokePath()
+        return ChatImageStudioState.pngData(from: context.makeImage()!)!
+    }
+
     /// The picture that is open: an original and three versions, so the strip shows the family.
     @discardableResult
     static func openFamily(_ state: ChatImageStudioState) throws -> ImageStudioVersion {
@@ -234,6 +282,91 @@ struct ImageStudioPreviewTests {
                 try png.write(to: folder.appendingPathComponent(name + ".png"))
                 let image = try #require(rep.cgImage)
                 try Self.sideBySide(image, try Self.mock(scenario.mockName), to: comparisons.appendingPathComponent(name + "-vs-mock.png"))
+            }
+        }
+    }
+
+    /// The pro tools at 1440×900, each beside the Estúdio before them when `<dir>/before/` has its render:
+    /// magic select with marching ants, the AI actions, the layers and history, A and B side by side.
+    @Test func proStates() async throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MINIBOX_STUDIO_PREVIEW_DIR"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let suite = "minibox.test.estudio.preview.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MiniBoxImageProviderStore(defaults: defaults, secretStorage: InMemoryMiniBoxImageSecretStorage(),
+                                              environmentProvider: { ["GEMINI_API_KEY": "k"] })
+        store.selectedModelID = "gemini-3-pro-image-preview"
+        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
+        registry.register(StudioApp())
+        let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { 0 }, problems: { 0 })
+        navigation.open(.studio)
+        let size = NSSize(width: 1440, height: 900)
+        var roots: [URL] = []
+        defer { for root in roots { try? FileManager.default.removeItem(at: root) } }
+
+        for name in ["magica", "ia", "camadas", "lado-a-lado", "ajustes"] {
+            let setup = Self.setup(defaults, store: store)
+            roots.append(setup.root)
+            let state = setup.state
+            try Self.fill(setup.library, count: 24)
+            state.load(imageData: Self.riderScene(width: 1600, height: 1000, seed: 3), sourceLabel: "Salto no fim da tarde")
+            await state.waitForOpen()
+            state.renameSelected("Salto no fim da tarde")
+            state.selectTool(.magic)
+            await state.magicSelect(at: CGPoint(x: 0.587, y: 0.097), combine: .replace)?.value
+            #expect((state.pro.mask?.coverage ?? 1) < 0.1, "the wand took the rider, not the hills")
+            #expect(state.hasSelection, "magic select found the rider")
+            switch name {
+            case "magica":
+                state.pro.inspectorTab = .selection
+            case "ia":
+                state.pro.inspectorTab = .ai
+                state.prompt = "Trocar a bike por uma BMX laranja"
+            case "camadas", "lado-a-lado":
+                let gemini = try #require(MiniBoxImageModel.model(id: "gemini-3-pro-image-preview"))
+                let original = try #require(state.original)
+                let lit = state.appendVersion(imageData: Self.riderScene(width: 1600, height: 1000, seed: 21), prompt: "Reiluminar: luz dourada",
+                                              model: gemini, parentID: original.id)
+                let erased = state.appendVersion(imageData: Self.scene(width: 1600, height: 1000, seed: 21), prompt: "Apagar: o ciclista",
+                                                 model: gemini, parentID: lit.id)
+                state.select(erased.id)
+                if name == "camadas" {
+                    state.pro.inspectorTab = .layers
+                    state.setLayerOpacity(erased.id, 0.55)
+                } else {
+                    state.clearSelection()
+                    state.selectTool(.select)
+                    state.compareVersionID = original.id
+                    state.pro.isSideBySide = true
+                    state.pro.inspectorTab = .layers
+                }
+            default:
+                state.clearSelection()
+                state.selectTool(.select)
+                state.pro.inspectorTab = .adjust
+                state.pro.adjustments.exposure = 0.4
+                state.pro.adjustments.temperature = 0.35
+                state.pro.adjustments.vignette = 0.5
+                await state.refreshAdjustedPreview()?.value
+                #expect(state.pro.adjustedPreview != nil)
+            }
+            await setup.library.waitForThumbnails()
+            let placeView: @MainActor (MainPlace, MiniApp) -> AnyView? = { place, _ in
+                place == .studio ? AnyView(ChatImageStudioView(state: state, session: nil, now: Self.now)) : nil
+            }
+            let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: placeView) { Color.clear }
+                .environment(\.mainGlassNativeBlur, false)
+                .overlay(alignment: .topLeading) {
+                    HStack(spacing: 8) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 12) } }
+                        .frame(height: 12).padding(.leading, 14).padding(.top, 16)
+                }
+            let rep = try await Self.render(view, size)
+            let file = "estudio-pro-\(name)-1440x900"
+            try #require(rep.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file + ".png"))
+            let before = folder.appendingPathComponent("before/estudio-versoes-1440x900.png")
+            if let source = CGImageSourceCreateWithURL(before as CFURL, nil), let old = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                try Self.sideBySide(old, try #require(rep.cgImage), to: folder.appendingPathComponent("antes-depois-\(name)-1440x900.png"))
             }
         }
     }
