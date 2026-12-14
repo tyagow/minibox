@@ -3198,7 +3198,11 @@ public final class TickerMCPHandler {
         let actions: [TickerCardAction]? = json["actions"] != nil ? TickerCardAction.parseArray(from: json["actions"]) : nil
         let input = (json["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
         let expiresIn = intValue(json["expires_in_seconds"])
-        let resolve = (json["resolve"] as? Bool) ?? false
+        let mode = Self.nonEmptyString(json["mode"]).flatMap(TickerResponseBroker.ReplyMode.init(rawValue:))
+        guard json["mode"] == nil || mode != nil else {
+            return .json(["error": "Use mode ask, inform or resolve."], statusCode: 400, statusText: "Bad Request")
+        }
+        let resolve = mode.map { $0 == .resolve } ?? (json["resolve"] as? Bool ?? false)
         let author = Self.nonEmptyString(json["author"]) ?? Self.nonEmptyString(json["source"])
         let updatedFullContent = Self.nonEmptyString(json["full_content"]) ?? Self.nonEmptyString(json["raw_dump"])
         let idempotencyKey = Self.nonEmptyString(json["idempotency_key"])
@@ -3228,6 +3232,7 @@ public final class TickerMCPHandler {
             expiresInSeconds: expiresIn,
             idempotencyKey: idempotencyKey,
             resolve: resolve,
+            mode: mode,
             store: store
         )
         if outcome.notFound {
@@ -4212,6 +4217,7 @@ public final class TickerMCPHandler {
                     "input": cardInputSchema,
                     "expires_in_seconds": ["type": "integer", "description": "Optional new expiry in seconds (30–86400, default 1800)."],
                     "idempotency_key": ["type": "string", "description": "Optional retry-safe idempotency key so retrying the same reply does not append a duplicate turn."],
+                    "mode": ["type": "string", "enum": ["ask", "inform", "resolve"]],
                     "resolve": ["type": "boolean", "description": "Set true to close the thread with a completed receipt instead of reopening for another human turn."]
                 ],
                 "required": ["interaction_id", "message"]

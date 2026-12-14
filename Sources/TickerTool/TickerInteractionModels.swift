@@ -2715,7 +2715,12 @@ public final class TickerResponseBroker {
         public let errorMessage: String?
     }
 
+    public enum ReplyMode: String, Codable, Sendable {
+        case ask, inform, resolve
+    }
+
     private struct ReplyFingerprintPayload: Encodable {
+        let mode: ReplyMode?
         let author: String
         let message: String
         let expectedResponseID: String?
@@ -2728,6 +2733,7 @@ public final class TickerResponseBroker {
     }
 
     private static func computeReplyPayloadHash(
+        mode: ReplyMode?,
         author: String,
         message: String,
         expectedResponseID: String?,
@@ -2739,6 +2745,7 @@ public final class TickerResponseBroker {
         resolve: Bool
     ) -> String {
         let payload = ReplyFingerprintPayload(
+            mode: mode,
             author: author,
             message: message,
             expectedResponseID: expectedResponseID,
@@ -2772,6 +2779,7 @@ public final class TickerResponseBroker {
         expiresInSeconds: Int? = nil,
         idempotencyKey: String? = nil,
         resolve: Bool = false,
+        mode: ReplyMode? = nil,
         store: TickerStore = .shared
     ) -> AgentReplyOutcome {
         guard let item = store.item(interactionID: interactionID),
@@ -2810,7 +2818,11 @@ public final class TickerResponseBroker {
             ? author!.trimmingCharacters(in: .whitespacesAndNewlines)
             : interaction.provenance
         let normalizedExpectedResponseID = expectedResponseID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let received = interaction.response != nil && (interaction.agentReceipt != nil || interaction.deliveredToAgentAt != nil)
+        let effectiveMode = mode ?? (resolve ? .resolve : received ? .inform : .ask)
+        let resolve = effectiveMode == .resolve
         let replyHash = Self.computeReplyPayloadHash(
+            mode: mode,
             author: speaker,
             message: trimmedMessage,
             expectedResponseID: normalizedExpectedResponseID,
@@ -2931,7 +2943,7 @@ public final class TickerResponseBroker {
             )
         }
 
-        if let phase = interaction.agentReceipt?.phase, phase != .received {
+        if effectiveMode != .inform, let phase = interaction.agentReceipt?.phase, phase != .received {
             return AgentReplyOutcome(
                 itemID: item.id,
                 interactionID: interactionID,
@@ -2946,7 +2958,7 @@ public final class TickerResponseBroker {
             )
         }
 
-        if !resolve && interaction.status == .responded && !interaction.multiTurn {
+        if effectiveMode == .ask && interaction.status == .responded && !interaction.multiTurn {
             return AgentReplyOutcome(
                 itemID: item.id,
                 interactionID: interactionID,
@@ -3011,7 +3023,7 @@ public final class TickerResponseBroker {
                     )
                     closedOpenCardWithoutHumanResponse = true
                 }
-            } else {
+            } else if effectiveMode == .ask {
                 state.multiTurn = true
                 state.status = .pending
                 state.response = nil
@@ -3070,9 +3082,11 @@ public final class TickerResponseBroker {
         }
 
         do {
-            try TickerResponseInboxStore(board: store).acknowledge(
-                item: item, phase: resolve ? "completed" : "continued", detail: trimmedMessage, date: now
-            )
+            if effectiveMode != .inform {
+                try TickerResponseInboxStore(board: store).acknowledge(
+                    item: item, phase: resolve ? "completed" : "continued", detail: trimmedMessage, date: now
+                )
+            }
         } catch {
             store.updateItemAndInteraction(interactionID: interactionID) { $0 = item; $1 = interaction }
             return AgentReplyOutcome(
