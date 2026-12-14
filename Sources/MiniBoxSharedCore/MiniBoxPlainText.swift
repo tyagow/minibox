@@ -31,6 +31,20 @@ public enum MiniBoxPlainText {
         parse(raw).text.isEmpty
     }
 
+    /// The plain cells of a table row, so a view can draw a real table. `[]` for a separator row,
+    /// nil when the line is not a table row. Empty cells keep their column.
+    public static func tableCells(_ raw: String) -> [String]? {
+        var s = Substring(raw.trimmingCharacters(in: .whitespaces))
+        while s.first == ">" { s = s.dropFirst().drop { $0 == " " } }
+        guard s.first == "|" || (s.filter({ $0 == "|" }).count >= 2 && s.last == "|") else { return nil }
+        var cells = s.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        if cells.first?.isEmpty == true { cells.removeFirst() }
+        if cells.last?.isEmpty == true { cells.removeLast() }
+        guard !cells.isEmpty else { return nil }
+        if cells.allSatisfy({ $0.isEmpty || isSeparatorCell($0) }) { return [] }
+        return cells.map { collapse(inline($0)) }
+    }
+
     /// A whole Markdown text, one plain line per readable source line. Code inside fences is kept as is.
     public static func text(_ raw: String) -> String {
         var out: [String] = []
