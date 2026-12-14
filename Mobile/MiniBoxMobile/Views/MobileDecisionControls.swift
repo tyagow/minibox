@@ -593,9 +593,9 @@ struct MobileReviewButtons: View {
 
     var body: some View {
         let layout = compact || type.isAccessibilitySize || card.actions.count > 2
-            ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+            ? AnyLayout(VStackLayout(spacing: compact ? 0 : 6)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
-            if card.decisionSheet != nil || card.visualMock != nil || card.actions.isEmpty {
+            if card.decisionSheet != nil || card.visualMock != nil || card.actions.isEmpty || card.actions.count > 2 || card.actions.contains(where: { $0.label.count > 24 }) {
                 Button("Revisar") { review(nil) }
                     .buttonStyle(DuskButtonStyle(primary: true, compact: compact))
             } else {

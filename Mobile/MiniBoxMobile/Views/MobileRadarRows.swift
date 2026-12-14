@@ -110,13 +110,14 @@ struct MobileDecisionRow: View {
 
     var body: some View {
         let reading = MobileCardReading(card: card)
-        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 7))
+        let stack = type >= .xxLarge || card.actions.contains { $0.label.count > 12 }
+        let layout = stack ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 7))
         layout {
             Button(action: open) {
                 HStack(alignment: .top, spacing: 7) {
                     Circle().fill(Dusk.amber).frame(width: 6, height: 6).padding(.top, 6)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(reading.headline).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        Text(reading.headline).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8)
                         if !reading.summary.isEmpty {
                             Text(reading.summary).lineLimit(3).font(.caption).foregroundStyle(Dusk.secondary)
                         }
@@ -136,7 +137,7 @@ struct MobileDecisionRow: View {
             .buttonStyle(.plain)
             if card.isAnswerable(at: .now) {
                 MobileReviewButtons(card: card, compact: true, review: review)
-                    .frame(width: type.isAccessibilitySize ? nil : 88)
+                    .frame(width: stack ? nil : 92)
             }
         }
         .padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 8)
@@ -151,7 +152,7 @@ struct MobileSourceLine: View {
     var body: some View {
         HStack(spacing: compact ? 4 : 9) {
             if !compact { Circle().fill(Dusk.amber).frame(width: 7, height: 7) }
-            Text("\(card.source) · \(MobileStatusLine.age(from: card.updatedAt, now: .now))")
+            Text("\(card.source) · \(MobileStatusLine.age(from: card.updatedAt, now: .now))").lineLimit(2)
                 .foregroundStyle(Dusk.muted)
             if card.isRead == false {
                 Text(compact ? "· nova" : "nova")
@@ -161,25 +162,28 @@ struct MobileSourceLine: View {
             }
         }
         .font(compact ? .caption2 : .footnote)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 
 struct MobileNewsRow: View {
     let card: MobileRadarCard
     let open: () -> Void
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 9) {
+            let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 9))
+            layout {
                 Circle().fill(card.isRead == true ? Dusk.muted : Dusk.amber).frame(width: 6, height: 6)
                 Text(MobileCardReading.lines(card.title).first ?? card.source).lineLimit(2).font(card.isFiltered ? .caption.weight(.medium) : .footnote.weight(.semibold)).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 if let metric = MobileCardReading(card: card).metrics.first {
-                    Text(metric.value).font(.subheadline.bold()).foregroundStyle(Dusk.mint).fixedSize()
+                    Text(metric.value).font(.subheadline.bold()).foregroundStyle(Dusk.mint).layoutPriority(1)
                 }
             }
             .padding(.horizontal, 8)
-            .frame(minHeight: 30)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

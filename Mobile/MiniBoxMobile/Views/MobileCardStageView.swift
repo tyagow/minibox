@@ -29,14 +29,6 @@ struct MobileCardStageView: View {
                 let reading = MobileCardReading(card: card, evidence: store.evidence[card.id])
                 phoneHeader(reading)
                 factRows(reading.rows)
-                Button {
-                    onProof(MobileProofFocus(cardID: card.id, spans: []))
-                } label: {
-                    Label("Ler tudo", systemImage: "doc.text")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Dusk.mint)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
             } else {
                 identityLine
                 dominantChange
@@ -82,11 +74,22 @@ struct MobileCardStageView: View {
 
     private func phoneHeader(_ reading: MobileCardReading) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            MobileSourceLine(card: card)
-            Text(reading.headline).lineLimit(2).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 6) {
+                MobileSourceLine(card: card)
+                Spacer(minLength: 0)
+                Button {
+                    onProof(MobileProofFocus(cardID: card.id, spans: []))
+                } label: {
+                    Text("Ler tudo").font(.footnote.weight(.semibold)).foregroundStyle(Dusk.mint)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .fixedSize()
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            Text(reading.headline).lineLimit(2).minimumScaleFactor(0.68).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
             if !reading.summary.isEmpty {
                 HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: "sparkles").foregroundStyle(Dusk.amber)
+                    Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(Dusk.amber)
                     Text(reading.summary).lineLimit(3).font(.subheadline).foregroundStyle(Dusk.secondary)
                 }
             }
@@ -111,11 +114,11 @@ struct MobileCardStageView: View {
                                                          : AnyLayout(HStackLayout(spacing: 8))
                     layout {
                         HStack(spacing: 7) {
-                            Image(systemName: row.symbol).foregroundStyle(Dusk.muted).frame(width: 18)
+                            Image(systemName: row.symbol).font(.system(size: 15)).foregroundStyle(Dusk.muted).frame(width: 18)
                             Text(row.label).font(.footnote.weight(.semibold))
                         }
                         .frame(width: type.isAccessibilitySize ? nil : 122, alignment: .leading)
-                        Text(row.value).lineLimit(2).font(.caption).foregroundStyle(Dusk.secondary)
+                        Text(row.value).lineLimit(3).font(.caption).foregroundStyle(Dusk.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, 10)
@@ -309,6 +312,7 @@ struct MobileProofSheet: View {
                 }
             }
         }
+        .tint(.white)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(MobileObsidian.canvas)

@@ -91,15 +91,12 @@ struct MobilePhoneRadarView: View {
             } else {
                 VStack(spacing: 6) {
                     if focus {
-                        HStack {
-                            Text("Veto").font(.headline)
-                            Spacer()
-                            modePicker
-                        }
                         if let card = store.selectedCard {
                             focusControls(card, cards)
                             detail(card).id(card.id)
                         } else {
+                            modePicker
+                            MobileConnectionNotice()
                             MobileEmptyRadar()
                         }
                     } else {
@@ -113,6 +110,7 @@ struct MobilePhoneRadarView: View {
             }
         }
         .foregroundStyle(.white)
+        .tint(.white)
         .padding(.bottom, 5)
         .background(MobileDusk())
         .buttonStyle(.plain)
@@ -193,7 +191,7 @@ struct MobilePhoneRadarView: View {
                         Text("V").font(.title3.weight(.medium)).frame(width: 30, height: 30).duskGlass(radius: 10)
                         Text("Veto").font(.headline)
                     }
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Veto, fila e ajustes")
                 Spacer()
@@ -204,6 +202,7 @@ struct MobilePhoneRadarView: View {
                     circleIcon(searching ? "xmark" : "magnifyingglass")
                 }.accessibilityLabel(searching ? "Fechar busca" : "Buscar")
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             HStack(spacing: 8) {
                 Text("Radar").font(.title.bold())
                 badge(store.pendingDecisionCount())
@@ -221,18 +220,20 @@ struct MobilePhoneRadarView: View {
                     Text(value ? "Foco" : "Lista")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(focus == value ? Dusk.navy : .white)
-                        .frame(minWidth: 80, minHeight: 25)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 80, minHeight: 38)
                         .background {
                             if focus == value {
                                 Capsule().fill(Dusk.pearl)
                                     .matchedGeometryEffect(id: "mode", in: geometry, properties: reduceMotion ? [] : .frame)
                             }
                         }
-                        .contentShape(Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }.accessibilityAddTraits(focus == value ? .isSelected : [])
             }
         }
-        .padding(3).duskGlass(radius: 24, tint: .white.opacity(0.07))
+        .padding(.horizontal, 3).duskGlass(radius: 24, tint: .white.opacity(0.07))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private func badge(_ count: Int) -> some View {
@@ -249,12 +250,13 @@ struct MobilePhoneRadarView: View {
                 withAnimation(animation) { expanded.wrappedValue.toggle() }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "chevron.right").font(.footnote.bold())
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold))
                         .rotationEffect(.degrees(shown ? 90 : 0)).frame(width: 14)
                     Text(title).font(.headline)
                     if let count { badge(count) }
                 }
-                .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 .contentShape(Rectangle())
             }
             .disabled(!query.isEmpty)
@@ -288,15 +290,19 @@ struct MobilePhoneRadarView: View {
     }
 
     private func detail(_ card: MobileRadarCard) -> some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 10) {
             ScrollView {
                 MobileConnectionNotice().padding(.horizontal, 15)
+                if focus, store.connection == .live {
+                    MobileFreshnessPill().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18)
+                }
                 MobileCardStageView(card: card, layout: .phone, onProof: { proof = $0 })
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
             if card.isAnswerable(at: .now), card.visualMock == nil, card.decisionSheet != nil || !card.actions.isEmpty {
-                MobileReviewButtons(card: card) { review(card, $0) }.padding(.horizontal, 12)
+                MobileReviewButtons(card: card) { review(card, $0) }
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2).padding(.horizontal, 12)
             }
             MobileComposer(card: card, brief: brief)
                 .padding(.horizontal, 9).padding(.bottom, 14)
@@ -306,31 +312,37 @@ struct MobilePhoneRadarView: View {
     }
 
     private func navigation(_ card: MobileRadarCard) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 5) {
             Button {
                 withAnimation(animation) { opened = nil }
                 brief.stop()
             } label: {
                 Label("Veto", systemImage: "chevron.left").font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44).padding(.horizontal, 6)
+                    .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6).contentShape(Rectangle())
             }
             Spacer()
             if store.connection == .live { MobileFreshnessPill() }
             tools(card)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private func focusControls(_ card: MobileRadarCard, _ cards: [MobileRadarCard]) -> some View {
         let index = cards.firstIndex(of: card) ?? 0
-        return HStack {
+        return HStack(spacing: 3) {
+            Button { withAnimation(animation) { focus = false } } label: {
+                circleIcon("list.bullet")
+            }.accessibilityLabel("Voltar à lista")
+            Spacer(minLength: 0)
             Button { store.selectedID = cards[index - 1].id } label: { circleIcon("chevron.left") }
                 .disabled(index == 0).accessibilityLabel("Anterior")
-            Text("\(index + 1) de \(cards.count)").font(.subheadline)
+            Text("\(index + 1) de \(cards.count)").font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
             Button { store.selectedID = cards[index + 1].id } label: { circleIcon("chevron.right") }
                 .disabled(index + 1 >= cards.count).accessibilityLabel("Próxima")
-            Spacer()
+            Spacer(minLength: 0)
             tools(card)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private func tools(_ card: MobileRadarCard) -> some View {
@@ -351,7 +363,9 @@ struct MobilePhoneRadarView: View {
     }
 
     private func circleIcon(_ name: String) -> some View {
-        Image(systemName: name).font(.body.weight(.medium)).frame(width: 34, height: 34).duskGlass()
+        Image(systemName: name).font(.system(size: 17, weight: .semibold))
+            .frame(width: 36, height: 36).duskGlass()
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 }
 
@@ -366,6 +380,7 @@ struct MobileFreshnessPill: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(Dusk.navy.opacity(0.6), in: Capsule())
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .combine)
     }
 }
@@ -390,6 +405,7 @@ private struct MobileConnectionNotice: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .duskGlass()
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         }
     }
 

@@ -90,7 +90,7 @@ private struct DuskGlass: ViewModifier {
 }
 
 extension View {
-    func duskGlass(radius: CGFloat = 20, tint: Color = Color(hex: 0x1D3865, opacity: 0.34), urgent: Bool = false) -> some View {
+    func duskGlass(radius: CGFloat = 20, tint: Color = Color(hex: 0x1D3865, opacity: 0.5), urgent: Bool = false) -> some View {
         modifier(DuskGlass(radius: radius, tint: tint, urgent: urgent))
     }
 }
@@ -107,18 +107,21 @@ struct DuskButtonStyle: ButtonStyle {
             .foregroundStyle(primary ? Dusk.navy : .white)
             .multilineTextAlignment(.center)
             .padding(.horizontal, compact ? 5 : 12)
-            .frame(maxWidth: .infinity, minHeight: compact ? 26 : 46)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: compact ? 32 : 46)
             .background {
                 if primary {
                     Capsule().fill(Dusk.pearl)
                 } else {
                     Capsule().fill(.ultraThinMaterial).opacity(0.32)
-                    Capsule().fill(Dusk.navy.opacity(0.12))
+                    Capsule().fill(Dusk.navy.opacity(0.38))
                     Capsule().fill(LinearGradient(colors: [.white.opacity(0.19), .white.opacity(0.065)],
                                                    startPoint: .top, endPoint: .bottom))
                 }
             }
             .overlay(Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 1 / scale))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.84 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)

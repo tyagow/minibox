@@ -27,10 +27,11 @@ struct MobilePairingView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     Label("Veto", systemImage: "waveform")
                         .font(.title3.bold()).padding(.leading, 7)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     VStack(spacing: 20) {
                         Image(systemName: "macbook")
                             .font(.system(size: 44, weight: .light))
-                            .overlay { Image(systemName: "apple.logo").font(.footnote).offset(y: -2) }
+                            .overlay { Image(systemName: "apple.logo").font(.system(size: 13)).offset(y: -2) }
                             .frame(width: 80, height: 80)
                             .duskGlass(radius: 23, tint: .white.opacity(0.07))
                             .accessibilityHidden(true)
@@ -51,11 +52,11 @@ struct MobilePairingView: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 27)
                     .frame(maxWidth: .infinity)
-                    .duskGlass(radius: 24, tint: Color(hex: 0x39597E, opacity: 0.1))
+                    .duskGlass(radius: 24, tint: Dusk.navy.opacity(0.32))
                 }
                 .padding(.horizontal, 20).padding(.vertical, 10)
                 .frame(maxWidth: 540)
-                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -77,7 +78,7 @@ struct MobilePairingView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
                 Circle().fill(Dusk.amber).frame(width: 8, height: 8)
-                Text("Parear com o Mac").font(.title2.bold())
+                Text("Parear com o Mac").font(.title2.bold()).dynamicTypeSize(...DynamicTypeSize.accessibility2)
             }
             if step == .intro || step == .scanning {
                 Text(cameraInstruction)
@@ -209,7 +210,7 @@ struct MobilePairingView: View {
                 pairingTask?.cancel()
                 step = .intro
             }
-            .buttonStyle(MobileActionButtonStyle(.destructive, fillWidth: true))
+            .buttonStyle(DuskButtonStyle())
         }
     }
 
