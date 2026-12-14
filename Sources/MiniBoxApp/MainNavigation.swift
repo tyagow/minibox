@@ -4,9 +4,9 @@ import Observation
 import SwiftUI
 import TickerTool
 
-/// The places of the main window, in the order of the rail.
+/// The places of the main window, in the order of the pills: Radar · Chat · Estúdio · SnapShot · Replay, then Ajustes.
 enum MainPlace: String, CaseIterable, Identifiable {
-    case radar, chat, snapshot, settings
+    case radar, chat, studio, snapshot, replay, settings
 
     var id: String { rawValue }
 
@@ -14,8 +14,8 @@ enum MainPlace: String, CaseIterable, Identifiable {
     var appID: String? {
         switch self {
         case .radar: "ticker"
-        case .chat: "prism"
-        case .snapshot: "snapshot"
+        case .chat, .studio: "prism"
+        case .snapshot, .replay: "snapshot"
         case .settings: nil
         }
     }
@@ -24,7 +24,9 @@ enum MainPlace: String, CaseIterable, Identifiable {
         switch self {
         case .radar: "Radar"
         case .chat: "Chat"
+        case .studio: "Estúdio"
         case .snapshot: "SnapShot"
+        case .replay: "Replay"
         case .settings: "Ajustes"
         }
     }
@@ -33,7 +35,9 @@ enum MainPlace: String, CaseIterable, Identifiable {
         switch self {
         case .radar: "as IAs chamam você"
         case .chat: "você pergunta"
+        case .studio: "você cria e refaz imagens"
         case .snapshot: "suas capturas de tela"
+        case .replay: "volte no tempo na sua tela"
         case .settings: "tudo do MiniBox num lugar só"
         }
     }
@@ -42,7 +46,9 @@ enum MainPlace: String, CaseIterable, Identifiable {
         switch self {
         case .radar: "dot.radiowaves.left.and.right"
         case .chat: "bubble.left.fill"
+        case .studio: "wand.and.stars"
         case .snapshot: "camera.viewfinder"
+        case .replay: "clock.arrow.circlepath"
         case .settings: "slider.horizontal.3"
         }
     }
@@ -50,8 +56,8 @@ enum MainPlace: String, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .radar: TickerTheme.radar
-        case .chat: Color(red: 0.73, green: 0.67, blue: 1)
-        case .snapshot: Color(red: 0.45, green: 0.80, blue: 0.91)
+        case .chat, .studio: Color(red: 0.73, green: 0.67, blue: 1)
+        case .snapshot, .replay: Color(red: 0.45, green: 0.80, blue: 0.91)
         case .settings: MiniBoxTheme.Obsidian.ink
         }
     }
@@ -60,7 +66,9 @@ enum MainPlace: String, CaseIterable, Identifiable {
         switch self {
         case .radar: ("1", .control)
         case .chat: ("2", .control)
-        case .snapshot: ("3", .control)
+        case .studio: ("3", .control)
+        case .snapshot: ("4", .control)
+        case .replay: ("5", .control)
         case .settings: (",", .command)
         }
     }
@@ -102,7 +110,7 @@ final class MainNavigation {
         switch place {
         case .radar: registry.isEnabled("ticker") ? questions() : 0
         case .settings: problems()
-        case .chat, .snapshot: 0
+        case .chat, .studio, .snapshot, .replay: 0
         }
     }
 }

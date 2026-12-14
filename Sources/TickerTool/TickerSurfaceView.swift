@@ -19,13 +19,16 @@ struct TickerSurfaceView: View {
 enum TickerRadarChrome {
     static let lensRowHeight: CGFloat = 40
     static let floatingHeaderHeight: CGFloat = 44
+    /// Inside the glass shell of the main window the place bar and the lens row are one 44 pt strip.
+    static let glassStripHeight: CGFloat = 44
     static let hairline: CGFloat = 1
 
     static func compactStatus(_ count: Int) -> String {
         count == 0 ? "✓" : count == 1 ? "1 precisa" : "\(count) precisam"
     }
 
-    static func chromeAboveFirstCard(_ metrics: MiniBoxScaleMetrics, floating: Bool) -> CGFloat {
+    static func chromeAboveFirstCard(_ metrics: MiniBoxScaleMetrics, floating: Bool, glass: Bool = false) -> CGFloat {
+        if glass && !floating { return metrics.controlHeight(glassStripHeight) + hairline }
         let header = floating ? metrics.controlHeight(floatingHeaderHeight) + hairline : metrics.controlHeight(MiniBoxPlaceBar<EmptyView>.height)
         return header + metrics.controlHeight(lensRowHeight) + hairline
     }
@@ -43,11 +46,14 @@ private struct TickerSurfaceContent: View {
     @State private var host = TickerHostWindowBox()
     @Namespace private var glide
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @FocusState private var commandFocused: Bool
     private let engine = TickerAILayerEngine.shared
 
     private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
     private var floating: Bool { controller.place == .floating }
+    /// The main window's glass shell already names the place, so the Radar keeps one quiet strip of controls.
+    private var isOneStrip: Bool { isGlass && !floating }
     private var state: MiniBoxSurfaceState { controller.state }
     private var store: TickerStore { controller.store }
     private var reader: TickerReader { controller.reader }
@@ -78,18 +84,23 @@ private struct TickerSurfaceContent: View {
             let split = selected != nil && !isStage && proxy.size.width >= (view == .list ? 640 : 900)
             VStack(spacing: 0) {
                 if compact { bar } else {
-                    header(split: split, width: proxy.size.width)
-                    if floating { Rectangle().fill(palette.line).frame(height: 1) }
-                    if controller.commandOpen { commandBar }
-                    // One calm lens row replaces the old view strip and the AI channel strip (two bars → one).
-                    if selected == nil || split || isStage {
-                        lensRow(width: proxy.size.width, showsChannels: showsChannelTabs(split: split))
+                    if isOneStrip {
+                        glassStrip(split: split, width: proxy.size.width).zIndex(20)
+                        if controller.commandOpen { commandBar }
+                    } else {
+                        header(split: split, width: proxy.size.width)
+                        if floating { Rectangle().fill(palette.line).frame(height: 1) }
+                        if controller.commandOpen { commandBar }
+                        // One calm lens row replaces the old view strip and the AI channel strip (two bars → one).
+                        if selected == nil || split || isStage {
+                            lensRow(width: proxy.size.width, showsChannels: showsChannelTabs(split: split))
+                        }
                     }
                     content(split: split, width: proxy.size.width)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .center : .top)
-            .background(palette.canvas)
+            .background(MiniBoxGlassAwareFill(solid: palette.canvas))
             .clipShape(RoundedRectangle(cornerRadius: floating ? (compact ? 23 : 17) : 0, style: .continuous))
             .overlay {
                 if floating {
@@ -276,8 +287,11 @@ private struct TickerSurfaceContent: View {
 
     @ViewBuilder private var cardTools: some View {
         if let selected {
-            MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
-                controller.archiveItem(selected)
+            // In the one strip the reading pane's own Arquivar is enough.
+            if !isOneStrip {
+                MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
+                    controller.archiveItem(selected)
+                }
             }
             MiniBoxBarButton(icon: "sparkles", "Perguntar ao Chat sobre esta mensagem", color: TickerTheme.radar) {
                 openTickerItemInPiQuickChat(selected)
@@ -382,6 +396,13 @@ private struct TickerSurfaceContent: View {
         }
     }
 
+    /// The one strip of the Radar inside the glass shell: back, views, AI channels, then the tools of the card and the list.
+    private func glassStrip(split: Bool, width: CGFloat) -> some View {
+        let isCard = selected != nil && !split && !isStage
+        let back: (() -> Void)? = controller.showingOutside || isCard ? { controller.closeDetail() } : nil
+        return lensRow(width: width, showsChannels: showsChannelTabs(split: split), merged: true, isCard: isCard, back: back)
+    }
+
     /// The AI channel tabs share the lens row while the list is in sight.
     private func showsChannelTabs(split: Bool) -> Bool {
         (selected == nil || split) && !isStage && (!controller.channelSummaries.isEmpty || controller.channelFilter.isActive)
@@ -389,14 +410,20 @@ private struct TickerSurfaceContent: View {
 
     /// One calm 40 pt lens row: the views on the left, the AI channels as text tabs, then filter, options and command.
     /// It replaces the old view strip and the AI channel strip, so the chrome above the first card stays under 120 px at 1.25×.
-    private func lensRow(width: CGFloat, showsChannels: Bool) -> some View {
+    private func lensRow(width: CGFloat, showsChannels: Bool, merged: Bool = false, isCard: Bool = false,
+                         back: (() -> Void)? = nil) -> some View {
         let views = TickerHUDPresentation.allCases.filter { floating || $0 != .bar }
         let tight = width < 440 * metrics.text
         let channelBudget: CGFloat = showsChannels ? 220 * metrics.text : 0
         let toolsBudget = metrics.space(4 * 30 + 48)
-        let showsNames = width >= CGFloat(views.count) * (66 * metrics.text) + channelBudget + toolsBudget
+        let showsNames = merged
+            ? width >= CGFloat(views.count) * (66 * metrics.text) + channelBudget + 15 * 32 * metrics.text
+            : width >= CGFloat(views.count) * (66 * metrics.text) + channelBudget + toolsBudget
         return VStack(spacing: 0) {
             HStack(spacing: tight ? 3 : metrics.space(8)) {
+                if let back {
+                    MiniBoxBarButton(icon: "chevron.backward", "Voltar", tooltipAlignment: .bottomLeading, action: back)
+                }
                 viewTabs(views, showsNames: showsNames, tight: tight)
                 if showsChannels {
                     if !tight { groupDivider }
@@ -407,6 +434,7 @@ private struct TickerSurfaceContent: View {
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 2) {
+                    if merged { mergedTools(isCard: isCard) }
                     if view == .list, controller.storyController.stories.contains(where: { $0.events.count > 1 }) {
                         TickerStoryToggle(stories: controller.storyController)
                     }
@@ -419,15 +447,26 @@ private struct TickerSurfaceContent: View {
                     MiniBoxBarButton(icon: "terminal", controller.commandOpen ? "Fechar comando" : "Comando…", isOn: controller.commandOpen) {
                         if controller.commandOpen { controller.closeCommand() } else { controller.openCommand() }
                     }
+                    if merged, floatingRadar != nil { floatButton }
                 }
                 .fixedSize()
             }
-            .padding(.leading, metrics.space(10)).padding(.trailing, metrics.space(8))
+            .padding(.leading, metrics.space(merged ? 14 : 10)).padding(.trailing, metrics.space(8))
             .frame(maxWidth: .infinity)
-            .frame(height: metrics.controlHeight(TickerRadarChrome.lensRowHeight))
+            .frame(height: metrics.controlHeight(merged ? TickerRadarChrome.glassStripHeight : TickerRadarChrome.lensRowHeight))
+            .modifier(StripDragHandle(isOn: merged))
             if let hint = controller.hint, selected == nil { hintLine(hint) }
-            Rectangle().fill(palette.line).frame(height: 1)
+            Rectangle().fill(merged ? MiniBoxTheme.GlassShell.hairline : palette.line).frame(height: 1)
         }
+    }
+
+    /// What the place bar held, now inside the one strip: notices, the tools of the open card and the tools of the list.
+    @ViewBuilder private func mergedTools(isCard: Bool) -> some View {
+        notices
+        cardTools
+        if selected != nil && !isCard { groupDivider }
+        if !isCard { listTools }
+        groupDivider
     }
 
     /// Calm segmented tabs. The selected view sits on a raised `#191D26` pill with ink text, never a tinted box.
@@ -482,7 +521,7 @@ private struct TickerSurfaceContent: View {
         }
         .font(metrics.font(.callout)).foregroundStyle(palette.primaryText)
         .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8)).padding(.vertical, metrics.space(6))
-        .background(palette.elevated)
+        .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: MiniBoxTheme.GlassShell.card))
     }
 
     private static let connectHelp = "Copia uma instrução. Cole na conversa com a IA e ela passa a falar com você aqui"
@@ -552,7 +591,7 @@ private struct TickerSurfaceContent: View {
                 MiniBoxBarButton(icon: "xmark", "Fechar comando", action: controller.closeCommand)
             }
             if let message = controller.voice.state.errorMessage { Text(message).foregroundStyle(.orange) }
-        }.padding(metrics.space(12)).background(palette.elevated)
+        }.padding(metrics.space(12)).background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: MiniBoxTheme.GlassShell.card))
     }
 
     // MARK: - List and detail
@@ -577,7 +616,7 @@ private struct TickerSurfaceContent: View {
                     }
                     if let item = selected, !isStage {
                         opened(item).safeAreaInset(edge: .bottom, spacing: 0) { undoPill }
-                            .background(palette.canvas)
+                            .background(MiniBoxGlassAwareFill(solid: palette.canvas))
                             .transition(reduceMotion ? .opacity : .asymmetric(
                                 insertion: .offset(y: 26).combined(with: .opacity),
                                 removal: .scale(scale: 0.86, anchor: .top).combined(with: .offset(y: -34)).combined(with: .opacity)))
@@ -700,9 +739,18 @@ private struct TickerSurfaceContent: View {
                 .frame(maxWidth: 760, alignment: .leading)
                 .padding(.horizontal, inset).padding(.vertical, metrics.space(12))
                 .frame(maxWidth: .infinity)
-                .background(palette.elevated)
+                .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: Color.white.opacity(0.04)))
                 .overlay(alignment: .top) { Rectangle().fill(palette.specular).frame(height: 1) }
                 .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
         }
+    }
+}
+
+/// The one strip of the glass shell moves the window like the bar it replaces.
+private struct StripDragHandle: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn { content.miniBoxWindowDragHandle(zoomOnDoubleClick: true) } else { content }
     }
 }

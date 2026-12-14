@@ -8,6 +8,8 @@ struct SnapShotPage: View {
 
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Inside the main window Replay is its own top pill, so the page drops its own Replay toggle.
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Bindable var storage: SnapShotStorage
     let shortcut: String
     let onCapture: () -> Void
@@ -48,7 +50,7 @@ struct SnapShotPage: View {
             bar
             if !isAllowed { permissionNotice }
             ZStack {
-                if showReplay {
+                if showReplay && !isGlass {
                     ReplayLiveStageView(
                         onCropFrame: onCropReplayFrame,
                         onOpenInStudio: onOpenReplayInStudio
@@ -64,7 +66,7 @@ struct SnapShotPage: View {
             .overlay(alignment: .bottom) { undoPill }
             .animation(spring, value: openedID)
         }
-        .background(Ink.canvas)
+        .background(.miniboxPageCanvas)
         .environment(\.colorScheme, .dark)
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
@@ -85,21 +87,23 @@ struct SnapShotPage: View {
         let count = storage.items.count
         let phrase = count == 0 ? "marque uma área da tela" : count == 1 ? "1 captura" : "\(count) capturas"
         return MiniBoxPlaceBar(symbol: "camera.viewfinder", name: "SnapShot", phrase: phrase, color: Self.color,
-                               onBack: showReplay ? { showReplay = false } : (opened == nil ? nil : { openedID = nil })) {
+                               onBack: showReplay && !isGlass ? { showReplay = false } : (opened == nil ? nil : { openedID = nil })) {
             HStack(spacing: metrics.space(8)) {
-                if !showReplay && count > 0 { search }
-                if !showReplay {
+                if !(showReplay && !isGlass) && count > 0 { search }
+                if !(showReplay && !isGlass) {
                     CaptureModePicker(selection: $captureMode, compact: true, showsFloatingTooltip: false)
                         .onChange(of: captureMode) { _, mode in mode.save() }
                 }
-                MiniBoxBarButton(
-                    showReplay ? "Capturas" : "Replay",
-                    symbol: "clock.arrow.circlepath",
-                    help: showReplay ? "Voltar para capturas" : "Voltar no tempo nos últimos minutos da tela",
-                    color: Self.color,
-                    isOn: showReplay || ReplayCoordinator.shared.state == .recording
-                ) {
-                    showReplay.toggle()
+                if !isGlass {
+                    MiniBoxBarButton(
+                        showReplay ? "Capturas" : "Replay",
+                        symbol: "clock.arrow.circlepath",
+                        help: showReplay ? "Voltar para capturas" : "Voltar no tempo nos últimos minutos da tela",
+                        color: Self.color,
+                        isOn: showReplay || ReplayCoordinator.shared.state == .recording
+                    ) {
+                        showReplay.toggle()
+                    }
                 }
                 MiniBoxBarButton("Abrir a pasta", symbol: "folder", isIconOnly: true, action: storage.openFolderInFinder)
                 MiniBoxBarButton("Capturar", symbol: captureMode.symbolName, keycap: captureMode == .area ? shortcut : "",
@@ -129,9 +133,10 @@ struct SnapShotPage: View {
         .font(metrics.font(.callout))
         .padding(.horizontal, metrics.space(10))
         .frame(width: 130 * metrics.text, height: metrics.controlHeight(32))
-        .background(Ink.inset, in: RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous))
+        .background(MiniBoxGlassAwareFill(solid: Ink.inset, glass: MiniBoxTheme.GlassShell.card),
+                    in: RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-            .strokeBorder(focus == .search ? Self.color.opacity(0.7) : .clear))
+            .strokeBorder(focus == .search ? Self.color.opacity(0.7) : isGlass ? MiniBoxTheme.GlassShell.columnLine : .clear))
     }
 
     private var permissionNotice: some View {
@@ -239,7 +244,8 @@ struct SnapShotPage: View {
                 .foregroundStyle(Ink.faint).lineLimit(1).textSelection(.enabled)
         }
         .padding(metrics.space(18))
-        .background(Ink.canvas)
+        // The open capture covers the grid: solid alone, a deep smoked glass inside the shell.
+        .background(MiniBoxGlassAwareFill(solid: Ink.canvas, glass: MiniBoxTheme.GlassShell.tintSRGB.color.opacity(0.88)))
         .overlay(alignment: .leading) { step(-1, "chevron.left", "Anterior") }
         .overlay(alignment: .trailing) { step(1, "chevron.right", "Próxima") }
     }

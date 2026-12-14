@@ -281,6 +281,47 @@ struct SurfacePreviewTests {
                 try await Self.write(CommandPaletteView(model: model) { _ in }.environment(\.miniboxScale, metrics), palette, "busca-\(name)-\(label)")
             }
         }
+
+        // Crystal glass shell (Mock A): every place over an invented dusk desktop, so the frosted glass can be judged.
+        // A borderless test window cannot draw the native blur, so `GlassPreviewDesktop` stands for the blurred desktop
+        // seen through the dark HUD material; the smoked tint, sheen and rim on top are the real ones.
+        let glassScale = config.displayScale
+        glassScale.set(readingScale: 1.25, density: .balanced, persist: false)
+        let studio = ChatImageStudioState()
+        studio.load(imageData: try Data(contentsOf: folder.appendingPathComponent("captura-1.png")), sourceLabel: "SnapShot · agora")
+        let replay = ReplayScrubberViewModel(isReplayEnabled: false, isRecording: false, recordingStatusLabel: "Replay desativado")
+        let placeView: @MainActor (MainPlace, MiniApp) -> AnyView? = { place, app in
+            switch place {
+            case .studio: AnyView(ChatImageStudioView(state: studio, session: nil))
+            case .replay: AnyView(ReplayScrubberStageView(viewModel: replay).background(.miniboxPageCanvas).environment(\.colorScheme, .dark))
+            default: app.makeMainView()
+            }
+        }
+        for (label, size) in [("janela", NSSize(width: 1240, height: 800)), ("minima", MainWindowController.minimum)] {
+            for place in MainPlace.allCases {
+                navigation.open(place)
+                if place == .radar, label == "janela" { radar.open(full) } else { radar.closeDetail() }
+                let shell = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: placeView) {
+                    SettingsHome(navigation: settingsDesk.navigation)
+                }
+                let view = ZStack { GlassPreviewDesktop(); shell.environment(\.mainGlassNativeBlur, false) }
+                    .overlay(alignment: .topLeading) {
+                        HStack(spacing: 8) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 12) } }
+                            .frame(height: 12).padding(.leading, 13).padding(.top, 16)
+                    }
+                    .environment(\.miniboxScale, glassScale.metrics).font(glassScale.metrics.font(.body))
+                try await Self.write(view, size, "vidro-125-\(label)-\(place.rawValue)")
+            }
+        }
+        radar.closeDetail()
+        navigation.open(.radar)
+        let list = ZStack {
+            GlassPreviewDesktop()
+            MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: placeView) { EmptyView() }
+                .environment(\.mainGlassNativeBlur, false)
+        }
+        .environment(\.miniboxScale, glassScale.metrics).font(glassScale.metrics.font(.body))
+        try await Self.write(list, NSSize(width: 1240, height: 800), "vidro-125-janela-radar-lista")
     }
 
     /// Composite multi-window proof of Modo Livre (Faixa + Leitura + Lente + Resposta) over dark & light desktops at 1.0x, 1.25x, 1.44x XL.
@@ -679,5 +720,25 @@ struct SurfacePreviewTests {
     private static func storyReading(_ hud: TickerHUDController, _ id: UUID, _ metrics: MiniBoxScaleMetrics) -> some View {
         TickerFluidReadingView(controller: hud, itemID: id, detachedLensKind: nil, canDetachLens: false, onToggleLens: {}, onClose: {})
             .environment(\.miniboxScale, metrics)
+    }
+}
+
+/// An invented dusk desktop as seen through the dark HUD blur of the glass window: soft sky, a warm glow and dark hills.
+/// Offscreen drawing has no blur filter, so the shapes are soft gradients from the start.
+private struct GlassPreviewDesktop: View {
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.10, green: 0.13, blue: 0.23), Color(red: 0.22, green: 0.24, blue: 0.38),
+                                        Color(red: 0.45, green: 0.36, blue: 0.42), Color(red: 0.10, green: 0.12, blue: 0.16)],
+                               startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [Color(red: 0.98, green: 0.62, blue: 0.42).opacity(0.65), .clear],
+                               center: UnitPoint(x: 0.78, y: 0.58), startRadius: 0, endRadius: size.width * 0.38)
+                RadialGradient(colors: [Color(red: 0.35, green: 0.50, blue: 0.95).opacity(0.45), .clear],
+                               center: UnitPoint(x: 0.18, y: 0.22), startRadius: 0, endRadius: size.width * 0.32)
+            }
+            .overlay(Color(white: 0.11).opacity(0.45))
+        }
     }
 }

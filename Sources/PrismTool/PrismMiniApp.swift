@@ -1,7 +1,9 @@
 import AppKit
 import Carbon.HIToolbox
 import MiniBoxCore
+import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 public final class PrismMiniApp: MiniApp {
@@ -53,6 +55,10 @@ public final class PrismMiniApp: MiniApp {
         get { floating.onOpenMainWindow }
         set { floating.onOpenMainWindow = newValue }
     }
+    /// The host sets this to hand the latest SnapShot capture to the Estúdio place, so it never opens on nothing.
+    public var latestCaptureForStudio: (@MainActor () -> MiniBoxImageStudioHandoff?)?
+    /// The Studio of the Estúdio place when the Chat has none open.
+    let studioPlace = PrismStudioPlaceModel()
     private var pendingAudioSessionID: UUID?
     private var audioRecordSessionMap: [UUID: UUID] = [:]
     private var launchToken: UInt64 = 0
@@ -1051,6 +1057,130 @@ public final class PrismMiniApp: MiniApp {
         AnyView(
             ChatHome(chat: chat) { [weak self] in self?.floating.moveToFloating() }
         )
+    }
+}
+
+// MARK: - Estúdio place
+
+extension PrismMiniApp {
+    /// The Darkroom Image Studio as its own place of the main window. It shows the Studio the Chat has open, else the
+    /// latest SnapShot capture, else the empty stage that takes a dropped picture.
+    public func makeStudioView() -> AnyView {
+        AnyView(PrismStudioPlace(chat: chat, place: studioPlace, latest: latestCaptureForStudio) { [weak self] in
+            self?.onOpenMainWindow?()
+        })
+    }
+}
+
+/// The Studio the Estúdio place owns while the Chat has none.
+@MainActor @Observable
+final class PrismStudioPlaceModel {
+    var session: PrismCardSession?
+    var emptyState: ChatImageStudioState?
+
+    /// Loads the latest capture once; with none, keeps one empty stage.
+    func prepare(chatHasStudio: Bool, latest: (@MainActor () -> MiniBoxImageStudioHandoff?)?) {
+        guard !chatHasStudio, session == nil else { return }
+        if let handoff = latest?() {
+            session = Self.session(for: handoff)
+            emptyState = nil
+        } else if emptyState == nil {
+            emptyState = ChatImageStudioState()
+        }
+    }
+
+    static func session(for handoff: MiniBoxImageStudioHandoff) -> PrismCardSession {
+        let session = PrismCardSession(ingested: IngestedText(
+            text: "",
+            sourceAppName: handoff.sourceLabel,
+            method: "Estúdio de Imagem",
+            imagePNGData: handoff.imagePNGData,
+            imagePixelSize: ChatImageStudioState.pixelSize(of: handoff.imagePNGData)
+        ))
+        session.openImageStudio(with: handoff)
+        return session
+    }
+}
+
+/// The page of the Estúdio pill. It reuses `ChatImageStudioView` as it is; Fechar and Perguntar move the work to the Chat.
+struct PrismStudioPlace: View {
+    let chat: ChatCoordinator
+    @Bindable var place: PrismStudioPlaceModel
+    let latest: (@MainActor () -> MiniBoxImageStudioHandoff?)?
+    let onOpenChat: () -> Void
+
+    /// The Chat's own Studio, while it is open there.
+    private var chatSession: PrismCardSession? {
+        let session = chat.main.session
+        return session.imageStudio != nil && session.isImageStudioVisible ? session : nil
+    }
+    private var session: PrismCardSession? { chatSession ?? place.session }
+    private var state: ChatImageStudioState? { session?.imageStudio ?? place.emptyState }
+
+    var body: some View {
+        ZStack {
+            if let state {
+                ChatImageStudioView(state: state, session: session, onClose: close) { instruction, title in
+                    ask(state, instruction: instruction, title: title)
+                }
+                if state.versions.isEmpty { emptyHint }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { place.prepare(chatHasStudio: chatSession != nil, latest: latest) }
+        .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
+    }
+
+    private var emptyHint: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "wand.and.stars").font(.system(size: 30, weight: .light)).foregroundStyle(prismAccent)
+            Text("Solte uma imagem aqui").font(.system(size: 17, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
+            Text("ou abra uma captura do SnapShot no Estúdio").font(.system(size: 13)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+        }
+        .multilineTextAlignment(.center)
+        .allowsHitTesting(false)
+    }
+
+    private func close() {
+        if let own = place.session, chatSession == nil {
+            own.closeImageStudio()
+            if !own.turns.isEmpty { chat.show(own, in: chat.main) }
+            place.session = nil
+        } else {
+            chatSession?.closeImageStudio()
+        }
+        onOpenChat()
+    }
+
+    private func ask(_ state: ChatImageStudioState, instruction: String, title: String) {
+        guard let session else { return }
+        state.isChatDrawerOpen = true
+        session.askChatAboutStudioImage(instruction: instruction, displayPrompt: title)
+        if session !== chat.main.session {
+            chat.show(session, in: chat.main)
+            place.session = nil
+        }
+        onOpenChat()
+    }
+
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first else { return false }
+        let model = place
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            guard let url, let png = Self.pngData(at: url) else { return }
+            let name = url.lastPathComponent
+            Task { @MainActor in
+                model.session = PrismStudioPlaceModel.session(for: MiniBoxImageStudioHandoff(imagePNGData: png, sourceLabel: name))
+                model.emptyState = nil
+            }
+        }
+        return true
+    }
+
+    /// The picture of a dropped file as PNG, or nil when the file is not a picture.
+    nonisolated static func pngData(at url: URL) -> Data? {
+        guard let data = try? Data(contentsOf: url), let image = NSBitmapImageRep(data: data) else { return nil }
+        return image.representation(using: .png, properties: [:])
     }
 }
 

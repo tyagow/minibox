@@ -534,3 +534,90 @@ public extension View {
             .foregroundStyle(.secondary.opacity(0.82))
     }
 }
+
+// MARK: - Crystal Glass shell
+
+public extension MiniBoxTheme {
+    /// The frosted dark glass of the main window (Mock A). Pages inside the shell paint nothing, so the desktop
+    /// glows through one sheet of glass; cards are smoked glass with a top-lit rim.
+    enum GlassShell {
+        /// The smoke over the native `.hudWindow` blur.
+        public static let tintSRGB = SRGB(r: 0.055, g: 0.068, b: 0.095)
+        public static let tintOpacity = 0.46
+        /// The darkest a bright desktop can make the native dark HUD blur, for the R18 contrast checks.
+        public static let brightestBlurSRGB = SRGB(r: 48 / 255, g: 48 / 255, b: 52 / 255)
+
+        public static let tint = tintSRGB.color.opacity(tintOpacity)
+        /// A card or row on the glass, at rest and when selected.
+        public static let cardOpacity = 0.055
+        public static let selectedOpacity = 0.10
+        public static let card = Color.white.opacity(cardOpacity)
+        public static let selected = Color.white.opacity(selectedOpacity)
+        /// A frosted column (the conversation list): a little lighter than the glass, with a hairline.
+        public static let column = Color.white.opacity(0.03)
+        public static let columnLine = Color.white.opacity(0.08)
+        /// The one hairline under the glass bar and between strips.
+        public static let hairline = Color.white.opacity(0.06)
+        /// The 0.75 pt edge of the window.
+        public static let outerBorder = Color.white.opacity(0.14)
+
+        /// The rim of a card: lit from the top, nearly gone at the bottom.
+        public static var cardRim: LinearGradient {
+            LinearGradient(colors: [.white.opacity(0.12), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom)
+        }
+
+        /// The 1 px light on the top edge of glass, brightest in the middle.
+        public static var specularRim: LinearGradient {
+            LinearGradient(colors: [.white.opacity(0.02), .white.opacity(0.24), .white.opacity(0.02)], startPoint: .leading, endPoint: .trailing)
+        }
+
+        /// The faint light that falls on the top of the glass.
+        public static var sheen: LinearGradient {
+            LinearGradient(stops: [.init(color: .white.opacity(0.045), location: 0), .init(color: .clear, location: 0.28)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+
+        /// The color the glass reads as behind text, with `white` (0…1) of white glass on top, for contrast checks.
+        public static func backdrop(white: Double = 0) -> SRGB {
+            let smoke = mix(brightestBlurSRGB, tintSRGB, tintOpacity)
+            return mix(smoke, SRGB(r: 1, g: 1, b: 1), white)
+        }
+
+        private static func mix(_ below: SRGB, _ above: SRGB, _ amount: Double) -> SRGB {
+            SRGB(r: below.r + (above.r - below.r) * amount,
+                 g: below.g + (above.g - below.g) * amount,
+                 b: below.b + (above.b - below.b) * amount)
+        }
+    }
+}
+
+private struct GlassShellKey: EnvironmentKey { static let defaultValue = false }
+
+public extension EnvironmentValues {
+    /// True inside the main window: pages paint `Color.clear` and cards become smoked glass.
+    /// Standalone windows and previews keep their solid Obsidian surfaces.
+    var miniboxIsGlassShell: Bool {
+        get { self[GlassShellKey.self] }
+        set { self[GlassShellKey.self] = newValue }
+    }
+}
+
+/// A fill that is solid in a standalone window and glass inside the main window's glass shell.
+public struct MiniBoxGlassAwareFill: ShapeStyle {
+    public let solid: Color
+    public let glass: Color
+
+    public init(solid: Color, glass: Color = .clear) {
+        self.solid = solid
+        self.glass = glass
+    }
+
+    public func resolve(in environment: EnvironmentValues) -> Color {
+        environment.miniboxIsGlassShell ? glass : solid
+    }
+}
+
+public extension ShapeStyle where Self == MiniBoxGlassAwareFill {
+    /// The floor of a page: solid Obsidian canvas alone, nothing inside the glass shell.
+    static var miniboxPageCanvas: MiniBoxGlassAwareFill { MiniBoxGlassAwareFill(solid: MiniBoxTheme.Obsidian.canvas) }
+}
