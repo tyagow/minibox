@@ -30,6 +30,8 @@ public final class ReplayCoordinator {
 
     private let privacy = ReplayPrivacyGuard()
     private let store: ReplayRingBufferStore
+    /// Replay search: reads the text of saved movies; drops it when a movie is evicted or wiped.
+    let search: ReplaySearchService
     var cursor: ReplayCursorTimeline { store.cursor }
     var cacheRoot: URL { store.baseURL }
     private(set) var liveFrames: [UInt32: ReplayLiveFrames] = [:]
@@ -66,6 +68,7 @@ public final class ReplayCoordinator {
         self.store = ReplayPrivacyGuard.suppressed
             ? ReplayRingBufferStore(baseURL: URL.temporaryDirectory.appending(path: "minibox.test.replay.\(UUID().uuidString)"))
             : ReplayRingBufferStore()
+        self.search = ReplaySearchService(root: store.baseURL, defaults: .standard, runsInBackground: !ReplayPrivacyGuard.suppressed)
         self.isIsolatedForTesting = false
     }
 
@@ -77,6 +80,7 @@ public final class ReplayCoordinator {
         userPaused = defaults?.bool(forKey: Self.pauseKey) ?? false
         syntheticPipelines = pipelines
         self.store = isolatedStore
+        self.search = ReplaySearchService(root: isolatedStore.baseURL, defaults: defaults, runsInBackground: false)
         self.settings = initialSettings
         self.isIsolatedForTesting = true
         self.bootstrapped = true
@@ -131,6 +135,7 @@ public final class ReplayCoordinator {
         privacy.blockedBundleIDs = settings.blockedBundleIDs
         privacy.changed = { [weak self] name in self?.handle(name) }
         privacy.observe()
+        search.start(self)
         // A failed launch scan must not fail every later restart: recording works without old movies.
         startup = Task {
             try? await store.evict(retentionMinutes: settings.minutes)
@@ -194,6 +199,7 @@ public final class ReplayCoordinator {
             // Reconcile with the disk: drop movies removed behind our back, discard orphan partials.
             try? await store.restore()
             try await store.evict(retentionMinutes: settings.minutes)
+            await search.sync(store.segments())
             cursor.trim(before: Date().addingTimeInterval(-Double(settings.minutes * 60)))
             bytesOnDisk = await store.bytesOnDisk
             indexRevision = await store.indexRevision
@@ -316,6 +322,7 @@ public final class ReplayCoordinator {
                 _ = try? await startup?.value
                 do {
                     try await store.clear()
+                    await search.wipe()
                     startup = nil
                 } catch {
                     if token == revision { state = .failed(Self.message(for: error)) }

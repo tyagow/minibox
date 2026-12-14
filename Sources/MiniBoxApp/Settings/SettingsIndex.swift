@@ -15,7 +15,7 @@ extension SettingEntry {
 extension SettingEntry {
     static var replay: SettingEntry {
         .init(id: "replay", pane: .snapshot, group: "Veto Replay", title: "Voltar no tempo",
-              words: "replay voltar no tempo gravacao gravação tela monitor privacidade buffer retenção minutos",
+              words: "replay voltar no tempo gravacao gravação tela monitor privacidade buffer retenção minutos busca buscar procurar texto ocr índice",
               state: .plain("Guarde os últimos minutos de cada tela neste Mac."))
     }
 }

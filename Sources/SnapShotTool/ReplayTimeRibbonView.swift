@@ -345,6 +345,9 @@ public struct ReplayScrubberStageView: View {
     public var onEnableReplay: (@MainActor () -> Void)?
     public var onCropFrame: (@MainActor (Date, CGDirectDisplayID, CGImage) -> Void)?
     public var onOpenInStudio: (@MainActor (Date, CGDirectDisplayID, CGImage) -> Void)?
+    /// Replay search: the magnifier opens it; the mark outlines the found words on the frame it opened.
+    var onSearch: (@MainActor () -> Void)?
+    var searchMark: ReplaySearchMark?
 
     public init(
         viewModel: ReplayScrubberViewModel,
@@ -421,6 +424,16 @@ public struct ReplayScrubberStageView: View {
                 .buttonStyle(.plain)
                 .fixedSize()
                 .miniBoxTooltip(viewModel.zoomCursor ? "Mostrar tela inteira" : "Aplicar zoom no cursor", side: .bottom)
+            }
+            if let onSearch {
+                Button(action: onSearch) {
+                    Image(systemName: "magnifyingglass").font(metrics.font(14, weight: .semibold))
+                        .frame(width: metrics.space(36), height: metrics.space(36))
+                        .background(Color.white.opacity(0.10), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .anchorPreference(key: ReplaySearchAnchorKey.self, value: .bounds) { $0 }
+                .miniBoxIconLabel(name: "Buscar no Replay", shortcut: "⌘F", side: .bottom)
             }
             recordingStatus
         }
@@ -528,7 +541,7 @@ public struct ReplayScrubberStageView: View {
             mosaic
         } else if let image = viewModel.previewImage {
             ReplayCamera(image: image, point: viewModel.followsCursor ? viewModel.pointer?.location : nil,
-                         zoom: viewModel.followsCursor && viewModel.zoomCursor)
+                         zoom: viewModel.followsCursor && viewModel.zoomCursor, mark: searchOutline)
         } else if viewModel.isLoadingFrame {
             loadingFrameState
         } else if viewModel.isLive {
@@ -536,6 +549,13 @@ public struct ReplayScrubberStageView: View {
         } else {
             Label("Sem quadro neste instante", systemImage: "film")
         }
+    }
+
+    /// The found words, while the playhead stays on the frame the search opened.
+    private var searchOutline: CGRect? {
+        guard let searchMark, !viewModel.followsCursor, viewModel.currentDisplay?.id == searchMark.displayID,
+              abs(viewModel.selectedTimestamp.timeIntervalSince(searchMark.time)) < 0.75 else { return nil }
+        return searchMark.box
     }
 
     private var mosaic: some View {
@@ -885,6 +905,7 @@ private struct ReplayCamera: View {
     let image: CGImage
     let point: CGPoint?
     let zoom: Bool
+    var mark: CGRect?
 
     var body: some View {
         let ratio = CGFloat(image.width) / CGFloat(image.height)
@@ -898,6 +919,13 @@ private struct ReplayCamera: View {
                 Image(decorative: image, scale: 1).resizable()
                     .frame(width: size.width * factor, height: size.height * factor)
                     .offset(x: x, y: y)
+                if let mark {
+                    RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.small).strokeBorder(MiniBoxTheme.PlaceAccent.snapshot.color, lineWidth: 2)
+                        .frame(width: mark.width * size.width * factor + 8, height: mark.height * size.height * factor + 6)
+                        .offset(x: mark.minX * size.width * factor + x - 4, y: mark.minY * size.height * factor + y - 3)
+                        .shadow(color: .black.opacity(0.5), radius: 3)
+                        .allowsHitTesting(false)
+                }
                 if let point {
                     Image(systemName: "cursorarrow")
                         .font(.system(size: 22, weight: .bold))

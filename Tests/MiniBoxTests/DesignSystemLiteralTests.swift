@@ -13,6 +13,7 @@ struct DesignSystemLiteralTests {
         "Sources/PrismTool/ChatList.swift": [],
         "Sources/PrismTool/ChatSearch.swift": [],
         "Sources/PrismTool/ChatSearchPanel.swift": [],
+        "Sources/SnapShotTool/ReplaySearchPanel.swift": [],
         "Sources/PrismTool/ChatStyle.swift": [
             // Known divergences, listed in DESIGN_SYSTEM.md §8: near Obsidian glass and raised, not equal.
             "static let panel = Color(red: 14 / 255, green: 17 / 255, blue: 23 / 255)",
