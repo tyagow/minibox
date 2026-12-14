@@ -206,6 +206,8 @@ struct ReplaySearchPanel: View {
         .environment(\.colorScheme, .dark)
         .onAppear(perform: focus)
         .onChange(of: model.focusTrigger) { focus() }
+        // The field editor may take Esc before the key handler: close from the cancel command too.
+        .onExitCommand(perform: onClose)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Buscar no Replay")
     }
