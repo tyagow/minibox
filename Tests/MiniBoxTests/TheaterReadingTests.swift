@@ -74,6 +74,19 @@ struct TheaterReadingTests {
         }
     }
 
+    @Test func tudoShowsTheTitleOnceAndTheTableAsATable() {
+        let claims = EvidenceClaimsSpec.reading(IndexedSourceDocument(text: TheaterReportFixture.body)).claims
+        let segments = EvidenceClaimsBlock.readingSegments(claims)
+        #expect(segments.first != .sentence(0))
+        let tables = segments.compactMap { segment -> ([String], [[String]])? in
+            if case let .table(header, rows, _) = segment { return (header, rows) } else { return nil }
+        }
+        #expect(tables.count == 1)
+        #expect(tables.first?.0 == ["Medida", "Antes", "Depois"])
+        #expect(tables.first?.1.count == 3)
+        #expect(tables.first?.1.first == ["Distância da dica ao ícone", "46 pt", "6 pt"])
+    }
+
     @Test func theaterOpensAsAWindowNotAFullScreenSlab() {
         let screens: [(NSRect, NSSize)] = [
             (NSRect(x: 0, y: 0, width: 3_440, height: 1_415), NSSize(width: 1_320, height: 960)),
