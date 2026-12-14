@@ -199,7 +199,10 @@ struct SurfacePreviewTests {
         }
     }
 
-    @Test func window() async throws {
+    @Test func window() async throws { try await renderWindow(maximized: false) }
+    @Test func desktop() async throws { try await renderWindow(maximized: true) }
+
+    private func renderWindow(maximized: Bool) async throws {
         let suite = "minibox.test.preview.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         // Next to the pictures: other runs on the same Mac empty the shared temporary folder.
@@ -212,18 +215,45 @@ struct SurfacePreviewTests {
         }
         try Self.captures(in: folder, count: 9)
         let reader = TickerReader { _, prompt in
-            prompt.contains("Publicar") ? Self.answer("precisa", "Corrige a perda de rascunhos. Os 212 testes passaram e dá para desfazer em 1 clique.", "espera você",
-                facts: [("Testes", "212/212"), ("Desfazer", "1 clique"), ("Pessoas afetadas", "38")])
-                : prompt.contains("Apagar") ? Self.answer("precisa", "Quer apagar dados antigos e não diz se há cópia.", "espera você", missing: ["se existe cópia"])
-                : Self.answer("saber", "O gasto com IA subiu 40% esta semana.", "gasto mudou")
+            if prompt.contains("Publicar") {
+                return Self.answer("precisa", "O salvamento automático passou nos testes e já protege os rascunhos de 38 pessoas.", "espera você",
+                                   facts: [("Testes", "212/212"), ("Reversão", "1 clique"), ("Pessoas", "38")])
+            }
+            if prompt.contains("Apagar") {
+                return Self.answer("precisa", "O arquivo já está no servidor. Ainda falta confirmar a cópia de segurança.", "espera você", missing: ["cópia"])
+            }
+            if prompt.contains("capa") { return Self.answer("precisa", "As quatro versões da foto estão prontas para comparar.", "espera você") }
+            if prompt.contains("Roteiro") { return Self.answer("saber", "O roteiro do curta ganhou duas cenas ao amanhecer.", "edição") }
+            if prompt.contains("Legendas") { return Self.answer("saber", "As legendas em português estão sincronizadas.", "revisão") }
+            if prompt.contains("Galeria") { return Self.answer("saber", "A galeria abre em menos de um segundo.", "velocidade") }
+            return Self.answer("saber", "O gasto com IA subiu 40% esta semana.", "gasto mudou")
         }
         let config = TickerConfigStore(defaults: defaults), store = TickerStore(storageURL: folder.appendingPathComponent("radar.json"))
         let radar = TickerHUDController(store: store, config: config, urgency: .init(defaults: defaults), place: .main, defaults: defaults, reader: reader)
         config.isHUDVisible = false
         let no = TickerCardAction(id: "no", label: "Esperar")
+        store.post(text: "Roteiro", fullContent: "Confira a sequência da abertura.", source: "Estúdio")
+        store.post(text: "Legendas", fullContent: "A revisão terminou.", source: "Claude Code")
+        store.post(text: "Galeria", fullContent: "A primeira imagem aparece em 820 ms.", source: "Codex")
         store.post(text: "Gasto com IA da semana", fullContent: "subiu 40%", source: "Gemini")
+        store.post(text: "Escolher a capa do filme?", fullContent: "Há quatro versões da foto.", source: "Estúdio",
+                   interaction: .init(actions: [.init(id: "open", label: "Revisar"), no]))
         store.post(text: "Apagar a tabela antiga de pedidos?", source: "Codex", interaction: .init(actions: [.init(id: "go", label: "Apagar", style: .destructive), no]))
-        let full = try #require(store.post(text: "Publicar a versão 2.4 agora?", fullContent: "Testes: 212/212", source: "Claude Code",
+        let full = try #require(store.post(text: "Publicar a versão 2.4 agora?", fullContent: """
+        ## O que mudou
+        As edições ficam no dispositivo até a conexão voltar. Os 38 participantes recuperaram os rascunhos depois de fechar a janela.
+
+        ## Risco
+        Uma edição em dois dispositivos ainda pode exigir revisão manual.
+
+        ## Próximo passo
+        Liberar primeiro para 10% da equipe e conferir os erros após uma hora.
+
+        | Verificação | Resultado |
+        | --- | --- |
+        | Testes | 212/212 |
+        | Reversão | 1 clique |
+        """, source: "Claude Code",
                                            interaction: .init(actions: [.init(id: "yes", label: "Publicar", style: .primary), no])))
         for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 5) }
 
@@ -250,7 +280,7 @@ struct SurfacePreviewTests {
                                         problems: { settingsDesk.navigation.problemCount })
 
         let sizes = [("janela", NSSize(width: 1240, height: 800)), ("minima", MainWindowController.minimum)]
-        for (name, text, density) in [("100", 1.0, MiniBoxVisualDensity.balanced), ("125", 1.25, .balanced), ("144xl", 1.44, .xl)] {
+        for (name, text, density) in [("100", 1.0, MiniBoxVisualDensity.balanced), ("125", 1.25, .balanced), ("144xl", 1.44, .xl)] where !maximized {
             let scale = config.displayScale
             scale.set(readingScale: text, density: density, persist: false)
             for (label, size) in sizes {
@@ -284,10 +314,11 @@ struct SurfacePreviewTests {
 
         // Crystal glass shell (Mock A): every place over an invented dusk desktop, so the frosted glass can be judged.
         // A borderless test window cannot draw the native blur, so `GlassPreviewDesktop` stands for the blurred desktop
-        // seen through the dark HUD material; the smoked tint, sheen and rim on top are the real ones.
+        // seen through the light material. The tint, sheen and rim on top are the real ones.
         let glassScale = config.displayScale
         glassScale.set(readingScale: 1.25, density: .balanced, persist: false)
-        let studio = ChatImageStudioState()
+        let provider = MiniBoxImageProviderStore(defaults: defaults, secretStorage: InMemoryMiniBoxImageSecretStorage(), environmentProvider: { [:] })
+        let studio = ChatImageStudioState(store: provider, defaults: defaults)
         studio.load(imageData: try Data(contentsOf: folder.appendingPathComponent("captura-1.png")), sourceLabel: "SnapShot · agora")
         let replay = ReplayScrubberViewModel(isReplayEnabled: false, isRecording: false, recordingStatusLabel: "Replay desativado")
         let placeView: @MainActor (MainPlace, MiniApp) -> AnyView? = { place, app in
@@ -297,9 +328,9 @@ struct SurfacePreviewTests {
             default: app.makeMainView()
             }
         }
-        func preview(_ size: NSSize, name: String) async throws {
+        func preview(_ size: NSSize, name: String, screen: NSSize? = nil, panel: NSImage? = nil) async throws {
             let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous)
-            let desktop = NSSize(width: size.width + 360, height: size.height + 200)
+            let desktop = screen ?? NSSize(width: size.width + 360, height: size.height + 200)
             let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: placeView) {
                 SettingsHome(navigation: settingsDesk.navigation)
             }
@@ -318,18 +349,89 @@ struct SurfacePreviewTests {
             }
             .frame(width: desktop.width, height: desktop.height)
             .background { GlassPreviewDesktop() }
+            .overlay(alignment: .trailing) {
+                if let panel {
+                    Image(nsImage: panel).shadow(color: .black.opacity(0.58), radius: 24, y: 12)
+                        .padding(.trailing, 24)
+                }
+            }
             try await Self.write(view, desktop, "vidro-125-\(name)")
         }
-        for (label, size) in sizes {
-            for place in MainPlace.allCases {
-                navigation.open(place)
-                if place == .radar, label == "janela" { radar.open(full) } else { radar.closeDetail() }
-                try await preview(size, name: "\(label)-\(place.rawValue)")
+        if !maximized {
+            for (label, size) in sizes {
+                for place in MainPlace.allCases {
+                    navigation.open(place)
+                    if place == .radar, label == "janela" { radar.open(full) } else { radar.closeDetail() }
+                    try await preview(size, name: "\(label)-\(place.rawValue)")
+                }
             }
+            radar.closeDetail()
+            navigation.open(.radar)
+            try await preview(sizes[0].1, name: "janela-radar-lista")
+            return
         }
-        radar.closeDetail()
-        navigation.open(.radar)
-        try await preview(sizes[0].1, name: "janela-radar-lista")
+
+        // Use a bundled macOS landscape when available. Never read the user's desktop or capture a screen.
+        func picture(_ name: String) throws -> CGImage {
+            let path = "/System/Library/Desktop Pictures/.thumbnails/" + name + ".heic"
+            let image = NSImage(contentsOfFile: path) ?? NSImage(contentsOf: folder.appendingPathComponent("captura-1.png"))
+            let cg = try #require(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let h = min(cg.height, cg.width * 9 / 16)
+            return try #require(cg.cropping(to: CGRect(x: 0, y: (cg.height - h) / 2, width: cg.width, height: h)))
+        }
+        studio.load(imageData: try #require(ChatImageStudioState.pngData(from: picture("Dome Light"))), sourceLabel: "Original")
+        let model = try #require(MiniBoxImageModel.model(id: "higgsfield/soul/v1.0/text-to-image"))
+        studio.selectedModelID = model.id
+        for name in ["Valley Light", "Valley Dark", "Dome Dark"] {
+            let png = try #require(ChatImageStudioState.pngData(from: picture(name)))
+            studio.appendVersion(imageData: png, prompt: "Anoitecer", model: model, parentID: studio.original?.id)
+        }
+        studio.lens = .anamorphic85
+        studio.light = .goldenRim
+        studio.prompt = "Luz de cinema ao anoitecer, com reflexos dourados na pedra"
+        let now = Date(timeIntervalSince1970: 1_760_000_900)
+        let segment = ReplayTimelineSegment(id: "preview", displayID: 1, url: folder.appendingPathComponent("exemplo.mov"),
+                                            start: now.addingTimeInterval(-900), end: now)
+        replay.displays = [ReplayTimelineDisplay(id: 1, name: "Monitor", width: 1920, height: 1080)]
+        replay.selectedDisplayID = 1
+        replay.isReplayEnabled = true
+        replay.isRecording = true
+        replay.recordingStatusLabel = "Gravando"
+        replay.segmentsByDisplay = [1: [segment]]
+        replay.selectedTimestamp = now.addingTimeInterval(-165)
+        replay.referenceNow = now
+        replay.previewImage = try picture("Valley Dark")
+
+        let card = TickerDesktopReading.show(item: full, controller: radar, palette: .init(accent: TickerTheme.radar), scale: glassScale.metrics)
+        defer { card.close() }
+        #expect(card.styleMask.contains([.nonactivatingPanel, .resizable]))
+        let host = try #require(card.contentView)
+        for desktop in [CGSize(width: 1512, height: 982), CGSize(width: 2560, height: 1080)] {
+            let width = MiniBoxDesktopCard.initialWidth(on: desktop.width, scale: glassScale.metrics)
+            card.setContentSize(CGSize(width: width, height: card.frame.height))
+            for _ in 0..<5 {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(60))
+            }
+            #expect(card.frame.height > 300)
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let panel = NSImage(size: host.bounds.size)
+            panel.addRepresentation(rep)
+            #expect(card.frame.height <= desktop.height)
+            let label = "\(Int(desktop.width))"
+            for place in [MainPlace.radar, .studio, .replay, .chat] {
+                navigation.open(place)
+                try await preview(desktop, name: "\(label)-\(place.rawValue)", screen: desktop)
+            }
+            navigation.open(.radar)
+            radar.open(full)
+            try await preview(desktop, name: "\(label)-reading", screen: desktop)
+            radar.closeDetail()
+            try await preview(desktop, name: "\(label)-card", screen: desktop, panel: panel)
+            let smaller = CGSize(width: desktop.width * 0.76, height: desktop.height * 0.80)
+            try await preview(smaller, name: "\(label)-spill", screen: desktop, panel: panel)
+        }
     }
 
     /// Composite multi-window proof of Modo Livre (Faixa + Leitura + Lente + Resposta) over dark & light desktops at 1.0x, 1.25x, 1.44x XL.
@@ -745,7 +847,7 @@ private struct GlassPreviewDesktop: View {
                                center: UnitPoint(x: 0.84, y: 0.48), startRadius: 0, endRadius: size.width * 0.36)
                 ForEach(0..<4) { layer in
                     Canvas { context, size in
-                        if frosted { context.addFilter(.blur(radius: 24)) }
+                        if frosted { context.addFilter(.blur(radius: 5)) }
                         var path = Path()
                         path.move(to: CGPoint(x: 0, y: size.height))
                         for step in 0...240 {
