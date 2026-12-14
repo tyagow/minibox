@@ -87,27 +87,114 @@ struct MiniBoxTooltipTests {
         #expect(tip(low, side: .bottom, neighbor: low.offsetBy(dx: -36, dy: 0)).minY == low.maxY + 8)
     }
 
-    // Only direct Image labels are unambiguous here. The composer tests cover its data-driven buttons.
     @Test func iconButtonsHaveHelp() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let files = try #require(FileManager.default.enumerator(at: root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil))
         var checked = 0
         while let file = files.nextObject() as? URL {
             guard file.pathExtension == "swift" else { continue }
-            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
-            for (index, line) in lines.dropLast().enumerated() {
-                guard line.contains("Button(action:") || line.contains("} label: {"),
-                      line.contains("{ Image(systemName:") || lines[index + 1].trimmingCharacters(in: .whitespaces).hasPrefix("Image(systemName:") else { continue }
-                let indent = String(line.prefix { $0 == " " })
-                let modifiers = lines[(index + 1)...].prefix {
-                    $0.hasPrefix(indent + " ") || $0.hasPrefix(indent + ".") || $0.hasPrefix(indent + "}")
-                }
-                let button = line + modifiers.joined()
-                guard !button.contains("Text(") else { continue }
-                checked += 1
-                #expect(button.contains(".help(") || button.contains(".miniBoxTooltip(") || button.contains(".miniBoxIconLabel("), "\(file.lastPathComponent):\(index + 1)")
-            }
+            let source = try String(contentsOf: file, encoding: .utf8)
+            guard source.contains("Button") || source.contains("Menu") || source.contains("Toggle") else { continue }
+            checked += try audit(source, file: file.lastPathComponent)
         }
         #expect(checked > 0)
+    }
+
+    /// Balance calls and closures so neither a nested action nor the next control can supply a missing tip.
+    private func audit(_ source: String, file: String) throws -> Int {
+        let text = source as NSString
+        let lexer = try NSRegularExpression(pattern: ##"//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\w+|[^\s]"##)
+        var ranges: [NSRange] = [], words: [String] = []
+        for match in lexer.matches(in: source, range: NSRange(location: 0, length: text.length)) {
+            let word = text.substring(with: match.range)
+            guard !word.hasPrefix("//"), !word.hasPrefix("/*") else { continue }
+            ranges.append(match.range)
+            words.append(word)
+        }
+        words += ["", "", "", ""]
+        var stack: [Int] = [], end: [Int: Int] = [:]
+        for (i, word) in words.enumerated() {
+            if word == "{" || word == "(" || word == "[" { stack.append(i) }
+            if word == "}" || word == ")" || word == "]", let start = stack.popLast() { end[start] = i + 1 }
+        }
+
+        // A label with conditional text is icon-only unless both branches show words.
+        func showsText(_ range: Range<Int>) -> Bool {
+            var i = range.lowerBound
+            while i < range.upperBound {
+                if ["Text", "Label"].contains(words[i]), words[i + 1] == "(" { return true }
+                if words[i] == "if", let open = words[i..<range.upperBound].firstIndex(of: "{"), let next = end[open] {
+                    if words[next] == "else", words[next + 1] == "{", let after = end[next + 1] {
+                        if showsText(open..<next) && showsText(next + 1..<after) { return true }
+                        i = after
+                    } else { i = next }
+                } else if words[i] == "(", let next = end[i] {
+                    i = next // Text in accessibilityLabel or another modifier isn't visible.
+                } else { i += 1 }
+            }
+            return false
+        }
+
+        var checked = 0
+        for i in ranges.indices where ["Button", "Menu", "Toggle"].contains(words[i]) {
+            var j = i + 1
+            if words[j] == ".", words[j + 1] == "init" { j += 2 }
+            let firstArgument = words[j + 1]
+            guard words[j] == "(" || words[j] == "{" else { continue }
+            var label: Range<Int>?
+            if words[j] == "(", let next = end[j] {
+                var k = j + 1
+                while k < next {
+                    if words[k] == "label", words[k + 1] == ":" { label = k + 2..<(end[k + 2] ?? k + 3) }
+                    k = end[k] ?? k + 1
+                }
+                j = next
+            }
+            if words[j] == "{", let next = end[j] {
+                if words[i] != "Menu", ["action", "isOn", "role"].contains(firstArgument) { label = j..<next }
+                j = next
+            }
+            while words[j + 1] == ":", words[j + 2] == "{", let next = end[j + 2] {
+                if words[j] == "label" { label = j + 2..<next }
+                j = next
+            }
+            var modifiers: [String] = []
+            var emptyName = false
+            while words[j] == "." {
+                modifiers.append(words[j + 1])
+                j += 2
+                if modifiers.last == "miniBoxIconLabel", words[j + 3] == "\"\"" { emptyName = true }
+                if words[j] == "(" { j = end[j] ?? j + 1 }
+                if words[j] == "{" { j = end[j] ?? j + 1 }
+            }
+            let tipNames = ["miniBoxIconLabel", "miniBoxTooltip", "help"]
+            var tips = modifiers.filter { tipNames.contains($0) }
+            if let label {
+                tips += label.filter { words[$0] == "." && tipNames.contains(words[$0 + 1]) }.map { words[$0 + 1] }
+            }
+            let hidden = words[i..<j].contains("iconOnly") && words[i..<j].contains("labelStyle")
+            let icon = hidden || label.map { !showsText($0) && !nonIcon(words[$0].joined(), file: file) } == true
+            guard icon || emptyName || tips.count > 1 else { continue }
+            checked += 1
+            if emptyName || tips != ["miniBoxIconLabel"] || !modifiers.contains("miniBoxIconLabel") {
+                let line = text.substring(to: ranges[i].location).components(separatedBy: "\n").count
+                Issue.record("\(file):\(line) — use one .miniBoxIconLabel(name:shortcut:side:), found \(tips)")
+            }
+        }
+        return checked
+    }
+
+    /// Known text helpers and transparent hit areas. Unknown custom labels require a name by default.
+    private func nonIcon(_ body: String, file: String) -> Bool {
+        switch file {
+        case "MiniBoxDecisionSheetView.swift": return body.contains("tileLabel(label,")
+        case "MiniBoxMarkdownView.swift": return body.hasPrefix("{inlineText(")
+        case "MiniBoxVisualCanvasView.swift": return body.contains("track(bar,peak:")
+        case "TickerRadarRow.swift": return body == "{label}"
+        case "ChatView.swift": return body.contains("label().lineLimit(") || body.hasPrefix("{Color.black.opacity(")
+        case "TickerFocusDeck.swift": return body.hasPrefix("{rim.strokeBorder(")
+        case "SettingRow.swift": return body.hasPrefix("{Capsule().fill(configuration.isOn") || body == "{configuration.label}"
+        default: return false
+        }
     }
 }
