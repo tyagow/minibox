@@ -37,19 +37,21 @@ extension TickerItem {
 final class TickerLocalInferenceGate {
     static let shared = TickerLocalInferenceGate()
     private var busy = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    enum Priority: Int { case idle, normal, open, question }
+    private var waiters: [(Priority, CheckedContinuation<Void, Never>)] = []
 
-    func withPermit<T: Sendable>(_ operation: () async -> T) async -> T {
+    func withPermit<T: Sendable>(priority: Priority = .normal, _ operation: () async -> T) async -> T {
         if busy {
             await withCheckedContinuation { continuation in
-                waiters.append(continuation)
+                let position = waiters.firstIndex { $0.0.rawValue < priority.rawValue } ?? waiters.endIndex
+                waiters.insert((priority, continuation), at: position)
             }
         }
         busy = true
         defer {
             if !waiters.isEmpty {
                 let next = waiters.removeFirst()
-                next.resume()
+                next.1.resume()
             } else {
                 busy = false
             }
@@ -96,6 +98,9 @@ public final class TickerReader {
     private struct Saved: Codable, Sendable {
         var readings: [String: MiniBoxReading] = [:]
         var order: [String] = []
+        var guides: [String: Guide] = [:]
+        var progress: [String: Progress] = [:]
+        var modes: [String: TickerReadingMode] = [:]
         var rescued: Set<String> = []
         var rules: [MiniBoxFilterRule] = []
         var stats: MiniBoxFilterStats = .init()
@@ -106,6 +111,9 @@ public final class TickerReader {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             readings = try c.decodeIfPresent([String: MiniBoxReading].self, forKey: .readings) ?? [:]
+            guides = try c.decodeIfPresent([String: Guide].self, forKey: .guides) ?? [:]
+            progress = try c.decodeIfPresent([String: Progress].self, forKey: .progress) ?? [:]
+            modes = try c.decodeIfPresent([String: TickerReadingMode].self, forKey: .modes) ?? [:]
             order = try c.decodeIfPresent([String].self, forKey: .order) ?? []
             rescued = try c.decodeIfPresent(Set<String>.self, forKey: .rescued) ?? []
             rules = try c.decodeIfPresent([MiniBoxFilterRule].self, forKey: .rules) ?? []
@@ -115,6 +123,10 @@ public final class TickerReader {
     }
 
     private var saved = Saved()
+    @ObservationIgnored private var indexes: [String: TickerReadingIndex] = [:]
+    @ObservationIgnored private var openKey: String?
+    private(set) var preparing = Set<String>()
+    private(set) var asking = Set<String>()
     private(set) var pending: Set<String> = []
     private(set) var failed: Set<String> = []
     private typealias Job = (key: String, item: TickerItem, isRetry: Bool)
@@ -326,6 +338,7 @@ public final class TickerReader {
 
     func read(_ item: TickerItem, prioritize: Bool = false) {
         let key = Self.key(item)
+        if prioritize { openKey = key }
         if prioritize, let index = queue.firstIndex(where: { $0.key == key }) {
             let selected = queue.remove(at: index)
             queue.append(selected)
@@ -347,22 +360,12 @@ public final class TickerReader {
         guard worker == nil else { return }
         worker = Task {
             while !queue.isEmpty {
-                let job = queue.removeLast()
+                let position = queue.lastIndex { $0.key == openKey } ?? (queue.count - 1)
+                let job = queue.remove(at: position)
                 let systemPrompt = MiniBoxReading.instructions(with: self.saved.rules)
                 let evidence = await Task.detached { Self.evidence(job.item) }.value
                 let prompt = "MENSAGEM:\n" + evidence.text
-                let answer = await self.gate.withPermit {
-                    // One deadline covers streaming and any retry on the second private endpoint.
-                    await withTaskGroup(of: String?.self) { group in
-                        group.addTask { [infer = self.infer] in await infer(systemPrompt, prompt) }
-                        group.addTask { [timeout = self.timeout] in
-                            try? await Task.sleep(for: timeout)
-                            return nil
-                        }
-                        defer { group.cancelAll() }
-                        return await group.next() ?? nil
-                    }
-                }
+                let answer = await request(systemPrompt, prompt, priority: job.key == openKey ? .open : .normal)
                 let reading = await Task.detached {
                     answer.flatMap { MiniBoxReading.parse($0, source: prompt, isPartial: evidence.isPartial) }
                 }.value
@@ -406,6 +409,7 @@ public final class TickerReader {
         while saved.order.count > Self.maxReadings {
             let old = saved.order.removeFirst()
             saved.readings[old] = nil
+            saved.guides[old] = nil
             saved.rescued.remove(old)
         }
         save()
@@ -472,5 +476,171 @@ public final class TickerReader {
         guard let result else { return nil }
         let text = TickerAILayerEngine.stripThinkAndCodeFences(result.text)
         return text.isEmpty ? nil : text
+    }
+}
+
+extension TickerReader {
+    typealias Citation = TickerReadingIndex.Citation
+    struct Guide: Codable {
+        var points: [Citation] = []
+        var summaries: [Int: Citation] = [:]
+        var answers: [String: Citation] = [:]
+        var lastQuestion: String?
+        var complete = false
+    }
+
+    struct Progress: Codable {
+        var version = ""
+        var chapters: [String] = []
+        var seen: Set<String> = []
+        var changed: Set<String> = []
+        var cursor = 0
+    }
+
+    private func preference(_ item: TickerItem) -> String {
+        (item.authenticatedPrincipalID ?? item.source) + "\u{1f}" + (item.messageType ?? (item.interaction == nil ? "note" : "question"))
+    }
+
+    func mode(_ item: TickerItem) -> TickerReadingMode { saved.modes[preference(item)] ?? .summary }
+
+    func select(_ mode: TickerReadingMode, for item: TickerItem) {
+        saved.modes[preference(item)] = mode
+        save()
+    }
+
+    func index(_ item: TickerItem) -> TickerReadingIndex {
+        let key = Self.key(item)
+        if let index = indexes[key] { return index }
+        let body = item.reportBody
+        let index = TickerReadingIndex(body.isEmpty ? item.text : body)
+        if indexes.count >= 12 { indexes.removeAll() }
+        indexes[key] = index
+        return index
+    }
+
+    func guide(_ item: TickerItem) -> Guide { saved.guides[Self.key(item)] ?? Guide() }
+
+    private func identity(_ item: TickerItem) -> String {
+        guard let dedupe = item.dedupeKey, !dedupe.isEmpty else { return item.id.uuidString }
+        return [item.authenticatedPrincipalID ?? item.source, item.channel, dedupe].joined(separator: "\u{1f}")
+    }
+
+    func progress(_ item: TickerItem) -> Progress {
+        var record = saved.progress[identity(item)] ?? Progress()
+        let key = Self.key(item)
+        if record.version != key {
+            let chapters = index(item).chapters.map(\.fingerprint)
+            record.changed = record.version.isEmpty ? [] : Set(chapters).subtracting(record.chapters)
+            record.seen.formIntersection(chapters)
+            record.cursor = chapters.firstIndex(where: record.changed.contains) ?? 0
+            record.chapters = chapters
+            record.version = key
+        }
+        return record
+    }
+
+    func visit(_ item: TickerItem, chapter: Int? = nil) {
+        let id = identity(item)
+        var record = progress(item)
+        if let chapter, record.chapters.indices.contains(chapter) {
+            record.cursor = chapter
+            record.seen.insert(record.chapters[chapter])
+            record.changed.remove(record.chapters[chapter])
+        } else if saved.progress[id]?.version == record.version { return }
+        if saved.progress.count >= Self.maxReadings, saved.progress[id] == nil, let old = saved.progress.keys.first {
+            saved.progress[old] = nil
+        }
+        saved.progress[id] = record
+        save()
+    }
+
+    private func request(_ system: String, _ prompt: String, priority: TickerLocalInferenceGate.Priority) async -> String? {
+        await gate.withPermit(priority: priority) {
+            guard !Task.isCancelled else { return nil }
+            return await withTaskGroup(of: String?.self) { group in
+                group.addTask { [infer = self.infer] in await infer(system, prompt) }
+                group.addTask { [timeout = self.timeout] in
+                    try? await Task.sleep(for: timeout)
+                    return nil
+                }
+                defer { group.cancelAll() }
+                return await group.next() ?? nil
+            }
+        }
+    }
+
+    private func citations(_ index: TickerReadingIndex, task: String, packet: String,
+                           priority: TickerLocalInferenceGate.Priority) async -> [Citation]? {
+        let system = TickerReadingIndex.instructions + "\n" + task
+        let prompt = redactLikelySecrets(packet)
+        guard system.utf8.count + prompt.utf8.count <= TickerReadingIndex.budget,
+              let answer = await request(system, prompt, priority: priority) else { return nil }
+        return index.verified(answer, in: prompt)
+    }
+
+    /// Each packet releases the shared permit. An open item or question can
+    /// therefore overtake a 64 KB prefetch after just one call.
+    func prepare(_ item: TickerItem, idle: Bool = false) async {
+        let key = Self.key(item)
+        guard isLive, !item.reportBody.isEmpty, !guide(item).complete, preparing.insert(key).inserted else { return }
+        defer { preparing.remove(key) }
+        let index = index(item)
+        let packets = await Task.detached { index.packets() }.value
+        var points = [Citation]()
+        for packet in packets {
+            guard !Task.isCancelled,
+                  let mapped = await citations(index, task: TickerReadingIndex.map, packet: packet,
+                                               priority: idle && openKey != key ? .idle : .open) else { return }
+            var current = guide(item)
+            for point in mapped {
+                guard let chapter = index.chapter(at: point.line) else { continue }
+                if current.summaries[chapter.id] == nil { current.summaries[chapter.id] = point }
+                if !points.contains(where: { $0.line == point.line }) { points.append(point) }
+            }
+            current.points = Array(points.prefix(3))
+            saved.guides[key] = current
+        }
+        if packets.count > 1, points.count > 1 {
+            // Reduce only validated quotes, never generated prose. Each round
+            // keeps at most three per group and must shrink the candidate set.
+            while points.count > 1 {
+                var best = [Citation]()
+                let batches = index.packets(selected: points)
+                for batch in batches {
+                    guard !Task.isCancelled, let ranked = await citations(index, task: TickerReadingIndex.reduce, packet: batch,
+                                                                         priority: idle && openKey != key ? .idle : .open)
+                    else { return }
+                    best += ranked.prefix(3)
+                }
+                guard !best.isEmpty else { break }
+                let done = best.count >= points.count || batches.count == 1
+                points = best
+                if done { break }
+            }
+        }
+        saved.guides[key, default: Guide()].points = Array(points.prefix(3))
+        saved.guides[key, default: Guide()].complete = true
+        save()
+    }
+
+    @discardableResult
+    func ask(_ question: String, about item: TickerItem) -> Task<Void, Never>? {
+        let key = Self.key(item)
+        let words = MiniBoxContextVault.truncateUTF8(question.trimmingCharacters(in: .whitespacesAndNewlines), maxBytes: 800).value
+        guard !words.isEmpty, asking.insert(key).inserted else { return nil }
+        saved.guides[key, default: Guide()].lastQuestion = words
+        return Task {
+            defer { asking.remove(key) }
+            if guide(item).answers[words] != nil { save(); return }
+            let index = index(item)
+            let packet = await Task.detached { index.packets(question: words).first ?? "" }.value
+            let task = "Responda em até três frases em português, com uma prova literal. Pergunta: " + redactLikelySecrets(words)
+            guard isLive, let answer = await citations(index, task: task, packet: packet, priority: .question)?.first else {
+                return
+            }
+            if guide(item).answers.count >= 8, let old = guide(item).answers.keys.first { saved.guides[key]?.answers[old] = nil }
+            saved.guides[key]?.answers[words] = answer
+            save()
+        }
     }
 }

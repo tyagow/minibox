@@ -1,0 +1,96 @@
+import Foundation
+import Testing
+@testable import TickerTool
+
+@MainActor
+struct TickerReadingIndexTests {
+    @Test func chaptersKeepRowAddressesAndIgnoreFencedHeadings() throws {
+        let body = TickerReportTests.report + "\n\n## Registro\n```log\n# ainda é código\n"
+            + String(repeating: "INFO ok\n", count: 300) + "ERROR conexão\n```\n## Mudança\n```diff\n-antigo\n+novo\n```"
+        let index = TickerReadingIndex(body)
+        #expect(index.chapters.count == 8)
+        #expect(index.chapters[4].hint == "tabela · 6 linhas")
+        let log = index.chapters[6]
+        #expect(log.hint == "log · 302 linhas")
+        #expect(index.markdown(log, full: false).contains("ERROR conexão"))
+        #expect(!index.markdown(log, full: false).contains("# ainda é código"))
+        #expect(index.chapters.last?.hint == "diff · 2 linhas")
+        let row = try #require(index.lines.firstIndex { $0.contains("Instalar pelo cabo") })
+        let raw = """
+        [{"line":\(row),"quote":"Instalar pelo cabo","text":"Instale pelo cabo."},
+         {"line":\(row-1),"quote":"Instalar pelo cabo","text":"Linha errada"},
+         {"line":\(row),"quote":"Instalar pelo cabo","text":"Custa 500"},
+         {"line":\(row),"quote":"Trecho inventado","text":"Sem origem"}]
+        """
+        let points = index.verified(raw, in: index.packets()[0])
+        #expect(points.map(\.line) == [row])
+        #expect(index.chapter(at: row)?.title == "Instalação")
+    }
+
+    @Test func versionAndModeSurviveRestart() async throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let reader = TickerReader(cacheURL: cache)
+        var item = TickerItem(text: "Entrega", fullContent: "## Testes\nPassaram\n## Risco\nAtraso", source: "A", messageType: "report", dedupeKey: "entrega")
+        reader.select(.guided, for: item)
+        reader.visit(item, chapter: 0)
+        reader.visit(item, chapter: 1)
+        await reader.cacheWrite?.value
+        let restored = TickerReader(cacheURL: cache)
+        #expect(restored.mode(item) == .guided && restored.progress(item).cursor == 1)
+        #expect(restored.mode(.init(text: "Outro", source: "B", messageType: "report")) == .summary)
+        #expect(restored.mode(.init(text: "Outro", source: "A", messageType: "note")) == .summary)
+        item.fullContent = "## Testes\nPassaram\n## Risco\nNovo prazo"
+        restored.visit(item)
+        let progress = restored.progress(item)
+        #expect(progress.seen == [progress.chapters[0]] && progress.changed == [progress.chapters[1]])
+        restored.visit(item, chapter: 1)
+        #expect(restored.progress(item).changed.isEmpty)
+    }
+
+    @Test func openItemOvertakesIdleWork() async {
+        let gate = TickerLocalInferenceGate()
+        var order = [String]()
+        await gate.withPermit {
+            Task { await gate.withPermit(priority: .idle) { order.append("idle") } }
+            await Task.yield()
+            Task { await gate.withPermit(priority: .open) { order.append("open") } }
+            await Task.yield()
+        }
+        await gate.withPermit(priority: .idle) {}
+        #expect(order == ["open", "idle"])
+    }
+
+    @Test func boundedMapReductionAndCitedQuestion() async throws {
+        let item = TickerItem(text: "Relatório", fullContent: String(repeating: "a", count: 30_000) +
+            "\n## Prazos\nAssinatura expira amanhã\n" + String(repeating: "ç", count: 17_000) + "\nTudo certo")
+        let reader = TickerReader { system, prompt in
+            #expect(system.utf8.count + prompt.utf8.count <= TickerReadingIndex.budget)
+            if system.contains(TickerReadingIndex.reduce) {
+                return #"[{"line":2,"quote":"expira amanhã","text":"Renove amanhã."}]"#
+            }
+            if prompt.contains("expira amanhã") {
+                return #"[{"line":2,"quote":"expira amanhã","text":"Expira amanhã."}]"#
+            }
+            return prompt.contains("Tudo certo") ? #"[{"line":4,"quote":"Tudo certo","text":"Sem erros."}]"# : "[]"
+        }
+        let packets = reader.index(item).packets()
+        #expect(packets.count > 5 && packets.last?.contains("Tudo certo") == true)
+        await reader.prepare(item)
+        #expect(reader.guide(item).points.first?.text == "Renove amanhã.")
+        await reader.ask("Quando a assinatura expira?", about: item)?.value
+        #expect(reader.guide(item).answers.values.first?.line == 2)
+    }
+
+    @Test func unavailableModelKeepsTheWholeExtract() async {
+        let item = TickerItem(text: "Teste", fullContent: TickerReportTests.report)
+        let reader = TickerReader(timeout: .milliseconds(10)) { _, _ in
+            try? await Task.sleep(for: .seconds(10))
+            return nil
+        }
+        let before = reader.index(item).essentials
+        await reader.prepare(item)
+        #expect(before.count == 3 && before == reader.index(item).essentials)
+        #expect(reader.preparing.isEmpty && reader.guide(item).points.isEmpty)
+    }
+}
