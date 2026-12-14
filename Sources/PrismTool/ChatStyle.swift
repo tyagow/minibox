@@ -17,7 +17,11 @@ enum ChatStyle {
     static let void = voidSRGB.color
     static let canvas = MiniBoxTheme.Obsidian.canvas
     static let panel = Color(red: 14 / 255, green: 17 / 255, blue: 23 / 255)
-    static let elevated = elevatedSRGB.color
+    /// The conversation list and the rail: a solid panel alone, a frosted column on the main window's glass.
+    static let column = MiniBoxGlassAwareFill(solid: panel, glass: MiniBoxTheme.GlassShell.column)
+    static let columnLine = MiniBoxGlassAwareFill(solid: Color.white.opacity(0.07), glass: MiniBoxTheme.GlassShell.columnLine)
+    /// The composer: a solid elevated card alone, a floating capsule of lighter glass on the main window.
+    static let elevated = MiniBoxGlassAwareFill(solid: elevatedSRGB.color, glass: Color.white.opacity(0.075))
     static let raised = raisedSRGB.color
     static let control = Color(red: 0.102, green: 0.118, blue: 0.157)
     static let hairline = Color.white.opacity(0.07)

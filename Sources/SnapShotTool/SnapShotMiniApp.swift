@@ -255,6 +255,24 @@ public final class SnapShotMiniApp: MiniApp {
         ))
     }
 
+    /// Replay as its own place of the main window: the live stage of the last minutes of the screen.
+    public func makeReplayView() -> AnyView {
+        AnyView(ReplayLiveStageView(
+            onCropFrame: { [weak self] image in self?.openReplayFrameForCrop(image) },
+            onOpenInStudio: { [weak self] image, label in self?.openReplayFrameInStudio(image, sourceLabel: label) }
+        )
+        .background(.miniboxPageCanvas)
+        .environment(\.colorScheme, .dark))
+    }
+
+    /// The newest saved capture, ready for the Image Studio. Nil when there is none.
+    public func latestStudioHandoff() -> MiniBoxImageStudioHandoff? {
+        guard let item = SnapShotStorage.shared.items.first, let data = try? Data(contentsOf: item.url) else { return nil }
+        let png: Data? = data.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? data
+            : NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+        return png.map { MiniBoxImageStudioHandoff(imagePNGData: $0, sourceLabel: "SnapShot · \(item.momentLabel)") }
+    }
+
     private func syncOverlaySettings() {
         overlayController.playSoundOnCopy = UserDefaults.standard.bool(forKey: SnapShotPreferences.playSoundKey)
     }

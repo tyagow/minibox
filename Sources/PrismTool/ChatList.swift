@@ -97,7 +97,7 @@ struct ChatList: View {
         }
         .padding(.top, metrics.space(12))
         .overlay(alignment: .bottom) { undoBar }
-        .background(showsTools ? ChatStyle.panel : Color.black.opacity(0.22))
+        .background(showsTools ? AnyShapeStyle(ChatStyle.column) : AnyShapeStyle(Color.black.opacity(0.22)))
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: chat.removed?.id)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: groups.flatMap(\.rows).map(\.id))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFiltering)
@@ -315,6 +315,6 @@ struct ChatRail: View {
         }
         .padding(.horizontal, metrics.space(7)).padding(.top, metrics.space(12))
         .frame(maxHeight: .infinity)
-        .background(ChatStyle.panel)
+        .background(ChatStyle.column)
     }
 }

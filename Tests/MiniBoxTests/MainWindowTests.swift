@@ -26,17 +26,45 @@ struct MainWindowTests {
         try makeRegistry { registry, defaults in
             let first = MainNavigation(registry: registry, defaults: defaults)
             #expect(first.place == .radar)
-            #expect(first.tools == [.radar, .chat, .snapshot])
+            #expect(first.tools == [.radar, .chat, .studio, .snapshot, .replay])
             first.open(.snapshot)
             let second = MainNavigation(registry: registry, defaults: defaults)
             #expect(second.place == .snapshot)
             registry.setEnabled(false, for: "snapshot")
             #expect(second.place == .radar)
-            #expect(second.tools == [.radar, .chat])
+            #expect(second.tools == [.radar, .chat, .studio])
             registry.setEnabled(true, for: "snapshot")
             #expect(second.place == .snapshot)
             for id in ["ticker", "prism", "snapshot"] { registry.setEnabled(false, for: id) }
             #expect(second.place == .settings)
+        }
+    }
+
+    @Test("Estúdio and Replay are first-class pills: Radar · Chat · Estúdio · SnapShot · Replay")
+    func studioAndReplayPlaces() throws {
+        #expect(MainPlace.allCases.filter { $0 != .settings }.map(\.name) == ["Radar", "Chat", "Estúdio", "SnapShot", "Replay"])
+        #expect(MainPlace.studio.appID == "prism")
+        #expect(MainPlace.replay.appID == "snapshot")
+        #expect(MainPlace.studio.symbol == "wand.and.stars")
+        #expect(MainPlace.replay.symbol == "clock.arrow.circlepath")
+        #expect(MainPlace.allCases.filter { $0 != .settings }.map(\.shortcutLabel) == ["⌃1", "⌃2", "⌃3", "⌃4", "⌃5"])
+        for place in MainPlace.allCases {
+            #expect(NSImage(systemSymbolName: place.symbol, accessibilityDescription: nil) != nil)
+        }
+        try makeRegistry { registry, defaults in
+            let navigation = MainNavigation(registry: registry, defaults: defaults)
+            navigation.open(.studio)
+            #expect(MainNavigation(registry: registry, defaults: defaults).place == .studio)
+            // Estúdio lives in the Chat app: with the Chat off it has no pill.
+            registry.setEnabled(false, for: "prism")
+            #expect(!navigation.tools.contains(.studio))
+            #expect(navigation.place == .radar)
+            // The real apps give both places a view.
+            let snapshot = try #require(registry.app(withID: "snapshot"))
+            let chat = try #require(registry.app(withID: "prism"))
+            #expect(MainPlaceViews.standard(.replay, snapshot) != nil)
+            #expect(MainPlaceViews.standard(.studio, chat) != nil)
+            #expect(MainPlaceViews.standard(.studio, snapshot) == nil)
         }
     }
 
@@ -45,26 +73,26 @@ struct MainWindowTests {
         try makeRegistry { registry, defaults in
             let navigation = MainNavigation(registry: registry, defaults: defaults, questions: { 3 }, problems: { 2 })
             let shown = MainPlace.allCases.map(navigation.count)
-            #expect(shown == [3, 0, 0, 2])
+            #expect(shown == [3, 0, 0, 0, 0, 2])
             registry.setEnabled(false, for: "ticker")
             #expect(navigation.count(.radar) == 0)
         }
     }
 
-    @Test("⌃1 ⌃2 ⌃3 and ⌘, go to the places from the main menu")
+    @Test("⌃1 to ⌃5 and ⌘, go to the places from the main menu")
     func menuShortcuts() throws {
         var opened: [MainPlace?] = []
         var commands = AppCommands()
         commands.open = { opened.append($0) }
         let menu = NSMenu.main(commands: commands)
         let items = menu.items.compactMap(\.submenu).flatMap(\.items)
-        let keys = [("1", NSEvent.ModifierFlags.control), ("2", .control), ("3", .control), (",", .command)]
+        let keys = [("1", NSEvent.ModifierFlags.control), ("2", .control), ("3", .control), ("4", .control), ("5", .control), (",", .command)]
         for (key, modifiers) in keys {
             let item = try #require(items.first { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == modifiers })
             let action = try #require(item.action)
             _ = item.target?.perform(action)
         }
-        #expect(opened == [.radar, .chat, .snapshot, .settings])
+        #expect(opened == [.radar, .chat, .studio, .snapshot, .replay, .settings])
         let search = items.first { $0.keyEquivalent == "k" }
         #expect(search?.title == "Buscar em tudo…")
     }

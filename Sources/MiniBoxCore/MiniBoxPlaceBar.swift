@@ -4,9 +4,12 @@ import SwiftUI
 /// When the bar is too narrow the line leaves first, then the names of the buttons.
 public struct MiniBoxPlaceBar<Tools: View>: View {
     nonisolated public static var height: CGFloat { 52 }
+    /// Inside the glass shell the top pill already names the place, so the bar is one quiet 44 pt strip of tools.
+    nonisolated public static var glassHeight: CGFloat { 44 }
 
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     let symbol: String
     let name: String
     let phrase: String
@@ -33,9 +36,11 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
             row(showsPhrase: false).environment(\.miniboxBarIsTight, true)
         }
         .padding(.horizontal, metrics.space(16))
-        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(Self.height))
-        .background(MiniBoxTheme.Obsidian.canvas)
-        .overlay(alignment: .bottom) { Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1) }
+        .frame(maxWidth: .infinity).frame(height: metrics.controlHeight(isGlass ? Self.glassHeight : Self.height))
+        .background(.miniboxPageCanvas)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(isGlass ? MiniBoxTheme.GlassShell.hairline : MiniBoxTheme.Obsidian.line).frame(height: 1)
+        }
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
         .environment(\.colorScheme, .dark)
     }
@@ -45,14 +50,18 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
             if let onBack {
                 MiniBoxBarButton(icon: "chevron.backward", "Voltar", tooltipAlignment: .bottomLeading, action: onBack)
             }
-            Image(systemName: symbol).font(.system(size: metrics.icon(15), weight: .medium)).foregroundStyle(color)
-                .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
-            Text(name).font(metrics.font(17, weight: .semibold)).tracking(-0.2)
-                .foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
-                .accessibilityAddTraits(.isHeader)
-            if showsPhrase {
-                Text(phrase).font(metrics.font(13)).foregroundStyle(MiniBoxTheme.Obsidian.faint).fixedSize()
+            if !isGlass {
+                Image(systemName: symbol).font(.system(size: metrics.icon(15), weight: .medium)).foregroundStyle(color)
+                    .symbolEffect(.bounce, value: isCalling && !reduceMotion).accessibilityHidden(true)
+                Text(name).font(metrics.font(17, weight: .semibold)).tracking(-0.2)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink).fixedSize()
+                    .accessibilityAddTraits(.isHeader)
+            }
+            if showsPhrase || isGlass {
+                Text(phrase).font(metrics.font(isGlass ? 12.5 : 13, weight: isGlass ? .medium : .regular))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.faint).lineLimit(1).fixedSize(horizontal: !isGlass, vertical: false)
                     .contentTransition(.numericText())
+                    .accessibilityLabel(isGlass ? "\(name): \(phrase)" : phrase)
             }
             Spacer(minLength: metrics.space(8))
             tools.fixedSize()

@@ -9,6 +9,7 @@ struct SettingsHome: View {
     @Environment(\.miniboxScale) private var scale
     @Environment(\.undoManager) private var undoManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @FocusState private var isSearching: Bool
 
     private var context: SettingsContext { navigation.context }
@@ -19,14 +20,14 @@ struct SettingsHome: View {
         let results = query.isEmpty ? nil : navigation.results(query)
         VStack(spacing: 0) {
             header(entries, results)
-            Rectangle().fill(SettingsLook.line).frame(height: 1)
+            Rectangle().fill(isGlass ? MiniBoxTheme.GlassShell.hairline : SettingsLook.line).frame(height: 1)
             HStack(spacing: 0) {
                 paneList(entries, results)
-                Rectangle().fill(SettingsLook.line).frame(width: 1)
+                Rectangle().fill(isGlass ? MiniBoxTheme.GlassShell.columnLine : SettingsLook.line).frame(width: 1)
                 content(results ?? entries.filter { $0.pane == navigation.pane && !$0.livesElsewhere }, isSearch: results != nil)
             }
         }
-        .background(SettingsLook.canvas)
+        .background(MiniBoxGlassAwareFill(solid: SettingsLook.canvas))
         .foregroundStyle(SettingsLook.ink)
         .environment(\.colorScheme, .dark)
         .overlay(alignment: .bottom) { undoOffer }
@@ -61,7 +62,7 @@ struct SettingsHome: View {
             searchField
         }
         .padding(.horizontal, scale.space(16))
-        .frame(height: scale.controlHeight(MiniBoxPlaceBar<EmptyView>.height))
+        .frame(height: scale.controlHeight(isGlass ? MiniBoxPlaceBar<EmptyView>.glassHeight : MiniBoxPlaceBar<EmptyView>.height))
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
@@ -92,7 +93,7 @@ struct SettingsHome: View {
         .font(scale.font(.body))
         .padding(.horizontal, 10)
         .frame(width: 200 * min(scale.text, 1.3), height: max(28, 28 * scale.text))
-        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
+        .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isSearching ? SettingsLook.ink.opacity(0.5) : SettingsLook.edge))
     }
 
@@ -118,7 +119,7 @@ struct SettingsHome: View {
             problemBanner(entries.filter(\.isProblem).count)
         }
         .frame(width: listWidth)
-        .background(SettingsLook.card.opacity(0.55))
+        .background(MiniBoxGlassAwareFill(solid: SettingsLook.card.opacity(0.55), glass: MiniBoxTheme.GlassShell.column))
     }
 
     private func paneGroup(_ title: String, _ panes: [SettingsPane], _ entries: [SettingEntry], _ results: [SettingEntry]?) -> some View {
@@ -254,7 +255,11 @@ private struct PaneRow: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var fill: Color { isSelected ? SettingsLook.selected : isHovering ? SettingsLook.selected.opacity(0.45) : .clear }
+    private var fill: MiniBoxGlassAwareFill {
+        if isSelected { return MiniBoxGlassAwareFill(solid: SettingsLook.selected, glass: MiniBoxTheme.GlassShell.selected) }
+        let hover = isHovering ? 0.45 : 0
+        return MiniBoxGlassAwareFill(solid: SettingsLook.selected.opacity(hover), glass: Color.white.opacity(hover * 0.12))
+    }
 }
 
 private struct SettingGroupView: View {
@@ -288,8 +293,8 @@ private struct SettingGroupView: View {
                     }
                 }
             }
-            .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsLook.line))
+            .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(SettingsGlass.rim))
             .clipShape(RoundedRectangle(cornerRadius: 10))
         }
     }
@@ -307,5 +312,17 @@ private struct SettingGroupView: View {
                 .buttonStyle(SettingsButtonStyle(kind: .normal)).disabled(isTesting)
         default: EmptyView()
         }
+    }
+}
+
+/// Settings cards: solid in a window of their own, smoked glass with a top-lit rim on the main window's glass.
+private enum SettingsGlass {
+    static let card = MiniBoxGlassAwareFill(solid: SettingsLook.card, glass: MiniBoxTheme.GlassShell.card)
+    static let rim = SettingsGlassRim()
+}
+
+private struct SettingsGlassRim: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> AnyShapeStyle {
+        environment.miniboxIsGlassShell ? AnyShapeStyle(MiniBoxTheme.GlassShell.cardRim) : AnyShapeStyle(SettingsLook.line)
     }
 }

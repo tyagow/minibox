@@ -75,6 +75,9 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         }
         (registry.app(withID: "snapshot") as? SnapShotMiniApp)?.onOpenGallery = { [weak self] in self?.main.show(.snapshot) }
         (registry.app(withID: "prism") as? PrismMiniApp)?.onOpenMainWindow = { [weak self] in self?.main.show(.chat) }
+        (registry.app(withID: "prism") as? PrismMiniApp)?.latestCaptureForStudio = { [weak self] in
+            (self?.registry.app(withID: "snapshot") as? SnapShotMiniApp)?.latestStudioHandoff()
+        }
         wireImageStudio()
         if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
             tickerApp.onOpenConnections = { [weak self] in self?.showSettings(.agents) }

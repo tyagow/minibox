@@ -327,7 +327,7 @@ struct ChatView: View {
                 } else if isMain, !isStudioFullBleed {
                     ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
                 }
-                if showsInlineList || (isMain && !isStudioFullBleed) { Rectangle().fill(ChatStyle.hairline).frame(width: 1) }
+                if showsInlineList || (isMain && !isStudioFullBleed) { Rectangle().fill(ChatStyle.columnLine).frame(width: 1) }
                 workspace
             }
             .overlay(alignment: .leading) { drawer }
@@ -351,7 +351,8 @@ struct ChatView: View {
         let isGlass = !isMain && window.isTranslucent
         return ZStack {
             if isGlass { VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow) }
-            ChatStyle.canvas.opacity(isGlass ? 0.86 : 1)
+            // Inside the main window's glass shell the page paints nothing.
+            Rectangle().fill(MiniBoxGlassAwareFill(solid: ChatStyle.canvas.opacity(isGlass ? 0.86 : 1)))
             if session.isEphemeral { PrismChatMode.web.color.opacity(0.035) }
         }
     }

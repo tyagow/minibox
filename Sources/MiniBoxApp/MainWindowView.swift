@@ -1,5 +1,7 @@
 import AppKit
 import MiniBoxCore
+import PrismTool
+import SnapShotTool
 import SwiftUI
 
 /// One calm glass strip on top with the places as pills, and the place under it: no side rail.
@@ -7,9 +9,21 @@ struct MainWindowView<SettingsPage: View>: View {
     let navigation: MainNavigation
     let updater: MiniBoxUpdater
     let onSearch: () -> Void
+    /// The view of a place. Radar, Chat and SnapShot are the main view of their app; Estúdio and Replay are a second view of one.
+    var placeView: @MainActor (MainPlace, MiniApp) -> AnyView? = MainPlaceViews.standard
     @ViewBuilder let settings: () -> SettingsPage
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(navigation: MainNavigation, updater: MiniBoxUpdater, onSearch: @escaping () -> Void,
+         placeView: @escaping @MainActor (MainPlace, MiniApp) -> AnyView? = MainPlaceViews.standard,
+         @ViewBuilder settings: @escaping () -> SettingsPage) {
+        self.navigation = navigation
+        self.updater = updater
+        self.onSearch = onSearch
+        self.placeView = placeView
+        self.settings = settings
+    }
 
     var body: some View {
         let place = navigation.place
@@ -21,10 +35,12 @@ struct MainWindowView<SettingsPage: View>: View {
                     .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .opacity))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            // Every page inside paints nothing: one sheet of frosted glass from the bar to the bottom edge.
+            .environment(\.miniboxIsGlassShell, true)
         }
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: place)
         .background { MainGlassBackdrop() }
-        .overlay(alignment: .top) { MainGlassPalette.specularRim.frame(height: 0.75).allowsHitTesting(false) }
+        .overlay { MainGlassEdge().allowsHitTesting(false) }
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
     }
@@ -32,14 +48,29 @@ struct MainWindowView<SettingsPage: View>: View {
     @ViewBuilder private func page(_ place: MainPlace) -> some View {
         switch place {
         // The glass bar names the place, so the pages start with their own content.
-        case .radar, .snapshot, .chat: content(place)
+        case .radar, .chat, .studio, .snapshot, .replay: content(place)
         case .settings: settings().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     @ViewBuilder private func content(_ place: MainPlace) -> some View {
-        if let id = place.appID, let view = navigation.registry.app(withID: id)?.makeMainView() {
+        if let id = place.appID, let app = navigation.registry.app(withID: id), let view = placeView(place, app) {
             view.environment(\.miniAppAccent, place.color).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// How the real apps fill each place of the main window.
+@MainActor
+enum MainPlaceViews {
+    static func standard(_ place: MainPlace, _ app: MiniApp) -> AnyView? {
+        switch place {
+        case .studio:
+            return (app as? PrismMiniApp)?.makeStudioView()
+        case .replay:
+            return (app as? SnapShotMiniApp)?.makeReplayView()
+        case .radar, .chat, .snapshot, .settings:
+            return app.makeMainView()
         }
     }
 }
@@ -55,16 +86,15 @@ enum MainGlassPalette {
 
     static let darkroom = darkroomSRGB.color
     static let quiet = quietSRGB.color
-    static let veilOpacity = 0.86
-    static let pillFill = Color.white.opacity(0.11)
+    /// Smoke over the native blur: low enough that the desktop glows through (Mock A), high enough for R18.
+    static let veilOpacity = MiniBoxTheme.GlassShell.tintOpacity
+    static let pillFill = Color.white.opacity(0.15)
     static let hover = Color.white.opacity(0.06)
-    static let hairline = Color.white.opacity(0.06)
-    static let groupFill = Color.white.opacity(0.035)
+    static let hairline = MiniBoxTheme.GlassShell.hairline
+    static let groupFill = Color.white.opacity(0.045)
 
-    /// The 0.75 pt light on the top edge of glass, brightest in the middle.
-    static var specularRim: LinearGradient {
-        LinearGradient(colors: [.white.opacity(0.02), .white.opacity(0.22), .white.opacity(0.02)], startPoint: .leading, endPoint: .trailing)
-    }
+    /// The light on the top edge of glass, brightest in the middle.
+    static var specularRim: LinearGradient { MiniBoxTheme.GlassShell.specularRim }
 
     /// The rim of a pill: light on top, gone at the bottom.
     static var pillRim: LinearGradient {
@@ -77,12 +107,30 @@ enum MainGlassPalette {
     }
 }
 
-/// Native vibrancy under the window with a darkroom veil, so the glass reads as glass and the text stays sharp.
+/// Real frosted dark glass under the whole window: the native HUD blur, a smoked tint and a faint sheen on top,
+/// so the desktop glows through while the text stays sharp.
 struct MainGlassBackdrop: View {
+    @Environment(\.mainGlassNativeBlur) private var nativeBlur
+
     var body: some View {
         ZStack {
-            GlassVibrancy(material: .underWindowBackground)
-            MainGlassPalette.darkroom.opacity(MainGlassPalette.veilOpacity)
+            // An offscreen preview cannot sample the desktop, so it draws its own blurred desktop under the tint instead.
+            if nativeBlur { GlassVibrancy(material: .hudWindow) }
+            MiniBoxTheme.GlassShell.tint
+            MiniBoxTheme.GlassShell.sheen
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// The 1 px specular light on the top edge and the 0.75 pt white outline of the glass window.
+struct MainGlassEdge: View {
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Rectangle().strokeBorder(MiniBoxTheme.GlassShell.outerBorder, lineWidth: 0.75)
+            MiniBoxTheme.GlassShell.specularRim.frame(height: 1 / max(displayScale, 1))
         }
         .ignoresSafeArea()
     }
@@ -135,7 +183,6 @@ struct MainGlassBar: View {
         .padding(.trailing, metrics.space(12))
         .frame(height: MainGlassPalette.barHeight(metrics))
         .frame(maxWidth: .infinity)
-        .background(MainGlassPalette.groupFill)
         .background(TrafficLightAnchor(height: MainGlassPalette.barHeight(metrics)))
         .overlay(alignment: .bottom) { Rectangle().fill(MainGlassPalette.hairline).frame(height: 1) }
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
@@ -148,7 +195,7 @@ struct MainGlassBar: View {
         return problems == 0 ? "Ajustes · ⌘," : "Ajustes: \(problems) para resolver · ⌘,"
     }
 
-    /// One glass capsule with a pill for each place that has an app. A new place (Replay) is one more case of `MainPlace`.
+    /// One glass capsule with a pill for each place that has an app; the active pill slides between them.
     private var pills: some View {
         HStack(spacing: 2) {
             ForEach(navigation.tools) { place in
@@ -293,5 +340,15 @@ extension MainPlace {
         case .chat: isOn ? "bubble.left.fill" : "bubble.left"
         default: symbol
         }
+    }
+}
+
+private struct MainGlassNativeBlurKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// False only in offscreen previews, which draw an invented desktop where the native blur would sample the real one.
+    var mainGlassNativeBlur: Bool {
+        get { self[MainGlassNativeBlurKey.self] }
+        set { self[MainGlassNativeBlurKey.self] = newValue }
     }
 }
