@@ -116,6 +116,21 @@ final class MobileConnectionStateTests: XCTestCase {
         XCTAssertTrue(live, "Stream hits: \(hub.hitCount("/api/events/stream")), state \(store.connection)")
     }
 
+    /// "Atualizar" on the empty/offline screen and pull-to-refresh call `requestRefresh()`, which only fetches
+    /// `/api/items`. It never retries capabilities or the stream, so the pill keeps saying "Offline" even when
+    /// the refresh succeeds.
+    func testManualRefreshReconnects_vermelhoEsperado() async throws {
+        hub.on("/api/v1/capabilities", .transportError(.timedOut), .json(200, StubHub.capabilities))
+        hub.on("/api/items", .json(200, StubHub.board([StubHub.item(text: "Oi", details: nil, pending: false)])))
+        hub.on("/api/events/stream", .eventStream(status: 200, frames: [": heartbeat\n\n"]))
+        let store = try pairedStore()
+        await store.activate()
+        XCTAssertEqual(store.connection, .offline)
+        store.requestRefresh()
+        let live = await eventually(5) { store.connection == .live }
+        XCTAssertTrue(live, "After a successful manual refresh: \(store.connection), board \(store.board.active.count) cards")
+    }
+
     /// The board is fetched only after the SSE stream connects (`.connected` → `.invalidated`). When the
     /// stream alone fails (a proxy that drops long requests answers 502) but `/api/items` works, the phone
     /// never loads the board and keeps showing the cache with "Reconectando".
