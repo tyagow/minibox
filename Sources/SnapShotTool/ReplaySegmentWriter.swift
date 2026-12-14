@@ -117,10 +117,10 @@ final class ReplaySegmentWriter: @unchecked Sendable {
 /// keyframe options dictionary, low-power background hardware encoding, and hard data-rate
 /// limits so segment rotation incurs zero encoder creation/teardown overhead.
 final class ReplayHEVCEncoder: @unchecked Sendable {
-    static let defaultAverageBitRate = 200_000
-    static let defaultMaxBytesPerSecond = 35_000 // ~280 kbps hard cap
-    static let defaultKeyFrameInterval = 6       // 3s at 2 fps (closed GOP)
-    static let defaultKeyFrameDuration = 3.0
+    static let defaultQuality: Float = 0.28      // Constant quality (VFR-safe; avoids ABR inflation on sparse frames)
+    static let defaultMaxBytesPerSecond = 25_000 // ~200 kbps ceiling on heavy motion
+    static let defaultKeyFrameInterval = 8       // Cap decode chain at <= 8 encoded frames for fast scrub
+    static let defaultKeyFrameDuration = 15.0    // Don't force redundant IDRs across VFR static gaps within a segment
 
     private static let forceKeyFrameOptions: CFDictionary = [
         kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue!
@@ -186,7 +186,7 @@ final class ReplayHEVCEncoder: @unchecked Sendable {
             kVTCompressionPropertyKey_PreserveAlphaChannel: kCFBooleanFalse!,
             kVTCompressionPropertyKey_MaxFrameDelayCount: 1,
             kVTCompressionPropertyKey_ExpectedFrameRate: currentExpectedFPS,
-            kVTCompressionPropertyKey_AverageBitRate: Self.defaultAverageBitRate,
+            kVTCompressionPropertyKey_Quality: Self.defaultQuality,
             kVTCompressionPropertyKey_DataRateLimits: [Self.defaultMaxBytesPerSecond, 1] as [NSNumber],
             kVTCompressionPropertyKey_MaxKeyFrameInterval: Self.defaultKeyFrameInterval,
             kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: Self.defaultKeyFrameDuration

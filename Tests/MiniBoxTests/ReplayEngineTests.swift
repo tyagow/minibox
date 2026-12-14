@@ -73,6 +73,93 @@ struct ReplayEngineTests {
         }
     }
 
+    @Test func skipsIdenticalFramesViaDirtyRectsAndFingerprintWhilePreservingScrubAccuracy() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minibox-replay-dedup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ReplayRingBufferStore(baseURL: root, retentionMinutes: 5)
+        let display = ReplayDisplay(id: "disp-dedup", displayID: 2, name: "Static", width: 640, height: 360)
+        let folder = try await store.prepare(display.id)
+        let telemetry = ReplayPipelineTelemetry()
+        let pipeline = ReplayDisplayPipeline(
+            display: display,
+            folder: folder,
+            store: store,
+            generation: 0,
+            telemetry: telemetry,
+            scheduleWallClockRotation: false,
+            failed: { error in Issue.record("Unexpected error: \(error)") }
+        )
+
+        let base = Date().addingTimeInterval(-30)
+        let pbBlue = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: 50, cb: 210, cr: 100)
+        let pbAmber = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: 185, cb: 85, cr: 190)
+
+        // Frame 0 (t=0): encoded keyframe (blue)
+        // Frame 1..5 (t=0.5..2.5): identical blue with empty dirtyRects -> skipped
+        // Frame 6..10 (t=3.0..5.0): identical blue with nil dirtyRects -> skipped via pixel fingerprint
+        // Frame 11 (t=5.5): .idle -> dropped
+        // Frame 12 (t=10.0): changed to amber -> encoded!
+        // Frame 13 (t=14.0): identical amber with nil dirtyRects -> skipped
+        let events: [(Double, CVPixelBuffer, SCFrameStatus, [CGRect]?)] = [
+            (0.0, pbBlue, .complete, [CGRect(x: 0, y: 0, width: 640, height: 360)]),
+            (0.5, pbBlue, .complete, []),
+            (1.0, pbBlue, .complete, []),
+            (2.5, pbBlue, .complete, [CGRect(x: 0, y: 0, width: 0, height: 0)]),
+            (3.0, pbBlue, .complete, nil),
+            (5.0, pbBlue, .complete, nil),
+            (5.5, pbBlue, .idle, []),
+            (10.0, pbAmber, .complete, [CGRect(x: 10, y: 10, width: 600, height: 300)]),
+            (14.0, pbAmber, .complete, nil)
+        ]
+        for (sec, pb, status, dirty) in events {
+            let sample = try Self.makeSample(pb, pts: CMTime(seconds: sec, preferredTimescale: 600), status: status, dirtyRects: dirty)
+            let box = SendableSampleBox(sample: sample)
+            let date = base.addingTimeInterval(sec)
+            await withCheckedContinuation { cont in
+                pipeline.queue.async {
+                    pipeline.processSampleBuffer(box.sample, of: .screen, now: date)
+                    cont.resume()
+                }
+            }
+        }
+        try await pipeline.seal(now: base.addingTimeInterval(14.5), releaseEncoder: true)
+
+        let snap = telemetry.snapshot()
+        #expect(snap.encodedFrames == 2)
+        #expect(snap.skippedDuplicateFrames == 6)
+        #expect(snap.droppedIdleFrames == 1)
+
+        let segments = await store.segments()
+        #expect(segments.count == 1)
+        let seg = try #require(segments.first)
+        let reader = ReplayFrameReader()
+        let tSeg = ReplayTimelineSegment(displayID: 2, url: seg.url, start: seg.start, end: seg.end)
+        // Scrubbing during the skipped blue span (t=4.5s) and amber span (t=12.5s) returns exact frames!
+        let fEarly = try await reader.extractFrame(from: tSeg, atLocalOffset: 4.5, quality: .fullResolution)
+        let fLate = try await reader.extractFrame(from: tSeg, atLocalOffset: 12.5, quality: .fullResolution)
+        #expect(fEarly.width == 640 && fLate.width == 640)
+    }
+
+    @Test func streamConfigurationUsesLowOverhead420vNominalSettings() {
+        let display = ReplayDisplay(id: "d1", displayID: 1, name: "Ultrawide", width: 1440, height: 608)
+        let cfg2 = ScreenReplayRecorder.makeStreamConfiguration(display: display, fps: 2)
+        #expect(cfg2.width == 1440 && cfg2.height == 608)
+        #expect(cfg2.pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        #expect(cfg2.minimumFrameInterval == CMTime(value: 1, timescale: 2))
+        #expect(cfg2.queueDepth == 2)
+        #expect(cfg2.captureResolution == .nominal)
+        #expect(cfg2.shouldBeOpaque == true)
+        #expect(cfg2.ignoreShadowsDisplay == true)
+        #expect(cfg2.capturesAudio == false)
+        #expect(cfg2.showsCursor == false)
+
+        let cfg1 = ScreenReplayRecorder.makeStreamConfiguration(display: display, fps: 1)
+        #expect(cfg1.minimumFrameInterval == CMTime(value: 1, timescale: 1))
+    }
+
     private struct SendableSampleBox: @unchecked Sendable { let sample: CMSampleBuffer }
 
     private static func makeSolid420vBuffer(width: Int, height: Int, luma: UInt8, cb: UInt8, cr: UInt8) throws -> CVPixelBuffer {

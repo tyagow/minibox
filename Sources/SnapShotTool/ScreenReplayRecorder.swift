@@ -3,8 +3,28 @@ import AppKit
 
 @MainActor
 final class ScreenReplayRecorder {
-    private var streams: [(SCStream, ReplayDisplayPipeline)] = []
+    private var streams: [(stream: SCStream, display: SCDisplay, pipeline: ReplayDisplayPipeline)] = []
     private var halted = false
+    private var targetFPS = 2
+
+    nonisolated static func makeStreamConfiguration(display: ReplayDisplay, fps: Int = 2) -> SCStreamConfiguration {
+        let clampedFPS = max(1, fps)
+        let config = SCStreamConfiguration()
+        config.width = display.width
+        config.height = display.height
+        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(clampedFPS))
+        // At <= 2 fps (500ms+ cadence), 2 IOSurface slots suffice and cut capture buffer RAM by 33%.
+        config.queueDepth = 2
+        config.showsCursor = false
+        config.capturesAudio = false
+        config.scalesToFit = true
+        // Nominal capture avoids 2x Retina supersampling in WindowServer before downscaling to <= 1440px.
+        config.captureResolution = .nominal
+        config.shouldBeOpaque = true
+        config.ignoreShadowsDisplay = true
+        return config
+    }
 
     func start(store: ReplayRingBufferStore, blocked: Set<String>,
                failed: @escaping @Sendable (Error) -> Void) async throws -> [ReplayDisplay] {
@@ -26,44 +46,65 @@ final class ScreenReplayRecorder {
             guard !halted else { throw CancellationError() }
             let pipeline = ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: generation, failed: failed)
             let filter = SCContentFilter(display: source, including: included, exceptingWindows: [])
-            let config = SCStreamConfiguration()
-            config.width = size.width
-            config.height = size.height
-            config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-            config.minimumFrameInterval = CMTime(value: 1, timescale: 2)
-            config.queueDepth = 3
-            config.showsCursor = false
-            config.capturesAudio = false
-            config.scalesToFit = true
+            let config = Self.makeStreamConfiguration(display: display, fps: targetFPS)
             let stream = SCStream(filter: filter, configuration: config, delegate: pipeline)
             try stream.addStreamOutput(pipeline, type: .screen, sampleHandlerQueue: pipeline.queue)
-            streams.append((stream, pipeline))
+            streams.append((stream, source, pipeline))
             try await stream.startCapture()
             guard !halted else { throw CancellationError() }
         }
         guard !streams.isEmpty else { throw ReplayError.displays }
-        return streams.map { $0.1.display }
+        return streams.map { $0.pipeline.display }
+    }
+
+    func updateTargetFrameRate(_ fps: Int) async {
+        let clamped = max(1, fps)
+        guard !halted, clamped != targetFPS else { return }
+        targetFPS = clamped
+        for entry in streams {
+            guard !halted else { return }
+            let config = Self.makeStreamConfiguration(display: entry.pipeline.display, fps: clamped)
+            try? await entry.stream.updateConfiguration(config)
+            entry.pipeline.updateTargetFrameRate(clamped)
+        }
+    }
+
+    /// Updates each active SCStream's include-only filter in place without tearing down streams or encoders.
+    func refreshContentFilters(blocked: Set<String>) async throws {
+        guard !halted, !streams.isEmpty else { return }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard !halted else { return }
+        let included = content.applications.filter {
+            ReplayPrivacyGuard.canRecord($0.bundleIdentifier, pid: $0.processID, blocked: blocked)
+        }
+        let displayByID = Dictionary(uniqueKeysWithValues: content.displays.map { ($0.displayID, $0) })
+        for entry in streams {
+            guard !halted else { return }
+            let scDisplay = displayByID[entry.display.displayID] ?? entry.display
+            let filter = SCContentFilter(display: scDisplay, including: included, exceptingWindows: [])
+            try await entry.stream.updateContentFilter(filter)
+        }
     }
 
     func halt() {
         halted = true
-        for (_, pipeline) in streams { pipeline.halt() }
+        for entry in streams { entry.pipeline.halt() }
     }
 
     func stop() async {
         halt()
-        for (stream, pipeline) in streams {
-            try? await stream.stopCapture()
-            try? stream.removeStreamOutput(pipeline, type: .screen)
-            try? await pipeline.seal(releaseEncoder: true)
+        for entry in streams {
+            try? await entry.stream.stopCapture()
+            try? entry.stream.removeStreamOutput(entry.pipeline, type: .screen)
+            try? await entry.pipeline.seal(releaseEncoder: true)
         }
         streams.removeAll()
     }
 
     func sealCurrentSegments() async throws {
-        for (_, pipeline) in streams {
+        for entry in streams {
             guard !halted else { return }
-            try await pipeline.seal()
+            try await entry.pipeline.seal()
         }
     }
 }
