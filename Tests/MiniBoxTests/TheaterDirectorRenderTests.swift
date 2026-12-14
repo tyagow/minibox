@@ -32,13 +32,13 @@ struct TheaterDirectorRenderTests {
                  {"pergunta":"A dica pode cobrir o texto ao lado?","opcoes":["Pode","Não pode"]}]}
     """
 
-    private struct Rig {
+    struct Rig {
         let hud: TickerHUDController
         let item: TickerItem
         let cleanup: () -> Void
     }
 
-    private func rig(ai: Bool, answered: Bool = false) async throws -> Rig {
+    func rig(ai: Bool, answered: Bool = false) async throws -> Rig {
         let suite = "minibox.test.director.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
@@ -87,7 +87,7 @@ struct TheaterDirectorRenderTests {
     @Test func theLocalStagingReachesTheScript() async throws {
         let rig = try await rig(ai: true)
         defer { rig.cleanup() }
-        let pass = try #require(rig.hud.reader.guide(rig.item).director)
+        let pass = try #require(rig.hud.reader.director(rig.item))
         let base = TheaterDirectorScript.build(title: TheaterReportFixture.title, body: rig.item.reportBody)
         let applied = base.applying(pass, source: rig.item.reportBody)
         #expect(applied.question(.happened)?.answer == "As dicas apareciam a 46 pt do ícone. Agora ficam a 6 pt, coladas nele.")
@@ -98,7 +98,7 @@ struct TheaterDirectorRenderTests {
         let rig = try await rig(ai: false)
         defer { rig.cleanup() }
         await rig.hud.reader.direct(rig.item)
-        #expect(rig.hud.reader.guide(rig.item).director == nil)
+        #expect(rig.hud.reader.director(rig.item) == nil)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MINIBOX_DIRECTOR_RENDER_DIR"] != nil))

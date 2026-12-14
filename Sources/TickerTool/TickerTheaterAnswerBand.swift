@@ -102,6 +102,8 @@ struct TickerTheaterAnswerBand: View {
     let state: TickerTheaterAnswerState
     let sender: String
     let palette: TickerHUDPalette
+    /// One line while the conversation is on screen: it already shows the answer and the agent's reply.
+    var compact = false
     var onOpenConversation: (() -> Void)?
 
     private var tint: Color {
@@ -137,19 +139,22 @@ struct TickerTheaterAnswerBand: View {
                     Text(state.detail)
                         .font(metrics.font(.callout))
                         .foregroundStyle(state.phase == .failed ? tint : palette.secondaryText)
+                        .lineLimit(compact ? 1 : nil)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(state.answer)
-                        .font(metrics.font(.caption))
-                        .foregroundStyle(palette.tertiaryText)
-                        .lineLimit(1)
+                    if !compact {
+                        Text(state.answer)
+                            .font(metrics.font(.caption))
+                            .foregroundStyle(palette.tertiaryText)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: metrics.space(12))
                 steps
-                if let onOpenConversation, state.reply != nil {
+                if !compact, let onOpenConversation, state.reply != nil {
                     TickerPill(title: "Ver conversa", isPrimary: true, action: onOpenConversation)
                 }
             }
-            if let reply = state.reply {
+            if !compact, let reply = state.reply {
                 HStack(alignment: .firstTextBaseline, spacing: metrics.space(8)) {
                     Text(reply.author)
                         .font(metrics.font(.callout).weight(.semibold))
@@ -165,7 +170,7 @@ struct TickerTheaterAnswerBand: View {
             }
         }
         .padding(.horizontal, metrics.space(18))
-        .padding(.vertical, metrics.space(12))
+        .padding(.vertical, metrics.space(compact ? 8 : 12))
         .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
             .fill(MiniBoxTheaterGlass.card))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)

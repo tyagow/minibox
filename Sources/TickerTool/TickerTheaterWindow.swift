@@ -133,6 +133,10 @@ struct TickerTheaterStageView: View {
     @State private var sceneHistory: VisualSceneReframeHistory?
     @State private var compiledKey: String = ""
     @State private var showChatRail: Bool?
+    /// Set by the user's own click on the chat button or "Ver conversa", never by a reply arriving.
+    @State private var conversationAsked = false
+    /// The stage width under "Tudo", so the top bar and the band know whether the side conversation is on screen.
+    @State private var canvasWidth: CGFloat = .infinity
     @State private var depth: TheaterReadingDepth = .gist
     @State private var questionIndex = 0
     @State private var chosen: [Int: String] = [:]
@@ -145,6 +149,13 @@ struct TickerTheaterStageView: View {
     private func isChatRailVisible(for item: TickerItem) -> Bool {
         TickerTheaterConversation.isVisible(userChoice: showChatRail, item: item,
                                             hasLocalTalk: !controller.conversation(item).isEmpty || controller.engine.thinking.contains(item.id))
+    }
+
+    /// What is really on screen: under "Tudo" on a narrow window the conversation waits for the user's click.
+    private func isConversationShown(_ item: TickerItem) -> Bool {
+        guard depth == .all, readsReport(item) else { return isChatRailVisible(for: item) }
+        return TheaterOpeningLayout.showsSideConversation(isVisible: isChatRailVisible(for: item), asked: conversationAsked,
+                                                          width: canvasWidth)
     }
 
     private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
@@ -188,6 +199,7 @@ struct TickerTheaterStageView: View {
         return VStack(spacing: 0) {
             theaterTopBar(for: item)
                 .zIndex(20)
+                .theaterLayer(TheaterLayer.topBar)
             Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
 
             Group {
@@ -209,23 +221,28 @@ struct TickerTheaterStageView: View {
             VStack(spacing: metrics.space(10)) {
                 // After an answer the screen says what happened to it, live, until the agent finishes.
                 if let answered = TickerTheaterAnswerState.evaluate(item.interaction, sender: item.source) {
+                    // While the conversation is on screen the band says only where the answer is; the words are in the conversation.
                     TickerTheaterAnswerBand(state: answered, sender: item.source, palette: palette,
-                                            onOpenConversation: hasConversationRail(item) ? { showChatRail = true } : nil)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-                if isComposerSlim(item: item, draft: draft) {
-                    slimComposer(item: item, draft: draft)
+                                            compact: isConversationShown(item) && hasConversationRail(item),
+                                            onOpenConversation: hasConversationRail(item) ? { openConversation() } : nil)
                         .transition(.opacity)
-                } else {
-                    TickerDock(
-                        controller: controller,
-                        palette: palette,
-                        item: item,
-                        draft: draft,
-                        progressiveHoverComposer: false
-                    )
-                    .transition(.opacity)
+                        .theaterLayer(TheaterLayer.band)
                 }
+                Group {
+                    if isComposerSlim(item: item, draft: draft) {
+                        slimComposer(item: item, draft: draft)
+                    } else {
+                        TickerDock(
+                            controller: controller,
+                            palette: palette,
+                            item: item,
+                            draft: draft,
+                            progressiveHoverComposer: false
+                        )
+                    }
+                }
+                .transition(.opacity)
+                .theaterLayer(TheaterLayer.composer)
             }
             .padding(.horizontal, metrics.space(22))
             .padding(.vertical, metrics.space(12))
@@ -274,7 +291,7 @@ struct TickerTheaterStageView: View {
     private func directorScript(for item: TickerItem) -> TheaterDirectorScript {
         let body = item.reportBody.isEmpty ? item.text : item.reportBody
         let base = TheaterDirectorScript.build(title: controller.engine.cleanLayer1Title(for: item, followsThread: false), body: body)
-        return controller.reader.guide(item).director.map { base.applying($0, source: body) } ?? base
+        return controller.reader.director(item).map { base.applying($0, source: body) } ?? base
     }
 
     private func directorTheaterBody(item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
@@ -286,11 +303,11 @@ struct TickerTheaterStageView: View {
                     script: script,
                     depth: depth,
                     index: $questionIndex,
-                    isDirecting: controller.reader.directing.contains(TickerReader.key(item)),
+                    isDirecting: controller.reader.isDirecting(item),
+                    conversation: isChatRailVisible(for: item) ? AnyView(conversationCard(item: item)) : nil,
                     onSeeAll: { depth = .all },
                     onAskAgent: { text in reply(text, to: item, draft: draft) }
                 )
-                .animation(.easeInOut(duration: 0.35), value: script)
                 if !script.decisions.isEmpty, !answered {
                     TickerTheaterDecisionDock(decisions: script.decisions, sender: item.source, canSend: item.canReachSender,
                                               chosen: $chosen) { picked in
@@ -300,11 +317,11 @@ struct TickerTheaterStageView: View {
                     .padding(.horizontal, metrics.space(22))
                     .padding(.bottom, metrics.space(16))
                     .transition(.opacity)
+                    .theaterLayer(TheaterLayer.dock)
                 }
             }
-            if isChatRailVisible(for: item) { conversationRail(item: item) }
         }
-        .task(id: TickerReader.key(item)) { await controller.reader.direct(item) }
+        .task(id: TickerReader.reportKey(item)) { await controller.reader.direct(item) }
     }
 
     private func isComposerSlim(item: TickerItem, draft: TickerDecisionSession.Draft) -> Bool {
@@ -367,10 +384,10 @@ struct TickerTheaterStageView: View {
                 speakButton(for: item)
             }
             if hasConversationRail(item) {
-                let chatOpen = isChatRailVisible(for: item)
+                let chatOpen = isConversationShown(item)
                 MiniBoxBarButton(icon: "bubble.left.and.bubble.right", chatOpen ? "Recolher chat com IA" : "Abrir chat com IA",
                                  color: MiniBoxTheme.signalGreen, isOn: chatOpen) {
-                    showChatRail = !chatOpen
+                    if chatOpen { showChatRail = false } else { openConversation() }
                 }
             }
             MiniBoxBarButton(icon: "arrow.up.left.and.arrow.down.right", "Alternar tela cheia",
@@ -478,57 +495,78 @@ struct TickerTheaterStageView: View {
         }
     }
 
-    /// The card's conversation beside the stage: the user's answers, the agent's replies and the private AI, newest at the bottom.
+    /// The card's conversation beside the stage ("Tudo", visual reviews): the user's answers, the agent's replies
+    /// and the private AI, newest at the bottom.
     private func conversationRail(item: TickerItem) -> some View {
         Group {
             Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(width: 1)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: metrics.space(8)) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: metrics.icon(12), weight: .semibold))
-                        .foregroundStyle(MiniBoxTheme.signalGreen)
-                    Text("Conversa sobre este card")
-                        .font(metrics.font(12.5, weight: .semibold))
-                        .foregroundStyle(palette.primaryText)
-                    Spacer(minLength: 0)
-                    if controller.conversation(item).isEmpty && !controller.engine.thinking.contains(item.id) {
-                        MiniBoxBarButton(icon: "xmark", "Recolher chat com IA") {
-                            showChatRail = false
-                        }
-                    }
-                }
-                .padding(.horizontal, metrics.space(16))
-                .frame(height: metrics.controlHeight(38))
-                .background(MiniBoxTheaterGlass.band)
+            conversationPanel(item: item)
+                .frame(width: TheaterOpeningLayout.sideConversationWidth)
+                .background(MiniBoxTheaterGlass.card)
+                .theaterLayer(TheaterLayer.sideConversation)
+        }
+    }
 
-                Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
+    /// The same conversation as a card in the Diretor's left column, under the five questions.
+    private func conversationCard(item: TickerItem) -> some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+        return conversationPanel(item: item)
+            .background(shape.fill(MiniBoxTheaterGlass.card))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
+    }
 
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: metrics.space(14)) {
-                            if controller.conversation(item).isEmpty && !controller.engine.thinking.contains(item.id) {
-                                Text("Escreva abaixo para falar com sua IA ou responder a \(item.source). Suas respostas e as do agente aparecem aqui.")
-                                    .font(metrics.font(.callout))
-                                    .foregroundStyle(palette.tertiaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            TickerConversationView(controller: controller, palette: palette, item: item)
-                                .id(Self.talkEnd)
-                        }
-                        .padding(metrics.space(16))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .task(id: TickerTheaterConversation.key(item, talkSize: controller.talkSize(item))) {
-                        guard TickerTheaterConversation.key(item, talkSize: controller.talkSize(item)) > 0 else { return }
-                        try? await Task.sleep(for: .milliseconds(70))
-                        guard !Task.isCancelled else { return }
-                        proxy.scrollTo(Self.talkEnd, anchor: .bottom)
+    private func conversationPanel(item: TickerItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: metrics.space(8)) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: metrics.icon(12), weight: .semibold))
+                    .foregroundStyle(MiniBoxTheme.signalGreen)
+                Text("Conversa sobre este card")
+                    .font(metrics.font(12.5, weight: .semibold))
+                    .foregroundStyle(palette.primaryText)
+                Spacer(minLength: 0)
+                if controller.conversation(item).isEmpty && !controller.engine.thinking.contains(item.id) {
+                    MiniBoxBarButton(icon: "xmark", "Recolher chat com IA") {
+                        showChatRail = false
                     }
                 }
             }
-            .frame(width: 360)
-            .background(MiniBoxTheaterGlass.card)
+            .padding(.horizontal, metrics.space(16))
+            .frame(height: metrics.controlHeight(38))
+            .background(MiniBoxTheaterGlass.band)
+
+            Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: metrics.space(14)) {
+                        if controller.conversation(item).isEmpty && !controller.engine.thinking.contains(item.id) {
+                            Text("Escreva abaixo para falar com sua IA ou responder a \(item.source). Suas respostas e as do agente aparecem aqui.")
+                                .font(metrics.font(.callout))
+                                .foregroundStyle(palette.tertiaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        TickerConversationView(controller: controller, palette: palette, item: item)
+                            .id(Self.talkEnd)
+                    }
+                    .padding(metrics.space(16))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .task(id: TickerTheaterConversation.key(item, talkSize: controller.talkSize(item))) {
+                    guard TickerTheaterConversation.key(item, talkSize: controller.talkSize(item)) > 0 else { return }
+                    try? await Task.sleep(for: .milliseconds(70))
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(Self.talkEnd, anchor: .bottom)
+                }
+            }
         }
+    }
+
+    /// The user asked for the conversation: it opens even where it would only open by itself on a wide window.
+    private func openConversation() {
+        showChatRail = true
+        conversationAsked = true
     }
 
     /// 10 s, 2 min or the whole report.
@@ -659,7 +697,10 @@ struct TickerTheaterStageView: View {
         )
         // "Tudo": the whole report fills the first screen. The five questions stay at the left so the
         // place in the story is never lost; the conversation sits at the right, never below the fold.
-        return HStack(spacing: 0) {
+        return GeometryReader { whole in
+        let sideConversation = TheaterOpeningLayout.showsSideConversation(
+            isVisible: isChatRailVisible(for: item), asked: conversationAsked, width: whole.size.width)
+        HStack(spacing: 0) {
             GeometryReader { viewport in
                 HStack(alignment: .top, spacing: 0) {
                     if viewport.size.width >= 1_280 {
@@ -717,7 +758,10 @@ struct TickerTheaterStageView: View {
                     }
                 }
             }
-            if isChatRailVisible(for: item) { conversationRail(item: item) }
+            if sideConversation { conversationRail(item: item) }
+        }
+        .onAppear { canvasWidth = whole.size.width }
+        .onChange(of: whole.size.width) { _, width in canvasWidth = width }
         }
     }
 
