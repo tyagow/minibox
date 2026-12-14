@@ -40,7 +40,7 @@ import os
 
 // All requests, including the open stream, terminate here. No socket or device credentials.
 private final class HubStub: URLProtocol, @unchecked Sendable {
-    enum Mode { case good, incompatible, forbidden, badSnapshot, noNetwork }
+    enum Mode { case good, incompatible, forbidden, badSnapshot, noNetwork, disconnected }
     static let mode = OSAllocatedUnfairLock(initialState: Mode.good)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -67,7 +67,7 @@ private final class HubStub: URLProtocol, @unchecked Sendable {
         default: payload = ": heartbeat\n\n"
         }
         client?.urlProtocol(self, didLoad: Data(payload.utf8))
-        if !stream || status != 200 { client?.urlProtocolDidFinishLoading(self) }
+        if !stream || status != 200 || mode == .disconnected { client?.urlProtocolDidFinishLoading(self) }
     }
 }
 
@@ -118,6 +118,17 @@ struct ConnectionTests {
         HubStub.mode.withLock { $0 = .good }
         store.requestRefresh()
         try await wait(for: .live)
+    }
+
+    @Test func closedStreamRetriesBeforeAllowingWrites() async throws {
+        defer { store.sceneLeftForeground(scene) }
+        HubStub.mode.withLock { $0 = .disconnected }
+        store.sceneBecameActive(scene)
+        try await wait(for: .reconnecting(attempt: 1))
+        #expect(!store.writesEnabled)
+        HubStub.mode.withLock { $0 = .good }
+        try await wait(for: .live)
+        #expect(store.writesEnabled)
     }
 
     @Test func capabilitiesRetryAndStreamDenial() async throws {
