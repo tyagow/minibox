@@ -85,7 +85,11 @@ struct MobileOperatorHubTests {
         let device = try loaded.authenticate("Bearer " + token)
         #expect(loaded.hubID == hub.pairing.hubID)
         #expect(throws: MobileFailure.unauthorized) { try loaded.authenticate("Bearer " + token, now: device.expiresAt) }
-        _ = try await call("/api/items/\(UUID())/chat", token, [:], status: 403)
+        let item = try #require(store.post(text: "Compartilhado"))
+        store.history.append(card: item.id.uuidString, agent: item.conversationAgent, turn: .init(role: .human, text: "Privado"))
+        let evidence = try await call("/api/items/\(item.id)/evidence", token)
+        #expect((evidence["thread_messages"] as? [JSON])?.compactMap { $0["text"] as? String } == ["Compartilhado"])
+        _ = try await call("/api/items/\(item.id)/chat", token, [:], status: 403)
         _ = try await call("/api/items/\(UUID())/archive", token, [:], method: "PUT", status: 403)
         let browser = await hub.handle(.init(method: "GET", path: "/api/items",
             headers: ["Origin": "null", "Authorization": "Bearer " + token]))

@@ -341,6 +341,7 @@ struct MobileQuickChatSheet: View {
             question = initialQuestion
             focused = initialQuestion.isEmpty
         }
+        .task(id: card.revision) { await store.loadEvidence(for: card) }
         .onDisappear { streaming?.cancel() }
     }
 
@@ -382,7 +383,8 @@ struct MobileConversationHistory: View {
     @Environment(MobileRadarStore.self) private var store
 
     var body: some View {
-        if let lines = store.evidence[cardID]?.conversation, !lines.isEmpty {
+        let lines = store.conversation(for: cardID)
+        if !lines.isEmpty {
             LazyVStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
                 ForEach(lines) { line in
                     HStack {

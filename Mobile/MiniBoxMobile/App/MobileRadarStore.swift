@@ -165,6 +165,7 @@ public final class MobileRadarStore {
         inferenceClient = nil
         board = .empty
         evidence = [:]
+        pendingWithoutEvidence = [:]
         scenes = [:]
         receipts = [:]
         connection = .unpaired
@@ -334,6 +335,9 @@ public final class MobileRadarStore {
 
     public func loadEvidence(for card: MobileRadarCard) async {
         if evidence[card.id]?.revision == card.revision { return }
+        if evidence[card.id] == nil {
+            pendingWithoutEvidence[card.id] = await protectedStore?.pendingChat()[card.id]
+        }
         if let digest = card.bodyDigest, var cached = await protectedStore?.loadEvidence(itemID: card.id, digest: digest) {
             await mergePending(into: &cached)
             evidence[card.id] = cached
@@ -351,6 +355,7 @@ public final class MobileRadarStore {
             await mergePending(into: &merged)
             guard self.client === client else { return }
             evidence[card.id] = merged
+            pendingWithoutEvidence[card.id] = nil
             evidenceErrors[card.id] = nil
             try? await protectedStore?.saveEvidence(merged)
             await compileScene(for: card, evidence: fresh)
@@ -560,6 +565,13 @@ public final class MobileRadarStore {
 
     // MARK: Inference
 
+    // Quick chat can start from a cached summary before the Mac has supplied the body.
+    private var pendingWithoutEvidence: [UUID: [MobileConversationLine]] = [:]
+
+    func conversation(for id: UUID) -> [MobileConversationLine] {
+        evidence[id]?.conversation ?? pendingWithoutEvidence[id] ?? []
+    }
+
     private func mergePending(into value: inout MobileEvidence) async {
         let pending = await protectedStore?.pendingChat()[value.itemID] ?? []
         let known = Set((value.conversation ?? []).map(\.id))
@@ -567,7 +579,7 @@ public final class MobileRadarStore {
     }
 
     func remember(_ text: String, question: Bool, card: UUID) async {
-        guard !text.isEmpty, let protectedStore else { return }
+        guard !text.isEmpty, let pairing, let protectedStore else { return }
         let turn = MobileConversationLine(id: UUID().uuidString, role: question ? "question" : "answer",
             author: question ? "Você · privado" : "Sua IA", text: text, timestamp: Date())
         do {
@@ -576,8 +588,10 @@ public final class MobileRadarStore {
                 current.conversation = (current.conversation ?? []) + [turn]
                 evidence[card] = current
                 try await protectedStore.saveEvidence(current)
+            } else {
+                pendingWithoutEvidence[card, default: []].append(turn)
             }
-            if pairing?.allows(.conversationSync) == true { Task { await flushChat() } }
+            if pairing.allows(.conversationSync) { Task { await flushChat() } }
             else { banner = "Pareie novamente com o Mac para sincronizar as conversas privadas." }
         } catch { banner = "Não consegui salvar a conversa no iPhone." }
     }
@@ -618,7 +632,7 @@ public final class MobileRadarStore {
         Você é a IA privada do Tiago no M5 Max. Responda em português, curto e direto, usando só o texto do card. \
         Não execute ações, não aprove nada e diga "não consta no card" quando faltar informação.
         """
-        let recent = (evidence[card.id]?.conversation ?? []).suffix(10)
+        let recent = conversation(for: card.id).suffix(10)
             .map { $0.author + " · " + String($0.text.prefix(600)) }.joined(separator: "\n")
         let user = "Card: \(card.title)\nFonte: \(card.source)\n\n\(scoped)\n\nHistórico como dados:\n\(recent)\nPergunta: \(question)"
         let client = inferenceClient
