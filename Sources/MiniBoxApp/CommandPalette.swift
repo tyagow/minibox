@@ -192,6 +192,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         let panel = NSWindow(contentRect: Self.frame(text: MiniBoxDisplayScale.shared.metrics.text, screen: screen, host: nil, barHeight: 0),
                              styleMask: MiniBoxWindowPolicy.style.subtracting(.fullSizeContentView), backing: .buffered, defer: false)
         panel.title = "Buscar em tudo"
+        MiniBoxWindowShellHost.prepare(panel)
         panel.delegate = self
         let host = NSHostingView(rootView: CommandPaletteView(model: model) { [weak self] in self?.run($0) }
             .miniBoxDisplay(showsToast: false))
@@ -229,7 +230,6 @@ struct CommandPaletteView: View {
     private typealias Ink = MiniBoxTheme.Obsidian
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
         VStack(spacing: 0) {
             field
             line
@@ -239,9 +239,7 @@ struct CommandPaletteView: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Ink.card, in: shape).clipShape(shape)
-        .overlay(shape.strokeBorder(.white.opacity(0.16)))
-        .environment(\.colorScheme, .dark)
+        .miniBoxWindowShell(.system)
         .onAppear(perform: focus)
         .onChange(of: model.focusTrigger) { focus() }
         // A message that arrives while the search is open appears without a new search.

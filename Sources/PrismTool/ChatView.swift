@@ -261,6 +261,9 @@ struct ChatView: View {
             visualLensHistories = visualLensHistories.filter { validIDs.contains($0.key) }
         }
         .preferredColorScheme(.dark)
+        // The floating Chat wears the one window glass. Its own layout stays the floating one: only the views
+        // inside see the glass environment. Inside the main window the main window's glass is already behind it.
+        .miniBoxWindowShell(.system, isOn: !isMain)
     }
 
     private func modelSwitcher(in size: CGSize) -> some View {
@@ -363,11 +366,9 @@ struct ChatView: View {
     private var spring: Animation? { reduceMotion || !isSettled ? nil : .spring(response: 0.3, dampingFraction: 0.86) }
 
     private var background: some View {
-        let isGlass = !isMain && window.isTranslucent
-        return ZStack {
-            if isGlass { VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow) }
-            // Inside the main window's glass shell the page paints nothing.
-            Rectangle().fill(MiniBoxGlassAwareFill(solid: ChatStyle.canvas.opacity(isGlass ? 0.86 : 1)))
+        ZStack {
+            // Inside a glass shell (the main window's or the floating window's) the page paints nothing.
+            Rectangle().fill(MiniBoxGlassAwareFill(solid: ChatStyle.canvas))
             if session.isEphemeral { PrismChatMode.web.color.opacity(0.035) }
         }
     }

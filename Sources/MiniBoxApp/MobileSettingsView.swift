@@ -94,7 +94,7 @@ struct MobileSettingsView: View {
         }
         .font(scale.font(.body)).foregroundStyle(SettingsLook.ink)
         .buttonStyle(SettingsButtonStyle(kind: .normal))
-        .background(SettingsLook.canvas).environment(\.colorScheme, .dark)
+        .miniBoxPopoverGlass()
         .frame(width: min(640 * scale.text, 780), height: 610)
         .task {
             await refreshTailscaleStatus()

@@ -497,7 +497,7 @@ private struct TickerSurfaceContent: View {
         }
         .padding(metrics.space(16)).frame(width: 260 * metrics.text)
         .foregroundStyle(palette.primaryText)
-        .background(RadarGlass.popover).environment(\.colorScheme, .dark)
+        .miniBoxPopoverGlass()
     }
 
     private var optionsButton: some View {
@@ -635,7 +635,7 @@ private struct TickerSurfaceContent: View {
     }
 
     private var archiveDrawer: some View {
-        MiniBoxPopoverShell(size: .compact, fill: AnyShapeStyle(RadarGlass.popover)) {
+        MiniBoxPopoverShell(size: .compact) {
             MiniBoxPopoverHeader(icon: "archivebox", accent: RadarGlass.metric, title: "Arquivadas",
                                  subtitle: "Mais recentes primeiro", badge: "\(store.archivedItems.count)")
             if store.archivedItems.isEmpty { Text("Nenhuma mensagem arquivada.").foregroundStyle(RadarGlass.tertiary) }

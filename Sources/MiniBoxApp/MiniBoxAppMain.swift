@@ -174,7 +174,8 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
                                   backing: .buffered, defer: false)
             window.title = title
             window.center()
-            let host = NSHostingView(rootView: view)
+            MiniBoxWindowShellHost.prepare(window)
+            let host = NSHostingView(rootView: view.miniBoxWindowShell(.system))
             host.sizingOptions = []
             window.contentView = host
             MiniBoxWindowPolicy.shared.install(window, key: "minibox.\(id).standalone", minimum: CGSize(width: 640, height: 480))

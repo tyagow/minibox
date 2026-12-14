@@ -781,7 +781,7 @@ public struct MiniBoxVisualMockReviewView: View {
                         }
                     }
                 }
-            )) { composer(pin) }
+            )) { composer(pin).miniBoxPopoverGlass() }
             .id(pin.id)
             .position(resolved)
         }

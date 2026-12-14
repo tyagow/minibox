@@ -907,6 +907,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             defer: false
         )
         panel.title = "Escrever um aviso no Radar"
+        MiniBoxWindowShellHost.prepare(panel)
         panel.delegate = self
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -1094,8 +1095,6 @@ struct TickerQuickPostView: View {
     }
 
     var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
-
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 Circle()
@@ -1122,21 +1121,21 @@ struct TickerQuickPostView: View {
             .miniBoxWindowDragHandle()
 
             // Headline
-            TextField("Headline, update, or reminder…", text: $headline)
+            TextField("Aviso, novidade ou lembrete…", text: $headline)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 13, design: config.fontStyle.fontDesign))
                 .focused($headlineFocused)
                 .onSubmit(submitIfValid)
 
             // Optional Details
-            TextField("Optional context or details…", text: $details, axis: .vertical)
+            TextField("Contexto ou detalhes (opcional)…", text: $details, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 11.5))
                 .lineLimit(2...4)
 
             // Source, Channel & Priority Row
             HStack(spacing: 8) {
-                TextField("Source", text: $source)
+                TextField("Origem", text: $source)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5))
                     .frame(width: 108)
@@ -1145,7 +1144,7 @@ struct TickerQuickPostView: View {
                     Text("#")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(palette.tertiaryText)
-                    TextField("channel", text: $channel)
+                    TextField("canal", text: $channel)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11.5, design: .monospaced))
                 }
@@ -1162,15 +1161,15 @@ struct TickerQuickPostView: View {
 
             // Optional Link & Submit Row
             HStack(spacing: 8) {
-                TextField("Optional https:// link…", text: $linkURL)
+                TextField("Link https:// (opcional)…", text: $linkURL)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5, design: .monospaced))
                     .onSubmit(submitIfValid)
 
-                Button("Cancel", action: onCancel)
+                Button("Cancelar", action: onCancel)
                     .keyboardShortcut(.cancelAction)
 
-                Button("Post") {
+                Button("Publicar") {
                     submitIfValid()
                 }
                 .buttonStyle(.borderedProminent)
@@ -1182,10 +1181,7 @@ struct TickerQuickPostView: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .miniBoxWindowDragHandle(headerHeight: 44)
-        .background(palette.canvas)
-        .clipShape(cardShape)
-        .overlay(cardShape.strokeBorder(palette.divider, lineWidth: 0.85))
-        .environment(\.colorScheme, .dark)
+        .miniBoxWindowShell(.system)
         .onAppear {
             headlineFocused = true
         }

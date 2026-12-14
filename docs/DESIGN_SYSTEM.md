@@ -18,8 +18,12 @@ A change to the UI passes review only when every line is true:
 6. **Keyboard first**: every list has ↑↓, Return and Esc. Esc closes and gives focus back.
 7. **Words**: plain Brazilian Portuguese, the state in words (“3 conversas · 5 trechos”, not a dot alone).
 8. **Pictures**: invented data rendered at the sizes the window really has (1070×910 and 760×700 for the main window).
+9. **One window glass** (§6.4): a window, panel or desk card is made through `.miniBoxWindowShell()` and
+   `MiniBoxWindowShellHost.prepare(_:)` (or `MiniBoxDesktopCard`); a popover or sheet wears `MiniBoxPopoverShell` or `.miniBoxPopoverGlass()`.
 
 `Tests/MiniBoxTests/DesignSystemLiteralTests.swift` checks rules 1 and 2 on the files already moved onto tokens (§7).
+`Tests/MiniBoxTests/DesignSystemShellGuardTests.swift` checks rule 9 in all of `Sources/` and stops any file from gaining a
+color, radius or spring literal (§7).
 
 ---
 
@@ -31,10 +35,12 @@ A change to the UI passes review only when every line is true:
 | `MiniBoxTheme.Obsidian` (+ `.RGB`) | `Sources/MiniBoxCore/MiniBoxTheme.swift:253` | Solid dark surfaces and inks |
 | `MiniBoxTheme.Space`, `MiniBoxTheme.Radius` | `Sources/MiniBoxCore/MiniBoxTheme.swift:315`, `:325` | Current spacing and radius scales |
 | `MiniBoxTheme.GlassShell` | `Sources/MiniBoxCore/MiniBoxTheme.swift:542` | The main window's crystal glass |
+| `MiniBoxTheme.VetoGlass`, `MiniBoxWindowShell`, `MiniBoxWindowShellHost` | `Sources/MiniBoxCore/MiniBoxWindowShell.swift:10`, `:85`, `:144` | The navy glass of every window outside the main one (§6.4) |
+| `MiniBoxAppearance`, `MiniBoxGlassBackdrop`, `MiniBoxTransparency` | `Sources/MiniBoxCore/MiniBoxAppearance.swift:97`, `:178`, `:6` | The one transparency setting (Vidro, Fosco, Sólido) and the backdrop every surface draws (§6.5) |
 | `MiniBoxTheme.PlaceAccent`, `MiniBoxTheme.Motion`, `MiniBoxFloatingPanelLayout` | `Sources/MiniBoxCore/MiniBoxDesignTokens.swift` | Place colors, springs, floating-panel placement |
 | `MiniBoxScaleMetrics` | `Sources/MiniBoxSharedCore/MiniBoxDisplayScale.swift:27` | Text scale and density |
 | `MainGlassPalette` | `Sources/MiniBoxApp/MainWindowView.swift:85` | The glass bar and place pills (host only) |
-| `RadarGlass`, `TickerHUDPalette` | `Sources/TickerTool/TickerHUDWindow.swift:1047`, `:1075` | Radar list and popovers |
+| `RadarGlass` (= `MiniBoxTheme.VetoGlass`), `TickerHUDPalette` | `Sources/TickerTool/TickerHUDWindow.swift:1050`, `:1053` | Radar list and popovers |
 | `StudioDusk` (the Estúdio theme) | `Sources/PrismTool/ImageStudioTheme.swift:10` | The Estúdio dusk sky and its glass |
 | `ChatStyle`, `prismAccent` | `Sources/PrismTool/ChatStyle.swift:5` | The Chat |
 
@@ -67,6 +73,11 @@ A token used by one module stays in that module, built from `MiniBoxCore` values
 `MiniBoxTheme.GlassShell`: `tint` (slate, 6.5%), `sheen`, `specularRim`, `card` (`#090E17` at 88%), `selected` (`#111724` at 92%),
 `column` (85%), `composer` (92%), `cardRim`, `composerRim`, `hairline` (white 6%), `windowRadius` 18, `composerRadius` 34.
 Use `MiniBoxGlassAwareFill(solid:glass:)` so one view is solid in a standalone window and glass inside the shell.
+
+`MiniBoxTheme.VetoGlass` is the navy glass of every other window (Radar, desk cards, floating Chat, ⌘K, pinned capture):
+`pane` (`#2A3A6A` → `#272852` → `#16243C`, 79–88% over a `.hudWindow` blur), `surface` and `row` for cards on it, `popover`
+(98%) for popovers and toasts, `hairline` (white 28%), inks `primary`/`secondary`/`tertiary` and accents `amber`/`orange`/`metric`.
+`.miniBoxWindowShell()` puts it behind a view and sets `miniboxIsGlassShell`, so every `MiniBoxGlassAwareFill` inside turns glass too.
 
 ### 2.3 Accents
 
@@ -135,7 +146,9 @@ An icon button may round to a share of its side (`side * 0.32`) so its shape sta
 | **Row** | `ChatRowView` (`PrismTool/ChatList.swift`), `TickerRadarRow` (`TickerTool/TickerRadarRow.swift:170`), `ChatSearchRow` (`PrismTool/ChatSearchPanel.swift`) | Selected = accent wash 17–20%; hover = `Obsidian.hover`; tools appear on hover at the trailing edge. |
 | **Search field** | `ChatList.search`, `ChatSearchPanel.field` | Magnifier, one field, clear button, accent ring only while focused, height `controlHeight(32)`, `Radius.control`. |
 | **Popover / floating panel** | `MiniBoxPopoverShell` (`MiniBoxCore/MiniBoxPopoverShell.swift:21`), `ChatSearchPanel` | See §6.3. |
-| **Sheet** | `.miniAppFloatingCard(darkChrome:)` (`MiniBoxCore/MiniBoxContainer.swift:811`) | Only for a task that blocks the window (a confirmation). Otherwise a panel. |
+| **Sheet** | `.miniAppFloatingCard(darkChrome:)` (`MiniBoxCore/MiniBoxContainer.swift:811`), `.miniBoxPopoverGlass()` | Only for a task that blocks the window (a confirmation). Otherwise a panel. |
+| **Window glass** | `.miniBoxWindowShell(_:opaque:isOn:)`, `MiniBoxWindowShellHost.prepare(_:)` (`MiniBoxCore/MiniBoxWindowShell.swift`) | Every window, panel and HUD outside the main window. See §6.4. |
+| **Desk card** | `MiniBoxDesktopCard.show(...)` (`MiniBoxCore/FluidPanelHost.swift:93`) | “Destacar na mesa” from the Radar, the Chat and the Estúdio. Never a hand-made panel. |
 | **Empty state** | `ChatSearchPanel.message`, `ChatList.empty` | Icon in the accent, one bold line, one muted line that says what to do, and a button when there is one fix. |
 | **Composer** | `ChatComposer` (`PrismTool/ChatComposer.swift`), `GlassShell.composer*` | One place to write per screen (§6.9). Capsule, radius 34, tools as ghost icons inside. |
 | **Toast** | `ToastHUD.shared.show(...)` | Short confirmation; never for an error that needs a button. |
@@ -163,11 +176,55 @@ after a 120 ms pause, groups results by their owner, marks the found words, and 
 | Height | Only as tall as the content (measure it), at most **72%** of the window height and never past the bottom margin. |
 | Margin | 12 pt from every window edge; the panel slides left before it leaves the window. |
 | Backdrop | None. Nothing dims; a click outside closes the panel. |
-| Fill | Nearly opaque (`Obsidian.elevated` 96% over a blur), `cardRim` stroke, `Radius.panel`, soft shadow. |
+| Fill | `VetoGlass.popover` (98%, §6.4) through `MiniBoxPopoverShell` or `.miniBoxPopoverGlass()`, `Radius.panel`, soft shadow. |
 
 **Never full-window unless it is a place.** A place (Radar, Chat, Estúdio, SnapShot, Replay, Ajustes) fills the window; nothing else does.
 An app-wide window (⌘K “Buscar em tudo”) follows the same shares: it hangs under the magnifier of the main window when that
 window is in front (`CommandPaletteController.frame`), grows with text only to 1.15×, and keeps no saved size between opens.
+
+### 6.4 One window glass
+
+Every surface outside the main window looks like the Radar glass (mocks A and D). There is one way to build each kind:
+
+| Surface | Use | It gives |
+|---|---|---|
+| A window or panel | `MiniBoxWindowShellHost.prepare(window)` after the style mask, then `.miniBoxWindowShell()` on the root view (`.system` corners for a titled window) | Clear window (or the top stage color under a system title bar), navy pane over a `.hudWindow` blur, radius `GlassShell.windowRadius` 18, specular rim, dark scheme, `miniboxIsGlassShell` = true |
+| “Destacar na mesa” | `MiniBoxDesktopCard.show(title:accent:size:content:)` | The same shell around a title row and the content |
+| A popover or sheet | `MiniBoxPopoverShell` (with header and sections) or `.miniBoxPopoverGlass()` (a bare view) | `VetoGlass.popover`, dark scheme, glass fills inside |
+| A toast or HUD card | `.miniAppFloatingCard(darkChrome: true)` or `VetoGlass.popover` + `GlassShell.specularRim` | The same navy |
+
+- **Reduce Transparency** turns the pane into the opaque Theater stage (`MiniBoxTheaterGlass.stage`), never into Obsidian black.
+- **Less transparency** is one app-wide setting, not a per-window flag (§6.5). The Chat's old “Fundo transparente” toggle is gone.
+- **Inside the main window** the shell is off (`isOn: false`): the main window already paints the glass behind the place.
+- `MiniBoxWindowPolicy.install` gives a titled window the same top stage color, so the system title bar matches the pane.
+- Exceptions, each with its reason, are listed in `DesignSystemShellGuardTests.windowExceptions`: the main window itself, the tooltip,
+  the full-screen capture overlay, Theater and its canvas, and the round Center dot.
+
+### 6.5 Estilo e tema: one transparency for every window
+
+Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema**. The choice applies to every window at once, live.
+
+| Step | Level | What it does |
+|---|---|---|
+| Vidro | 0 | The navy pane over a `.hudWindow` blur. The desktop shows through, blurred. |
+| Fosco | 0.6 | A 60% Theater-stage veil under the pane, blur still on. The desktop almost disappears. |
+| Sólido | 1 | The opaque Theater stage under the pane, no blur. No desktop at all. |
+
+- **One store.** `MiniBoxAppearance.shared` (`@Observable`, main actor) holds `level` (0…1) under the single key
+  `minibox.appearance.transparency`. The fine slider in the Settings page sets any value between the steps.
+  The first launch moves the old keys over once and deletes them: `minibox.ticker.appearanceTheme`, `minibox.ticker.opacity`,
+  `minibox.prism.glassMode` (off becomes Sólido).
+- **One backdrop.** Every surface draws `MiniBoxGlassBackdrop(.window)` or `MiniBoxGlassBackdrop(.popover)`: the window shell,
+  the popover shell, `.miniBoxPopoverGlass()`, `.miniAppFloatingCard`, the toast, the Chat search panel, the slash menu and the
+  Radar panes. Inside a window that already has a blur, pass `blurs: false`. The main window's `MainGlassBackdrop` reads the same level.
+  Because the body reads the store, an open window changes when the setting changes, with no reopen.
+- **Reduce Transparency** (macOS Accessibility) forces Sólido. The picker is then disabled and says why.
+- **Contrast.** Every ink (primary, secondary, tertiary, filtered) stays at 4.5:1 or more over a white and a black desktop at every
+  step, on the pane, the popover and the main-window card. `MiniBoxAppearanceTests` checks each step.
+- **Quick switch.** The glass bar's style button cycles Vidro → Fosco → Sólido; ⌘K has “Trocar estilo: Vidro / Fosco / Sólido”;
+  the Chat's shortcuts popover has the same three-button picker (`MiniBoxTransparencyPicker`).
+- **Exceptions.** Theater and its canvas stay opaque (they already look like Sólido) because the Theater lane owns that code; the
+  one-line change there is to draw `MiniBoxGlassBackdrop(.window)` instead of `MiniBoxTheaterGlass.stage`. The tooltip stays 97% solid.
 
 ---
 
@@ -182,9 +239,24 @@ window is in front (`CommandPaletteController.frame`), grows with text only to 1
 
 Add a file to the test's `guarded` list once it is moved onto tokens.
 
+`DesignSystemShellGuardTests` covers all of `Sources/`:
+
+- A file that makes an `NSWindow`, `NSPanel` or one of their subclasses must also use `.miniBoxWindowShell(`,
+  `MiniBoxWindowShellHost.prepare(`, `MiniBoxDesktopCard` or `.miniAppFloatingCard(`, or be in `windowExceptions` with a reason.
+- Every `.popover(` and `.sheet(` is counted per file in `popovers`, with the glass it wears. A new one needs a line.
+- No surface draws its own desktop blur (`VisualEffectBlur(`, `NSVisualEffectView()`), sets its own window opacity
+  (`window.isOpaque =`, `panel.backgroundColor =` …) or paints the pane, popover or stage fill (`VetoGlass.pane`,
+  `VetoGlass.popover`, `TheaterGlass.stage`) outside the files listed with a reason in `materialFiles`, `windowOpacityFiles`
+  and `paintFiles`. A listed file that no longer needs its line fails too, so the lists only shrink. This is what keeps §6.5 working
+  everywhere.
+- Color literals (`Color(red:`, `NSColor(srgbRed:`, `SRGB(r:` …), `cornerRadius: <number>` and springs (`.spring(`, `.bouncy` …)
+  are counted per file outside `MiniBoxTheme.swift`, `MiniBoxDesignTokens.swift` and `MiniBoxWindowShell.swift`. The counts
+  (2026-12-14: 148 colors in 28 files, 159 radii in 25, 75 springs in 27) can only go down: a file over its number fails, and a
+  file under it fails until its number is lowered.
+
 ---
 
-## 8. Known divergences (not changed yet)
+## 8. Known divergences
 
 Found on 2026-12-14. In the whole of `Sources/`: **250** color literals, **90** radius literals (most used: 9 ×14, 7 ×14, 10 ×10, 14 ×9),
 and **24** different springs in 33 uses. Each line below is a place where one thing has two values.
@@ -193,18 +265,18 @@ and **24** different springs in 33 uses. Each line below is a place where one th
 |---|---|---|---|---|
 | 1 | Two spacing scales | `spaceXXS…XL` 4·6·10·16·22·28 vs `Space` 4·8·12·16·24·32 | `MiniBoxCore/MiniBoxTheme.swift:204` vs `:315` | STYLE_GUIDE §4 documents the first; new code uses `Space`. |
 | 2 | Two radius scales | `radiusXS…LG` 5·7·10·14 vs `Radius` 6·8·12·16·22 | `MiniBoxTheme.swift:213` vs `:325` | Same. `MiniAppSurface` and `miniAppFloatingCard` still default to the first (`MiniBoxContainer.swift:414`, `:743`, `:812`). |
-| 3 | Window radius | 18 vs 16 | `GlassShell.windowRadius` `MiniBoxTheme.swift:543` vs `MiniBoxWindowLayout.cornerRadius` `MiniBoxWindowPolicy.swift:5` | Main window 18; palette and other windows 16. |
+| 3 | ~~Window radius~~ | 18 | `MiniBoxWindowLayout.cornerRadius` = `GlassShell.windowRadius` | **Fixed 2026-12-14.** Every window rounds at 18. |
 | 4 | Glass tile and label radii as numbers | 14, 12 | `MiniBoxTheme.swift:596`, `:614` | Should be `Radius.panel`/`Radius.card`. |
 | 5 | Estúdio radii | 22 · 16 · 12 | `PrismTool/ImageStudioTheme.swift:59` | Match `Radius.floating`/`panel`/`card`; could alias. |
 | 6 | Top rim | white 10% vs 9% | `Obsidian.rimTop` `MiniBoxTheme.swift:298` vs `ChatStyle.specularTop` `PrismTool/ChatStyle.swift:32`, `TickerHUDPalette.specular` `TickerTool/TickerHUDWindow.swift:1090` | |
 | 7 | Hairline | 6% · 7% · 9% · 10% · 14% · 28% | `GlassShell.hairline` `MiniBoxTheme.swift:565`; `Obsidian.line` `:295`; `SettingRow.swift:11`; `ImageStudioTheme.swift:51`, `ReplayTimeRibbonView.swift:22`; `hudHairline` `MiniBoxTheme.swift:32`; `RadarGlass.hairline` `TickerHUDWindow.swift:1063` | Radar's 28% is on a lighter glass on purpose; the rest should be `line`/`lineStrong`. |
 | 8 | Hover wash | 5% vs 6% vs 10% | `Obsidian.hover` vs `MainGlassPalette.hover` `MainWindowView.swift:98` vs `StudioDusk.hover` `ImageStudioTheme.swift:49` | |
 | 9 | Chat panel and control fills | `#0E1117`, `#1A1E28` | `ChatStyle.panel` `ChatStyle.swift:20`, `ChatStyle.control` `:29` | Near `Obsidian.glass` `#0F1117` and `raised` `#191D26`. Allowed in the guard until a designer picks one. |
-| 10 | Chat violet written 5 more times | `0.733/0.667/1` and `0.73/0.67/1` | `MainNavigation.swift:59`, `MiniBoxCenter.swift:279`, `SnapShotPage.swift:222`, `ImageStudioTheme.swift:28`, `SelectableMarkdownView.swift:337`, `:654` | Use `MiniBoxTheme.PlaceAccent.chat`. |
-| 11 | Radar coral written 6 times | `1/0.54/0.39`; the guide says `#FF8A64` | `TickerModels.swift:15`, `MiniBoxCenter.swift:278`, `SettingEntry.swift:47`, `CenterActions.swift:18`, `ChatTurns.swift:386`, `SnapShotPage.swift:222`, `MainWindowView.swift:88` | Use `PlaceAccent.radar` (`#FF8A63`). |
-| 12 | SnapShot blue | `0.45/0.80/0.91` = `#73CCE8`; the guide says `#74CBE8` | `MainNavigation.swift:60` | Use `PlaceAccent.snapshot`. |
-| 13 | Copies of Obsidian values in the host | `darkInkSRGB`, `badgeAmberSRGB` | `MainWindowView.swift:87`, `:89` | Equal to `Obsidian.RGB.darkInk` and `signalAmber`; alias them. |
-| 14 | Slash-command popover | own fill `#1B1D26`, radius 16 and 8 as numbers | `PrismTool/ChatComposer.swift:345`–`:359` | Should be `Obsidian.elevated` + `Radius.panel`/`control`. |
+| 10 | ~~Chat violet written 5 more times~~ | `0.733/0.667/1` and `0.73/0.67/1` | `MainNavigation.swift:59`, `MiniBoxCenter.swift:279`, `SnapShotPage.swift:222`, `ImageStudioTheme.swift:28`, `SelectableMarkdownView.swift:337`, `:654` | **Fixed 2026-12-14** with `PlaceAccent`, `Obsidian.RGB.darkInk`, `signalAmberSRGB`, `VetoGlass.popover` and `Radius`. |
+| 11 | ~~Radar coral written 6 times~~ | `1/0.54/0.39`; the guide says `#FF8A64` | `TickerModels.swift:15`, `MiniBoxCenter.swift:278`, `SettingEntry.swift:47`, `CenterActions.swift:18`, `ChatTurns.swift:386`, `SnapShotPage.swift:222`, `MainWindowView.swift:88` | **Fixed 2026-12-14** with `PlaceAccent`, `Obsidian.RGB.darkInk`, `signalAmberSRGB`, `VetoGlass.popover` and `Radius`. |
+| 12 | ~~SnapShot blue~~ | `0.45/0.80/0.91` = `#73CCE8`; the guide says `#74CBE8` | `MainNavigation.swift:60` | **Fixed 2026-12-14** with `PlaceAccent`, `Obsidian.RGB.darkInk`, `signalAmberSRGB`, `VetoGlass.popover` and `Radius`. |
+| 13 | ~~Copies of Obsidian values in the host~~ | `darkInkSRGB`, `badgeAmberSRGB` | `MainWindowView.swift:87`, `:89` | **Fixed 2026-12-14** with `PlaceAccent`, `Obsidian.RGB.darkInk`, `signalAmberSRGB`, `VetoGlass.popover` and `Radius`. |
+| 14 | ~~Slash-command popover~~ | own fill `#1B1D26`, radius 16 and 8 as numbers | `PrismTool/ChatComposer.swift:345`–`:359` | **Fixed 2026-12-14** with `PlaceAccent`, `Obsidian.RGB.darkInk`, `signalAmberSRGB`, `VetoGlass.popover` and `Radius`. |
 | 15 | Popover height caps | 640 pt / screen − 160 vs 560 pt × density | `MiniBoxPopoverShell.swift:39` vs `ChatView.swift:272` (model picker) | Should use §6.3 shares of the window. |
 | 16 | Springs | 24 distinct pairs | `git grep '.spring(response'` | New code uses `MiniBoxTheme.Motion`; the Estúdio keeps `StudioDusk.spring` (0.36/0.84). |
 

@@ -725,7 +725,7 @@ public struct MiniAppIconButton: View {
 
 // MARK: - MiniAppFloatingCardStyle
 
-/// Reusable macOS native translucent floating panel chrome (`VisualEffectBlur(.hudWindow)` +
+/// Reusable floating panel chrome (`MiniBoxGlassBackdrop`, the app-wide window glass +
 /// subtle hairline + generous shadow + optional drag handle) for floating overlay mini-apps
 /// such as SnapShot toolbars, pinned panels, and AI summary cards.
 @MainActor
@@ -769,26 +769,12 @@ public struct MiniAppFloatingCardStyle: ViewModifier {
                 content
             }
         }
-        .background(
-            ZStack {
-                VisualEffectBlur(
-                    material: darkChrome ? .hudWindow : .popover,
-                    blendingMode: .behindWindow,
-                    state: .active
-                )
-                if darkChrome {
-                    // Opaque enough that colors behind the panel never tint it.
-                    MiniBoxTheme.Obsidian.glass.opacity(0.94)
-                } else {
-                    (colorScheme == .dark ? Color.black.opacity(0.28) : Color.white.opacity(0.45))
-                }
-            }
-            .clipShape(shape)
-        )
+        // The one window glass (docs/DESIGN_SYSTEM.md §6.4): it follows the app-wide transparency.
+        .background { MiniBoxGlassBackdrop(darkChrome ? .window : .popover).clipShape(shape) }
         .overlay {
             if darkChrome {
-                shape.strokeBorder(MiniBoxTheme.Obsidian.rimGradient, lineWidth: 1 / max(displayScale, 1))
-                    .allowsHitTesting(false)
+                shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 1 / max(displayScale, 1))
+                    .opacity(0.55).allowsHitTesting(false)
             } else {
                 shape
                     .strokeBorder(

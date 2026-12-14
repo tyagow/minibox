@@ -14,7 +14,8 @@ public enum MiniBoxTheme {
 
     /// Semantic accents (used sparingly)
     public static let signalGreen = Color(red: 0.18, green: 0.75, blue: 0.42)
-    public static let signalAmber = Color(red: 0.95, green: 0.64, blue: 0.14)
+    public static let signalAmber = signalAmberSRGB.color
+    public static let signalAmberSRGB = SRGB(r: 0.95, g: 0.64, b: 0.14)
     public static let signalRed = Color(red: 0.90, green: 0.26, blue: 0.24)
 
     /// Neutral surfaces (adapt cleanly to macOS Light & Dark appearances)

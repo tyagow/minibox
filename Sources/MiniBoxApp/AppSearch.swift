@@ -77,8 +77,14 @@ enum AppSearch {
             Entry(id: "action.news", title: "Novidades do MiniBox", subtitle: "Versão \(version)", words: "changelog versão histórico",
                   symbol: "list.bullet.rectangle", weight: 2, perform: commands.news),
             Entry(id: "action.update", title: "Procurar atualização", subtitle: "Versão \(version)", words: "update atualizar versão nova",
-                  symbol: "arrow.triangle.2.circlepath", weight: 3, perform: commands.checkForUpdates)
-        ]
+                  symbol: "arrow.triangle.2.circlepath", weight: 3, perform: commands.checkForUpdates),
+        ] + MiniBoxTransparency.allCases.map { step in
+            Entry(id: "action.style.\(step.rawValue)", title: "Trocar estilo: \(step.title)", subtitle: step.detail,
+                  words: "estilo tema aparência transparência transparente opaco menos vidro fosco sólido janelas",
+                  symbol: step.symbol, badge: MiniBoxAppearance.shared.preset == step ? "agora" : nil, weight: 4) {
+                MiniBoxAppearance.shared.preset = step
+            }
+        }
         if let notice = UpdateNotice(update), !notice.isWorking {
             own.append(Entry(id: "action.install", title: notice.detail, subtitle: "Versão nova pronta", words: "update atualizar",
                              symbol: "arrow.down.circle.fill", color: MiniBoxTheme.signalGreen, weight: 20, perform: commands.installUpdate))

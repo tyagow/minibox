@@ -46,9 +46,7 @@ public final class FluidPanel: NSPanel, NSWindowDelegate {
         panel.delegate = panel
         panel.focusPolicy = focusPolicy
         panel.becomesKeyOnlyIfNeeded = (focusPolicy == .keyOnDemand)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
+        MiniBoxWindowShellHost.prepare(panel)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
@@ -152,7 +150,6 @@ public enum MiniBoxDesktopCard {
 
 struct DesktopCardSheet<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.miniboxScale) private var metrics
     let title: String
     let content: Content
@@ -166,36 +163,34 @@ struct DesktopCardSheet<Content: View>: View {
 
     var body: some View {
         let header = metrics.controlHeight(46)
-        let shape = RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
         VStack(spacing: 0) {
             HStack {
                 MiniBoxBarButton(icon: "xmark", "Fechar", keycap: "Esc", action: close)
                 Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
+                    .foregroundStyle(MiniBoxTheme.VetoGlass.secondary)
                 Spacer(minLength: 0)
                 MiniBoxBarButton(icon: "arrow.up.left.and.down.right.magnifyingglass", "Ajustar ao conteúdo") { fit(idealHeight) }
             }
-            .padding(.horizontal, 12).frame(height: header)
+            .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3)).frame(height: header)
             .miniBoxWindowDragHandle()
+            Rectangle().fill(MiniBoxTheme.VetoGlass.hairline.opacity(0.5)).frame(height: 1)
             ScrollView {
                 content.frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, metrics.space(20)).padding(.bottom, metrics.space(20))
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height + header } action: { height in
+                    .padding(.horizontal, metrics.space(20)).padding(.vertical, metrics.space(MiniBoxTheme.Space.s4))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height + header + 1 } action: { height in
                         let firstLayout = idealHeight == 0
                         idealHeight = height
                         if !resizing, !(firstLayout && restored) { fit(height) }
                     }
             }
         }
-        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-        .background(opaque ? MiniBoxTheme.Obsidian.card : MiniBoxTheme.GlassShell.card)
-        .background { if !opaque { VisualEffectBlur(material: .sidebar) } }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.8).allowsHitTesting(false))
+        // The one window glass: the same navy pane, rim and glass cards as every other floating surface.
+        .miniBoxWindowShell()
         .fluidResizeHandles(minSize: MiniBoxDesktopCard.minimum, maxSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
                             onBegin: { resizing = true }, onResize: resize, onEnd: { _ in resizing = false },
                             onDoubleClickReset: { fit(idealHeight) })
         .scaleEffect(appeared || reduceMotion ? 1 : 0.97)
-        .onAppear { withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) { appeared = true } }
+        .onAppear { withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { appeared = true } }
     }
 }
 

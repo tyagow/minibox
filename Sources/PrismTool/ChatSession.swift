@@ -184,7 +184,6 @@ struct DistilledMemoryPayload: Decodable {
 @MainActor
 @Observable
 public final class PrismCardSession {
-    public static let glassModeDefaultsKey = "minibox.prism.glassMode"
     public static let autoScrollDefaultsKey = "minibox.prism.autoScrollOnFinish"
     public static let windowPinDefaultsKey = "minibox.prism.cardPinned"
     public static let windowFrameDefaultsKey = "minibox.prism.cardFrame"

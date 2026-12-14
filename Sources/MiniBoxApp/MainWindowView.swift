@@ -84,9 +84,9 @@ enum MainPlaceViews {
 /// The colors of the glass shell. Darkroom is the OLED black of Replay; the badges keep dark ink.
 enum MainGlassPalette {
     static let darkroomSRGB = MiniBoxTheme.SRGB(r: 5 / 255, g: 5 / 255, b: 7 / 255)
-    static let darkInkSRGB = MiniBoxTheme.SRGB(r: 7 / 255, g: 16 / 255, b: 19 / 255)
-    static let badgeCoralSRGB = MiniBoxTheme.SRGB(r: 1.0, g: 0.54, b: 0.39)
-    static let badgeAmberSRGB = MiniBoxTheme.SRGB(r: 0.95, g: 0.64, b: 0.14)
+    static let darkInkSRGB = MiniBoxTheme.Obsidian.RGB.darkInk
+    static let badgeCoralSRGB = MiniBoxTheme.PlaceAccent.radar
+    static let badgeAmberSRGB = MiniBoxTheme.signalAmberSRGB
     /// The inactive places on the shaded capsule.
     static let quietSRGB = MiniBoxTheme.SRGB(r: 0.84, g: 0.88, b: 0.94)
 
@@ -121,23 +121,21 @@ enum MainGlassPalette {
 }
 
 /// The desktop is sampled by AppKit. Only a cool tint and a highlight cover the full window.
+/// The app-wide transparency (`MiniBoxAppearance`) lays the opaque Radar stage under them: none at Vidro,
+/// a veil at Fosco, all of it at Sólido and with Reduce Transparency.
 struct MainGlassBackdrop: View {
     @Environment(\.mainGlassNativeBlur) private var nativeBlur
-
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.miniboxAppearanceLevel) private var forcedLevel
+    @Environment(\.miniboxAppearanceStore) private var store
 
     var body: some View {
-        if reduceTransparency {
-            MiniBoxTheme.Obsidian.canvas.ignoresSafeArea()
-        } else {
-            glass
-        }
-    }
-
-    private var glass: some View {
+        let level = reduceTransparency ? 1 : forcedLevel ?? (store ?? .shared).effectiveLevel
+        let veil = MiniBoxAppearanceMath.veil(level)
         ZStack {
             // An offscreen preview cannot sample the desktop, so it draws its own blurred desktop under the tint instead.
-            if nativeBlur { GlassVibrancy() }
+            if nativeBlur && MiniBoxAppearanceMath.usesBlur(level) { GlassVibrancy() }
+            if veil > 0 { MiniBoxTheaterGlass.stage.opacity(veil) }
             MiniBoxTheme.GlassShell.tint
             MiniBoxTheme.GlassShell.sheen
         }
@@ -195,6 +193,7 @@ struct MainGlassBar: View {
                     GlassUpdatePill(update: update, action: onUpdate)
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
+                styleSwitch
                 GlassGhostButton(symbol: "magnifyingglass", name: "Buscar em tudo", shortcut: "⌘K", action: onSearch)
                     .background(MainGlassPalette.groupFill, in: Circle())
             }
@@ -207,6 +206,17 @@ struct MainGlassBar: View {
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80), value: navigation.place)
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.72), value: update)
+    }
+
+    /// The quick switch of the app-wide transparency: one click goes Vidro → Fosco → Sólido, in every window at once.
+    private var styleSwitch: some View {
+        let appearance = MiniBoxAppearance.shared, now = appearance.preset, next = now.next
+        return GlassGhostButton(symbol: now.symbol, name: "Estilo \(now.title). Clique para \(next.title)", shortcut: "") {
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { appearance.cycle() }
+        }
+        .background(MainGlassPalette.groupFill, in: Circle())
+        .disabled(appearance.systemReducesTransparency)
+        .accessibilityLabel("Estilo: \(now.title)")
     }
 
     /// Secondary destinations share their parent pill, including when reached by shortcut.

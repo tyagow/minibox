@@ -147,7 +147,7 @@ struct TickerSourceEditor: View {
         }
         .font(metrics.font(13)).foregroundStyle(RadarGlass.primary)
         .padding(metrics.space(16)).frame(width: 290 * metrics.text)
-        .background(RadarGlass.popover).environment(\.colorScheme, .dark)
+        .miniBoxPopoverGlass()
     }
 }
 

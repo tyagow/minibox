@@ -2,6 +2,7 @@ import MiniBoxCore
 
 extension SettingEntry {
     static let imageStudioID = "ai-image"
+    static let styleID = "style-transparency"
 
     static var imageStudio: SettingEntry {
         .init(id: imageStudioID, pane: .ai, group: "Fontes de imagem",

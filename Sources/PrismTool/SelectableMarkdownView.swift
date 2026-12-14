@@ -231,7 +231,7 @@ struct PrismRichMarkdownView: View {
                     }
                     .foregroundStyle(.white.opacity(0.78))
                     .frame(maxWidth: .infinity, minHeight: metrics.space(72))
-                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
+                    .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
                 case .visual(let artifact):
                     if selectedIndex == index {
                         HStack(spacing: metrics.space(10)) {
@@ -243,8 +243,8 @@ struct PrismRichMarkdownView: View {
                         .font(metrics.font(.callout))
                         .foregroundStyle(prismAccent)
                         .padding(metrics.space(12))
-                        .background(prismAccent.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(prismAccent.opacity(0.35)))
+                        .background(prismAccent.opacity(0.13), in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+                        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(prismAccent.opacity(0.35)))
                     } else {
                         PrismInlineVisual(artifact: artifact, isRunning: isRunning, isHealing: isHealing,
                                           onMermaidError: onMermaidError, onStudio: onStudio.map { open in { open(index) } })
@@ -321,9 +321,10 @@ struct PrismRichMarkdownView: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { cardWidth = $0 }
         }
         .foregroundStyle(.white.opacity(0.9))
-        .background(Color(red: 11/255, green: 13/255, blue: 18/255))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.11), lineWidth: 0.75))
+        .background(MiniBoxGlassAwareFill(solid: MiniBoxTheme.Obsidian.canvas, glass: MiniBoxTheme.GlassShell.card))
+        .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
+            .strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.75))
     }
 }
 
@@ -334,7 +335,7 @@ struct PrismRichMarkdownView: View {
 public enum PrismAttributedMarkdownBuilder {
     public static func build(
         from markdown: String,
-        accent: NSColor = NSColor(srgbRed: 0.733, green: 0.667, blue: 1, alpha: 1),
+        accent: NSColor = MiniBoxTheme.PlaceAccent.chat.nsColor,
         fontScale: CGFloat = 1,
         onCodeBlock: ((_ headerOffset: Int, _ language: String, _ code: String) -> Void)? = nil
     ) -> NSAttributedString {
@@ -651,7 +652,7 @@ public enum PrismAttributedMarkdownBuilder {
 struct SelectableMarkdownView: NSViewRepresentable {
     @Environment(\.miniboxScale) private var metrics
     let markdown: String
-    var accent: NSColor = NSColor(srgbRed: 0.733, green: 0.667, blue: 1, alpha: 1)
+    var accent: NSColor = MiniBoxTheme.PlaceAccent.chat.nsColor
 
     func makeNSView(context: Context) -> AutoSizingTextView {
         let tv = AutoSizingTextView()

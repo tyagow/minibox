@@ -242,8 +242,8 @@ struct FloatingToolbarView: View {
                             .foregroundStyle(token.foregroundColor)
                             .padding(.horizontal, 10)
                             .frame(height: 28)
-                            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: 7))
-                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(token.borderColor, lineWidth: 0.75))
+                            .background(token.backgroundColor, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control))
+                            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control).strokeBorder(token.borderColor, lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
                     .miniBoxTooltip(CaptureHoverTooltip("Copiar imagem", keycap: "Enter / ⌘C", detail: state.stitchedCount > 0 ? "Copia os \(state.stitchedCount + 1) recortes costurados" : "Copia e salva na galeria").text)
@@ -317,8 +317,13 @@ struct FloatingToolbarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(StudioPalette.panel.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.14), lineWidth: 0.85))
+        .background {
+            MiniBoxGlassBackdrop(.popover, blurs: false)
+                .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+        }
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
+            .strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.85).opacity(0.55))
+        .environment(\.colorScheme, .dark)
         .shadow(color: .black.opacity(0.42), radius: 16, y: 6)
     }
 

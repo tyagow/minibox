@@ -21,12 +21,13 @@ private struct MiniBoxPopoverHeightKey: PreferenceKey {
 public struct MiniBoxPopoverShell<Content: View>: View {
     @Environment(\.miniboxScale) private var metrics
     private let size: MiniBoxPopoverSize
-    private let fill: AnyShapeStyle
+    private let fill: AnyShapeStyle?
     private let content: Content
     @State private var measuredHeight: CGFloat = 0
     @State private var screenSize: CGSize?
 
-    public init(size: MiniBoxPopoverSize, fill: AnyShapeStyle = AnyShapeStyle(MiniBoxTheme.hudFill),
+    /// Leave `fill` out: the popover glass follows the app-wide transparency (`MiniBoxGlassBackdrop`).
+    public init(size: MiniBoxPopoverSize, fill: AnyShapeStyle? = nil,
                 @ViewBuilder content: () -> Content) {
         self.fill = fill
         self.size = size
@@ -65,8 +66,20 @@ public struct MiniBoxPopoverShell<Content: View>: View {
         .font(metrics.font(.body))
         .foregroundStyle(.primary)
         .buttonStyle(.automatic)
-        .background(fill)
+        .background { if let fill { Rectangle().fill(fill) } else { MiniBoxGlassBackdrop(.popover) } }
+        .environment(\.miniboxIsGlassShell, true)
         .preferredColorScheme(.dark)
+    }
+}
+
+public extension View {
+    /// The one popover glass for a popover that does not use `MiniBoxPopoverShell`: the Radar popover fill,
+    /// pearl ink and glass cards inside (docs/DESIGN_SYSTEM.md §6.4).
+    func miniBoxPopoverGlass() -> some View {
+        foregroundStyle(MiniBoxTheme.VetoGlass.primary)
+            .environment(\.miniboxIsGlassShell, true)
+            .background { MiniBoxGlassBackdrop(.popover) }
+            .environment(\.colorScheme, .dark)
     }
 }
 

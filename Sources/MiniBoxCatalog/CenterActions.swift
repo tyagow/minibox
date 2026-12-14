@@ -9,13 +9,13 @@ extension MiniBoxCatalog {
     /// `openPlace` opens a place of the main window by its id (`studio`, `replay`); without it those places stay out.
     public static func centerActions(in registry: MiniAppRegistry,
                                      openPlace: (@MainActor @Sendable (String) -> Void)? = nil) -> [MiniBoxCenterAction] {
-        let chat = Color(red: 0.73, green: 0.67, blue: 1)
+        let chat = MiniBoxTheme.PlaceAccent.chat.color
         let radar = registry.app(withID: "ticker") as? TickerMiniApp
         let waiting = radar?.store.pendingActionItems.count ?? 0
         let copied = PrismMiniApp.hasCopiedText
         let specs: [(app: String, id: String, title: String, detail: String, key: Character, symbol: String, color: Color)] = [
             ("ticker", "ticker", "Radar", waiting == 0 ? "Nada espera por você" : "Esperam a sua resposta: \(waiting)", "r",
-             "dot.radiowaves.left.and.right", Color(red: 1, green: 0.54, blue: 0.39)),
+             "dot.radiowaves.left.and.right", MiniBoxTheme.PlaceAccent.radar.color),
             ("prism", "prism", "Chat vazio", "Não lê nada do seu Mac", "c", "bubble.left.fill", chat),
             ("prism", PrismMiniApp.anonymousActionID, "Chat anônimo", "Some quando você fecha", "a",
              "theatermasks.fill", Color(red: 0.46, green: 0.77, blue: 1)),
@@ -26,7 +26,7 @@ extension MiniBoxCatalog {
             ("prism", PrismMiniApp.selectionActionID, "Explicar a seleção", "Lê o texto marcado na tela", "e",
              "text.viewfinder", Color(red: 0.42, green: 0.88, blue: 0.74)),
             ("snapshot", "snapshot", "Capturar a tela", "Marque uma área", "s",
-             "camera.viewfinder", Color(red: 0.45, green: 0.80, blue: 0.91))
+             "camera.viewfinder", MiniBoxTheme.PlaceAccent.snapshot.color)
         ]
         let tools = specs.compactMap { spec -> MiniBoxCenterAction? in
             guard registry.isEnabled(spec.app), let app = registry.app(withID: spec.app) else { return nil }

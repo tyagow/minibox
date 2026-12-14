@@ -50,13 +50,7 @@ struct ChatSearchPanel: View {
             footer
         }
         // Nearly opaque, so the conversation under the panel never mixes with the results.
-        .background {
-            ZStack {
-                VisualEffectBlur(material: .hudWindow, blendingMode: .withinWindow)
-                MiniBoxTheme.Obsidian.elevated.opacity(0.96)
-            }
-            .clipShape(shape)
-        }
+        .background { MiniBoxGlassBackdrop(.popover).clipShape(shape) }
         .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 1))
         .clipShape(shape)
         .shadow(color: .black.opacity(0.45), radius: 22, y: 10)

@@ -273,10 +273,11 @@ final class MiniBoxCenterModel {
 }
 
 private enum Ink {
-    static let body = Color(red: 0.072, green: 0.078, blue: 0.104)
-    static let lifted = Color(red: 0.15, green: 0.16, blue: 0.205)
-    static let radar = Color(red: 1, green: 0.54, blue: 0.39)
-    static let chat = Color(red: 0.73, green: 0.67, blue: 1)
+    static let body = MiniBoxTheme.Obsidian.elevated
+    static let lifted = MiniBoxTheme.Obsidian.raised
+    static let rim = MiniBoxTheme.Obsidian.faint.opacity(0.75)
+    static let radar = MiniBoxTheme.PlaceAccent.radar.color
+    static let chat = MiniBoxTheme.PlaceAccent.chat.color
 }
 
 // MARK: - Dot
@@ -303,7 +304,7 @@ struct MiniBoxCenterDot: View {
                 Circle().fill(RadialGradient(colors: [Ink.chat.opacity(0.36), Ink.lifted, Ink.body],
                                              center: .topLeading, startRadius: 0, endRadius: side))
                     .background(Ink.body, in: Circle())
-                Circle().strokeBorder(Color(red: 0.46, green: 0.49, blue: 0.58), lineWidth: 1.5 * scale)
+                Circle().strokeBorder(Ink.rim, lineWidth: 1.5 * scale)
                 Circle().strokeBorder(LinearGradient(colors: [tint, tint.opacity(active ? 0.6 : 0.18), tint.opacity(0.7)],
                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2 * scale)
                     .padding(1.5 * scale)
@@ -321,7 +322,7 @@ struct MiniBoxCenterDot: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: active)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: active)
         .animation(.easeOut(duration: 0.2), value: success)
         .miniBoxIconLabel(name: model.warning ?? "Abrir a Central do Veto")
         .accessibilityValue([model.warning ?? "", model.badge > 0 ? "\(model.badge) esperando você" : "", model.working ? "Pensando" : "", success ? "Concluído" : ""]
@@ -499,7 +500,7 @@ struct MiniBoxCenterBloom: View {
         let drop = model.drops[index]
         let isHot = model.hot == index
         let side = layout.slots[index].name
-        let quick: Animation? = reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.8)
+        let quick: Animation? = reduceMotion ? nil : MiniBoxTheme.Motion.pop
         // The name starts near its icon and slides out.
         let gap = (layout.radius * max(1, drop.size) + 8 * layout.scale) - (1 - drop.name) * 12 * layout.scale
         let isOtherHot = model.hot != nil && !isHot

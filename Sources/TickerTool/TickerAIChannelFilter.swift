@@ -361,6 +361,6 @@ struct TickerAIChannelFilterButton: View {
         .padding(metrics.space(14))
         .frame(minWidth: metrics.space(260))
         .foregroundStyle(RadarGlass.primary)
-        .background(RadarGlass.popover).environment(\.colorScheme, .dark)
+        .miniBoxPopoverGlass()
     }
 }

@@ -799,7 +799,8 @@ struct TickerReadingView: View {
                     } label: {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 30, height: 30)
                     }.miniBoxIconLabel(name: copied ? "Copiado" : "Copiar mensagem", side: .bottom)
-                    if isGlass {
+                    // A desk card is glass too, but has no place bar: it keeps its own Arquivar and source tools.
+                    if isGlass && !desktop {
                         TickerCardSourceTools(controller: controller, item: item)
                             .opacity(hoveringSummary ? 1 : 0)
                             .allowsHitTesting(hoveringSummary)
@@ -818,7 +819,7 @@ struct TickerReadingView: View {
                     .lineLimit(richBody.isEmpty && item.interaction == nil ? nil : 2).minimumScaleFactor(0.78)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Spacer(minLength: 0)
-                if !isGlass { TickerCardSourceTools(controller: controller, item: item) }
+                if !isGlass || desktop { TickerCardSourceTools(controller: controller, item: item) }
             }
             if mode == .summary, !richBody.isEmpty, let digest = reader.digest(for: item) {
                 let index = reader.index(item)

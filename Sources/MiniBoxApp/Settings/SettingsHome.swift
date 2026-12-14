@@ -334,6 +334,8 @@ private struct SettingGroupView: View {
                         ImageStudioSettingsView(context: context).id(entry.id)
                     } else if entry.id == SettingEntry.replay.id {
                         ReplaySettingsView().id(entry.id)
+                    } else if entry.id == SettingEntry.styleID {
+                        StyleSettingsView(context: context).id(entry.id)
                     } else {
                         SettingRow(entry: entry, navigation: navigation).id(entry.id)
                     }

@@ -342,7 +342,8 @@ extension ChatView {
                                     if selected { Image(systemName: "return").imageScale(.small) }
                                 }
                                 .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(9))
-                                .background(selected ? prismAccent.opacity(0.28) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                .background(selected ? prismAccent.opacity(0.28) : .clear,
+                                            in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control, style: .continuous))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).id(index)
@@ -355,8 +356,12 @@ extension ChatView {
             }
         }
         .frame(maxWidth: readingWidth)
-        .background(Color(red: 0.105, green: 0.114, blue: 0.148), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.16)))
+        .background {
+            MiniBoxGlassBackdrop(.popover, blurs: false)
+                .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous))
+        }
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous)
+            .strokeBorder(MiniBoxTheme.VetoGlass.hairline))
         .shadow(color: .black.opacity(0.42), radius: 16, y: 6)
         .padding(.horizontal, 14).padding(.vertical, 6)
     }

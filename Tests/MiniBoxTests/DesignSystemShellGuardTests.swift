@@ -1,0 +1,310 @@
+import Foundation
+import Testing
+
+/// docs/DESIGN_SYSTEM.md §6.4 and §7: every window, panel, desk card and popover wears the one shared glass, and no
+/// file grows a new copy of a color, a radius or a spring. The lists below are the only exceptions, each with its reason.
+/// The literal counts are a ratchet taken on 2026-12-14: a file that loses a literal must lower its number here, so the
+/// lists only shrink. A new color, radius or spring goes in `MiniBoxTheme` (MiniBoxTheme.swift, MiniBoxDesignTokens.swift
+/// or MiniBoxWindowShell.swift) and is used by name.
+@Suite("Design system: one window glass, no new literals")
+struct DesignSystemShellGuardTests {
+    // MARK: Windows and popovers
+
+    /// A file that makes a window must dress it with one of these.
+    static let shellHelpers = ["miniBoxWindowShell(", "MiniBoxWindowShellHost.prepare(", "MiniBoxDesktopCard", "miniAppFloatingCard("]
+
+    /// Files that make a window without the shared shell, and why.
+    static let windowExceptions: [String: String] = [
+        "Sources/MiniBoxApp/MainWindow.swift": "The main window is the reference glass the shell copies (MainWindowView paints it).",
+        "Sources/MiniBoxCore/MiniBoxTooltip.swift": "A tooltip is a small label panel with its own owner and tests (MiniBoxTooltipTests).",
+        "Sources/SnapShotTool/CaptureOverlayWindow.swift": "The capture overlay covers the whole screen and must stay see-through, not glass.",
+        "Sources/TickerTool/TickerTheaterWindow.swift": "Theater is owned by another lane; it shows the opaque Theater stage on purpose.",
+        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": "The visual canvas window is the Theater stage (MiniBoxTheaterGlass).",
+        "Sources/MiniBoxCore/MiniBoxCenterWindow.swift": "The Center is a round dot and bloom, not a rectangle; its colors are tokens (MiniBoxCenter.swift).",
+    ]
+
+    /// Popovers and sheets per file, and where their glass comes from. A new popover needs a line here.
+    static let popovers: [String: (count: Int, glass: String)] = [
+        "Sources/PrismTool/ChatImageStudioView.swift": (9, "Estúdio keeps its StudioDusk theme (docs/DESIGN_SYSTEM.md §8, item 5)."),
+        "Sources/PrismTool/ChatComposer.swift": (3, "panelContent: MiniBoxPopoverShell, MiniBoxContextPanel or .miniBoxPopoverGlass() in ChatPanels."),
+        "Sources/MiniBoxApp/MobileSettingsView.swift": (1, ".miniBoxPopoverGlass() on the sheet."),
+        "Sources/TickerTool/TickerSourceRules.swift": (1, "TickerSourceEditor ends in .miniBoxPopoverGlass()."),
+        "Sources/TickerTool/TickerAIChannelFilter.swift": (1, "filterPopover ends in .miniBoxPopoverGlass()."),
+        "Sources/TickerTool/TickerSurfaceView.swift": (3, "archiveDrawer: MiniBoxPopoverShell; sources: .miniBoxPopoverGlass(); TickerRadarOptions: MiniBoxPopoverShell."),
+        "Sources/TickerTool/TickerContextPicker.swift": (2, ".miniBoxPopoverGlass() on both."),
+        "Sources/SnapShotTool/PinnedImageWindow.swift": (1, ".miniBoxPopoverGlass() on the sheet."),
+        "Sources/MiniBoxCore/MiniBoxContextViews.swift": (2, "MiniBoxContextPanel(inPopover: true) is a MiniBoxPopoverShell."),
+        "Sources/MiniBoxCore/MiniBoxScaleControls.swift": (1, "controls is a MiniBoxPopoverShell."),
+        "Sources/MiniBoxCore/MiniBoxVisualMockSandbox.swift": (1, "composer(pin).miniBoxPopoverGlass()."),
+    ]
+
+    @Test("Every window, panel and desk card is made through the shared shell")
+    func windowsUseTheShell() {
+        let window = Self.regex(#"\b(?:NSWindow|NSPanel|\#(Self.windowSubclasses.joined(separator: "|")))\((?:\s*contentRect:|\s*$|\))"#)
+        let makers = Self.sources.filter { Self.count(window, in: $0.value) > 0 }.map(\.key)
+        #expect(makers.count >= 10, "the window search found too few files: \(makers.sorted())")
+        for file in makers.sorted() where Self.windowExceptions[file] == nil {
+            let dressed = Self.sources[file]!.contains { line in Self.shellHelpers.contains { line.contains($0) } }
+            #expect(dressed, "\(file) makes a window without .miniBoxWindowShell(), MiniBoxWindowShellHost.prepare() or MiniBoxDesktopCard")
+        }
+        for file in Self.windowExceptions.keys {
+            #expect(makers.contains(file), "\(file) makes no window any more: remove it from windowExceptions")
+        }
+    }
+
+    @Test("Every popover and sheet is listed with the glass it wears")
+    func popoversWearTheGlass() {
+        let popover = Self.regex(#"\.(?:popover|sheet)\("#)
+        var found: [String: Int] = [:]
+        for (file, lines) in Self.sources {
+            let n = Self.count(popover, in: lines)
+            if n > 0 { found[file] = n }
+        }
+        for (file, n) in found.sorted(by: { $0.key < $1.key }) {
+            #expect(Self.popovers[file]?.count == n,
+                    "\(file) has \(n) popovers or sheets; dress new ones with MiniBoxPopoverShell or .miniBoxPopoverGlass() and update DesignSystemShellGuardTests.popovers")
+        }
+        for file in Self.popovers.keys where found[file] == nil {
+            Issue.record("\(file) has no popover any more: remove it from DesignSystemShellGuardTests.popovers")
+        }
+    }
+
+    // MARK: One transparency (Ajustes › Estilo e tema)
+
+    /// Files that may draw a desktop blur themselves, and why. Everything else uses `MiniBoxGlassBackdrop`.
+    static let materialFiles: [String: String] = [
+        "Sources/MiniBoxCore/MiniBoxAppearance.swift": "MiniBoxGlassBackdrop: the one backdrop, it reads MiniBoxAppearance.",
+        "Sources/MiniBoxCore/MiniBoxTheme.swift": "VisualEffectBlur itself, and the .glass tier of obsidianSurface, a card inside a window.",
+        "Sources/MiniBoxApp/MainWindowView.swift": "GlassVibrancy, drawn only by MainGlassBackdrop, which reads MiniBoxAppearance.",
+    ]
+
+    /// Files that may set a window's own opacity or color, and why. Everything else calls MiniBoxWindowShellHost.prepare.
+    static let windowOpacityFiles: [String: String] = [
+        "Sources/MiniBoxCore/MiniBoxWindowShell.swift": "MiniBoxWindowShellHost.prepare: the one place that clears a window.",
+        "Sources/MiniBoxCore/MiniBoxWindowPolicy.swift": "install gives a titled window the stage color under the system title bar.",
+        "Sources/MiniBoxApp/MainWindow.swift": "The main window is clear; MainGlassBackdrop reads MiniBoxAppearance.",
+        "Sources/SnapShotTool/CaptureOverlayWindow.swift": "The capture overlay covers the screen; it is not a glass surface.",
+        "Sources/MiniBoxCore/MiniBoxTooltip.swift": "The tooltip label panel, 97% solid at every step (MiniBoxTooltipTests).",
+        "Sources/TickerTool/TickerTheaterWindow.swift": "Theater (another lane): the opaque reading stage at every step.",
+        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": "The Theater stage window: opaque at every step.",
+    ]
+
+    /// Files that may paint the window, popover or stage colors directly, and why.
+    static let paintFiles: [String: String] = [
+        "Sources/MiniBoxCore/MiniBoxAppearance.swift": "MiniBoxGlassBackdrop lays the veil and the fill for the chosen level.",
+        "Sources/MiniBoxApp/MainWindowView.swift": "MainGlassBackdrop lays the stage veil for the chosen level.",
+        "Sources/TickerTool/TickerTheaterWindow.swift": "Theater (another lane): the opaque reading stage at every step.",
+        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": "Where the Theater stage is defined and drawn: opaque at every step.",
+    ]
+
+    static let materialPattern = #"VisualEffectBlur\(|NSVisualEffectView\(\)"#
+    static let windowOpacityPattern = #"\b(?:panel|window|win|tip|hudPanel)\.(?:isOpaque|backgroundColor)\s*="#
+    static let paintPattern = #"\b(?:VetoGlass|RadarGlass)\.(?:pane|popover)\b|TheaterGlass\.stage\b"#
+
+    @Test("No surface draws its own desktop blur: every window, panel, popover and HUD uses MiniBoxGlassBackdrop")
+    func materialsComeFromTheBackdrop() { Self.only(Self.materialPattern, in: Self.materialFiles, "a desktop blur") }
+
+    @Test("No surface sets its own window opacity: windows go through MiniBoxWindowShellHost.prepare")
+    func windowOpacityComesFromTheHost() { Self.only(Self.windowOpacityPattern, in: Self.windowOpacityFiles, "a window opacity") }
+
+    @Test("No surface paints the pane, popover or stage colors itself: it reads the transparency through the backdrop")
+    func fillsComeFromTheBackdrop() { Self.only(Self.paintPattern, in: Self.paintFiles, "a glass fill") }
+
+    static func only(_ pattern: String, in allowed: [String: String], _ what: String) {
+        let regex = Self.regex(pattern)
+        let found = Set(sources.filter { count(regex, in: $0.value) > 0 }.map(\.key))
+        for file in found.subtracting(allowed.keys).sorted() {
+            Issue.record("\(file) sets \(what) of its own: use MiniBoxGlassBackdrop, .miniBoxWindowShell() or MiniBoxWindowShellHost.prepare")
+        }
+        for file in Set(allowed.keys).subtracting(found).sorted() {
+            Issue.record("\(file) no longer sets \(what): remove it from the list in DesignSystemShellGuardTests")
+        }
+    }
+
+    // MARK: Literals
+
+    static let tokenFiles: Set<String> = [
+        "Sources/MiniBoxCore/MiniBoxTheme.swift",
+        "Sources/MiniBoxCore/MiniBoxDesignTokens.swift",
+        "Sources/MiniBoxCore/MiniBoxWindowShell.swift",
+        "Sources/MiniBoxCore/MiniBoxAppearance.swift",
+    ]
+
+    static let colorPattern = #"\b(?:NS)?Color\((?:red|white|hue|calibratedRed|calibratedWhite|srgbRed|deviceRed|displayP3Red|hex):|\bColor\(\.sRGB,|\bSRGB\(r:"#
+    static let radiusPattern = #"cornerRadius:\s*[0-9]"#
+    static let springPattern = #"\.(?:spring|interpolatingSpring|bouncy|snappy)\b(?:\(|\s|,|\)|$)"#
+
+    @Test("No file gains a raw color literal outside the token files")
+    func colorLiterals() { Self.ratchet(Self.colorPattern, Self.colorLiterals, "color literal", use: "MiniBoxTheme.Obsidian, VetoGlass, GlassShell or PlaceAccent") }
+
+    @Test("No file gains a raw corner radius outside the token files")
+    func radiusLiterals() { Self.ratchet(Self.radiusPattern, Self.radiusLiterals, "radius literal", use: "MiniBoxTheme.Radius") }
+
+    @Test("No file gains a raw spring outside the token files")
+    func springLiterals() { Self.ratchet(Self.springPattern, Self.springLiterals, "spring", use: "MiniBoxTheme.Motion") }
+
+    @Test("The guard sees literals when they are there")
+    func guardSeesLiterals() {
+        let sample = ["let a = Color(red: 1, green: 0, blue: 0)", "RoundedRectangle(cornerRadius: 9)",
+                      "withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {}", "// Color(red: 1, green: 1, blue: 1)"]
+        let lines = Self.code(sample.joined(separator: "\n"))
+        #expect(Self.count(Self.regex(Self.colorPattern), in: lines) == 1)
+        #expect(Self.count(Self.regex(Self.radiusPattern), in: lines) == 1)
+        #expect(Self.count(Self.regex(Self.springPattern), in: lines) == 1)
+        #expect(Self.sources.count > 100, "the Sources walk found too few files")
+    }
+
+    static func ratchet(_ pattern: String, _ allowed: [String: Int], _ what: String, use: String) {
+        let regex = Self.regex(pattern)
+        var found: [String: Int] = [:]
+        for (file, lines) in sources where !tokenFiles.contains(file) {
+            let n = count(regex, in: lines)
+            if n > 0 { found[file] = n }
+        }
+        for (file, n) in found.sorted(by: { $0.key < $1.key }) {
+            let limit = allowed[file] ?? 0
+            #expect(n <= limit, "\(file) has \(n) × \(what), allowed \(limit): use \(use)")
+            #expect(n >= limit, "\(file) dropped to \(n) × \(what): lower its number in DesignSystemShellGuardTests to \(n)")
+        }
+        for file in allowed.keys where found[file] == nil {
+            Issue.record("\(file) has no \(what) any more: remove it from DesignSystemShellGuardTests")
+        }
+    }
+
+    // MARK: Sources
+
+    static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    /// Every Swift file under Sources, as "Sources/…" → its lines without comment lines.
+    static let sources: [String: [String]] = {
+        let base = root.appendingPathComponent("Sources").standardizedFileURL
+        var files: [String: [String]] = [:]
+        let walker = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil)
+        while let url = walker?.nextObject() as? URL {
+            guard url.pathExtension == "swift", let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let path = "Sources/" + url.standardizedFileURL.path.dropFirst(base.path.count + 1)
+            files[path] = code(text)
+        }
+        return files
+    }()
+
+    /// Window and panel subclasses, so `PinnedPanel(` counts like `NSPanel(`.
+    static let windowSubclasses: [String] = {
+        let declaration = regex(#"\bclass\s+(\w+)\s*:\s*(?:NSPanel|NSWindow)\b"#)
+        var names: Set<String> = []
+        for line in sources.values.joined() {
+            let range = NSRange(line.startIndex..., in: line)
+            for match in declaration.matches(in: line, range: range) {
+                if let name = Range(match.range(at: 1), in: line) { names.insert(String(line[name])) }
+            }
+        }
+        return names.sorted()
+    }()
+
+    /// Lines of code, trimmed, without whole-line comments.
+    static func code(_ text: String) -> [String] {
+        text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("//") && !$0.hasPrefix("*") && !$0.hasPrefix("/*") }
+    }
+
+    static func count(_ regex: NSRegularExpression, in lines: [String]) -> Int {
+        lines.reduce(0) { $0 + regex.numberOfMatches(in: $1, range: NSRange($1.startIndex..., in: $1)) }
+    }
+
+    static func regex(_ pattern: String) -> NSRegularExpression {
+        // A bad pattern is a bug in this file; fail loudly.
+        try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
+    }
+
+    // MARK: Ratchets (2026-12-14)
+
+    static let colorLiterals: [String: Int] = [
+        "Sources/MiniBoxApp/MainWindowView.swift": 2,
+        "Sources/MiniBoxApp/Settings/SettingRow.swift": 10,
+        "Sources/MiniBoxCatalog/CenterActions.swift": 6,
+        "Sources/MiniBoxCore/FluidPanelResizeKit.swift": 1,
+        "Sources/MiniBoxCore/MiniBoxDecisionSheetView.swift": 6,
+        "Sources/MiniBoxCore/MiniBoxDiagramView.swift": 3,
+        "Sources/MiniBoxCore/MiniBoxToolDock.swift": 1,
+        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": 20,
+        "Sources/MiniBoxCore/MiniBoxVisualMockSandbox.swift": 4,
+        "Sources/PrismTool/AudioBriefModels.swift": 2,
+        "Sources/PrismTool/ChatImageStudioView.swift": 1,
+        "Sources/PrismTool/ChatImports.swift": 1,
+        "Sources/PrismTool/ChatModelSwitcher.swift": 1,
+        "Sources/PrismTool/ChatScroll.swift": 1,
+        "Sources/PrismTool/ChatStyle.swift": 6,
+        "Sources/PrismTool/ImageStudioTheme.swift": 17,
+        "Sources/PrismTool/PrismDeSlopView.swift": 5,
+        "Sources/PrismTool/PrismMiniApp.swift": 4,
+        "Sources/PrismTool/PrismVisualCanvasView.swift": 4,
+        "Sources/SnapShotTool/AnnotationModels.swift": 2,
+        "Sources/SnapShotTool/CaptureCanvasView.swift": 3,
+        "Sources/SnapShotTool/CaptureModePicker.swift": 4,
+        "Sources/SnapShotTool/CaptureOverlayWindow.swift": 1,
+        "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 9,
+        "Sources/SnapShotTool/SnapShotMiniApp.swift": 1,
+        "Sources/SnapShotTool/SnapshotStudioChatView.swift": 10,
+        "Sources/TickerTool/TickerInteractionModels.swift": 4,
+        "Sources/TickerTool/TickerModels.swift": 19,
+    ]
+
+    static let radiusLiterals: [String: Int] = [
+        "Sources/MiniBoxApp/MobileSettingsView.swift": 6,
+        "Sources/MiniBoxApp/Settings/ImageStudioSettingsView.swift": 2,
+        "Sources/MiniBoxApp/Settings/ReplaySettingsView.swift": 1,
+        "Sources/MiniBoxApp/Settings/SettingDetails.swift": 5,
+        "Sources/MiniBoxApp/Settings/SettingRow.swift": 10,
+        "Sources/MiniBoxApp/Settings/SettingsHome.swift": 12,
+        "Sources/MiniBoxCore/MiniBoxCenter.swift": 2,
+        "Sources/MiniBoxCore/MiniBoxContainer.swift": 1,
+        "Sources/MiniBoxCore/MiniBoxEntityShareMenu.swift": 2,
+        "Sources/MiniBoxCore/MiniBoxVisualMockSandbox.swift": 6,
+        "Sources/PrismTool/ChatImageStudioView.swift": 4,
+        "Sources/PrismTool/ChatView.swift": 1,
+        "Sources/PrismTool/ImageStudioSidebar.swift": 2,
+        "Sources/PrismTool/ImageStudioTheme.swift": 1,
+        "Sources/PrismTool/PrismDeSlopView.swift": 5,
+        "Sources/PrismTool/PrismVisualCanvasView.swift": 3,
+        "Sources/SnapShotTool/FloatingToolbarView.swift": 5,
+        "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 16,
+        "Sources/SnapShotTool/SnapshotStudioChatView.swift": 56,
+        "Sources/TickerTool/TickerRadarRow.swift": 1,
+        "Sources/TickerTool/TickerRadarViews.swift": 1,
+        "Sources/TickerTool/TickerReadingLayers.swift": 12,
+        "Sources/TickerTool/TickerSurfaceView.swift": 1,
+        "Sources/TickerTool/TickerVisualComponents.swift": 1,
+        "Sources/TickerTool/VetoPresentationView.swift": 3,
+    ]
+
+    static let springLiterals: [String: Int] = [
+        "Sources/MiniBoxApp/MainWindowView.swift": 4,
+        "Sources/MiniBoxApp/Settings/SettingRow.swift": 3,
+        "Sources/MiniBoxApp/Settings/SettingsHome.swift": 2,
+        "Sources/MiniBoxCore/MiniBoxDiagramView.swift": 1,
+        "Sources/MiniBoxCore/MiniBoxLocalPrototypeStage.swift": 3,
+        "Sources/MiniBoxCore/MiniBoxToolDock.swift": 1,
+        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": 2,
+        "Sources/MiniBoxCore/MiniBoxVisualMockSandbox.swift": 1,
+        "Sources/PrismTool/ChatImageStudioView.swift": 16,
+        "Sources/PrismTool/ChatList.swift": 2,
+        "Sources/PrismTool/ChatStyle.swift": 2,
+        "Sources/PrismTool/ChatTurns.swift": 1,
+        "Sources/PrismTool/ChatView.swift": 1,
+        "Sources/PrismTool/ImageStudioCanvas.swift": 6,
+        "Sources/PrismTool/ImageStudioSidebar.swift": 10,
+        "Sources/PrismTool/ImageStudioTheme.swift": 4,
+        "Sources/SnapShotTool/CaptureModePicker.swift": 1,
+        "Sources/SnapShotTool/FloatingToolbarView.swift": 1,
+        "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 3,
+        "Sources/SnapShotTool/SnapShotPage.swift": 1,
+        "Sources/SnapShotTool/SnapshotStudioChatView.swift": 2,
+        "Sources/TickerTool/TickerAIChannelFilter.swift": 1,
+        "Sources/TickerTool/TickerFocusDeck.swift": 1,
+        "Sources/TickerTool/TickerPassiveDecisionAdapter.swift": 1,
+        "Sources/TickerTool/TickerRadarViews.swift": 2,
+        "Sources/TickerTool/TickerReadingLayers.swift": 1,
+        "Sources/TickerTool/TickerSurfaceView.swift": 2,
+    ]
+
+}

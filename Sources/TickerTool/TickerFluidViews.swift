@@ -62,14 +62,12 @@ enum TickerFluidLensPayload: Equatable {
 
 // MARK: - Shared Modo Livre chrome
 
-/// One measure for the three Modo Livre surfaces (Faixa, Leitura, Lente): 40 pt header, 16 pt inset, 16 pt radius.
+/// One measure for the three Modo Livre surfaces (Faixa, Leitura, Lente): 40 pt header, 16 pt inset, the window glass radius.
 enum TickerFluidChrome {
     static let headerHeight: CGFloat = 40
     static let horizontalInset: CGFloat = 16
     static let trailingInset: CGFloat = 10
     static let cornerRadius = MiniBoxWindowLayout.cornerRadius
-    /// Dark Obsidian glass of the Faixa: `#0F1117` at 94 %.
-    static let pillGlass = MiniBoxTheme.Obsidian.glass.opacity(0.94)
 }
 
 // MARK: - 1. Faixa (Compact Ambient Pill)
@@ -104,8 +102,6 @@ struct TickerFluidStripView: View {
         let answered = lead == nil ? controller.store.items.first { $0.id == controller.answeredID } : nil
         let unread = items.filter { !$0.isRead && controller.reader.placement($0) == .goodToKnow }.count
         let urgent = lead.map { controller.reader.placement($0) == .needsYou || controller.reader.reading(for: $0) == nil } == true
-        let shape = RoundedRectangle(cornerRadius: TickerFluidChrome.cornerRadius, style: .continuous)
-
         HStack(spacing: metrics.space(6)) {
             if controller.archiveNoticeCount > 0 {
                 HStack(spacing: metrics.space(8)) {
@@ -162,12 +158,8 @@ struct TickerFluidStripView: View {
         // A calm 40 pt pill, centered in its panel (the panel keeps its own height and resize limits).
         .frame(maxWidth: .infinity)
         .frame(height: metrics.controlHeight(TickerFluidChrome.headerHeight))
-        .background(TickerFluidChrome.pillGlass, in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.12 : 0.07), lineWidth: 1).allowsHitTesting(false))
-        .overlay(alignment: .top) {
-            shape.strokeBorder(LinearGradient(colors: [palette.specular, .clear], startPoint: .top, endPoint: .center), lineWidth: 0.75)
-                .allowsHitTesting(false)
-        }
+        // The Faixa is a pill of the one window glass.
+        .miniBoxWindowShell()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
@@ -380,8 +372,6 @@ struct TickerFluidReadingView: View {
     private static let talkEnd = "fluid-talk-end"
 
     var body: some View {
-        let radius = TickerFluidChrome.cornerRadius
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         VStack(spacing: 0) {
             header
@@ -444,7 +434,7 @@ struct TickerFluidReadingView: View {
                 .padding(.horizontal, metrics.space(22))
                 .padding(.vertical, metrics.space(10))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.elevated)
+                .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: RadarGlass.row))
                 .overlay(alignment: .top) { Rectangle().fill(palette.specular).frame(height: 1) }
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
@@ -459,9 +449,7 @@ struct TickerFluidReadingView: View {
                     .onChange(of: proxy.size.height) { _, height in cardHeight = height }
             }
         }
-        .background(palette.canvas, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.12 : 0.07), lineWidth: 1).allowsHitTesting(false))
+        .miniBoxWindowShell()
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .reading),
@@ -573,7 +561,7 @@ struct TickerFluidReadingView: View {
         .padding(.trailing, metrics.space(TickerFluidChrome.trailingInset))
         .frame(maxWidth: .infinity)
         .frame(height: metrics.controlHeight(TickerFluidChrome.headerHeight))
-        .background(palette.elevated)
+        .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: RadarGlass.row))
         .miniBoxWindowDragHandle()
     }
 
@@ -608,8 +596,6 @@ struct TickerFluidLensView: View {
     private var palette: TickerHUDPalette { .init(accent: accent) }
 
     var body: some View {
-        let radius = TickerFluidChrome.cornerRadius
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         let isInteractiveStage = payload.kind == .visualMock || payload.kind == .localPrototype
         VStack(alignment: .leading, spacing: 0) {
@@ -630,9 +616,7 @@ struct TickerFluidLensView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.canvas, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.12 : 0.07), lineWidth: 1).allowsHitTesting(false))
+        .miniBoxWindowShell()
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .lens),
@@ -689,7 +673,7 @@ struct TickerFluidLensView: View {
         .padding(.trailing, metrics.space(TickerFluidChrome.trailingInset))
         .frame(maxWidth: .infinity)
         .frame(height: metrics.controlHeight(TickerFluidChrome.headerHeight))
-        .background(palette.elevated)
+        .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: RadarGlass.row))
         .miniBoxWindowDragHandle()
     }
 
@@ -776,9 +760,9 @@ struct TickerFluidLensView: View {
                     .textSelection(.enabled)
                     .padding(metrics.space(10))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+                    .background(MiniBoxGlassAwareFill(solid: palette.canvas, glass: RadarGlass.row), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
                             .strokeBorder(palette.divider, lineWidth: 0.75)
                     )
             }

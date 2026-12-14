@@ -414,7 +414,7 @@ extension TickerRadarRow {
                 MiniBoxBarButton(icon: "archivebox", "Arquivar", keycap: "E") { controller.archiveItem(item) }
             }
             .environment(\.miniBoxBarTooltipSide, .top)
-            .padding(.horizontal, 4).background(RadarGlass.popover, in: Capsule())
+            .padding(.horizontal, 4).background { MiniBoxGlassBackdrop(.popover, blurs: false).clipShape(Capsule()) }
             .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
             .padding(.trailing, front ? 28 : 10).padding(.top, decision || front ? 5 : 0)
             .opacity(showsTools ? 1 : 0).allowsHitTesting(showsTools).disabled(!showsTools)

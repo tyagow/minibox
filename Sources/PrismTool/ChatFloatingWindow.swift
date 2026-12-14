@@ -264,8 +264,8 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
         toolbar.showsBaselineSeparator = false
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        // Clear, so the window glass of `ChatView` is the only surface.
+        MiniBoxWindowShellHost.prepare(window)
         window.delegate = self
         window.onEscape = { [weak self] in
             guard let self, let state = self.state else { return }

@@ -385,7 +385,7 @@ extension ChatView {
         actions += [
             ChatActionItem(id: id + ".retry", symbol: "arrow.clockwise", title: "Refazer", isDisabled: session.isRunning) { session.retryTurn(turn) },
             ChatActionItem(id: id + ".radar", symbol: "dot.radiowaves.left.and.right", title: "Mandar ao Radar",
-                           color: Color(red: 1, green: 0.54, blue: 0.39)) { sendTakeaway(turn) }
+                           color: MiniBoxTheme.PlaceAccent.radar.color) { sendTakeaway(turn) }
         ]
         if !session.isEphemeral {
             actions.append(.init(id: id + ".memory", symbol: "bookmark", title: "Salvar na memória", color: PrismChatMode.deep.color) {
