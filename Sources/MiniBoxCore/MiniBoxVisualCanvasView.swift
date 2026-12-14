@@ -1543,7 +1543,8 @@ struct EvidenceClaimsBlock: View {
         let current = min(index, max(0, count - 1))
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             if count > 0 {
-                scrubber(count: count, current: current)
+                // The stage reads the whole list in order; a dot per sentence only adds noise there.
+                if !ctx.isTheater { scrubber(count: count, current: current) }
                 if ctx.isTheater {
                     // The stage has room: read every sentence in order, the current one marked. Its source sits in the proof rail.
                     readingList(current: current)
@@ -1626,16 +1627,81 @@ struct EvidenceClaimsBlock: View {
     /// About 80 characters per line at the current reading size, never past the stage's reading measure.
     static func readingWidth(body: CGFloat) -> CGFloat { min(MiniBoxTheaterType.readingMeasure, (body * 46).rounded()) }
 
+    /// A run of the reading list: one sentence, or a table kept as a table.
+    enum ReadingSegment: Equatable {
+        case sentence(Int)
+        case table(header: [String], rows: [[String]], first: Int)
+    }
+
+    /// The stage already shows the title, so a leading level-1 heading is skipped; table rows are grouped.
+    static func readingSegments(_ claims: [EvidenceClaimsSpec.Claim]) -> [ReadingSegment] {
+        var out: [ReadingSegment] = []
+        var rows: [[String]] = []
+        var first = 0
+        func flush() {
+            guard !rows.isEmpty else { return }
+            out.append(.table(header: rows[0], rows: Array(rows.dropFirst()), first: first))
+            rows = []
+        }
+        for (i, claim) in claims.enumerated() {
+            if i == 0, claim.role == .heading(level: 1) { continue }
+            if claim.role == .tableRow, let cells = MiniBoxPlainText.tableCells(claim.quote), !cells.isEmpty {
+                if rows.isEmpty { first = i }
+                rows.append(cells)
+                continue
+            }
+            flush()
+            out.append(.sentence(i))
+        }
+        flush()
+        return out
+    }
+
     private func readingList(current: Int) -> some View {
         let body = MiniBoxScaleMetrics.Style.body.rawValue
         return VStack(alignment: .leading, spacing: metrics.space(2)) {
-            ForEach(Array(spec.claims.enumerated()), id: \.offset) { i, claim in
-                readingRow(i, claim: claim, isOn: i == current, body: body)
+            ForEach(Array(Self.readingSegments(spec.claims).enumerated()), id: \.offset) { _, segment in
+                switch segment {
+                case .sentence(let i):
+                    readingRow(i, claim: spec.claims[i], isOn: i == current, body: body)
+                case let .table(header, rows, first):
+                    readingTable(header: header, rows: rows, first: first, body: body)
+                }
             }
         }
         .frame(maxWidth: Self.readingWidth(body: body * metrics.text), alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Frases do relatório")
+    }
+
+    private func readingTable(header: [String], rows: [[String]], first: Int, body: CGFloat) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: metrics.space(22), verticalSpacing: metrics.space(8)) {
+            GridRow {
+                ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+                    Text(cell).font(metrics.font(.caption).weight(.semibold)).tracking(0.85).textCase(.uppercase)
+                        .foregroundStyle(P.muted.color)
+                }
+            }
+            Rectangle().fill(P.hairline).frame(height: 1).gridCellUnsizedAxes(.horizontal)
+            ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
+                        Text(cell)
+                            .font(metrics.font(body, weight: column == row.count - 1 && row.count > 2 ? .semibold : .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(P.ink.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { go(first + 1 + r) }
+            }
+        }
+        .padding(metrics.space(12))
+        .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous).fill(P.inset.color.opacity(0.6)))
+        .padding(.vertical, metrics.space(6))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tabela: " + header.joined(separator: ", "))
     }
 
     private func readingRow(_ i: Int, claim: EvidenceClaimsSpec.Claim, isOn: Bool, body: CGFloat) -> some View {

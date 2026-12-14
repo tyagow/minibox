@@ -1,0 +1,962 @@
+import MiniBoxCore
+import SwiftUI
+
+/// How deep the Theater reads: the 10-second gist, the 2-minute proof, or the whole report.
+enum TheaterReadingDepth: String, CaseIterable, Identifiable {
+    case gist, deep, all
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .gist: "10 s"
+        case .deep: "2 min"
+        case .all: "Tudo"
+        }
+    }
+}
+
+/// Sizes that grow with the window, so the answer reads from a metre away.
+struct TheaterDirectorType: Equatable {
+    let answer: CGFloat
+    let body: CGFloat
+    let prompt: CGFloat
+
+    static func make(width: CGFloat) -> Self {
+        let w = width.isFinite ? max(0, width) : 0
+        let answer = min(60, max(30, (w / 31).rounded()))
+        let body = min(24, max(17, (w / 72).rounded()))
+        return .init(answer: answer, body: body, prompt: min(28, max(19, (w / 58).rounded())))
+    }
+
+    /// The rail sits left of the stage from this width on; narrower windows get a stepper on top.
+    static let railFrom: CGFloat = 1_100
+    static func railWidth(_ width: CGFloat) -> CGFloat { min(380, max(300, (width * 0.235).rounded())) }
+}
+
+/// The Diretor view: the private AI stages the report as five answers, one question at a time.
+struct TickerTheaterDirectorView: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let script: TheaterDirectorScript
+    let depth: TheaterReadingDepth
+    @Binding var index: Int
+    /// Shown while the private AI is still writing its staging.
+    let isDirecting: Bool
+    let onSeeAll: () -> Void
+    let onAskAgent: (String) -> Void
+    @State private var visited: Set<Int> = [0]
+    @State private var dismissedFirstQuestion = false
+    @FocusState private var focused: Bool
+
+    private var current: TheaterDirectorScript.Question { script.questions[min(max(0, index), script.questions.count - 1)] }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let type = TheaterDirectorType.make(width: width)
+            Group {
+                if width >= TheaterDirectorType.railFrom {
+                    HStack(alignment: .top, spacing: metrics.space(22)) {
+                        // The rail never draws over the dock: on a short window it scrolls.
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: metrics.space(16)) {
+                                DirectorRail(script: script, index: index, visited: visited, isDirecting: isDirecting, select: go)
+                                if !dismissedFirstQuestion { cutCard }
+                            }
+                        }
+                        .frame(width: TheaterDirectorType.railWidth(width))
+                        stage(type: type)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: metrics.space(16)) {
+                        DirectorStepper(script: script, index: index, visited: visited, select: go)
+                        stage(type: type, trailingCut: true)
+                    }
+                }
+            }
+            .padding(metrics.space(22))
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.leftArrow) { step(-1) }
+        .onKeyPress(.rightArrow) { step(1) }
+        .onAppear {
+            focused = true
+            // Opening on a later question means the earlier ones were read in the 10-second rail.
+            visited.formUnion(0...max(0, index))
+        }
+    }
+
+    private func step(_ delta: Int) -> KeyPress.Result {
+        let next = index + delta
+        guard script.questions.indices.contains(next) else { return .ignored }
+        go(next)
+        return .handled
+    }
+
+    private func go(_ next: Int) {
+        guard script.questions.indices.contains(next) else { return }
+        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { index = next }
+        visited.insert(next)
+    }
+
+    private func stage(type: TheaterDirectorType, trailingCut: Bool = false) -> some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: metrics.space(20)) {
+                DirectorQuestionView(script: script, question: current, number: index + 1, depth: depth, type: type,
+                                     onPrevious: index > 0 ? { go(index - 1) } : nil,
+                                     onNext: index + 1 < script.questions.count ? { go(index + 1) } : nil)
+                    .id(current.kind)
+                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity))
+                if trailingCut, !dismissedFirstQuestion { cutCard }
+            }
+            .padding(metrics.space(36))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+            .strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
+    }
+
+    private var cutCard: some View {
+        DirectorCutCard(cut: script.cut, onSeeAll: onSeeAll,
+                        onAsk: script.cut.firstQuestion.isEmpty ? nil : { onAskAgent(askText) },
+                        onDismiss: { withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { dismissedFirstQuestion = true } })
+    }
+
+    /// What goes to the agent when the user accepts the AI's first question.
+    private var askText: String {
+        let open = script.question(.risk)?.items.first(where: \.isOpen)?.text
+            ?? script.question(.proof)?.items.first(where: \.isOpen)?.text
+        return "Antes de eu aprovar, resolva isto: " + (open ?? script.cut.firstQuestion)
+    }
+}
+
+// MARK: - Rail and stepper
+
+struct DirectorRail: View {
+    @Environment(\.miniboxScale) private var metrics
+    let script: TheaterDirectorScript
+    let index: Int
+    let visited: Set<Int>
+    let isDirecting: Bool
+    let select: (Int) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(2)) {
+            Text("Roteiro da sua IA")
+                .font(metrics.font(.caption).weight(.semibold)).tracking(1.4).textCase(.uppercase)
+                .foregroundStyle(RadarGlass.tertiary)
+            Text(summary)
+                .font(metrics.font(15, weight: .medium)).foregroundStyle(RadarGlass.secondary)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, metrics.space(4))
+            ForEach(Array(script.questions.enumerated()), id: \.offset) { i, question in
+                Button { select(i) } label: {
+                    HStack(alignment: .top, spacing: metrics.space(12)) {
+                        DirectorNumber(number: i + 1, state: DirectorNumber.state(i, index: index, visited: visited, kind: question.kind), size: 30)
+                        VStack(alignment: .leading, spacing: metrics.space(3)) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(question.kind.title).font(metrics.font(15.5, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+                                Spacer(minLength: metrics.space(6))
+                                Text(timing(question))
+                                    .font(metrics.font(.caption)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
+                            }
+                            Text(question.gist)
+                                .font(metrics.font(14)).foregroundStyle(RadarGlass.secondary)
+                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                .id(question.gist)
+                                .transition(.opacity)
+                        }
+                    }
+                    .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(8))
+                    .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                        .fill(i == index ? Color.white.opacity(0.07) : .clear))
+                    .contentShape(Rectangle())
+                    .animation(MiniBoxTheme.Motion.fade, value: question.gist)
+                }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(question.kind.title): \(question.gist)")
+                    .accessibilityAddTraits(i == index ? .isSelected : [])
+            }
+        }
+        .padding(metrics.space(18))
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+            .strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
+    }
+
+    private var summary: String {
+        let n = script.cut.total
+        if isDirecting && !script.cut.byAI { return "\(n) trechos em 5 respostas. Sua IA ainda está lendo." }
+        return script.cut.byAI ? "\(n) trechos viraram 5 respostas, na ordem em que você precisa delas."
+            : "\(n) trechos em 5 respostas, montadas da estrutura do relatório."
+    }
+
+    private func timing(_ question: TheaterDirectorScript.Question) -> String {
+        question.kind == .decide && !script.decisions.isEmpty ? "fixo embaixo" : "\(question.seconds) s"
+    }
+}
+
+private struct DirectorStepper: View {
+    @Environment(\.miniboxScale) private var metrics
+    let script: TheaterDirectorScript
+    let index: Int
+    let visited: Set<Int>
+    let select: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: metrics.space(6)) {
+            ForEach(Array(script.questions.enumerated()), id: \.offset) { i, question in
+                Button { select(i) } label: {
+                    VStack(spacing: metrics.space(5)) {
+                        DirectorNumber(number: i + 1, state: DirectorNumber.state(i, index: index, visited: visited, kind: question.kind), size: 28)
+                        Text(question.kind.title).font(metrics.font(13.5, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+                            .multilineTextAlignment(.center).lineLimit(2)
+                        Text(question.kind == .decide && !script.decisions.isEmpty ? "fixo embaixo" : "\(question.seconds) s")
+                            .font(metrics.font(.caption)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, metrics.space(10))
+                    .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                        .fill(i == index ? Color.white.opacity(0.07) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(question.kind.title): \(question.gist)")
+            }
+        }
+        .padding(metrics.space(10))
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+            .strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
+    }
+}
+
+/// The numbered circle: coral for the decision, amber for the current question, mint once read.
+private struct DirectorNumber: View {
+    @Environment(\.miniboxScale) private var metrics
+    enum State { case decide, current, read, ahead }
+    let number: Int
+    let state: State
+    let size: CGFloat
+
+    static func state(_ i: Int, index: Int, visited: Set<Int>, kind: TheaterDirectorScript.Kind) -> State {
+        if i == index { return .current }
+        if kind == .decide { return .decide }
+        return visited.contains(i) ? .read : .ahead
+    }
+
+    var body: some View {
+        let coral = MiniBoxTheme.PlaceAccent.radar.color
+        let ring: Color = switch state {
+        case .decide: coral
+        case .current: RadarGlass.amber
+        case .read: RadarGlass.metric
+        case .ahead: RadarGlass.tertiary.opacity(0.6)
+        }
+        Text("\(number)")
+            .font(metrics.font(14, weight: .semibold)).monospacedDigit()
+            .foregroundStyle(state == .read ? MiniBoxTheme.Obsidian.darkInk : (state == .decide ? coral : RadarGlass.primary))
+            .frame(width: metrics.space(size), height: metrics.space(size))
+            .background(Circle().fill(state == .read ? RadarGlass.metric : Color.black.opacity(0.2)))
+            .overlay(Circle().strokeBorder(ring, lineWidth: state == .current ? 2.5 : 1.5))
+            .shadow(color: state == .current ? RadarGlass.amber.opacity(0.35) : .clear, radius: 6)
+    }
+}
+
+// MARK: - One question on the stage
+
+private struct DirectorQuestionView: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let script: TheaterDirectorScript
+    let question: TheaterDirectorScript.Question
+    let number: Int
+    let depth: TheaterReadingDepth
+    let type: TheaterDirectorType
+    let onPrevious: (() -> Void)?
+    let onNext: (() -> Void)?
+    @State private var open: TheaterDirectorScript.DeeperKind?
+    @State private var selectedLine: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(18)) {
+            header
+            VStack(alignment: .leading, spacing: metrics.space(10)) {
+                Text(question.kind.prompt)
+                    .font(metrics.font(type.prompt, weight: .medium)).foregroundStyle(RadarGlass.secondary)
+                Text(DirectorText.highlighted(question.answer))
+                    .font(metrics.font(depth == .deep ? (type.answer * 0.86).rounded() : type.answer, weight: .bold))
+                    .foregroundStyle(RadarGlass.primary)
+                    .lineSpacing(metrics.space(2))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .id(question.answer)
+                    .transition(.opacity)
+                if !question.detail.isEmpty {
+                    Text(question.detail)
+                        .font(metrics.font(type.body + 2)).foregroundStyle(RadarGlass.secondary)
+                        .lineSpacing(metrics.space(3))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: MiniBoxTheaterType.readingMeasure * 1.2, alignment: .leading)
+                        .id(question.detail)
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: question.answer + question.detail)
+            if depth == .deep {
+                deepBody
+            } else {
+                gistBody
+            }
+            if !question.caption.isEmpty { DirectorCaption(text: question.caption, size: type.body + 2) }
+            if depth == .deep, let next = nextQuestion { DirectorNext(question: next, number: number + 1, onNext: onNext) }
+        }
+    }
+
+    private var nextQuestion: TheaterDirectorScript.Question? {
+        script.questions.indices.contains(number) ? script.questions[number] : nil
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: metrics.space(12)) {
+            Text("Pergunta \(number) de \(script.questions.count)" + (depth == .deep ? " · modo 2 min" : ""))
+                .font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
+                .foregroundStyle(RadarGlass.amber)
+            if !question.tag.isEmpty {
+                Text(question.tag)
+                    .font(metrics.font(.callout).weight(.medium))
+                    .foregroundStyle(question.tagIsOpen ? RadarGlass.amber : RadarGlass.metric)
+                    .padding(.horizontal, metrics.space(10)).padding(.vertical, metrics.space(3))
+                    .background(Capsule().fill((question.tagIsOpen ? RadarGlass.amber : RadarGlass.metric).opacity(0.12)))
+                    .overlay(Capsule().strokeBorder((question.tagIsOpen ? RadarGlass.amber : RadarGlass.metric).opacity(0.45), lineWidth: 1))
+            }
+            Spacer(minLength: metrics.space(12))
+            DirectorButton(title: "Anterior", leading: "arrow.left", primary: false, action: onPrevious ?? {})
+                .disabled(onPrevious == nil).opacity(onPrevious == nil ? 0.45 : 1)
+            DirectorButton(title: "Próxima pergunta", trailing: "arrow.right", primary: true, action: onNext ?? {})
+                .disabled(onNext == nil).opacity(onNext == nil ? 0.45 : 1)
+        }
+    }
+
+    // 10 s: the answer, its measured picture and the chips that open in place.
+    @ViewBuilder private var gistBody: some View {
+        if question.kind == .happened, !script.measures.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: metrics.space(20)) {
+                    DirectorBars(measures: script.measures)
+                    DirectorCountCard(measures: script.measures, size: type.answer * 2.1)
+                }
+                VStack(alignment: .leading, spacing: metrics.space(16)) {
+                    DirectorCountCard(measures: script.measures, size: type.answer * 1.8)
+                    DirectorBars(measures: script.measures)
+                }
+            }
+        }
+        if question.kind == .decide { DirectorDecisionList(decisions: script.decisions) }
+        if !question.deeper.isEmpty {
+            DirectorFlow(spacing: metrics.space(12)) {
+                Text("Mais fundo").font(metrics.font(type.body)).foregroundStyle(RadarGlass.tertiary)
+                    .frame(minHeight: metrics.controlHeight(40))
+                ForEach(question.deeper) { deeper in
+                    DirectorChip(deeper: deeper, isOpen: open == deeper.kind) {
+                        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { open = open == deeper.kind ? nil : deeper.kind }
+                    }
+                }
+            }
+            if let open, let deeper = question.deeper.first(where: { $0.kind == open }) {
+                DirectorDeeperPanel(deeper: deeper, table: script.table)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    // 2 min: every item with its source line, the exact words of the one selected.
+    @ViewBuilder private var deepBody: some View {
+        if question.kind == .decide {
+            DirectorDecisionList(decisions: script.decisions)
+        } else if !question.items.isEmpty {
+            VStack(alignment: .leading, spacing: metrics.space(12)) {
+                ForEach(question.items, id: \.self) { line in
+                    DirectorItemRow(line: line, isOn: line.number == (selectedLine ?? question.items.first?.number)) {
+                        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { selectedLine = line.number }
+                    }
+                }
+            }
+            if let number = selectedLine ?? question.items.first?.number, let line = question.items.first(where: { $0.number == number }) {
+                DirectorSource(line: line)
+            }
+        }
+        if question.kind == .happened, let table = script.table { DirectorTable(table: table) }
+        if !question.note.isEmpty {
+            VStack(alignment: .leading, spacing: metrics.space(8)) {
+                Text("Nota da sua IA").font(metrics.font(.callout).weight(.semibold)).tracking(1.4).textCase(.uppercase)
+                    .foregroundStyle(MiniBoxTheme.PlaceAccent.chat.color)
+                Text(question.note).font(metrics.font(type.body + 1)).foregroundStyle(RadarGlass.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(metrics.space(20))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+                .strokeBorder(MiniBoxTheme.PlaceAccent.chat.color.opacity(0.35), lineWidth: 1))
+        }
+    }
+}
+
+// MARK: - Pieces
+
+enum DirectorText {
+    /// Numbers with their unit in amber, so the eye lands on what changed.
+    static func highlighted(_ text: String) -> AttributedString {
+        var out = AttributedString(text)
+        for range in TheaterDirectorScript.highlightRanges(in: text) {
+            if let r = Range(range, in: out) { out[r].foregroundColor = RadarGlass.amber }
+        }
+        return out
+    }
+
+    /// The caption's first sentence carries the weight; the rest follows in regular.
+    static func caption(_ text: String) -> AttributedString {
+        let parts = TheaterDirectorScript.sentences(text)
+        var out = AttributedString("“" + (parts.first ?? text))
+        out.inlinePresentationIntent = .stronglyEmphasized
+        let rest = parts.dropFirst().joined(separator: " ")
+        out += AttributedString((rest.isEmpty ? "" : " " + rest) + "”")
+        return out
+    }
+}
+
+private struct DirectorButton: View {
+    @Environment(\.miniboxScale) private var metrics
+    let title: String
+    var leading: String?
+    var trailing: String?
+    let primary: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let token = MiniBoxTheme.actionToken(for: .primaryMint)
+        Button(action: action) {
+            HStack(spacing: metrics.space(8)) {
+                if let leading { Image(systemName: leading).font(.system(size: metrics.icon(14), weight: .semibold)) }
+                Text(title).font(metrics.font(17, weight: .semibold)).lineLimit(1)
+                if let trailing { Image(systemName: trailing).font(.system(size: metrics.icon(14), weight: .semibold)) }
+            }
+            .padding(.horizontal, metrics.space(18))
+            .frame(minHeight: metrics.controlHeight(44))
+            .foregroundStyle(primary ? token.foregroundColor : RadarGlass.primary)
+            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                .fill(primary ? token.backgroundColor : Color.white.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                .strokeBorder(primary ? .clear : Color.white.opacity(0.14), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+}
+
+private struct DirectorChip: View {
+    @Environment(\.miniboxScale) private var metrics
+    let deeper: TheaterDirectorScript.Deeper
+    let isOpen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: metrics.space(8)) {
+                Text(deeper.title).font(metrics.font(17, weight: .medium)).foregroundStyle(RadarGlass.primary)
+                Text(deeper.badge).font(metrics.font(.callout)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
+            }
+            .padding(.horizontal, metrics.space(16))
+            .frame(minHeight: metrics.controlHeight(40))
+            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                .fill(isOpen ? RadarGlass.metric.opacity(0.14) : Color.white.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                .strokeBorder(isOpen ? RadarGlass.metric.opacity(0.6) : Color.white.opacity(0.14), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+    }
+}
+
+/// Wraps chips onto the next line instead of squeezing them.
+private struct DirectorFlow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (frame, subview) in zip(arrange(subviews, width: bounds.width).frames, subviews) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: .init(frame.size))
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width { x = 0; y += line + spacing; line = 0 }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            line = max(line, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (frames, CGSize(width: min(widest, width), height: y + line))
+    }
+}
+
+private struct DirectorCaption: View {
+    @Environment(\.miniboxScale) private var metrics
+    let text: String
+    let size: CGFloat
+
+    var body: some View {
+        HStack(alignment: .center, spacing: metrics.space(16)) {
+            Image(systemName: "waveform")
+                .font(.system(size: metrics.icon(24), weight: .semibold))
+                .foregroundStyle(RadarGlass.metric)
+                .accessibilityHidden(true)
+            Text(DirectorText.caption(text))
+                .font(metrics.font(size)).foregroundStyle(RadarGlass.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, metrics.space(20)).padding(.vertical, metrics.space(16))
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous).fill(MiniBoxTheaterGlass.band))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .accessibilityLabel("Legenda para ouvir: \(text)")
+    }
+}
+
+/// Each measure as two bars on the same scale: before in coral, now in mint.
+private struct DirectorBars: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let measures: [TheaterDirectorScript.Measure]
+    @State private var grown = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            Text("Antes e agora").font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
+                .foregroundStyle(RadarGlass.tertiary)
+            ForEach(Array(measures.prefix(2).enumerated()), id: \.offset) { _, measure in
+                let before = abs(TheaterDirectorScript.Measure.number(measure.before)?.value ?? 0)
+                let after = abs(TheaterDirectorScript.Measure.number(measure.after)?.value ?? 0)
+                let peak = max(before, after, 0.0001)
+                VStack(alignment: .leading, spacing: metrics.space(5)) {
+                    Text(measure.label).font(metrics.font(15, weight: .medium)).foregroundStyle(RadarGlass.secondary)
+                    bar(value: before / peak, text: measure.before, color: MiniBoxTheme.PlaceAccent.radar.color.opacity(0.75), label: "antes")
+                    bar(value: grown ? after / peak : before / peak, text: measure.after, color: RadarGlass.metric, label: "agora")
+                }
+            }
+        }
+        .padding(metrics.space(20))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous).fill(MiniBoxTheaterGlass.band.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+            .strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .onAppear {
+            // The "now" bar starts at the old value and settles where it is today.
+            if reduceMotion { grown = true } else { withAnimation(.spring(response: 0.6, dampingFraction: 0.9).delay(0.4)) { grown = true } }
+        }
+    }
+
+    private func bar(value: Double, text: String, color: Color, label: String) -> some View {
+        HStack(spacing: metrics.space(10)) {
+            Text(label).font(metrics.font(.caption)).foregroundStyle(RadarGlass.tertiary).frame(width: metrics.space(44), alignment: .leading)
+            GeometryReader { geo in
+                Capsule().fill(color).frame(width: max(6, geo.size.width * value))
+            }
+            .frame(height: metrics.space(10))
+            Text(text).font(metrics.font(15, weight: .semibold)).monospacedDigit().foregroundStyle(RadarGlass.primary)
+                .frame(minWidth: metrics.space(64), alignment: .trailing)
+        }
+    }
+}
+
+/// The first measure, counting from its old value into place.
+private struct DirectorCountCard: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let measures: [TheaterDirectorScript.Measure]
+    let size: CGFloat
+    @State private var shown: Double?
+
+    var body: some View {
+        let first = measures[0]
+        let target = TheaterDirectorScript.Measure.number(first.after)
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            Text(first.label).font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
+                .foregroundStyle(RadarGlass.tertiary)
+            Text(display(shown ?? target?.value, unit: target?.unit ?? "", like: first.after))
+                .font(metrics.font(size, weight: .bold)).monospacedDigit()
+                .foregroundStyle(RadarGlass.primary)
+                .contentTransition(.numericText(value: shown ?? 0))
+                .lineLimit(1).minimumScaleFactor(0.5)
+            HStack(spacing: metrics.space(6)) {
+                Text("era").foregroundStyle(RadarGlass.secondary)
+                Text(first.before).strikethrough(color: MiniBoxTheme.PlaceAccent.radar.color)
+                    .foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
+                if let change = first.change { Text("· " + change).foregroundStyle(RadarGlass.secondary) }
+            }
+            .font(metrics.font(20))
+            ForEach(Array(measures.dropFirst().prefix(1).enumerated()), id: \.offset) { _, other in
+                HStack(spacing: metrics.space(6)) {
+                    Text(other.label.lowercased()).foregroundStyle(RadarGlass.secondary)
+                    Text(other.after).fontWeight(.bold).foregroundStyle(RadarGlass.primary)
+                    Text("era " + other.before).foregroundStyle(RadarGlass.secondary)
+                }
+                .font(metrics.font(18)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+        }
+        .padding(metrics.space(22))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous).fill(MiniBoxTheaterGlass.band.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+            .strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .task(id: first.after) { await count(first) }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 46 → 28 → 12 → 6: a few eased steps, never past the value.
+    private func count(_ measure: TheaterDirectorScript.Measure) async {
+        guard let from = TheaterDirectorScript.Measure.number(measure.before)?.value,
+              let to = TheaterDirectorScript.Measure.number(measure.after)?.value else { return }
+        guard !reduceMotion else { shown = to; return }
+        shown = from
+        try? await Task.sleep(for: .milliseconds(400))
+        for fraction in [0.45, 0.85, 1.0] {
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { shown = from + (to - from) * fraction }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        shown = to
+    }
+
+    private func display(_ value: Double?, unit: String, like original: String) -> String {
+        guard let value else { return original }
+        let head = original.components(separatedBy: " ").first ?? ""
+        let decimals = head.components(separatedBy: ",").dropFirst().first?.count ?? 0
+        let number = decimals == 0 ? String(Int(value.rounded())) : String(format: "%.\(decimals)f", value).replacingOccurrences(of: ".", with: ",")
+        return unit.isEmpty ? number : number + " " + unit
+    }
+}
+
+private struct DirectorDeeperPanel: View {
+    @Environment(\.miniboxScale) private var metrics
+    let deeper: TheaterDirectorScript.Deeper
+    let table: TheaterDirectorScript.Table?
+
+    var body: some View {
+        switch deeper.kind {
+        case .table:
+            if let table { DirectorTable(table: table) }
+        case .source:
+            if let line = deeper.lines.first { DirectorSource(line: line) }
+        default:
+            VStack(alignment: .leading, spacing: metrics.space(10)) {
+                ForEach(deeper.lines, id: \.self) { line in
+                    HStack(alignment: .firstTextBaseline, spacing: metrics.space(12)) {
+                        Text(line.text).font(metrics.font(17)).foregroundStyle(line.isOpen ? RadarGlass.amber : RadarGlass.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("linha \(line.number)").font(metrics.font(.callout)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
+                    }
+                }
+            }
+            .padding(metrics.space(20))
+            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous).fill(MiniBoxTheaterGlass.band))
+        }
+    }
+}
+
+/// A report table drawn as a table: header, rows, the "after" column in mint.
+struct DirectorTable: View {
+    @Environment(\.miniboxScale) private var metrics
+    let table: TheaterDirectorScript.Table
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: metrics.space(24), verticalSpacing: metrics.space(12)) {
+            GridRow {
+                ForEach(Array(table.header.enumerated()), id: \.offset) { _, cell in
+                    Text(cell).font(metrics.font(.callout).weight(.semibold)).tracking(1.2).textCase(.uppercase)
+                        .foregroundStyle(RadarGlass.tertiary)
+                }
+            }
+            Divider().overlay(Color.white.opacity(0.12)).gridCellUnsizedAxes(.horizontal)
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
+                        Text(cell)
+                            .font(metrics.font(17, weight: column == row.count - 1 ? .semibold : .regular)).monospacedDigit()
+                            .foregroundStyle(column == 0 ? RadarGlass.primary : (column == row.count - 1 ? RadarGlass.metric : RadarGlass.secondary))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(metrics.space(20))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous).fill(MiniBoxTheaterGlass.band))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tabela: " + table.header.joined(separator: ", "))
+    }
+}
+
+private struct DirectorSource: View {
+    @Environment(\.miniboxScale) private var metrics
+    let line: TheaterDirectorScript.Line
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            Text("Fonte, palavra por palavra · linha \(line.number)")
+                .font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
+                .foregroundStyle(RadarGlass.amber)
+            Text("“" + line.text + "”").font(metrics.font(19)).foregroundStyle(RadarGlass.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, metrics.space(22)).padding(.vertical, metrics.space(16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous).fill(MiniBoxTheaterGlass.band))
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(topLeadingRadius: metrics.corner(MiniBoxTheme.Radius.panel), bottomLeadingRadius: metrics.corner(MiniBoxTheme.Radius.panel))
+                .fill(RadarGlass.amber).frame(width: 3)
+        }
+        .transition(.opacity)
+    }
+}
+
+private struct DirectorItemRow: View {
+    @Environment(\.miniboxScale) private var metrics
+    let line: TheaterDirectorScript.Line
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let parts = TheaterDirectorScript.sentences(line.text)
+        let tint = line.isOpen ? RadarGlass.amber : RadarGlass.metric
+        Button(action: action) {
+            HStack(alignment: .center, spacing: metrics.space(18)) {
+                Image(systemName: line.isOpen ? "exclamationmark" : "checkmark")
+                    .font(.system(size: metrics.icon(18), weight: .bold)).foregroundStyle(tint)
+                    .frame(width: metrics.space(44), height: metrics.space(44))
+                    .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous).fill(tint.opacity(0.12)))
+                    .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous).strokeBorder(tint.opacity(0.4), lineWidth: 1))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: metrics.space(4)) {
+                    Text(parts.first ?? line.text).font(metrics.font(20, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if parts.count > 1 {
+                        Text(parts.dropFirst().joined(separator: " ")).font(metrics.font(17)).foregroundStyle(RadarGlass.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("linha \(line.number)").font(metrics.font(.callout)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
+            }
+            .padding(metrics.space(18))
+            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+                .fill(isOn ? Color.white.opacity(0.06) : Color.white.opacity(0.025)))
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+                .strokeBorder(isOn ? tint.opacity(0.5) : Color.white.opacity(0.1), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(line.text + ", linha \(line.number)")
+    }
+}
+
+private struct DirectorDecisionList: View {
+    @Environment(\.miniboxScale) private var metrics
+    let decisions: [TheaterDirectorScript.Decision]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            ForEach(decisions) { decision in
+                HStack(alignment: .firstTextBaseline, spacing: metrics.space(12)) {
+                    Text("\(decision.id + 1)").font(metrics.font(15, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
+                    Text(decision.question).font(metrics.font(20, weight: .medium)).foregroundStyle(RadarGlass.primary)
+                    Text("linha \(decision.line)").font(metrics.font(.callout)).monospacedDigit().foregroundStyle(RadarGlass.tertiary)
+                }
+            }
+            Text("Os botões ficam fixos embaixo até você responder.")
+                .font(metrics.font(15)).foregroundStyle(RadarGlass.tertiary)
+        }
+    }
+}
+
+private struct DirectorNext: View {
+    @Environment(\.miniboxScale) private var metrics
+    let question: TheaterDirectorScript.Question
+    let number: Int
+    let onNext: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: metrics.space(20)) {
+            VStack(alignment: .leading, spacing: metrics.space(6)) {
+                Text("A seguir · pergunta \(number) de 5").font(metrics.font(.callout).weight(.semibold)).tracking(1.6).textCase(.uppercase)
+                    .foregroundStyle(RadarGlass.tertiary)
+                Text(question.kind.prompt).font(metrics.font(26, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+                Text(question.gist).font(metrics.font(17)).foregroundStyle(RadarGlass.secondary).lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let onNext { DirectorButton(title: "Continuar", trailing: "arrow.right", primary: true, action: onNext) }
+        }
+        .padding(metrics.space(22))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
+            .strokeBorder(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+    }
+}
+
+/// What the private AI left out, and the one question it would ask first.
+private struct DirectorCutCard: View {
+    @Environment(\.miniboxScale) private var metrics
+    let cut: TheaterDirectorScript.Cut
+    let onSeeAll: () -> Void
+    let onAsk: (() -> Void)?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        let violet = MiniBoxTheme.PlaceAccent.chat.color
+        VStack(alignment: .leading, spacing: metrics.space(12)) {
+            Text(cut.byAI ? "Sua IA cortou \(cut.total - cut.shown) de \(cut.total) trechos" : "Na tela: \(cut.shown) de \(cut.total) trechos")
+                .font(metrics.font(.callout).weight(.bold)).tracking(1.6).textCase(.uppercase)
+                .foregroundStyle(violet)
+            (Text(cut.reasons + " ").foregroundStyle(RadarGlass.secondary)
+                + Text("Ver tudo →").foregroundStyle(RadarGlass.metric).fontWeight(.semibold))
+                .font(metrics.font(16))
+                .fixedSize(horizontal: false, vertical: true)
+                .onTapGesture(perform: onSeeAll)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: "Ver o relatório inteiro", onSeeAll)
+            if let onAsk, !cut.firstQuestion.isEmpty {
+                Text(cut.firstQuestion).font(metrics.font(18)).foregroundStyle(RadarGlass.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: metrics.space(10)) {
+                    DirectorButton(title: cut.firstQuestionAction, primary: true, action: onAsk)
+                    DirectorButton(title: "Não precisa", primary: false, action: onDismiss)
+                }
+            }
+        }
+        .padding(metrics.space(18))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+            .strokeBorder(violet.opacity(0.35), lineWidth: 1))
+    }
+}
+
+// MARK: - The decision dock
+
+/// The report's own questions, pinned under the stage until the user answers.
+/// A button writes the answer into the reply; sending stays one explicit click in the dock below.
+struct TickerTheaterDecisionDock: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let decisions: [TheaterDirectorScript.Decision]
+    let sender: String
+    let canSend: Bool
+    @Binding var chosen: [Int: String]
+    let onChoose: ([Int: String]) -> Void
+
+    var body: some View {
+        let coral = MiniBoxTheme.PlaceAccent.radar.color
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: metrics.space(14)) {
+                title.fixedSize()
+                ForEach(decisions) { decision in
+                    Rectangle().fill(coral.opacity(0.3)).frame(width: 1, height: metrics.space(44))
+                    row(decision).fixedSize()
+                }
+                Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: metrics.space(12)) {
+                title
+                ForEach(decisions) { decision in row(decision) }
+            }
+        }
+        .padding(.horizontal, metrics.space(20))
+        .padding(.vertical, metrics.space(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+            .fill(LinearGradient(colors: [coral.opacity(0.14), MiniBoxTheaterGlass.band], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+            .strokeBorder(coral.opacity(0.55), lineWidth: 1))
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: chosen)
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: metrics.space(3)) {
+            Text("Precisa de você · \(decisions.count)")
+                .font(metrics.font(16, weight: .semibold)).foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
+            Text(caption).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
+        }
+    }
+
+    private var caption: String {
+        if !canSend { return "\(sender) não recebe respostas pelo Radar" }
+        if chosen.isEmpty { return "fica aqui até você responder" }
+        return chosen.count == decisions.count ? "pronto: tecle Enviar no campo abaixo" : "\(chosen.count) de \(decisions.count) no campo abaixo"
+    }
+
+    private func row(_ decision: TheaterDirectorScript.Decision) -> some View {
+        HStack(spacing: metrics.space(12)) {
+            Text("\(decision.id + 1)").font(metrics.font(15, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(MiniBoxTheme.PlaceAccent.radar.color)
+                .frame(width: metrics.space(28), height: metrics.space(28))
+                .background(Circle().fill(MiniBoxTheme.PlaceAccent.radar.color.opacity(0.14)))
+            Text(decision.question).font(metrics.font(17, weight: .medium)).foregroundStyle(RadarGlass.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(decision.options.enumerated()), id: \.offset) { offset, option in
+                let picked = chosen[decision.id] == option
+                DecisionOption(title: option, primary: offset == 0, picked: picked,
+                               dimmed: chosen[decision.id] != nil && !picked) {
+                    var next = chosen
+                    next[decision.id] = picked ? nil : option
+                    chosen = next
+                    onChoose(next)
+                }
+                .disabled(!canSend)
+            }
+        }
+    }
+}
+
+private struct DecisionOption: View {
+    @Environment(\.miniboxScale) private var metrics
+    let title: String
+    let primary: Bool
+    let picked: Bool
+    let dimmed: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let token = MiniBoxTheme.actionToken(for: .primaryMint)
+        let solid = picked || (primary && !dimmed)
+        Button(action: action) {
+            HStack(spacing: metrics.space(6)) {
+                if picked { Image(systemName: "checkmark").font(.system(size: metrics.icon(13), weight: .bold)) }
+                Text(title).font(metrics.font(16, weight: .semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, metrics.space(16))
+            .frame(minHeight: metrics.controlHeight(44))
+            .foregroundStyle(solid ? token.foregroundColor : RadarGlass.primary)
+            .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                .fill(solid ? token.backgroundColor : Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+                .strokeBorder(solid ? .clear : Color.white.opacity(0.16), lineWidth: 1))
+            .opacity(dimmed ? 0.55 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+}
