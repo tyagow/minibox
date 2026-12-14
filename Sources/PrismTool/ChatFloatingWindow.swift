@@ -28,7 +28,6 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
     func hide() {
         guard let panel, panel.isVisible else { return }
         MiniBoxUnifiedSurfaceBus.shared.notifySurfaceHidden(window: panel)
-        savePanelFrame(panel)
         state?.isOnScreen = false
         visibilityGeneration &+= 1
         let generation = visibilityGeneration
@@ -48,11 +47,10 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
         guard let panel, let state else { return }
         visibilityGeneration &+= 1
         state.isOnScreen = true
-        movePanelToActiveScreenIfNeeded(panel)
         applyPinLevel(to: panel, pinned: state.isPinned)
         // No fade: animations do not run while the screen is locked, and the window would stay invisible.
         panel.alphaValue = 1
-        panel.showHere()
+        MiniBoxWindowPolicy.shared.show(panel, on: MiniBoxWindowPolicy.currentScreen)
     }
 
     /// Returns false when there is no window to show or hide.
@@ -67,7 +65,6 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
 
     func close() {
         guard let panel else { return }
-        savePanelFrame(panel)
         // Detach before the delayed close, so it can never touch a window that opened meanwhile.
         panel.delegate = nil
         self.panel = nil
@@ -84,16 +81,7 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
         })
     }
 
-    func windowDidMove(_ notification: Notification) {
-        if let window = notification.object as? NSWindow { savePanelFrame(window) }
-    }
-
-    func windowDidResize(_ notification: Notification) {
-        if let window = notification.object as? NSWindow { savePanelFrame(window) }
-    }
-
     func windowWillClose(_ notification: Notification) {
-        if let window = notification.object as? NSWindow { savePanelFrame(window) }
         panel = nil
         chat.closeFloating()
     }
@@ -257,97 +245,27 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
 
     // MARK: - Frame
 
-    private func savePanelFrame(_ window: NSWindow) {
-        let frame = window.frame
-        guard frame.width >= 700, frame.height >= 440 else { return }
-        UserDefaults.standard.set(NSStringFromRect(frame), forKey: PrismCardSession.windowFrameDefaultsKey)
-    }
-
-    private func activeCursorScreenVisibleFrame() -> NSRect {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
-        return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    }
-
-    private func resolvedInitialFrame() -> NSRect {
-        let activeVisible = activeCursorScreenVisibleFrame()
-
-        if let savedRaw = UserDefaults.standard.string(forKey: PrismCardSession.windowFrameDefaultsKey) {
-            let saved = NSRectFromString(savedRaw)
-            if saved.width >= 740, saved.height >= 480 {
-                let w = min(saved.width, max(740, activeVisible.width - 32))
-                let h = min(saved.height, max(480, activeVisible.height - 32))
-                // If the saved frame is already on the active monitor, keep its exact position;
-                // otherwise center cleanly on the active monitor where the cursor currently is!
-                if activeVisible.intersects(saved) {
-                    let x = max(activeVisible.minX + 16, min(activeVisible.maxX - w - 16, saved.origin.x))
-                    let y = max(activeVisible.minY + 16, min(activeVisible.maxY - h - 16, saved.origin.y))
-                    return NSRect(x: x, y: y, width: w, height: h)
-                }
-                let x = activeVisible.midX - w / 2
-                let y = activeVisible.midY - h / 2
-                return NSRect(x: x, y: y, width: w, height: h)
-            }
-        }
-
-        let width: CGFloat = min(900, max(740, activeVisible.width - 48))
-        let height: CGFloat = min(650, max(500, activeVisible.height - 64))
-        let x = activeVisible.midX - width / 2
-        let y = activeVisible.midY - height / 2
-        return NSRect(x: x, y: y, width: width, height: height)
-    }
-
-    /// Moves an existing Prism panel onto the monitor containing the mouse cursor when triggered
-    /// from a different screen, and clamps any partially off-screen frame cleanly inside `activeVisible`.
-    private func movePanelToActiveScreenIfNeeded(_ window: NSWindow) {
-        let activeVisible = activeCursorScreenVisibleFrame()
-        let current = window.frame
-        if activeVisible.contains(current) {
-            return
-        }
-        let inset = activeVisible.insetBy(dx: 16, dy: 16)
-        let w = min(current.width, max(560, inset.width))
-        let h = min(current.height, max(440, inset.height))
-        let x: CGFloat
-        let y: CGFloat
-        if activeVisible.intersects(current) {
-            x = max(inset.minX, min(inset.maxX - w, current.origin.x))
-            y = max(inset.minY, min(inset.maxY - h, current.origin.y))
-        } else {
-            x = inset.midX - w / 2
-            y = inset.midY - h / 2
-        }
-        window.setFrame(NSRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded()), display: true, animate: false)
-    }
-
     private func applyPinLevel(to window: NSWindow?, pinned: Bool) {
         guard let window else { return }
         // Keep pinned Prism smoothly above regular windows without covering system status menus,
         // and unpinned Prism at normal layer so it behaves like a standard macOS window (never vanishing!).
         window.level = pinned ? .floating : .normal
         window.collectionBehavior = pinned
-            ? [.canJoinAllSpaces, .fullScreenAuxiliary]
-            : [.moveToActiveSpace, .fullScreenAuxiliary, .participatesInCycle]
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary, .fullScreenAllowsTiling]
+            : [.moveToActiveSpace, .fullScreenPrimary, .fullScreenAllowsTiling, .participatesInCycle]
     }
 
     private func makePanel(_ state: ChatWindowState) {
-        let window = ChatPanel(contentRect: resolvedInitialFrame(),
-                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                               backing: .buffered, defer: false)
+        let screen = MiniBoxWindowPolicy.currentScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = MiniBoxWindowLayout.centered(CGSize(width: 904, height: 648), in: screen)
+        let window = ChatPanel(contentRect: frame, styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         window.title = "Veto Chat"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.titlebarSeparatorStyle = .none
         let toolbar = NSToolbar(identifier: "PrismUnifiedHeaderToolbar")
         toolbar.showsBaselineSeparator = false
         window.toolbar = toolbar
         window.toolbarStyle = .unifiedCompact
-        window.appearance = NSAppearance(named: .darkAqua)
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = true
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 560, height: 440)
         window.delegate = self
         window.onEscape = { [weak self] in
             guard let self, let state = self.state else { return }
@@ -375,6 +293,7 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
         hosting.sizingOptions = []
         window.contentView = hosting
         MiniBoxWindowDragInstaller.install(on: window)
+        MiniBoxWindowPolicy.shared.install(window, key: PrismCardSession.windowFrameDefaultsKey, minimum: CGSize(width: 560, height: 440))
         panel = window
     }
 }

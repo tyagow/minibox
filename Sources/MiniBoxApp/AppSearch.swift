@@ -54,6 +54,8 @@ enum AppSearch {
         }
         let version = MiniBoxUpdater.shared.currentVersion.displayTag
         var own = [
+            Entry(id: "action.arrange", title: "Organizar janelas", subtitle: "Juntar as janelas nesta tela",
+                  words: "alinhar arrumar monitores lado a lado", symbol: "square.grid.2x2", perform: commands.arrange),
             Entry(id: "action.center", title: "Central: todas as ações", subtitle: "Abre em volta do ponteiro", words: "menu círculo ponto",
                   symbol: "circle.hexagongrid.fill", badge: hotkey(commands.shortcuts[2], registry), weight: 4, perform: commands.center),
             Entry(id: "action.dot", title: "Mostrar ou esconder o ponto da Central", subtitle: "O ponto na borda da tela", words: "dot",

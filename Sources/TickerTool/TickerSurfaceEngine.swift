@@ -143,7 +143,7 @@ internal struct TickerSurfaceResizeHandle: NSViewRepresentable {
     }
 }
 
-internal final class TickerSurfaceResizeNSView: NSView {
+internal final class TickerSurfaceResizeNSView: NSView, MiniBoxResizeHandleHitTarget {
     var handle: TickerResizeHandleKind
     var onBegin: (() -> Void)?
     var onEnd: ((NSRect) -> Void)?

@@ -34,28 +34,14 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         .environment(\.miniboxScale, controller.config.displayScale.metrics)
         .environment(\.colorScheme, .dark)
 
-        let pointer = NSEvent.mouseLocation
-        let screen = controller.anchorScreen
-            ?? NSScreen.screens.first { $0.frame.contains(pointer) }
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
+        let screen = controller.anchorScreen ?? MiniBoxWindowPolicy.currentScreen
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = NSSize(
-            width: min(visible.width - 28, max(980, (visible.width * 0.94).rounded())),
-            height: min(visible.height - 24, max(660, (visible.height * 0.92).rounded()))
-        )
-        let origin = NSPoint(
-            x: (visible.midX - size.width / 2).rounded(),
-            y: (visible.midY - size.height / 2).rounded()
-        )
+        let size = NSSize(width: MiniBoxWindowLayout.grid(visible.width * 0.90),
+                          height: MiniBoxWindowLayout.grid(visible.height * 0.88))
 
         if let existing = window {
             existing.minSize = NSSize(width: min(900, size.width), height: min(600, size.height))
             existing.title = "Teatro · \(item.source)"
-            if existing.styleMask.contains(.fullScreen) {
-                existing.toggleFullScreen(nil)
-            }
-            existing.setFrame(NSRect(origin: origin, size: size), display: false)
             if let host = existing.contentView as? NSHostingView<AnyView> {
                 host.rootView = AnyView(root)
             } else {
@@ -63,35 +49,22 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
                 host.sizingOptions = []
                 existing.contentView = host
             }
-            // Stay on the current Space, above floating Radar panels, and never yank the user between Spaces.
-            existing.level = .floating
-            existing.showHere()
+            MiniBoxWindowPolicy.shared.show(existing, on: existing.isVisible ? nil : screen)
             return
         }
 
-        let win = NSWindow(
-            contentRect: NSRect(origin: origin, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
+        let win = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
+                           styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         win.title = "Teatro · \(item.source)"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.isReleasedWhenClosed = false
-        win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
-        win.minSize = NSSize(width: min(900, size.width), height: min(600, size.height))
-        // Stay on the current Space, above floating Radar panels, and never yank the user between Spaces.
-        win.level = .floating
-        win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))
         host.sizingOptions = []
         win.contentView = host
         MiniBoxWindowDragInstaller.install(on: win)
+        MiniBoxWindowPolicy.shared.install(win, key: "minibox.ticker.theater", minimum: CGSize(width: 904, height: 600))
         window = win
-        win.showHere()
+        MiniBoxWindowPolicy.shared.show(win, on: screen)
     }
 
     /// Instant edge-to-edge fill on the current monitor & Space (no macOS Fullscreen Space switch!).

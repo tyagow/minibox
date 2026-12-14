@@ -91,7 +91,7 @@ struct TickerStoryAndPlayheadTests {
 
     @Test func narrowRadar() {
         #expect(TickerHUDController.minimumSize(.init(text: 1)).width == 360)
-        #expect(TickerHUDController.minimumSize(.init(text: 1.44, density: .xl)).width == 519)
+        #expect(TickerHUDController.minimumSize(.init(text: 1.44, density: .xl)).width == 520)
         #expect(TickerRadarChrome.compactStatus(1) == "1 precisa")
         #expect(TickerRadarChrome.compactStatus(2) == "2 precisam")
         #expect(Set(["Claude Code", "Codex", "Gemini"].map(TickerAIChannelTabs.symbol(for:))).count == 3)

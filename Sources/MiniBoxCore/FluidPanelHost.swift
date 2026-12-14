@@ -16,12 +16,16 @@ public enum FluidFocusPolicy: Equatable, Sendable {
 /// Independent borderless, non-activating, opaque-interior Obsidian panel.
 /// Zero `.moveToActiveSpace`, `hidesOnDeactivate = false`, and native WindowServer click-through on transparent outer corners.
 @MainActor
-public final class FluidPanel: NSPanel {
+public final class FluidPanel: NSPanel, NSWindowDelegate {
     public var focusPolicy: FluidFocusPolicy = .passive {
         didSet {
             becomesKeyOnlyIfNeeded = (focusPolicy == .keyOnDemand)
         }
     }
+    fileprivate var onLiveResize: ((CGRect) -> Void)?
+
+    public func windowDidEndLiveResize(_ notification: Notification) { onLiveResize?(frame) }
+
     public var onEscape: (() -> Void)?
     public var onKeyDown: ((NSEvent) -> Bool)?
     public var onPerformKeyEquivalent: ((NSEvent) -> Bool)?
@@ -32,10 +36,11 @@ public final class FluidPanel: NSPanel {
     public static func make(frame: NSRect, focusPolicy: FluidFocusPolicy, accessibilityTitle: String) -> FluidPanel {
         let panel = FluidPanel(
             contentRect: frame,
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.borderless, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
         )
+        panel.delegate = panel
         panel.focusPolicy = focusPolicy
         panel.becomesKeyOnlyIfNeeded = (focusPolicy == .keyOnDemand)
         panel.isOpaque = false
@@ -120,25 +125,28 @@ public final class FluidSceneCoordinator {
     @ObservationIgnored private var lastTimestamp: CFTimeInterval?
     @ObservationIgnored private var activeDragRole: FluidSatelliteRole?
     @ObservationIgnored private var activeResizeRole: FluidSatelliteRole?
-    @ObservationIgnored private var screenObserver: NSObjectProtocol?
 
     public private(set) var visibleRoles: Set<FluidSatelliteRole> = []
 
     /// Diagnostic counter for tests proving zero `setFrameSize` mutations occur inside display-link ticks.
     @ObservationIgnored public private(set) var originOnlyTickCount: Int = 0
 
-    public init() {
-        if NSApp != nil {
-            screenObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didChangeScreenParametersNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.clampAllSatellitesToVisibleScreens()
-                }
-            }
-        }
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    private func frameKey(_ role: FluidSatelliteRole) -> String {
+        "minibox.core.fluid.\(role.rawValue).\(MiniBoxWindowPolicy.displaySet)"
+    }
+
+    public func savedFrame(for role: FluidSatelliteRole) -> CGRect? {
+        defaults.string(forKey: frameKey(role)).map(NSRectFromString)
+    }
+
+    public func resetFrame(for role: FluidSatelliteRole) {
+        defaults.removeObject(forKey: frameKey(role))
     }
 
     public func panel(for role: FluidSatelliteRole) -> FluidPanel? {
@@ -180,7 +188,10 @@ public final class FluidSceneCoordinator {
     ) -> FluidPanel {
         let calm = isCalmEnvironment()
         let visible = screenVisibleFrame(for: targetFrame)
-        let clampedTarget = FluidSpatialLayout.clamp(targetFrame, to: visible)
+        // A new item keeps its own content sizing until the user places that surface by hand.
+        let saved = role == .strip || satellites[role] != nil ? nil : savedFrame(for: role)
+        let proposed = saved ?? targetFrame
+        let clampedTarget = FluidSpatialLayout.clamp(proposed, to: visible)
         let startOrigin: CGPoint
         if let existing = satellites[role] {
             let existingStart = existing.panel.frame.origin
@@ -241,6 +252,10 @@ public final class FluidSceneCoordinator {
 
         let initialFrame = CGRect(origin: startOrigin, size: clampedTarget.size)
         let panel = FluidPanel.make(frame: initialFrame, focusPolicy: focusPolicy, accessibilityTitle: accessibilityTitle)
+        panel.onLiveResize = { [weak self] frame in self?.endResize(role: role, frame: frame) }
+        if role == .strip || role == .answer {
+            panel.maxSize = FluidSpatialLayout.maxSize(for: role, in: visible)
+        }
         panel.onEscape = onEscape
         panel.onKeyDown = onKeyDown
         panel.onPerformKeyEquivalent = onPerformKeyEquivalent
@@ -268,14 +283,27 @@ public final class FluidSceneCoordinator {
             role: role,
             panel: panel,
             baseFrame: clampedTarget,
-            isManuallyPositioned: isManuallyPositioned,
-            isManuallyResized: isManuallyResized,
+            isManuallyPositioned: isManuallyPositioned || saved != nil,
+            isManuallyResized: isManuallyResized || saved != nil,
             isProtected: isProtected,
             isDismissing: false,
             onManualMove: onManualMove,
             onManualResize: onManualResize,
             onDismissComplete: nil
         )
+        MiniBoxWindowPolicy.shared.install(panel, minimum: FluidSpatialLayout.minSize(for: role)) { [weak self, weak panel] frame, arranging in
+            guard let self, let panel, self.satellites[role]?.panel === panel else { return }
+            let target = arranging ? frame : self.savedFrame(for: role) ?? frame
+            let visible = self.screenVisibleFrame(for: target)
+            let maxSize = FluidSpatialLayout.maxSize(for: role, in: visible)
+            if role == .strip || role == .answer { panel.maxSize = maxSize }
+            let size = CGSize(width: min(target.width, maxSize.width), height: min(target.height, maxSize.height))
+            let fitted = FluidSpatialLayout.clamp(CGRect(origin: target.origin, size: size), to: visible)
+            self.satellites[role]?.baseFrame = fitted
+            self.engine.snap(fitted.origin, for: role.rawValue)
+            panel.setFrame(fitted, display: true)
+            if arranging { self.defaults.set(NSStringFromRect(fitted), forKey: self.frameKey(role)) }
+        }
         visibleRoles.insert(role)
         panel.orderFrontRegardless()
 
@@ -356,6 +384,7 @@ public final class FluidSceneCoordinator {
     }
 
     public func clearManualResize(_ role: FluidSatelliteRole) {
+        resetFrame(for: role)
         satellites[role]?.isManuallyResized = false
     }
 
@@ -385,6 +414,7 @@ public final class FluidSceneCoordinator {
         engine.snap(clamped.origin, for: role.rawValue)
         state.panel.setFrame(clamped, display: true, animate: false)
         state.panel.invalidateShadow()
+        defaults.set(NSStringFromRect(clamped), forKey: frameKey(role))
         state.onManualResize?(clamped)
 
         // If resized panel now covers >= 15% of an unpinned auto-placed sibling, glide the sibling cleanly out of the way.
@@ -466,6 +496,7 @@ public final class FluidSceneCoordinator {
         let finalDropped = CGRect(origin: snappedOrigin, size: frame.size)
         satellites[role]?.baseFrame = finalDropped
         satellites[role]?.isManuallyPositioned = true
+        defaults.set(NSStringFromRect(finalDropped), forKey: frameKey(role))
         draggedState.onManualMove?(finalDropped)
 
         if isCalmEnvironment() || !draggedState.panel.occlusionState.contains(.visible) {
@@ -569,17 +600,6 @@ public final class FluidSceneCoordinator {
         state.panel.close()
         if satellites.isEmpty || !engine.isMoving {
             stopDisplayLink()
-        }
-    }
-
-    private func clampAllSatellitesToVisibleScreens() {
-        for (role, state) in satellites where !state.isDismissing {
-            let visible = screenVisibleFrame(for: state.baseFrame)
-            let clamped = FluidSpatialLayout.clamp(state.baseFrame, to: visible)
-            if clamped != state.baseFrame {
-                satellites[role]?.baseFrame = clamped
-                glide(role: role, to: clamped.origin, profile: .reposition)
-            }
         }
     }
 

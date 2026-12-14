@@ -50,10 +50,10 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
     var firstSize: CGSize {
         switch self {
         case .bar: CGSize(width: 920, height: 56)
-        case .list, .focus: CGSize(width: 480, height: 580)
-        case .columns: CGSize(width: 820, height: 560)
+        case .list, .focus: CGSize(width: 480, height: 584)
+        case .columns: CGSize(width: 824, height: 560)
         case .recap, .filter: CGSize(width: 600, height: 560)
-        case .paths: CGSize(width: 680, height: 580)
+        case .paths: CGSize(width: 680, height: 584)
         }
     }
 

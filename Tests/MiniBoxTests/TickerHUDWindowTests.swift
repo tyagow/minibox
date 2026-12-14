@@ -21,7 +21,7 @@ struct TickerHUDWindowTests {
 
     /// The one persisted frame: where the window rests when nothing expands it for a while.
     private func restingFrame(_ defaults: UserDefaults) -> NSRect? {
-        defaults.string(forKey: "minibox.ticker.surfaceFrame").map(NSRectFromString)
+        defaults.string(forKey: TickerHUDController.frameKey).map(NSRectFromString)
     }
 
     @Test func archivePersistsAndBulkTriageKeepsOpenDecisions() throws {
@@ -92,11 +92,11 @@ struct TickerHUDWindowTests {
             hud.present(.focus, userInitiated: false)
             #expect(restingFrame(defaults)?.size == CGSize(width: 500, height: 600))
             let keys = Set(defaults.dictionaryRepresentation().keys).subtracting(before)
-            #expect(keys == ["minibox.ticker.surfaceFrame", "minibox.ticker.radar.floating"])
+            #expect(keys == [TickerHUDController.frameKey, "minibox.ticker.radar.floating"])
             let reopened = TickerHUDController(store: hud.store, config: hud.config, urgency: hud.urgency, defaults: defaults)
             #expect(reopened.presentation == .focus && reopened.activeDisplayFrame == hud.activeDisplayFrame)
             hud.resetFloatingPosition()
-            #expect(defaults.string(forKey: "minibox.ticker.surfaceFrame") == nil)
+            #expect(defaults.string(forKey: TickerHUDController.frameKey) == nil)
         }
     }
 
