@@ -30,6 +30,7 @@ public final class ReplayCoordinator {
     private let privacy = ReplayPrivacyGuard()
     private let store: ReplayRingBufferStore
     var cursor: ReplayCursorTimeline { store.cursor }
+    var cacheRoot: URL { store.baseURL }
     private(set) var liveFrames: [UInt32: ReplayLiveFrames] = [:]
 
     private func connect(_ pipelines: [ReplayDisplayPipeline]) {
@@ -60,7 +61,10 @@ public final class ReplayCoordinator {
         defaults = .standard
         userPaused = UserDefaults.standard.bool(forKey: Self.pauseKey)
         syntheticPipelines = nil
-        self.store = ReplayRingBufferStore()
+        // A test process must never index, evict or wipe the owner's real recording.
+        self.store = ReplayPrivacyGuard.suppressed
+            ? ReplayRingBufferStore(baseURL: URL.temporaryDirectory.appending(path: "minibox.test.replay.\(UUID().uuidString)"))
+            : ReplayRingBufferStore()
         self.isIsolatedForTesting = false
     }
 
