@@ -40,6 +40,7 @@ struct MainWindowView<SettingsPage: View>: View {
         }
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: place)
         .background { MainGlassBackdrop() }
+        .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous))
         .overlay { MainGlassEdge().allowsHitTesting(false) }
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea()
@@ -81,26 +82,26 @@ enum MainGlassPalette {
     static let darkInkSRGB = MiniBoxTheme.SRGB(r: 7 / 255, g: 16 / 255, b: 19 / 255)
     static let badgeCoralSRGB = MiniBoxTheme.SRGB(r: 1.0, g: 0.54, b: 0.39)
     static let badgeAmberSRGB = MiniBoxTheme.SRGB(r: 0.95, g: 0.64, b: 0.14)
-    /// The quiet text of an inactive pill, on the darkroom veil.
-    static let quietSRGB = MiniBoxTheme.SRGB(r: 0.66, g: 0.69, b: 0.75)
+    /// The inactive places on the shaded capsule.
+    static let quietSRGB = MiniBoxTheme.SRGB(r: 0.84, g: 0.88, b: 0.94)
 
     static let darkroom = darkroomSRGB.color
     static let quiet = quietSRGB.color
-    /// Smoke over the native blur: low enough that the desktop glows through (Mock A), high enough for R18.
+    /// The whole-window tint. Reading surfaces supply their own contrast.
     static let veilOpacity = MiniBoxTheme.GlassShell.tintOpacity
     static let pillFill = Color.white.opacity(0.13)
     static let hover = Color.white.opacity(0.06)
     static let hairline = MiniBoxTheme.GlassShell.hairline
-    /// The places capsule: a little lighter glass than the window, lit on its top edge.
-    static let groupFillOpacity = 0.07
-    static let groupFill = Color.white.opacity(groupFillOpacity)
+    /// Shade only the capsule so the place names stay legible against white.
+    static let groupFillOpacity = 0.78
+    static let groupFill = MiniBoxTheme.GlassShell.cardSRGB.color.opacity(groupFillOpacity)
 
     /// The rim of the places capsule: light on top, nearly gone at the bottom.
     static var groupRim: LinearGradient {
         LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)
     }
 
-    /// The light on the top edge of glass, brightest in the middle.
+    /// The rim catches more light along the top.
     static var specularRim: LinearGradient { MiniBoxTheme.GlassShell.specularRim }
 
     /// The rim of a pill: light on top, gone at the bottom.
@@ -114,8 +115,7 @@ enum MainGlassPalette {
     }
 }
 
-/// Real frosted dark glass under the whole window: the native HUD blur, a smoked tint and a faint sheen on top,
-/// so the desktop glows through while the text stays sharp.
+/// The desktop is sampled by AppKit. Only a cool tint and a highlight cover the full window.
 struct MainGlassBackdrop: View {
     @Environment(\.mainGlassNativeBlur) private var nativeBlur
 
@@ -130,16 +130,14 @@ struct MainGlassBackdrop: View {
     }
 }
 
-/// The 1 px specular light on the top edge and the 0.75 pt white outline of the glass window.
+/// A single physical pixel follows the continuous corners, including at Retina scale.
 struct MainGlassEdge: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Rectangle().strokeBorder(MiniBoxTheme.GlassShell.outerBorder, lineWidth: 0.75)
-            MiniBoxTheme.GlassShell.specularRim.frame(height: 1 / max(displayScale, 1))
-        }
-        .ignoresSafeArea()
+        RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous)
+            .strokeBorder(MainGlassPalette.specularRim, lineWidth: 1 / max(displayScale, 1))
+            .ignoresSafeArea()
     }
 }
 
@@ -245,12 +243,12 @@ private struct GlassPlacePill: View {
         Button(action: action) {
             HStack(spacing: metrics.space(6)) {
                 Text(place.name)
-                    .font(metrics.font(12, weight: isOn ? .semibold : .regular)).lineLimit(1)
-                    .foregroundStyle(isOn ? MiniBoxTheme.Obsidian.ink : isHovering ? MiniBoxTheme.Obsidian.muted : MainGlassPalette.quiet)
+                    .font(metrics.font(MiniBoxTheme.GlassShell.place, weight: isOn ? .medium : .regular)).lineLimit(1)
+                    .foregroundStyle(isOn ? MiniBoxTheme.Obsidian.ink : isHovering ? .white : MainGlassPalette.quiet)
                 if count > 0 { badge.transition(.scale.combined(with: .opacity)) }
             }
-            .padding(.horizontal, metrics.space(11))
-            .frame(minHeight: metrics.controlHeight(26))
+            .padding(.horizontal, metrics.space(9))
+            .frame(minHeight: metrics.controlHeight(28))
             .background { background }
             .contentShape(Capsule())
         }
@@ -301,6 +299,7 @@ private struct GlassGhostButton: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: metrics.icon(14), weight: .medium))
                 .foregroundStyle(isOn || isHovering ? MiniBoxTheme.Obsidian.ink : MainGlassPalette.quiet)
+                .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
                 .frame(width: metrics.controlHeight(30), height: metrics.controlHeight(30))
                 .background(Circle().fill(isOn ? MainGlassPalette.pillFill : isHovering ? MainGlassPalette.hover : .clear))
                 .overlay(alignment: .topTrailing) {

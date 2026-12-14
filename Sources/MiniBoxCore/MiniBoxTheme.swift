@@ -538,71 +538,86 @@ public extension View {
 // MARK: - Crystal Glass shell
 
 public extension MiniBoxTheme {
-    /// The frosted dark glass of the main window (Mock A). Pages inside the shell paint nothing, so the desktop
-    /// glows through one sheet of glass; cards are smoked glass with a top-lit rim.
+    /// Crystal Glass. The desktop stays visible between locally shaded reading surfaces.
     enum GlassShell {
-        /// The smoke over the native `.hudWindow` blur.
-        public static let tintSRGB = SRGB(r: 0.055, g: 0.068, b: 0.095)
-        public static let tintOpacity = 0.46
-        /// The darkest a bright desktop can make the native dark HUD blur, for the R18 contrast checks.
-        public static let brightestBlurSRGB = SRGB(r: 48 / 255, g: 48 / 255, b: 52 / 255)
-
+        public static let windowRadius: CGFloat = 18
+        public static let tintSRGB = SRGB(r: 0.22, g: 0.29, b: 0.39)
+        public static let tintOpacity = 0.22
         public static let tint = tintSRGB.color.opacity(tintOpacity)
-        /// A card or row on the glass, at rest and when selected.
-        public static let cardOpacity = 0.055
-        public static let selectedOpacity = 0.10
-        public static let card = Color.white.opacity(cardOpacity)
-        public static let selected = Color.white.opacity(selectedOpacity)
-        /// A frosted column (the conversation list): a little lighter than the glass, with a hairline.
-        public static let column = Color.white.opacity(0.03)
-        public static let columnLine = Color.white.opacity(0.08)
-        /// The one hairline under the glass bar and between strips.
-        public static let hairline = Color.white.opacity(0.06)
-        /// The 0.75 pt edge of the window.
-        public static let outerBorder = Color.white.opacity(0.14)
-
-        /// The one field of a page (Radar reply, Chat composer): a translucent capsule of white glass (Mock A),
-        /// with no band and no divider behind it.
-        public static let composerOpacity = 0.09
-        public static let composer = Color.white.opacity(composerOpacity)
-        /// Corner of the composer before the scale: half of a one-line field, so one line reads as a capsule.
-        public static let composerRadius: CGFloat = 20
-
-        /// The rim of the composer: a light top edge that fades out toward the bottom.
-        public static var composerRim: LinearGradient {
-            LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
-        }
-
-        /// The rim of a card: lit from the top, nearly gone at the bottom.
-        public static var cardRim: LinearGradient {
-            LinearGradient(colors: [.white.opacity(0.12), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom)
-        }
-
-        /// The 1 px light on the top edge of glass, brightest in the middle.
-        public static var specularRim: LinearGradient {
-            LinearGradient(colors: [.white.opacity(0.02), .white.opacity(0.24), .white.opacity(0.02)], startPoint: .leading, endPoint: .trailing)
-        }
-
-        /// The white of the light at the very top of the glass, under the bar (Mock A reads lighter on top).
-        public static let sheenTopOpacity = 0.06
-
-        /// The faint light that falls on the top of the glass.
+        public static let sheenTopOpacity = 0.115
         public static var sheen: LinearGradient {
-            LinearGradient(stops: [.init(color: .white.opacity(sheenTopOpacity), location: 0), .init(color: .clear, location: 0.28)],
-                           startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.white.opacity(sheenTopOpacity), .white.opacity(0.065)], startPoint: .top, endPoint: .bottom)
+        }
+        public static var specularRim: LinearGradient {
+            LinearGradient(stops: [.init(color: .white.opacity(0.78), location: 0),
+                                   .init(color: .white.opacity(0.28), location: 0.38),
+                                   .init(color: .white.opacity(0.32), location: 1)], startPoint: .top, endPoint: .bottom)
         }
 
-        /// The color the glass reads as behind text, with `white` (0…1) of white glass on top, for contrast checks.
-        public static func backdrop(white: Double = 0) -> SRGB {
-            let smoke = mix(brightestBlurSRGB, tintSRGB, tintOpacity)
-            return mix(smoke, SRGB(r: 1, g: 1, b: 1), white)
+        public static let cardSRGB = SRGB(r: 0.035, g: 0.055, b: 0.09)
+        public static let cardOpacity = 0.88
+        public static let card = cardSRGB.color.opacity(cardOpacity)
+        public static let selectedSRGB = SRGB(r: 0.065, g: 0.09, b: 0.14)
+        public static let selectedOpacity = 0.92
+        public static let selected = selectedSRGB.color.opacity(selectedOpacity)
+        public static let column = cardSRGB.color.opacity(0.81)
+        public static let columnLine = Color.white.opacity(0.11)
+        public static let hairline = Color.white.opacity(0.06)
+        public static var cardRim: LinearGradient {
+            LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
         }
 
-        private static func mix(_ below: SRGB, _ above: SRGB, _ amount: Double) -> SRGB {
-            SRGB(r: below.r + (above.r - below.r) * amount,
-                 g: below.g + (above.g - below.g) * amount,
-                 b: below.b + (above.b - below.b) * amount)
+        public static let composerOpacity = 0.92
+        public static let composer = selectedSRGB.color.opacity(composerOpacity)
+        public static let composerRadius: CGFloat = 34
+        public static let send = Color(red: 0.75, green: 0.95, blue: 0.92)
+        public static let composerWidth: CGFloat = 660
+        public static var composerRim: LinearGradient {
+            LinearGradient(colors: [.white.opacity(0.46), .white.opacity(0.15)], startPoint: .top, endPoint: .bottom)
         }
+
+        /// Keep the user's reading multiplier and density. Only the main window uses these base sizes.
+        public static let place: CGFloat = 10.5
+        public static let title: CGFloat = 17
+        public static let headline: CGFloat = 12.5
+        public static let body: CGFloat = 12
+        public static let gap: CGFloat = 10
+        public static let inset: CGFloat = 16
+        public static let margin: CGFloat = 28
+    }
+}
+
+private struct GlassTile: ViewModifier {
+    @Environment(\.miniboxIsGlassShell) private var glass
+    @Environment(\.miniboxScale) private var metrics
+    let accent: Color
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if glass {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            content
+                .padding(metrics.space(MiniBoxTheme.GlassShell.inset))
+                .background {
+                    shape.fill(MiniBoxTheme.GlassShell.card)
+                        .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75))
+                        .shadow(color: accent.opacity(0.32), radius: 24, y: 4)
+                }
+        } else { content }
+    }
+}
+
+public extension View {
+    /// Shade compact labels without changing their hit targets or alignment.
+    func miniBoxGlassLabel() -> some View {
+        background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
+                .padding(.horizontal, -6).padding(.vertical, -3)
+        }
+    }
+
+    func miniBoxGlassTile(accent: Color) -> some View {
+        modifier(GlassTile(accent: accent))
     }
 }
 

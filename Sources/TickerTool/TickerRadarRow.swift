@@ -66,6 +66,7 @@ extension TickerHUDController {
 }
 
 struct TickerPill: View {
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Environment(\.miniboxScale) private var metrics
     let title: String
     var isPrimary = false
@@ -80,7 +81,7 @@ struct TickerPill: View {
             Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
                 .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(28))
                 .foregroundStyle(solid ? token.foregroundColor : MiniBoxTheme.Obsidian.ink)
-                .background(solid ? token.backgroundColor : .white.opacity(isGhost ? 0.07 : 0.1), in: Capsule()).contentShape(Capsule())
+                .background(solid ? token.backgroundColor : isGlass ? MiniBoxTheme.GlassShell.selected : .white.opacity(isGhost ? 0.07 : 0.1), in: Capsule()).contentShape(Capsule())
         }.buttonStyle(.plain).fixedSize()
     }
 }
@@ -117,6 +118,7 @@ struct TickerQuickAnswers: View {
 /// Calm executive row: clear at rest, a `white 0.05` wash on hover, a raised `#191D26` surface when open.
 /// A fixed 14 pt gutter keeps every title on one edge: it holds the unread dot, and only `.needsYou` adds a 2 pt amber edge.
 struct TickerRadarRow: View {
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TickerHUDController
@@ -163,7 +165,8 @@ struct TickerRadarRow: View {
                 }
             }
         }
-        .padding(.leading, metrics.space(4)).padding(.trailing, metrics.space(10)).padding(.vertical, metrics.space(10))
+        .padding(.leading, metrics.space(4))
+        .padding([.trailing, .vertical], metrics.space(isGlass ? MiniBoxTheme.GlassShell.inset : 10))
         .overlay(alignment: .leading) {
             if place == .needsYou {
                 Capsule().fill(MiniBoxTheme.signalAmber).frame(width: 2)
@@ -173,12 +176,14 @@ struct TickerRadarRow: View {
         .background {
             if isOpen {
                 shape.fill(MiniBoxGlassAwareFill(solid: palette.raised, glass: MiniBoxTheme.GlassShell.selected))
+                    .shadow(color: isGlass ? place.color.opacity(0.36) : .clear, radius: 18)
                     .overlay(shape.strokeBorder(LinearGradient(colors: [palette.specular, .clear], startPoint: .top, endPoint: .center),
                                                 lineWidth: 0.75))
             } else {
-                shape.fill(isHovered ? palette.hover : Color.clear)
+                shape.fill(isGlass ? MiniBoxTheme.GlassShell.card : isHovered ? palette.hover : Color.clear)
             }
         }
+        .overlay { if isGlass { shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: isHovered ? 1.5 : 0.75) } }
         // The archive icon floats over a space the title always reserves, so the title never reflows on hover.
         .overlay(alignment: .topTrailing) {
             Button { controller.archiveItem(item) } label: {
@@ -219,7 +224,8 @@ struct TickerRadarRow: View {
         let isStrong = place == .needsYou || place == .goodToKnow
         let line = controller.line(item).trimmingCharacters(in: .whitespacesAndNewlines)
         return Text(line.isEmpty ? item.text : line)
-            .font(metrics.font(14, weight: isStrong ? .semibold : .regular, design: controller.config.fontStyle.fontDesign))
+            .font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.headline : 14,
+                               weight: isStrong ? (isGlass ? .medium : .semibold) : .regular, design: controller.config.fontStyle.fontDesign))
             .foregroundStyle(isStrong || isOpen ? palette.primaryText : palette.secondaryText)
             .lineLimit(2).multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -232,7 +238,7 @@ struct TickerRadarRow: View {
             Text(news).font(metrics.font(13, weight: .medium)).foregroundStyle(TickerTheme.radar).lineLimit(3).lineSpacing(metrics.space(2))
         } else if details.contains(.summary), let sentence = reading?.sentence ?? reader.digest(for: item)?.sentence,
                   !sentence.isEmpty, sentence != controller.line(item) {
-            Text(sentence).font(metrics.font(13, weight: .regular)).foregroundStyle(palette.secondaryText)
+            Text(sentence).font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.body : 13, weight: .regular)).foregroundStyle(palette.secondaryText)
                 .lineLimit(2).lineSpacing(metrics.space(2))
         }
         if let gaps = reading?.missing, !gaps.isEmpty, details.contains(.missing) {

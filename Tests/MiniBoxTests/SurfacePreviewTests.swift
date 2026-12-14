@@ -297,31 +297,39 @@ struct SurfacePreviewTests {
             default: app.makeMainView()
             }
         }
-        for (label, size) in [("janela", NSSize(width: 1240, height: 800)), ("minima", MainWindowController.minimum)] {
+        func preview(_ size: NSSize, name: String) async throws {
+            let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous)
+            let desktop = NSSize(width: size.width + 360, height: size.height + 200)
+            let view = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: placeView) {
+                SettingsHome(navigation: settingsDesk.navigation)
+            }
+            .environment(\.mainGlassNativeBlur, false)
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 8) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 12) } }
+                    .frame(height: 12).padding(.leading, 14).padding(.top, MainGlassPalette.barHeight(glassScale.metrics) / 2 - 6)
+            }
+            .environment(\.miniboxScale, glassScale.metrics).font(glassScale.metrics.font(.body))
+            .frame(width: size.width, height: size.height)
+            .background {
+                // Only the wallpaper is blurred. The borderless test window also lacks AppKit's outer shadow.
+                GlassPreviewDesktop(frosted: true).frame(width: desktop.width, height: desktop.height)
+                    .frame(width: size.width, height: size.height).clipShape(shape)
+                    .shadow(color: .black.opacity(0.48), radius: 28, y: 18)
+            }
+            .frame(width: desktop.width, height: desktop.height)
+            .background { GlassPreviewDesktop() }
+            try await Self.write(view, desktop, "vidro-125-\(name)")
+        }
+        for (label, size) in sizes {
             for place in MainPlace.allCases {
                 navigation.open(place)
                 if place == .radar, label == "janela" { radar.open(full) } else { radar.closeDetail() }
-                let shell = MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: placeView) {
-                    SettingsHome(navigation: settingsDesk.navigation)
-                }
-                let view = ZStack { GlassPreviewDesktop(); shell.environment(\.mainGlassNativeBlur, false) }
-                    .overlay(alignment: .topLeading) {
-                        HStack(spacing: 8) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 12) } }
-                            .frame(height: 12).padding(.leading, 13).padding(.top, 16)
-                    }
-                    .environment(\.miniboxScale, glassScale.metrics).font(glassScale.metrics.font(.body))
-                try await Self.write(view, size, "vidro-125-\(label)-\(place.rawValue)")
+                try await preview(size, name: "\(label)-\(place.rawValue)")
             }
         }
         radar.closeDetail()
         navigation.open(.radar)
-        let list = ZStack {
-            GlassPreviewDesktop()
-            MainWindowView(navigation: navigation, updater: .shared, onSearch: {}, placeView: placeView) { EmptyView() }
-                .environment(\.mainGlassNativeBlur, false)
-        }
-        .environment(\.miniboxScale, glassScale.metrics).font(glassScale.metrics.font(.body))
-        try await Self.write(list, NSSize(width: 1240, height: 800), "vidro-125-janela-radar-lista")
+        try await preview(sizes[0].1, name: "janela-radar-lista")
     }
 
     /// Composite multi-window proof of Modo Livre (Faixa + Leitura + Lente + Resposta) over dark & light desktops at 1.0x, 1.25x, 1.44x XL.
@@ -723,22 +731,36 @@ struct SurfacePreviewTests {
     }
 }
 
-/// An invented dusk desktop as seen through the dark HUD blur of the glass window: soft sky, a warm glow and dark hills.
-/// Offscreen drawing has no blur filter, so the shapes are soft gradients from the start.
+/// Synthetic wallpaper for the offscreen window. The same ridges continue under the blur.
 private struct GlassPreviewDesktop: View {
+    var frosted = false
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
             ZStack {
-                LinearGradient(colors: [Color(red: 0.10, green: 0.13, blue: 0.23), Color(red: 0.22, green: 0.24, blue: 0.38),
-                                        Color(red: 0.45, green: 0.36, blue: 0.42), Color(red: 0.10, green: 0.12, blue: 0.16)],
-                               startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Color(red: 0.98, green: 0.62, blue: 0.42).opacity(0.65), .clear],
-                               center: UnitPoint(x: 0.78, y: 0.58), startRadius: 0, endRadius: size.width * 0.38)
-                RadialGradient(colors: [Color(red: 0.35, green: 0.50, blue: 0.95).opacity(0.45), .clear],
-                               center: UnitPoint(x: 0.18, y: 0.22), startRadius: 0, endRadius: size.width * 0.32)
+                LinearGradient(colors: [Color(red: 0.03, green: 0.10, blue: 0.20), Color(red: 0.145, green: 0.21, blue: 0.32),
+                                        Color(red: 0.23, green: 0.265, blue: 0.385), Color(red: 0.12, green: 0.20, blue: 0.29)],
+                               startPoint: .top, endPoint: UnitPoint(x: 0.49, y: 0.77))
+                RadialGradient(colors: [Color(red: 1, green: 0.62, blue: 0.42).opacity(0.38), .clear],
+                               center: UnitPoint(x: 0.84, y: 0.48), startRadius: 0, endRadius: size.width * 0.36)
+                ForEach(0..<4) { layer in
+                    Canvas { context, size in
+                        if frosted { context.addFilter(.blur(radius: 24)) }
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: size.height))
+                        for step in 0...240 {
+                            let x = Double(step) / 240
+                            let phase = Double(layer) * 2.3
+                            let ridge = sin(10 * x + phase) * 0.05 + sin(32 * x + phase) * 0.017 + sin(134 * x) * 0.005
+                            let y = 0.53 + Double(layer) * 0.084 + ridge
+                            path.addLine(to: CGPoint(x: size.width * x, y: size.height * y))
+                        }
+                        path.addLine(to: CGPoint(x: size.width, y: size.height))
+                        path.closeSubpath()
+                        context.fill(path, with: .color(Color(hue: 0.585, saturation: 0.72, brightness: 0.31 - Double(layer) * 0.079)))
+                    }
+                }
             }
-            .overlay(Color(white: 0.11).opacity(0.45))
         }
     }
 }

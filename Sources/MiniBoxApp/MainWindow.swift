@@ -37,11 +37,20 @@ final class MainWindowController {
         let window = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
                               styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         window.title = "Veto"
-        // Clear and non-opaque, so the vibrancy under the glass bar sees the desktop; the view draws the darkroom veil.
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        // AppKit samples behind the clear host and draws the outer shadow around its non-opaque silhouette.
         window.isOpaque = false
         window.backgroundColor = .clear
         let host = NSHostingView(rootView: makeView())
         host.sizingOptions = []
+        // Mask the AppKit blur as well as the SwiftUI content. AppKit owns the outer window shadow.
+        host.wantsLayer = true
+        host.layer?.cornerRadius = MiniBoxTheme.GlassShell.windowRadius
+        host.layer?.cornerCurve = .continuous
+        host.layer?.masksToBounds = true
         window.contentView = host
         MiniBoxWindowDragInstaller.install(on: window)
         MiniBoxWindowPolicy.shared.install(window, key: "minibox.shell.main", minimum: Self.minimum)

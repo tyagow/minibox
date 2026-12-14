@@ -138,8 +138,8 @@ extension ChatView {
                 roundButton(
                     "arrow.up",
                     "Enviar (Return)",
-                    foreground: hasText ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint.opacity(0.55),
-                    fill: hasText ? session.chatMode.color : isGlassShell ? MiniBoxTheme.GlassShell.selected : ChatStyle.raised,
+                    foreground: hasText || isGlassShell ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint.opacity(0.55),
+                    fill: hasText ? session.chatMode.color : isGlassShell ? MiniBoxTheme.GlassShell.send : ChatStyle.raised,
                     border: hasText ? .clear : ChatStyle.hairline,
                     action: submitCommand
                 )
@@ -166,11 +166,11 @@ extension ChatView {
                 }.font(metrics.font(.caption))
             }
 
-            VStack(alignment: .leading, spacing: metrics.space(10)) {
+            VStack(alignment: .leading, spacing: metrics.space(isGlassShell ? 4 : 10)) {
                 // Return sends. Shift+Return adds a line.
                 TextField(commandPlaceholder, text: commandTextBinding, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(metrics.font(.body))
+                    .font(isGlassShell ? metrics.font(MiniBoxTheme.GlassShell.body) : metrics.font(.body))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(1...6)
                     .focused($isCommandFocused)
@@ -204,7 +204,8 @@ extension ChatView {
                     if let panel { panelContent(panel) }
                 }
             }
-            .padding(.horizontal, metrics.space(14)).padding(.top, metrics.space(12)).padding(.bottom, metrics.space(9))
+            .padding(.horizontal, metrics.space(isGlassShell ? 18 : 14))
+            .padding(.top, metrics.space(isGlassShell ? 8 : 12)).padding(.bottom, metrics.space(isGlassShell ? 6 : 9))
             .background(ChatStyle.elevated, in: shape)
             .overlay {
                 if listening {
@@ -230,6 +231,7 @@ extension ChatView {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: session.chatMode)
         }
+        .frame(maxWidth: isGlassShell ? MiniBoxTheme.GlassShell.composerWidth : .infinity)
         .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, 14)

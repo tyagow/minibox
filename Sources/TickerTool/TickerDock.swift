@@ -147,7 +147,7 @@ struct TickerDock: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         } else {
-            status.lineLimit(trailing ? 1 : nil)
+            status.lineLimit(trailing ? 1 : nil).miniBoxGlassLabel()
                 .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         }
     }
@@ -397,10 +397,10 @@ struct TickerDock: View {
             ?? (isGlass ? AnyShapeStyle(MiniBoxTheme.GlassShell.composerRim) : AnyShapeStyle(palette.line))
         return HStack(alignment: .center, spacing: metrics.space(6)) {
             TextField("", text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
-                .textFieldStyle(.plain).font(metrics.font(14)).lineLimit(1...5)
+                .textFieldStyle(.plain).font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.body : 14)).lineLimit(1...5)
                 .overlay(alignment: .leading) {
                     if !listening && draft.inputText.isEmpty {
-                        Text(placeholder).font(metrics.font(14)).foregroundStyle(palette.tertiaryText)
+                        Text(placeholder).font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.body : 14)).foregroundStyle(palette.tertiaryText)
                             .lineLimit(1).minimumScaleFactor(0.75).allowsHitTesting(false)
                     }
                 }
@@ -589,11 +589,12 @@ struct TickerDock: View {
     }
 
     private func round(_ symbol: String, _ help: String, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let send = isGlass && symbol == "arrow.up"
+        return Button(action: action) {
             Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
-                .foregroundStyle(isOn ? .black : palette.secondaryText)
+                .foregroundStyle(isOn || send ? .black : palette.secondaryText)
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
-                .background(isOn ? color : .white.opacity(0.08), in: Circle()).contentShape(Circle())
+                .background(isOn ? color : send ? MiniBoxTheme.GlassShell.send : .white.opacity(0.08), in: Circle()).contentShape(Circle())
         }.buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 
@@ -669,7 +670,7 @@ struct TickerDock: View {
                     .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(isPlain ? palette.primaryText : token.foregroundColor)
                     .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(32))
-                    .background(isPlain ? palette.line : token.backgroundColor, in: Capsule()).contentShape(Capsule())
+                    .background(isPlain ? (isGlass ? MiniBoxTheme.GlassShell.selected : palette.line) : token.backgroundColor, in: Capsule()).contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .help(text.isEmpty ? sheetMeta.label : "“\(sheetMeta.label)”, junto com o que você escreveu")
