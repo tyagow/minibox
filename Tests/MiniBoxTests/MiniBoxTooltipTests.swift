@@ -23,6 +23,23 @@ struct MiniBoxTooltipTests {
         #expect(frame(corner, in: left).minY > corner.maxY)
     }
 
+    @Test func railTipsSitBesideTheIconAndFlipAtTheScreenEdge() {
+        let size = CGSize(width: 160, height: 30)
+        // His portrait BenQ, right of the MacBook, with negative y.
+        let benq = CGRect(x: 2036, y: -67, width: 1080, height: 1920)
+        let icon = CGRect(x: 2050, y: 900, width: 28, height: 28)
+        let beside = CGRect(origin: MiniBoxTooltipPlacement.origin(anchor: icon, size: size, visible: benq, side: .trailing), size: size)
+        #expect(beside.minX >= icon.maxX && beside.midY == icon.midY.rounded())
+        // Two neighbouring icons get two different tips, each centred on its own icon.
+        let next = icon.offsetBy(dx: 0, dy: -36)
+        let second = CGRect(origin: MiniBoxTooltipPlacement.origin(anchor: next, size: size, visible: benq, side: .trailing), size: size)
+        #expect(second.midY == next.midY.rounded() && second.midY != beside.midY)
+        // At the right edge of the screen the tip flips to the left of the icon.
+        let edgeIcon = CGRect(x: benq.maxX - 30, y: 500, width: 28, height: 28)
+        let flipped = CGRect(origin: MiniBoxTooltipPlacement.origin(anchor: edgeIcon, size: size, visible: benq, side: .trailing), size: size)
+        #expect(flipped.maxX <= edgeIcon.minX && benq.contains(flipped))
+    }
+
     // Only direct Image labels are unambiguous here. The composer tests cover its data-driven buttons.
     @Test func iconButtonsHaveHelp() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

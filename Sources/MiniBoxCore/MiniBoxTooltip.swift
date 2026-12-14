@@ -1,23 +1,29 @@
 import AppKit
+import OSLog
 import SwiftUI
 
 public extension View {
     /// A tooltip outside the SwiftUI clip hierarchy, including on nonactivating capture panels.
     func miniBoxTooltip(_ text: String, edge: VerticalEdge = .top) -> some View {
-        modifier(TooltipModifier(text: text, edge: edge))
+        modifier(TooltipModifier(text: text, side: edge == .top ? .top : .bottom))
+    }
+
+    /// For controls in a vertical rail: `.trailing` puts the tip beside the icon, never on top of its neighbours.
+    func miniBoxTooltip(_ text: String, side: Edge) -> some View {
+        modifier(TooltipModifier(text: text, side: side))
     }
 }
 
 // Only mount AppKit for the current target. Idle buttons stay pure SwiftUI, including in ImageRenderer.
 private struct TooltipModifier: ViewModifier {
     let text: String
-    let edge: VerticalEdge
+    let side: Edge
     @State private var hovering = false
 
     func body(content: Content) -> some View {
         content
             .background {
-                if hovering { TooltipAnchor(text: text, edge: edge).allowsHitTesting(false) }
+                if hovering { TooltipAnchor(text: text, side: side).allowsHitTesting(false) }
             }
             .onHover { hovering = $0 }
             .onDisappear { hovering = false }
@@ -27,14 +33,24 @@ private struct TooltipModifier: ViewModifier {
 enum MiniBoxTooltipPlacement {
     /// AppKit screen coordinates. Prefer the requested edge, then the opposite, then a free side.
     static func origin(anchor: CGRect, size: CGSize, visible: CGRect, edge: VerticalEdge = .top) -> CGPoint {
+        origin(anchor: anchor, size: size, visible: visible, side: edge == .top ? .top : .bottom)
+    }
+
+    /// The requested side first, then its opposite, then the other two.
+    static func origin(anchor: CGRect, size: CGSize, visible: CGRect, side: Edge) -> CGPoint {
         let gap: CGFloat = 8
         let x = anchor.midX - size.width / 2
         let y = anchor.midY - size.height / 2
         let above = CGPoint(x: x, y: anchor.maxY + gap)
         let below = CGPoint(x: x, y: anchor.minY - gap - size.height)
-        var candidates = edge == .top ? [above, below] : [below, above]
-        candidates.append(CGPoint(x: anchor.maxX + gap, y: y))
-        candidates.append(CGPoint(x: anchor.minX - gap - size.width, y: y))
+        let right = CGPoint(x: anchor.maxX + gap, y: y)
+        let left = CGPoint(x: anchor.minX - gap - size.width, y: y)
+        let candidates: [CGPoint] = switch side {
+        case .top: [above, below, right, left]
+        case .bottom: [below, above, right, left]
+        case .trailing: [right, left, above, below]
+        case .leading: [left, right, above, below]
+        }
         let frames = candidates.map { FluidSpatialLayout.clamp(CGRect(origin: $0, size: size), to: visible, margin: 6) }
         return (frames.first { !$0.intersects(anchor.insetBy(dx: -4, dy: -4)) } ?? frames[0]).origin
     }
@@ -67,14 +83,14 @@ struct MiniBoxTooltipPill: View {
 private struct TooltipAnchor: NSViewRepresentable {
     @Environment(\.miniboxScale) var metrics
     let text: String
-    let edge: VerticalEdge
+    let side: Edge
 
     func makeNSView(context: Context) -> TooltipView { TooltipView() }
 
     func updateNSView(_ view: TooltipView, context: Context) {
         if !view.text.isEmpty && (view.text != text || view.metrics != metrics) { view.dismiss() }
         view.text = text
-        view.edge = edge
+        view.side = side
         view.metrics = metrics
     }
 
@@ -92,7 +108,7 @@ private final class TooltipView: NSView {
     private var panel: NSPanel?
     private var monitor: Any?
     var text = ""
-    var edge: VerticalEdge = .top
+    var side: Edge = .top
     var metrics = MiniBoxScaleMetrics()
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -151,7 +167,10 @@ private final class TooltipView: NSView {
         let pill = MiniBoxTooltipPill(text: text, maxWidth: min(360 * metrics.text, visible.width - 12))
         let host = NSHostingView(rootView: pill.environment(\.miniboxScale, metrics))
         let size = host.fittingSize
-        let origin = MiniBoxTooltipPlacement.origin(anchor: anchor, size: size, visible: visible, edge: edge)
+        let origin = MiniBoxTooltipPlacement.origin(anchor: anchor, size: size, visible: visible, side: side)
+        // Geometry only, never the tooltip text: it can quote a private card.
+        Logger(subsystem: "com.tiago.minibox", category: "tooltip").notice(
+            "tip anchor=\(NSStringFromRect(anchor), privacy: .public) mouse=\(NSStringFromPoint(mouse), privacy: .public) origin=\(NSStringFromPoint(origin), privacy: .public) size=\(NSStringFromSize(size), privacy: .public) window=\(NSStringFromRect(window.frame), privacy: .public) view=\(NSStringFromRect(self.frame), privacy: .public) visible=\(NSStringFromRect(self.visibleRect), privacy: .public)")
         // minibox-audit:ignore APPKIT-004 -- click-through tooltip
         let tip = NSPanel(contentRect: CGRect(origin: origin, size: size), styleMask: [.borderless, .nonactivatingPanel],
                           backing: .buffered, defer: false)
