@@ -27,6 +27,17 @@ public enum MiniBoxWindowLayout {
                       width: size.width, height: size.height)
     }
 
+    /// The same size, capped to the target, at the same relative place on the other monitor.
+    public static func carried(_ frame: CGRect, from home: CGRect, to target: CGRect) -> CGRect {
+        guard !home.equalTo(target) else { return frame }
+        func share(_ value: CGFloat, _ free: CGFloat) -> CGFloat { free > 0 ? min(1, max(0, value / free)) : 0.5 }
+        let x = share(frame.minX - home.minX, home.width - frame.width)
+        let y = share(frame.minY - home.minY, home.height - frame.height)
+        let size = CGSize(width: min(frame.width, target.width), height: min(frame.height, target.height))
+        return CGRect(x: (target.minX + x * (target.width - size.width)).rounded(),
+                      y: (target.minY + y * (target.height - size.height)).rounded(), width: size.width, height: size.height)
+    }
+
     /// Prefer side by side on wide displays, stacked on portrait ones. Cascade only if no grid fits.
     static func arranged(minimums: [CGSize], in screen: CGRect) -> [CGRect] {
         guard !minimums.isEmpty else { return [] }
@@ -161,14 +172,36 @@ public final class MiniBoxWindowPolicy: NSObject {
     /// Only explicit opens call showHere. Its temporary Space behavior must not disable the green button.
     public func show(_ window: NSWindow, on screen: NSScreen? = nil) {
         if !window.styleMask.contains(.fullScreen), let placement = windows.object(forKey: window) {
-            fit(window, placement, frame: window.frame, preferred: screen?.visibleFrame)
+            fit(window, placement, frame: frame(for: window, placement, on: screen), preferred: screen?.visibleFrame)
         }
         let behavior = window.collectionBehavior
         window.showHere()
         if behavior.contains(.fullScreenPrimary) { window.collectionBehavior = behavior }
-        if !window.styleMask.contains(.fullScreen), let placement = windows.object(forKey: window) {
-            fit(window, placement, frame: window.frame)
+        guard !window.styleMask.contains(.fullScreen), let placement = windows.object(forKey: window) else { return }
+        let intended = window.frame
+        fit(window, placement, frame: intended)
+        // Activation and the Space switch can move the window after this call returns. Put it back once it settles.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, window.isVisible, !window.styleMask.contains(.fullScreen),
+                  let placement = self.windows.object(forKey: window), window.frame != intended,
+                  !NSScreen.screens.contains(where: { $0.visibleFrame.contains(window.frame) }) else { return }
+            self.fit(window, placement, frame: intended)
         }
+    }
+
+    /// The last frame the user left on that monitor. Without one, the last size at the same relative place.
+    private func frame(for window: NSWindow, _ placement: Placement, on screen: NSScreen?) -> CGRect {
+        let current = window.frame
+        guard let screen, let key = placement.key else { return current }
+        if let saved = UserDefaults.standard.string(forKey: Self.screenKey(key, screen)).map(NSRectFromString),
+           screen.visibleFrame.intersects(saved) { return saved }
+        guard let home = NSScreen.screens.first(where: { $0.visibleFrame.intersects(current) })?.visibleFrame else { return current }
+        return MiniBoxWindowLayout.carried(current, from: home, to: screen.visibleFrame)
+    }
+
+    static func screenKey(_ key: String, _ screen: NSScreen) -> String {
+        let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        return "\(key).screen.\(number?.uint32Value ?? 0)-\(NSStringFromSize(screen.frame.size))"
     }
 
     @objc private func remember(_ notification: Notification) {
@@ -176,6 +209,9 @@ public final class MiniBoxWindowPolicy: NSObject {
               let key = windows.object(forKey: window)?.key, window.isVisible, !window.inLiveResize,
               !window.styleMask.contains(.fullScreen), !window.isMiniaturized, displays == Self.displaySet else { return }
         UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: "\(key).\(displays)")
+        if let screen = window.screen, screen.visibleFrame.contains(window.frame) {
+            UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: Self.screenKey(key, screen))
+        }
     }
 
     @objc private func screensChanged() {
