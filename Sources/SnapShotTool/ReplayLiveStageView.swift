@@ -39,7 +39,7 @@ struct ReplayLiveStageView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 5 / 255, green: 5 / 255, blue: 7 / 255))
+        .background(.miniboxPageCanvas)
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
     }
@@ -52,7 +52,6 @@ private struct RecordingStage: View {
     let onCropFrame: (CGImage) -> Void
     let onOpenInStudio: (CGImage, String) -> Void
     @State private var viewModel = ReplayScrubberViewModel()
-    @State private var sealed = false
 
     var body: some View {
         ReplayScrubberStageView(
@@ -66,56 +65,7 @@ private struct RecordingStage: View {
                 onOpenInStudio(image, "Veto Replay · \(displayName) · \(offset)")
             }
         )
-        .task(id: coordinator.indexRevision) {
-            if !sealed {
-                sealed = true
-                try? await coordinator.sealCurrentSegments()
-            }
-            await refreshFromCoordinator()
-        }
-        .onChange(of: coordinator.settings.minutes, initial: true) { _, minutes in
-            viewModel.recordingStatusLabel = "Gravando 2 fps HEVC · \(minutes) min"
-        }
-        .onDisappear {
-            viewModel.stopPlayback()
-            viewModel.segmentsByDisplay = [:]
-            viewModel.loadCurrentFrame()
-        }
-    }
-
-    private func refreshFromCoordinator() async {
-        let rawSegments = await coordinator.allSegments()
-        guard !Task.isCancelled, coordinator.state == .recording else { return }
-        let displays = coordinator.displays.map { d in
-            ReplayTimelineDisplay(id: CGDirectDisplayID(d.displayID), name: d.name, width: d.width, height: d.height)
-        }
-        var byDisplay: [CGDirectDisplayID: [ReplayTimelineSegment]] = [:]
-        let uuidToCGID = Dictionary(coordinator.displays.map { ($0.id, CGDirectDisplayID($0.displayID)) },
-                                    uniquingKeysWith: { first, _ in first })
-        for seg in rawSegments {
-            guard let cgID = uuidToCGID[seg.displayID] else { continue }
-            byDisplay[cgID, default: []].append(
-                ReplayTimelineSegment(id: seg.id.uuidString, displayID: cgID, url: seg.url, start: seg.start, end: seg.end)
-            )
-        }
-        for key in byDisplay.keys {
-            byDisplay[key]?.sort { $0.start < $1.start }
-        }
-
-        viewModel.displays = displays
-        if viewModel.selectedDisplayID == nil || !displays.contains(where: { $0.id == viewModel.selectedDisplayID }) {
-            viewModel.selectedDisplayID = displays.first?.id
-        }
-        viewModel.segmentsByDisplay = byDisplay
-        viewModel.referenceNow = Date()
-        if let activeID = viewModel.selectedDisplayID,
-           let bounds = ReplayTimelineMath.timelineBounds(segments: byDisplay[activeID] ?? []) {
-            let clamped = min(max(viewModel.selectedTimestamp, bounds.earliest), bounds.latest)
-            if clamped != viewModel.selectedTimestamp { viewModel.previewImage = nil }
-            viewModel.scrub(to: clamped, quality: .fullResolution)
-        } else {
-            viewModel.stopPlayback()
-            viewModel.loadCurrentFrame()
-        }
+        .task { await viewModel.follow(coordinator) }
+        .onDisappear { viewModel.disconnect() }
     }
 }

@@ -137,6 +137,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     let queue: DispatchQueue
     let display: ReplayDisplay
+    let liveFrames = ReplayLiveFrames()
     let segmentDuration: TimeInterval
     private let folder: URL
     private let store: ReplayRingBufferStore
@@ -256,7 +257,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
                 let segID = nextSegmentID
                 nextSegmentID &+= 1
                 if nextSegmentID == 0 { nextSegmentID = 1 }
-                let next = try ReplaySegmentWriter(id: segID, folder: folder, start: now)
+                let next = try ReplaySegmentWriter(id: segID, folder: folder, start: now, liveFrames: liveFrames)
                 activeEncoder.attachWriter(next)
                 writer = next
                 activeWriter = next
@@ -345,6 +346,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     func halt() {
+        liveFrames.halt()
         haltedAt.withLock { if $0 == nil { $0 = Date() } }
     }
 

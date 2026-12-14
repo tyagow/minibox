@@ -449,7 +449,12 @@ final class ReplayHardwareKeyframeDecoder: @unchecked Sendable {
     }
 
     func decodeScrubImage(keyframe: ReplayIndexedKeyframe, maxDimension: CGFloat) -> CGImage? {
-        guard let fmtDesc = CMSampleBufferGetFormatDescription(keyframe.sample) else { return nil }
+        decode(keyframe.sample, maxDimension: maxDimension)
+    }
+
+    func decode(_ sample: CMSampleBuffer, after prefix: ArraySlice<ReplayLiveFrames.Frame> = [],
+                maxDimension: CGFloat) -> CGImage? {
+        guard let fmtDesc = CMSampleBufferGetFormatDescription(sample) else { return nil }
         let dims = CMVideoFormatDescriptionGetDimensions(fmtDesc)
         guard dims.width > 0 && dims.height > 0 else { return nil }
         let codec = CMFormatDescriptionGetMediaSubType(fmtDesc)
@@ -461,9 +466,15 @@ final class ReplayHardwareKeyframeDecoder: @unchecked Sendable {
             }
             let box = DecodeOutputBox()
             let boxPtr = Unmanaged.passUnretained(box).toOpaque()
+            // Only a live P-frame needs its short reference chain. Scrub IDRs
+            // go directly to the original hardware decode path.
+            for frame in prefix {
+                guard VTDecompressionSessionDecodeFrame(session, sampleBuffer: frame.sample,
+                    flags: [._DoNotOutputFrame], frameRefcon: boxPtr, infoFlagsOut: nil) == noErr else { return nil }
+            }
             let status = VTDecompressionSessionDecodeFrame(
                 session,
-                sampleBuffer: keyframe.sample,
+                sampleBuffer: sample,
                 flags: [],
                 frameRefcon: boxPtr,
                 infoFlagsOut: nil
@@ -481,7 +492,7 @@ final class ReplayHardwareKeyframeDecoder: @unchecked Sendable {
             let dstW = max(2, Int((CGFloat(srcW) * scale / 2.0).rounded()) * 2)
             let dstH = max(2, Int((CGFloat(srcH) * scale / 2.0).rounded()) * 2)
 
-            guard let transfer = ensureTransferSession(state: &st),
+            guard scale < 1, let transfer = ensureTransferSession(state: &st),
                   let pool = ensurePixelBufferPool(width: dstW, height: dstH, state: &st) else {
                 var fallback: CGImage?
                 VTCreateCGImageFromCVPixelBuffer(decoded, options: nil, imageOut: &fallback)
@@ -652,6 +663,11 @@ public actor ReplayFrameReader {
         }
         generatorPool.removeAll()
         generatorLRU.removeAll()
+    }
+
+    func decodeLive(_ group: ArraySlice<ReplayLiveFrames.Frame>) -> CGImage? {
+        guard !Task.isCancelled, let last = group.last else { return nil }
+        return ReplayHardwareKeyframeDecoder.shared.decode(last.sample, after: group.dropLast(), maxDimension: 1440)
     }
 
     /// Cancels any currently running scrub extraction.
