@@ -56,7 +56,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         let win = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
                            styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         win.title = "Teatro · \(item.source)"
-        win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
+        win.backgroundColor = NSColor(MiniBoxTheaterGlass.stageMiddle.color)
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))
         host.sizingOptions = []
@@ -149,10 +149,9 @@ private struct TickerTheaterStageView: View {
                         .buttonStyle(.borderedProminent)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(MiniBoxTheme.Obsidian.canvas)
             }
         }
-        .background(MiniBoxTheme.Obsidian.canvas)
+        .background(MiniBoxTheaterGlass.stage)
         .onExitCommand(perform: onClose)
     }
 
@@ -171,7 +170,7 @@ private struct TickerTheaterStageView: View {
         return VStack(spacing: 0) {
             theaterTopBar(for: item)
                 .zIndex(20)
-            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
+            Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
 
             Group {
                 if let parsedSheet = item.interaction?.decisionSheet {
@@ -186,7 +185,7 @@ private struct TickerTheaterStageView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
+            Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
             TickerDock(
                 controller: controller,
                 palette: palette,
@@ -196,7 +195,7 @@ private struct TickerTheaterStageView: View {
             )
             .padding(.horizontal, metrics.space(22))
             .padding(.vertical, metrics.space(12))
-            .background(palette.card)
+            .background(MiniBoxTheaterGlass.band)
         }
         .onAppear {
             controller.talkTarget = .localAI
@@ -240,7 +239,7 @@ private struct TickerTheaterStageView: View {
         }
         .padding(.horizontal, metrics.space(16))
         .frame(height: metrics.controlHeight(44))
-        .background(palette.card)
+        .background(MiniBoxTheaterGlass.band)
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
@@ -268,7 +267,7 @@ private struct TickerTheaterStageView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(width: 1)
+                    Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(width: 1)
 
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -294,7 +293,7 @@ private struct TickerTheaterStageView: View {
                         }
                     }
                     .frame(width: max(340, (proxy.size.width * 0.35).rounded()))
-                    .background(palette.card.opacity(0.65))
+                    .background(MiniBoxTheaterGlass.card)
                 }
             } else {
                 ScrollViewReader { proxy in
@@ -366,7 +365,7 @@ private struct TickerTheaterStageView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if chatVisible {
-                Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(width: 1)
+                Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(width: 1)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: metrics.space(8)) {
                         Image(systemName: "sparkles")
@@ -384,9 +383,9 @@ private struct TickerTheaterStageView: View {
                     }
                     .padding(.horizontal, metrics.space(16))
                     .frame(height: metrics.controlHeight(38))
-                    .background(palette.card)
+                    .background(MiniBoxTheaterGlass.band)
 
-                    Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
+                    Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(height: 1)
 
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -412,7 +411,7 @@ private struct TickerTheaterStageView: View {
                     }
                 }
                 .frame(width: 360)
-                .background(palette.card.opacity(0.70))
+                .background(MiniBoxTheaterGlass.card)
             }
         }
     }
@@ -430,7 +429,7 @@ private struct TickerTheaterStageView: View {
             .padding(metrics.space(16))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(width: 1)
+            Rectangle().fill(MiniBoxTheaterGlass.hairline).frame(width: 1)
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -456,7 +455,7 @@ private struct TickerTheaterStageView: View {
                 }
             }
             .frame(width: 390)
-            .background(palette.card.opacity(0.65))
+            .background(MiniBoxTheaterGlass.card)
         }
     }
 
@@ -468,7 +467,9 @@ private struct TickerTheaterStageView: View {
             title: controller.engine.cleanLayer1Title(for: item, followsThread: false),
             body: combinedBody(for: item)
         )
-        return ScrollViewReader { proxy in
+        // The stage gets the whole first screen; evidence cards and the conversation follow below it.
+        return GeometryReader { viewport in
+        ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: metrics.space(18)) {
                     MiniBoxVisualCanvasView(
@@ -495,6 +496,8 @@ private struct TickerTheaterStageView: View {
                             draft.inputText = prefix.isEmpty ? quote : (prefix + "\n" + quote)
                         }
                     )
+                    .frame(height: max(0, viewport.size.height))
+                    Group {
                     if item.visual != nil || item.interaction?.blocks.contains(where: { !$0.isInput }) == true {
                         TickerDynamicCardView(
                             item: item,
@@ -516,8 +519,12 @@ private struct TickerTheaterStageView: View {
                     TickerConversationView(controller: controller, palette: palette, item: item)
                         .padding(.horizontal, metrics.space(6))
                         .id(Self.talkEnd)
+                    }
+                    .padding(.horizontal, metrics.space(18))
+                    .frame(maxWidth: MiniBoxTheaterType.maxStageWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(metrics.space(18))
+                .padding(.bottom, metrics.space(18))
             }
             .task(id: controller.talkSize(item)) {
                 guard controller.talkSize(item) > 0 else { return }
@@ -525,6 +532,7 @@ private struct TickerTheaterStageView: View {
                 guard !Task.isCancelled else { return }
                 proxy.scrollTo(Self.talkEnd, anchor: .bottom)
             }
+        }
         }
     }
 

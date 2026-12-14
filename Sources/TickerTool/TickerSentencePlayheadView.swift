@@ -125,7 +125,7 @@ struct TickerSentencePlayheadView: View {
                 .onKeyPress(.rightArrow) { selected = min(count - 1, displayed + 1); preview(nil); return .handled }
                 .accessibilityLabel("Frase \(displayed + 1) de \(count)")
             }
-            Text(verbatim: segments[displayed].sentence)
+            Text(verbatim: MiniBoxPlainText.line(segments[displayed].sentence))
                 .textSelection(.enabled)
                 .padding(.vertical, metrics.space(6))
                 .background {

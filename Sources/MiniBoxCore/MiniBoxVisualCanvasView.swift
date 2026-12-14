@@ -49,6 +49,66 @@ enum MiniBoxVisualCanvasPalette {
     }
 }
 
+// MARK: - Theater glass
+
+/// The Radar glass, opaque, so the stage reads the same over any desktop and from 1 m away.
+/// Cards are deep navy glass; every Obsidian ink keeps its contrast on them (`VisualCanvasRenderTests`).
+public enum MiniBoxTheaterGlass {
+    public typealias SRGB = MiniBoxTheme.SRGB
+    /// The three stops of the Radar pane, without the desktop behind them.
+    public static let stageTop = SRGB(r: 0.118, g: 0.161, b: 0.298)     // #1E294C
+    public static let stageMiddle = SRGB(r: 0.098, g: 0.102, b: 0.212)  // #191A36
+    public static let stageBottom = SRGB(r: 0.055, g: 0.090, b: 0.153)  // #0E1727
+    /// Readable glass panels on the stage.
+    public static let cardSRGB = SRGB(r: 0.047, g: 0.078, b: 0.137)     // #0C1423
+    public static let cardOpacity = 0.72
+    /// Top bar and dock: a darker band so the controls stay calm.
+    public static let bandSRGB = SRGB(r: 0.039, g: 0.059, b: 0.106)     // #0A0F1B
+    public static let bandOpacity = 0.82
+    /// Secondary text placed straight on the stage gradient.
+    public static let stageMuted = SRGB(r: 0.81, g: 0.85, b: 0.92)      // #CFD9EB
+    public static let ink = SRGB(r: 1, g: 1, b: 1)
+
+    public static var stage: LinearGradient {
+        LinearGradient(colors: [stageTop.color, stageMiddle.color, stageBottom.color], startPoint: .top, endPoint: .bottom)
+    }
+    public static var card: Color { cardSRGB.color.opacity(cardOpacity) }
+    public static var band: Color { bandSRGB.color.opacity(bandOpacity) }
+    public static var rim: LinearGradient {
+        LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)
+    }
+    public static let hairline = Color.white.opacity(0.12)
+
+    /// A card over the lightest stage stop, as the eye sees it: the worst case for light inks.
+    public static var cardOnStage: SRGB { blend(cardSRGB, over: stageTop, opacity: cardOpacity) }
+    public static var bandOnStage: SRGB { blend(bandSRGB, over: stageTop, opacity: bandOpacity) }
+
+    static func blend(_ top: SRGB, over base: SRGB, opacity: Double) -> SRGB {
+        SRGB(r: top.r * opacity + base.r * (1 - opacity),
+             g: top.g * opacity + base.g * (1 - opacity),
+             b: top.b * opacity + base.b * (1 - opacity))
+    }
+}
+
+/// Theater type grows with the stage, so a large window never shows small text.
+public struct MiniBoxTheaterType: Equatable, Sendable {
+    /// Headline size before the user's text scale.
+    public let title: CGFloat
+    /// Reading size of sentences before the user's text scale.
+    public let body: CGFloat
+    /// Multiplier for charts and tables drawn at card sizes.
+    public let boost: CGFloat
+    /// The stage stays centered past this width so lines stay readable.
+    public static let maxStageWidth: CGFloat = 1_680
+
+    public static func make(width: CGFloat) -> Self {
+        let w = width.isFinite ? max(0, min(width, maxStageWidth)) : 0
+        let title = min(40, max(26, (w / 46).rounded()))
+        let body = min(22, max(17, (w / 82 * 2).rounded() / 2))
+        return .init(title: title, body: body, boost: body / MiniBoxScaleMetrics.Style.body.rawValue)
+    }
+}
+
 // MARK: - Pure helpers
 
 /// Deterministic placement of up to N blocks on the 4 Obsidian grids. Narrow widths always stack, so nothing clips.
@@ -211,6 +271,7 @@ public struct MiniBoxVisualCanvasView: View {
     private let onAskFollowUp: ((String) -> Void)?
 
     @State private var width: CGFloat = 0
+    @State private var stageHeight: CGFloat = 0
     @State private var selected: SpanRef?
     @State private var hovered: SpanRef?
 
@@ -267,7 +328,7 @@ public struct MiniBoxVisualCanvasView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: metrics.space(3)) {
-            Text(spec.headline)
+            Text(MiniBoxPlainText.line(spec.headline))
                 .font(metrics.font(.headline))
                 .foregroundStyle(P.ink.color)
                 .fixedSize(horizontal: false, vertical: true)
@@ -311,44 +372,79 @@ public struct MiniBoxVisualCanvasView: View {
         return (inner - rail, rail)
     }
 
+    private var theaterType: MiniBoxTheaterType { .make(width: width) }
+    private var stageWidth: CGFloat { min(width, MiniBoxTheaterType.maxStageWidth) }
+
     private var theater: some View {
-        let split = Self.theaterSplit(width: width, padding: theaterPadding, gap: metrics.space(22), text: metrics.text)
-        return VStack(alignment: .leading, spacing: metrics.space(16)) {
-            theaterTopBar
+        let type = theaterType
+        let split = Self.theaterSplit(width: stageWidth, padding: theaterPadding, gap: metrics.space(22), text: metrics.text)
+        return VStack(alignment: .leading, spacing: metrics.space(18)) {
+            theaterTopBar(type)
             if let split {
                 HStack(alignment: .top, spacing: metrics.space(22)) {
-                    ScrollView(.vertical) { grid(width: split.canvas, boost: Self.theaterBoost).padding(.bottom, metrics.space(8)) }
+                    ScrollView(.vertical) { stageColumn(width: split.canvas, boost: type.boost).padding(.bottom, metrics.space(8)) }
                         .frame(width: split.canvas)
                     ScrollView(.vertical) { proofRail }
                         .frame(width: split.rail)
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             } else {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: metrics.space(16)) {
-                        grid(width: max(0, width - theaterPadding * 2), boost: Self.theaterBoost)
-                        proofRail
-                    }
+                // Narrow or portrait: the reading fills the stage and the proof stays pinned below it.
+                let inner = max(0, stageWidth - theaterPadding * 2)
+                VStack(alignment: .leading, spacing: metrics.space(16)) {
+                    ScrollView(.vertical) { stageColumn(width: inner, boost: type.boost).padding(.bottom, metrics.space(8)) }
+                        .frame(maxHeight: .infinity)
+                    ScrollView(.vertical) { proofRail }
+                        .frame(height: Self.pinnedRailHeight(stage: stageHeight))
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             }
         }
         .padding(theaterPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(P.canvas.color)
+        .frame(maxWidth: MiniBoxTheaterType.maxStageWidth, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { stageHeight = $0 }
+        .background(MiniBoxTheaterGlass.stage)
         .animation(motion, value: proofSpan)
     }
 
-    private var theaterTopBar: some View {
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
+    /// A chart alone leaves the stage empty and hides the words; the report follows it, read as sentences.
+    static func trailingReading(for spec: VisualSceneSpec, document: IndexedSourceDocument) -> EvidenceClaimsSpec? {
+        let hasSentences = spec.blocks.contains { if case .evidenceClaims = $0.kind { true } else { false } }
+        guard !hasSentences else { return nil }
+        let reading = EvidenceClaimsSpec.reading(document)
+        return reading.claims.count >= 2 ? reading : nil
+    }
+
+    private func stageColumn(width: CGFloat, boost: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: gap) {
+            grid(width: width, boost: boost)
+            if let reading = Self.trailingReading(for: spec, document: document) {
+                blockCard(.evidenceClaims(reading), width: width, title: "O relatório")
+                    .environment(\.miniboxScale, MiniBoxScaleMetrics(text: metrics.text * boost, density: metrics.density))
+            }
+        }
+    }
+
+    /// The pinned proof takes about a third of a tall stage, never less than a few lines.
+    static func pinnedRailHeight(stage: CGFloat) -> CGFloat {
+        guard stage.isFinite, stage > 0 else { return 220 }
+        return min(420, max(180, (stage * 0.32).rounded()))
+    }
+
+    private func theaterTopBar(_ type: MiniBoxTheaterType) -> some View {
+        VStack(alignment: .leading, spacing: metrics.space(12)) {
             HStack(alignment: .top, spacing: metrics.space(14)) {
-                VStack(alignment: .leading, spacing: metrics.space(3)) {
-                    Text(spec.headline)
-                        .font(metrics.font(20, weight: .semibold))
-                        .foregroundStyle(P.ink.color)
+                VStack(alignment: .leading, spacing: metrics.space(6)) {
+                    Text(MiniBoxPlainText.line(spec.headline))
+                        .font(metrics.font(type.title, weight: .semibold))
+                        .foregroundStyle(MiniBoxTheaterGlass.ink.color)
                         .fixedSize(horizontal: false, vertical: true)
                     if let cue = spec.whisperCue, !cue.isEmpty {
-                        Text(cue).font(metrics.font(.callout)).foregroundStyle(P.muted.color)
+                        Text(MiniBoxPlainText.line(cue))
+                            .font(metrics.font(type.body))
+                            .foregroundStyle(MiniBoxTheaterGlass.stageMuted.color)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -422,14 +518,14 @@ public struct MiniBoxVisualCanvasView: View {
         }
         .padding(metrics.space(16))
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusLG, style: .continuous).fill(P.card.color))
-        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusLG, style: .continuous).strokeBorder(P.hairline, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusLG, style: .continuous).fill(MiniBoxTheaterGlass.card))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusLG, style: .continuous).strokeBorder(MiniBoxTheaterGlass.rim, lineWidth: 1))
     }
 
     private func railSection<Content: View>(_ title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             Label(title, systemImage: symbol)
-                .font(metrics.font(.micro).weight(.semibold))
+                .font(metrics.font(.caption).weight(.semibold))
                 .tracking(0.85)
                 .textCase(.uppercase)
                 .foregroundStyle(P.muted.color)
@@ -483,7 +579,7 @@ public struct MiniBoxVisualCanvasView: View {
                     Text("A conta não fecha").font(metrics.font(.callout).weight(.semibold))
                     Spacer(minLength: metrics.space(6))
                     Text(MiniBoxVisualCanvasFormat.reference(item.span, in: document))
-                        .font(metrics.font(.micro).monospaced()).foregroundStyle(P.muted.color)
+                        .font(metrics.font(.micro)).monospacedDigit().foregroundStyle(P.muted.color)
                 }
                 .foregroundStyle(token.foregroundColor)
                 Text("relatado \(item.claimed) · calculado \(item.computed) de \(item.expression)")
@@ -522,7 +618,7 @@ public struct MiniBoxVisualCanvasView: View {
                 }
                 Spacer(minLength: metrics.space(6))
                 Text(MiniBoxVisualCanvasFormat.reference(item.span, in: document))
-                    .font(metrics.font(.micro).monospaced()).foregroundStyle(P.muted.color)
+                    .font(metrics.font(.micro)).monospacedDigit().foregroundStyle(P.muted.color)
             }
             .padding(metrics.space(10))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -595,9 +691,10 @@ public struct MiniBoxVisualCanvasView: View {
         }
     }
 
-    private func blockCard(_ kind: VisualBlockKind, width: CGFloat) -> some View {
+    private func blockCard(_ kind: VisualBlockKind, width: CGFloat, title: String? = nil) -> some View {
         let pad = metrics.space(14)
-        let head = Self.title(for: kind)
+        let base = Self.title(for: kind)
+        let head = (title: title ?? base.title, symbol: base.symbol, caption: base.caption)
         let inner = max(0, width - pad * 2)
         return VStack(alignment: .leading, spacing: metrics.space(12)) {
             HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
@@ -612,8 +709,10 @@ public struct MiniBoxVisualCanvasView: View {
         }
         .padding(pad)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous).fill(P.card.color))
-        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous).strokeBorder(P.hairline, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
+            .fill(isTheaterMode ? MiniBoxTheaterGlass.card : P.card.color))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusMD, style: .continuous)
+            .strokeBorder(isTheaterMode ? AnyShapeStyle(MiniBoxTheaterGlass.rim) : AnyShapeStyle(P.hairline), lineWidth: 1))
     }
 
     @ViewBuilder private func blockBody(_ kind: VisualBlockKind, width: CGFloat) -> some View {
@@ -841,12 +940,20 @@ struct CanvasSourceProof: View {
     let accent: Color
     let context: Int
 
+    /// Context lines with something to read; the proven lines always stay.
+    static func readableLines(_ lines: [String], first: Int, last: Int, span: SpanRef) -> [Int] {
+        guard first <= last else { return [] }
+        return (first...last).filter { n in
+            (n >= span.startLine && n <= span.endLine) || !MiniBoxPlainText.isDecorative(lines[n - 1])
+        }
+    }
+
     var body: some View {
         let message = document.messages.first { $0.index == span.msg }
         VStack(alignment: .leading, spacing: metrics.space(6)) {
             HStack(spacing: metrics.space(6)) {
                 Text(MiniBoxVisualCanvasFormat.reference(span, in: document))
-                    .font(metrics.font(.micro).monospaced()).foregroundStyle(P.muted.color)
+                    .font(metrics.font(.caption)).monospacedDigit().foregroundStyle(P.muted.color)
                 if message?.isAfterLastSeen == true {
                     Text("novo").font(metrics.font(.micro).weight(.semibold)).foregroundStyle(P.amber.color)
                 }
@@ -854,14 +961,15 @@ struct CanvasSourceProof: View {
             if let message, span.startLine >= 1, span.endLine <= message.lines.count {
                 let first = max(1, span.startLine - context), last = min(message.lines.count, span.endLine + context)
                 VStack(alignment: .leading, spacing: metrics.space(3)) {
-                    ForEach(first...last, id: \.self) { n in
+                    ForEach(Self.readableLines(message.lines, first: first, last: last, span: span), id: \.self) { n in
                         let isOn = n >= span.startLine && n <= span.endLine
+                        let plain = MiniBoxPlainText.line(message.lines[n - 1])
                         HStack(alignment: .firstTextBaseline, spacing: metrics.space(8)) {
-                            Text("\(n)").font(metrics.font(.micro).monospaced()).monospacedDigit()
+                            Text("\(n)").font(metrics.font(.caption)).monospacedDigit()
                                 .foregroundStyle(P.muted.color)
                                 .frame(minWidth: metrics.space(18), alignment: .trailing)
-                            Text(message.lines[n - 1].isEmpty ? " " : message.lines[n - 1])
-                                .font(metrics.font(.mono))
+                            Text(plain.isEmpty ? " " : plain)
+                                .font(metrics.font(.body))
                                 .foregroundStyle(isOn ? P.ink.color : P.muted.color)
                                 .lineLimit(context == 0 ? 2 : 4)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -914,14 +1022,14 @@ struct DeltaStripBlock: View {
                     VStack(alignment: .leading, spacing: metrics.space(1)) {
                         Text("antes").font(metrics.font(.micro)).foregroundStyle(P.muted.color)
                         Text(MiniBoxVisualCanvasFormat.display(tile.baseline))
-                            .font(metrics.font(15, weight: .medium, design: .monospaced)).monospacedDigit()
+                            .font(metrics.font(15, weight: .medium)).monospacedDigit()
                             .foregroundStyle(P.muted.color).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     Image(systemName: "arrow.right").font(metrics.font(.caption)).foregroundStyle(P.muted.color)
                     VStack(alignment: .leading, spacing: metrics.space(1)) {
                         Text("agora").font(metrics.font(.micro)).foregroundStyle(P.muted.color)
                         Text(MiniBoxVisualCanvasFormat.display(tile.now))
-                            .font(metrics.font(20, weight: .semibold, design: .monospaced)).monospacedDigit()
+                            .font(metrics.font(20, weight: .semibold)).monospacedDigit()
                             .foregroundStyle(P.ink.color).lineLimit(1).minimumScaleFactor(0.8)
                     }
                 }
@@ -1244,8 +1352,8 @@ struct QuadrantBlock: View {
                     .font(metrics.font(.mono)).monospacedDigit().foregroundStyle(P.ink.color)
                     .fixedSize(horizontal: false, vertical: true)
                 if let line = ctx.document.slice(for: p.x.span) {
-                    Text("\(MiniBoxVisualCanvasFormat.reference(p.x.span, in: ctx.document)): “\(line.trimmingCharacters(in: .whitespaces))”")
-                        .font(metrics.font(.caption).monospaced()).foregroundStyle(P.muted.color).lineLimit(2)
+                    Text("\(MiniBoxVisualCanvasFormat.reference(p.x.span, in: ctx.document)): “\(MiniBoxPlainText.line(line))”")
+                        .font(metrics.font(.caption)).foregroundStyle(P.muted.color).lineLimit(2)
                 }
             } else {
                 Text("Passe o cursor ou toque em um ponto para ver os valores exatos e a linha de origem.")
@@ -1322,7 +1430,7 @@ struct StageSpineBlock: View {
                 Text(stage.name).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(P.ink.color).lineLimit(2)
                 if let load = stage.load {
                     Text(MiniBoxVisualCanvasFormat.display(load))
-                        .font(metrics.font(18, weight: .semibold, design: .monospaced)).monospacedDigit()
+                        .font(metrics.font(18, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(isPeak ? warm.foregroundColor : P.ink.color)
                         .lineLimit(1).minimumScaleFactor(0.75)
                 } else {
@@ -1376,7 +1484,7 @@ struct FlowGraphBlock: View {
                         Text(edge.to).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(P.ink.color)
                         Spacer(minLength: metrics.space(6))
                         Text(MiniBoxVisualCanvasFormat.reference(edge.span, in: ctx.document))
-                            .font(metrics.font(.micro).monospaced()).foregroundStyle(P.muted.color)
+                            .font(metrics.font(.micro)).monospacedDigit().foregroundStyle(P.muted.color)
                     }
                     .lineLimit(1)
                     .padding(.horizontal, metrics.space(10))
@@ -1420,10 +1528,15 @@ struct EvidenceClaimsBlock: View {
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             if count > 0 {
                 scrubber(count: count, current: current)
-                CanvasFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
-                    ForEach(Array(Self.visibleRange(count: count, index: current)), id: \.self) { i in pill(i, isOn: i == current) }
+                if ctx.isTheater {
+                    // The stage has room: read every sentence in order, the current one marked. Its source sits in the proof rail.
+                    readingList(current: current)
+                } else {
+                    CanvasFlowLayout(spacing: metrics.space(6), lineSpacing: metrics.space(6)) {
+                        ForEach(Array(Self.visibleRange(count: count, index: current)), id: \.self) { i in pill(i, isOn: i == current) }
+                    }
+                    proof(spec.claims[current])
                 }
-                proof(spec.claims[current])
             }
         }
         .focusable()
@@ -1494,13 +1607,69 @@ struct EvidenceClaimsBlock: View {
         }
     }
 
+    /// About 80 characters per line at the current reading size.
+    static func readingWidth(body: CGFloat) -> CGFloat { (body * 46).rounded() }
+
+    private func readingList(current: Int) -> some View {
+        let body = MiniBoxScaleMetrics.Style.body.rawValue
+        return VStack(alignment: .leading, spacing: metrics.space(2)) {
+            ForEach(Array(spec.claims.enumerated()), id: \.offset) { i, claim in
+                readingRow(i, claim: claim, isOn: i == current, body: body)
+            }
+        }
+        .frame(maxWidth: Self.readingWidth(body: body * metrics.text), alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Frases do relatório")
+    }
+
+    private func readingRow(_ i: Int, claim: EvidenceClaimsSpec.Claim, isOn: Bool, body: CGFloat) -> some View {
+        let role = claim.role
+        let heading: Bool = if case .heading = role { true } else { false }
+        let size = heading ? (body * 1.22).rounded() : body
+        return Button { go(i) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: metrics.space(10)) {
+                switch role {
+                case .bullet:
+                    Circle().fill(P.muted.color).frame(width: 5 * metrics.text, height: 5 * metrics.text)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 * metrics.text }
+                case .quote:
+                    Rectangle().fill(P.muted.color.opacity(0.7)).frame(width: 2)
+                default:
+                    EmptyView()
+                }
+                Text(claim.displayText)
+                    .font(metrics.font(size, weight: heading ? .semibold : (isOn ? .medium : .regular)))
+                    .foregroundStyle(claim.isUnsupported ? P.amber.color : P.ink.color)
+                    .lineSpacing(metrics.space(3))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, metrics.space(heading ? 8 : 5))
+            .padding(.horizontal, metrics.space(12))
+            .padding(.top, heading && i > 0 ? metrics.space(10) : 0)
+            .background(alignment: .leading) {
+                if isOn {
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous).fill(ctx.accent.opacity(0.16))
+                        Rectangle().fill(ctx.accent).frame(width: 3)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { ctx.hover(claim.span, $0) }
+        .accessibilityLabel(claim.displayText)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
     private func pill(_ i: Int, isOn: Bool) -> some View {
         let claim = spec.claims[i]
         let tag = Self.tag(for: claim)
         return Button { go(i) } label: {
             HStack(spacing: metrics.space(5)) {
                 Circle().fill(MiniBoxVisualCanvasPalette.badge(for: tag).foreground.color).frame(width: 6, height: 6)
-                Text(claim.quote.trimmingCharacters(in: .whitespaces))
+                Text(claim.displayText)
                     .font(metrics.font(.caption).weight(isOn ? .semibold : .regular))
                     .foregroundStyle(isOn ? P.ink.color : P.muted.color)
                     .lineLimit(1).truncationMode(.tail)
@@ -1514,14 +1683,14 @@ struct EvidenceClaimsBlock: View {
         .buttonStyle(.plain)
         .fixedSize()
         .onHover { ctx.hover(claim.span, $0) }
-        .accessibilityLabel("\(MiniBoxVisualCanvasPalette.badge(for: tag).label): \(claim.quote)")
+        .accessibilityLabel("\(MiniBoxVisualCanvasPalette.badge(for: tag).label): \(claim.displayText)")
     }
 
     private func proof(_ claim: EvidenceClaimsSpec.Claim) -> some View {
-        let line = ctx.document.slice(for: claim.span) ?? claim.quote
+        let line = MiniBoxPlainText.text(ctx.document.slice(for: claim.span) ?? claim.quote)
         var text = AttributedString(line)
         text.foregroundColor = P.muted.color
-        if let range = text.range(of: claim.quote) {
+        if let range = text.range(of: claim.displayText) {
             text[range].foregroundColor = P.ink.color
             text[range].backgroundColor = ctx.accent.opacity(0.22)
         }
@@ -1529,14 +1698,14 @@ struct EvidenceClaimsBlock: View {
             HStack(spacing: metrics.space(6)) {
                 CanvasEpistemicPill(tag: Self.tag(for: claim))
                 Text(MiniBoxVisualCanvasFormat.reference(claim.span, in: ctx.document))
-                    .font(metrics.font(.micro).monospaced()).foregroundStyle(P.muted.color)
+                    .font(metrics.font(.caption)).monospacedDigit().foregroundStyle(P.muted.color)
                 Spacer(minLength: metrics.space(6))
                 if let onAsk, let prompt = MiniBoxVisualCanvasFormat.followUpPrompt(for: claim.span, in: ctx.document) {
                     CanvasPillButton(title: "Perguntar sobre esta frase", symbol: "bubble.left", style: .action(.secondary),
                                      iconOnly: true) { onAsk(prompt) }
                 }
             }
-            Text(text).font(metrics.font(.mono)).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(metrics.font(.body)).lineSpacing(metrics.space(3)).fixedSize(horizontal: false, vertical: true)
         }
         .padding(metrics.space(10))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1549,7 +1718,7 @@ struct EvidenceClaimsBlock: View {
 
 // MARK: - Dedicated Visual Canvas Theater Window (Shared by Chat & Core Consumers)
 
-/// Dedicated Obsidian widescreen NSWindow host for `MiniBoxVisualCanvasView(isTheaterMode: true)`.
+/// Dedicated Radar glass widescreen NSWindow host for `MiniBoxVisualCanvasView(isTheaterMode: true)`.
 /// Lives in `MiniBoxCore` so `PrismTool` (Chat) can open a true 65/35 widescreen Theater window
 /// without violating R01/R02 module isolation or squeezing inside the 690pt chat column.
 @MainActor
@@ -1613,7 +1782,7 @@ public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDeleg
         let win = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
                            styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         win.title = "Teatro · \(title)"
-        win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
+        win.backgroundColor = NSColor(MiniBoxTheaterGlass.stageMiddle.color)
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))
         host.sizingOptions = []
@@ -1711,38 +1880,37 @@ private struct MiniBoxVisualTheaterStageRoot: View {
             }
             .padding(.horizontal, metrics.space(16))
             .frame(height: metrics.controlHeight(44))
-            .background(P.card.color)
+            .background(MiniBoxTheaterGlass.band)
             .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
 
             Rectangle().fill(P.hairline).frame(height: 1)
 
-            ScrollView {
-                MiniBoxVisualCanvasView(
-                    spec: history.current.spec,
-                    document: history.current.document,
-                    activeLens: history.current.activeLens,
-                    canUndoReframe: history.canUndo,
-                    isTheaterMode: true,
-                    accent: accent,
-                    onSelectLens: { lens in
-                        var updated = history
-                        updated.selectLens(lens)
-                        history = updated
-                        onUpdateHistory(updated)
-                    },
-                    onUndoReframe: {
-                        var updated = history
-                        _ = updated.undo()
-                        history = updated
-                        onUpdateHistory(updated)
-                    },
-                    onToggleTheater: nil,
-                    onAskFollowUp: onAskFollowUp
-                )
-                .padding(metrics.space(20))
-            }
+            MiniBoxVisualCanvasView(
+                spec: history.current.spec,
+                document: history.current.document,
+                activeLens: history.current.activeLens,
+                canUndoReframe: history.canUndo,
+                isTheaterMode: true,
+                accent: accent,
+                onSelectLens: { lens in
+                    var updated = history
+                    updated.selectLens(lens)
+                    history = updated
+                    onUpdateHistory(updated)
+                },
+                onUndoReframe: {
+                    var updated = history
+                    _ = updated.undo()
+                    history = updated
+                    onUpdateHistory(updated)
+                },
+                onToggleTheater: nil,
+                onAskFollowUp: onAskFollowUp
+            )
+            // The stage scrolls its own columns; an outer scroll view would collapse it to its content height.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(MiniBoxTheme.Obsidian.canvas)
+        .background(MiniBoxTheaterGlass.stage)
         .onExitCommand(perform: onClose)
     }
 }

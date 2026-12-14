@@ -686,14 +686,16 @@ struct TickerReadingView: View {
     /// "Frases" lens: the sender's own sentences, one per line, in reading order.
     private var sentencesLens: some View {
         VStack(alignment: .leading, spacing: metrics.space(8)) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+            // Markdown markers stay in the source; the reader sees the sentence only.
+            let readable = segments.map { MiniBoxPlainText.line($0.sentence) }.filter { !$0.isEmpty }
+            ForEach(Array(readable.enumerated()), id: \.offset) { index, sentence in
                 HStack(alignment: .firstTextBaseline, spacing: metrics.space(10)) {
                     Text("\(index + 1)")
-                        .font(metrics.font(11.5, weight: .semibold, design: .monospaced))
+                        .font(metrics.font(11.5, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(palette.tertiaryText)
                         .frame(minWidth: metrics.space(16), alignment: .trailing)
-                    Text(segment.sentence)
+                    Text(sentence)
                         .font(metrics.font(14, weight: .regular))
                         .foregroundStyle(palette.primaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -717,7 +719,7 @@ struct TickerReadingView: View {
                 Text(Self.proofFieldLabel(anchor.field))
                     .font(metrics.font(11, weight: .semibold))
                     .foregroundStyle(palette.tertiaryText)
-                Text(verbatim: anchor.quote)
+                Text(verbatim: MiniBoxPlainText.line(anchor.quote))
                     .font(metrics.font(13.5, weight: .medium))
                     .foregroundStyle(palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -731,7 +733,7 @@ struct TickerReadingView: View {
         .clipShape(shape)
         .transition(.opacity)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Trecho de origem: \(anchor.quote)")
+        .accessibilityLabel("Trecho de origem: \(MiniBoxPlainText.line(anchor.quote))")
     }
 
     static func proofFieldLabel(_ field: SentenceProofAnchor.Field) -> String {
