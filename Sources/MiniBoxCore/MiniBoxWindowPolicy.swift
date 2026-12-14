@@ -141,9 +141,13 @@ public final class MiniBoxWindowPolicy: NSObject {
         window.minSize = minimum
     }
 
+    func savedFrame(for key: String) -> CGRect? {
+        UserDefaults.standard.string(forKey: "\(key).\(displays)").map(NSRectFromString)
+    }
+
     private func restore(_ window: NSWindow, _ placement: Placement) {
         guard !window.styleMask.contains(.fullScreen) else { return }
-        let saved = placement.key.flatMap { UserDefaults.standard.string(forKey: "\($0).\(displays)") }.map(NSRectFromString)
+        let saved = placement.key.flatMap { savedFrame(for: $0) }
         fit(window, placement, frame: saved ?? window.frame)
     }
 
