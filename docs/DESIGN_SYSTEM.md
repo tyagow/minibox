@@ -218,6 +218,8 @@ Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema
   the popover shell, `.miniBoxPopoverGlass()`, `.miniAppFloatingCard`, the toast, the Chat search panel, the slash menu and the
   Radar panes. Inside a window that already has a blur, pass `blurs: false`. The main window's `MainGlassBackdrop` reads the same level.
   Because the body reads the store, an open window changes when the setting changes, with no reopen.
+- **Replay** wears the main window glass like every place (its header was a black strip before 2026-12-14). Its bars and its
+  short states (off, waiting, failed) sit on `GlassShell.card`, so their words stay legible at every step.
 - **Reduce Transparency** (macOS Accessibility) forces Sólido. The picker is then disabled and says why.
 - **Contrast.** Every ink (primary, secondary, tertiary, filtered) stays at 4.5:1 or more over a white and a black desktop at every
   step, on the pane, the popover and the main-window card. `MiniBoxAppearanceTests` checks each step.
