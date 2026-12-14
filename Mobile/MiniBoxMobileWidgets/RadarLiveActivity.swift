@@ -35,7 +35,7 @@ struct RadarLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(RadarFormat.age(state.updatedAt))
+                    Text(state.age())
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(MobileObsidian.muted)
                 }
@@ -69,15 +69,6 @@ struct RadarLiveActivity: Widget {
             .widgetURL(Self.openURL)
             .keylineTint(MobileObsidian.emerald)
         }
-    }
-}
-
-private enum RadarFormat {
-    static func age(_ date: Date) -> String {
-        let seconds = max(0, Date.now.timeIntervalSince(date))
-        if seconds < 45 { return "agora" }
-        if seconds < 3_600 { return "\(Int(seconds / 60)) min" }
-        return "\(Int(seconds / 3_600)) h"
     }
 }
 
@@ -117,6 +108,7 @@ private struct RadarCompactCount: View {
 private struct RadarLockScreenView: View {
     let state: RadarActivityAttributes.ContentState
     let isStale: Bool
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         HStack(alignment: .center, spacing: MobileObsidian.Spacing.md) {
@@ -129,7 +121,7 @@ private struct RadarLockScreenView: View {
                     Text("Atualize o Radar")
                         .font(.headline)
                         .foregroundStyle(MobileObsidian.amber)
-                    Text("Última leitura há \(RadarFormat.age(state.updatedAt))")
+                    Text("Última leitura há \(state.age())")
                         .font(.subheadline)
                         .foregroundStyle(MobileObsidian.muted)
                 } else if state.hideCounts {
@@ -139,16 +131,19 @@ private struct RadarLockScreenView: View {
                     Text(state.decisionsLine)
                         .font(.headline)
                         .foregroundStyle(state.pendingDecisions > 0 ? MobileObsidian.amber : MobileObsidian.ink)
-                    Text("\(state.agentsLine) · \(RadarFormat.age(state.updatedAt))")
+                    Text("\(state.agentsLine) · \(state.age())")
                         .font(.subheadline)
                         .foregroundStyle(MobileObsidian.muted)
                 }
             }
             Spacer(minLength: 0)
-            Text("MiniBox")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(MobileObsidian.muted)
+            if !type.isAccessibilitySize {
+                Text("Veto")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(MobileObsidian.muted)
+            }
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(MobileObsidian.Spacing.md)
         .accessibilityElement(children: .combine)
     }

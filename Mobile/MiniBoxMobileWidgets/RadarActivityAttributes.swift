@@ -40,6 +40,13 @@ public struct RadarActivityAttributes: ActivityAttributes {
 public extension RadarActivityAttributes.ContentState {
     static let freshnessWindow: TimeInterval = 120
 
+    func age(now: Date = .now) -> String {
+        let seconds = now.timeIntervalSince(updatedAt)
+        if seconds < 60 { return "agora" }
+        if seconds < 3_600 { return "\(Int(seconds / 60)) min" }
+        return "\(Int(seconds / 3_600)) h"
+    }
+
     /// "1 decisão aguarda" / "2 decisões aguardam" / "Nenhuma decisão".
     var decisionsLine: String {
         switch pendingDecisions {

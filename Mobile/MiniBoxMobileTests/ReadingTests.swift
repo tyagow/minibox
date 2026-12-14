@@ -40,3 +40,11 @@ import Testing
     #expect(rows.count == 2 && rows.first?.count == 2)
     #expect(marker == "•" && String(text.characters) == "Pronto para revisar")
 }
+
+@Test func liveActivityNeverShowsZeroMinutes() {
+    let now = Date()
+    let state = RadarActivityAttributes.ContentState(pendingDecisions: 1, activeAgents: 2,
+        updatedAt: now, staleAt: now.addingTimeInterval(120))
+    #expect(state.age(now: now.addingTimeInterval(59)) == "agora")
+    #expect(state.age(now: now.addingTimeInterval(60)) == "1 min")
+}
