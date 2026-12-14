@@ -54,7 +54,9 @@ struct SettingsHome: View {
                 .foregroundStyle(results == nil ? navigation.pane.color : SettingsLook.muted)
                 .frame(width: 22 * scale.text)
             Text(results == nil ? navigation.pane.title : "Ajustes").font(scale.font(15, weight: .semibold)).lineLimit(1)
-            Text(headline(entries, results)).font(scale.font(.body)).foregroundStyle(SettingsLook.muted).lineLimit(1)
+            if let line = Self.headline(results) {
+                Text(line).font(scale.font(.body)).foregroundStyle(SettingsLook.muted).lineLimit(1)
+            }
             Spacer(minLength: scale.space(10))
             searchField
         }
@@ -63,8 +65,10 @@ struct SettingsHome: View {
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
     }
 
-    private func headline(_ entries: [SettingEntry], _ results: [SettingEntry]?) -> String {
-        guard let results else { return context.summary(navigation.pane, entries).text }
+    /// The pane's status already shows in its sidebar row, so the header repeats nothing while browsing.
+    /// It speaks only while searching.
+    static func headline(_ results: [SettingEntry]?) -> String? {
+        guard let results else { return nil }
         return results.isEmpty ? "Nenhum resultado" : "\(results.count == 1 ? "1 resultado" : "\(results.count) resultados"). Mude aqui mesmo."
     }
 
@@ -285,7 +289,7 @@ private struct SettingGroupView: View {
         case "ai-reader":
             let isTesting = context.jobs.isTesting
             Button(isTesting ? "Testando…" : "Testar todas") { Task { await context.jobs.testAll() } }
-                .buttonStyle(SettingsButtonStyle(kind: .normal)).disabled(isTesting)
+                .buttonStyle(SettingsButtonStyle(kind: .quiet)).disabled(isTesting)
                 .help("Manda uma pergunta curta para cada IA escolhida")
         case "agents-receive":
             let isTesting = context.agents.roundTrip == .running

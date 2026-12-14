@@ -236,7 +236,7 @@ private struct SettingControlView: View {
                 Text(close).opacity(isOpen ? 1 : 0)
             }
         }
-        .buttonStyle(SettingsButtonStyle(kind: .normal))
+        .buttonStyle(SettingsButtonStyle(kind: .quiet))
         .accessibilityLabel("\(isOpen ? close : open), \(entry.title)")
     }
 

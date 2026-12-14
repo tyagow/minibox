@@ -11,6 +11,26 @@ struct MiniBoxStoryBenchTests {
         baseDate.addingTimeInterval(TimeInterval(offset * 60))
     }
 
+    @Test func conflictingPullRequestsKeepIndependentDecisionsAndBaselines() throws {
+        let events = [1, 2].map { number in
+            MiniBoxStoryEvent(id: "d\(number)", source: "ops", channel: "review",
+                              title: "inc_alpha org/app#\(number)", body: "Approve?",
+                              hasPendingDecision: true, decisionID: "d\(number)",
+                              revision: number, timestamp: baseDate)
+        }
+        let stories = engine.buildStories(from: events)
+        #expect(stories == engine.buildStories(from: events.reversed()))
+        #expect(Set(stories.map(\.id)).count == 2)
+        let first = try #require(stories.first { $0.events.first?.id == "d1" })
+        let second = try #require(stories.first { $0.events.first?.id == "d2" })
+        #expect(first.linkedStoryIDs == [second.id])
+        #expect(first.decisionBranches.map(\.eventID) == ["d1"])
+        #expect(second.decisionBranches.map(\.eventID) == ["d2"])
+        let diffs = engine.computeDiffs(stories: stories, lastSeenRevisions: [first.id: 1, second.id: 0])
+        #expect(diffs[first.id]?.hasMaterialChange == false)
+        #expect(diffs[second.id]?.newDecisionBranches.map(\.eventID) == ["d2"])
+    }
+
     // MARK: - 1. Deterministic Literal Anchor Extraction
 
     @Test("Extracts verbatim CIDRs, entity IDs, incident IDs, WebACLs, repo PRs, SHAs, threads, and dedupe keys without hallucination")

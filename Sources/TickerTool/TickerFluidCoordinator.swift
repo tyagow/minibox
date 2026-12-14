@@ -166,9 +166,12 @@ final class TickerFluidCoordinator {
         }
         let isNewItem = (readingItemID != item.id)
         readingItemID = item.id
+        // A remembered lens ("original, sempre assim") is honored the moment the card opens.
+        let perspective = controller.handsFree.effectivePerspective(for: item)
         if isNewItem {
+            controller.handsFree.cancelWhisper()
             drawerOpen = false
-            originalExpanded = false
+            originalExpanded = Self.opensOriginalExpanded(perspective, item: item)
             readingFrameBeforeMaximize = nil
         }
 
@@ -180,6 +183,7 @@ final class TickerFluidCoordinator {
 
         let extracted = TickerFluidLensPayload.extract(from: item)
         let wantsLens = extracted != nil && !lensDockedInlineIDs.contains(item.id) && readingFrameBeforeMaximize == nil
+            && Self.allowsDetachedLens(perspective)
 
         let profile = contentProfile(for: item, drawerOpen: drawerOpen, originalExpanded: originalExpanded, detachedLens: wantsLens ? extracted?.kind : nil)
         let autoReadingSize = FluidSpatialLayout.preferredReadingSize(profile: profile, scale: scale, in: visible)
@@ -340,6 +344,7 @@ final class TickerFluidCoordinator {
     }
 
     func closeReading(immediate: Bool = false) {
+        controller?.handsFree.cancelWhisper()
         let anchor = scene.frame(for: .strip)
         let readingAnchor = scene.frame(for: .reading) ?? anchor
         readingItemID = nil
@@ -350,6 +355,7 @@ final class TickerFluidCoordinator {
     }
 
     func hideAll(immediate: Bool = true) {
+        controller?.handsFree.cancelWhisper()
         readingItemID = nil
         activeLensKind = nil
         readingFrameBeforeMaximize = nil
@@ -367,6 +373,27 @@ final class TickerFluidCoordinator {
                 openReading(for: item)
             }
         }
+    }
+
+    // MARK: - Preferred Perspective
+
+    /// The text lenses keep the reading inline; the visual lenses fall back to automatic extraction.
+    static func allowsDetachedLens(_ perspective: VisualLensPerspective?) -> Bool {
+        perspective != .original && perspective != .sentences
+    }
+
+    /// "Original" opens with the sender's text unfolded, when the card has a body to unfold.
+    static func opensOriginalExpanded(_ perspective: VisualLensPerspective?, item: TickerItem) -> Bool {
+        guard perspective == .original else { return false }
+        let body = [item.details, item.fullContent].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return body.contains { !$0.isEmpty && $0 != item.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// Re-lays out the open card after a voice lens: "original" unfolds the text, a text lens docks the Lente.
+    func applyPerspective(for item: TickerItem) {
+        guard let controller, readingItemID == item.id else { return }
+        originalExpanded = Self.opensOriginalExpanded(controller.handsFree.effectivePerspective(for: item), item: item)
+        openReading(for: item)
     }
 
     // MARK: - Lens Docking
@@ -388,10 +415,16 @@ final class TickerFluidCoordinator {
     // MARK: - Keyboard Triage (Preserving J/K/E/⌘Z when Leitura is key)
 
     private func handleReadingKeyEquivalent(_ event: NSEvent) -> Bool {
-        guard let controller, let panel = scene.panel(for: .reading), panel.isKeyWindow,
-              !(panel.firstResponder is NSTextView), !(panel.firstResponder is NSTextField) else { return false }
+        guard let controller, let panel = scene.panel(for: .reading), panel.isKeyWindow else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
+        // ⌘⇧A types nothing, so it works while the reply field has focus.
+        if mods == [.command, .shift], key == "a" {
+            let open = controller.store.items.first { $0.id == (readingItemID ?? controller.state.selectedItemID) }
+            controller.toggleAudioWhisper(for: open)
+            return true
+        }
+        guard !(panel.firstResponder is NSTextView), !(panel.firstResponder is NSTextField) else { return false }
         if mods == .command, key == "z" {
             return controller.undoArchive()
         }

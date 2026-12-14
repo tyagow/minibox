@@ -10,8 +10,9 @@ public enum MiniBoxSplashTier: String, CaseIterable, Codable, Sendable, Identifi
     public var endpointURL: String { "http://127.0.0.1:\(port)/v1" }
     public var readyURL: URL { URL(string: "http://127.0.0.1:\(port)/ready")! }
     public var displayName: String { self == .fast ? "Qwen4-35B-A3B" : "Qwen3.8-27B" }
-    public var tierName: String { self == .fast ? "Fast" : "Deep" }
-    public var shortBadge: String { self == .fast ? "⚡ Fast · 35B-A3B" : "🧠 Deep · 27B" }
+    /// User-facing tier name in PT-BR. The wire value stays `rawValue` ("fast" / "deep").
+    public var tierName: String { self == .fast ? "Rápida" : "Profunda" }
+    public var shortBadge: String { self == .fast ? "⚡ Rápida · 35B-A3B" : "🧠 Profunda · 27B" }
     public var defaultModelID: String {
         self == .fast
             ? "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF:Q4_K_M"

@@ -143,7 +143,7 @@ struct TickerRadarRow: View {
         HStack(alignment: .top, spacing: 0) {
             gutter(showsDot: showsDot)
             VStack(alignment: .leading, spacing: metrics.space(5)) {
-                headline(place, isRead: current.isRead, isOpen: isOpen)
+                headline(place, isOpen: isOpen)
                 if item.hasPendingInteraction { evidence }
                 HStack(spacing: metrics.space(8)) {
                     if details.contains(.origin) || place == .filtered || isUnread { origin(place, current, isUnread: isUnread) }
@@ -206,9 +206,10 @@ struct TickerRadarRow: View {
         .frame(width: metrics.space(Self.gutterWidth), alignment: .top)
     }
 
-    private func headline(_ place: TickerPlacement, isRead: Bool, isOpen: Bool) -> some View {
-        let isStrong = place == .needsYou || (!isRead && place != .filtered)
-        return Text(controller.line(item))
+    private func headline(_ place: TickerPlacement, isOpen: Bool) -> some View {
+        let isStrong = place == .needsYou || place == .goodToKnow
+        let line = controller.line(item).trimmingCharacters(in: .whitespacesAndNewlines)
+        return Text(line.isEmpty ? item.text : line)
             .font(metrics.font(14, weight: isStrong ? .semibold : .regular, design: controller.config.fontStyle.fontDesign))
             .foregroundStyle(isStrong || isOpen ? palette.primaryText : palette.secondaryText)
             .lineLimit(2).multilineTextAlignment(.leading)
@@ -232,6 +233,14 @@ struct TickerRadarRow: View {
 
     private func origin(_ place: TickerPlacement, _ current: TickerItem, isUnread: Bool) -> some View {
         HStack(spacing: metrics.space(5)) {
+            if controller.layout.view == .list, controller.storyController.storyGroupingEnabled,
+               let story = controller.storyController.story(for: item.id), story.events.count > 1 {
+                Text(story.noiseFoldBadge ?? "×\(story.events.count)")
+                    .padding(.horizontal, metrics.space(5)).background(palette.line, in: Capsule()).fixedSize()
+                if story.pendingDecisionCount > 1 {
+                    Text("\(story.pendingDecisionCount) decisões").fixedSize()
+                }
+            }
             if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
             Text((hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
             if isUnread { Text("· nova").fontWeight(.medium).foregroundStyle(TickerTheme.radar) }

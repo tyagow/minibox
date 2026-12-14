@@ -101,7 +101,7 @@ struct SnapShotPage: View {
         .frame(width: 130 * metrics.text, height: metrics.controlHeight(32))
         .background(Ink.inset, in: RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-            .strokeBorder(focus == .search ? Self.color.opacity(0.7) : Ink.line))
+            .strokeBorder(focus == .search ? Self.color.opacity(0.7) : .clear))
     }
 
     private var permissionNotice: some View {

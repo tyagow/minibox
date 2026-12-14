@@ -422,20 +422,29 @@ struct SnapshotElementProbeTests {
 
     @Test("A sluggish AX answer is dropped at the deadline instead of stalling the capture")
     func probeTimeout() async {
-        let started = Date()
+        final class AtomicFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func set() { lock.lock(); value = true; lock.unlock() }
+            var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let releaseBlocker = DispatchSemaphore(value: 0)
+        let readerFinished = AtomicFlag()
+        defer { releaseBlocker.signal() }
+
         let snapshot = await CaptureElementProbe.probe(
             at: CGPoint(x: 150, y: 150), excludingPID: 42, visibleOCRText: "Publicar",
             windowList: { Self.windowList(ownPID: 42) },
             isTrusted: { true },
             axReader: { _, _ in
-                Thread.sleep(forTimeInterval: 1.5)
+                _ = releaseBlocker.wait(timeout: .now() + 10)
+                readerFinished.set()
                 return AXElementFields(role: "AXButton")
             },
             appInfo: { _ in ("Slack", "com.tinyspeck.slackmacgap") },
             timeout: 0.1
         )
-        let elapsed = Date().timeIntervalSince(started)
-        #expect(elapsed < 1.35)
+        #expect(!readerFinished.isSet)
         #expect(snapshot.axRole == nil)
         #expect(snapshot.hasAccessibilityPermission)
         #expect(snapshot.appName == "Slack")

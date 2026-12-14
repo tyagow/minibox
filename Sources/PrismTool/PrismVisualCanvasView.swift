@@ -74,6 +74,11 @@ public struct PrismVisualCanvasView: View {
     @Environment(\.miniboxScale) private var metrics
     @State private var webViewRef = WeakWebViewBox()
     @State private var zoom = 100
+    @State private var showSource = false
+
+    private var supportsSourceToggle: Bool {
+        artifact.kind == .html || artifact.kind == .svg
+    }
 
     public init(
         artifact: PrismVisualArtifact,
@@ -101,18 +106,33 @@ public struct PrismVisualCanvasView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            PrismWebCanvasRepresentable(
-                html: Self.wrappedHTML(for: artifact),
-                artifact: artifact,
-                box: webViewRef,
-                zoom: $zoom,
-                onMermaidError: onMermaidError
-            )
-            .id(artifact.kind)
-            .frame(minHeight: 0, maxHeight: .infinity)
+            if showSource && supportsSourceToggle {
+                ScrollView([.horizontal, .vertical]) {
+                    Text(verbatim: artifact.rawSource)
+                        .font(metrics.font(.mono))
+                        .foregroundStyle(Color(red: 0.929, green: 0.945, blue: 0.969))
+                        .lineSpacing(3.5)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(metrics.space(12))
+                }
+                .frame(minHeight: 0, maxHeight: .infinity)
+                .background(Color(red: 9/255, green: 11/255, blue: 16/255))
+            } else {
+                PrismWebCanvasRepresentable(
+                    html: Self.wrappedHTML(for: artifact),
+                    artifact: artifact,
+                    box: webViewRef,
+                    zoom: $zoom,
+                    onMermaidError: onMermaidError
+                )
+                .id(artifact.kind)
+                .frame(minHeight: 0, maxHeight: .infinity)
+            }
         }
         .onChange(of: artifact) {
             zoom = 100
+            showSource = false
             if artifact.kind == .html { webViewRef.webView?.pageZoom = 1 }
         }
         .background(Color(red: 11/255, green: 13/255, blue: 18/255))
@@ -132,27 +152,45 @@ public struct PrismVisualCanvasView: View {
                     .padding(.leading, metrics.space(4))
                 Spacer(minLength: 0)
             }
-            HStack(spacing: 0) {
-                control("minus", "Reduzir") { adjust(0.8) }
-                Button("\(zoom)%") { adjust(0) }
-                    .monospacedDigit()
-                    .fixedSize()
-                    .help("Restaurar zoom")
-                control("plus", "Ampliar") { adjust(1.25) }
+            if supportsSourceToggle {
+                HStack(spacing: 2) {
+                    modeToggleButton("Preview", isSelected: !showSource) {
+                        showSource = false
+                    }
+                    modeToggleButton("Código", isSelected: showSource) {
+                        showSource = true
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(.white.opacity(0.06)))
             }
-            .background(Capsule().fill(.white.opacity(0.055)))
-            ViewThatFits(in: .horizontal) {
-                Button("Ajustar") { adjust(0) }
-                    .fixedSize()
-                    .padding(.horizontal, metrics.space(6))
-                control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
+            if !showSource {
+                HStack(spacing: 0) {
+                    control("minus", "Reduzir") { adjust(0.8) }
+                    Button("\(zoom)%") { adjust(0) }
+                        .monospacedDigit()
+                        .fixedSize()
+                        .help("Restaurar zoom")
+                    control("plus", "Ampliar") { adjust(1.25) }
+                }
+                .background(Capsule().fill(.white.opacity(0.055)))
+                ViewThatFits(in: .horizontal) {
+                    Button("Ajustar") { adjust(0) }
+                        .fixedSize()
+                        .padding(.horizontal, metrics.space(6))
+                    control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
+                }
             }
             if inStudio {
                 Spacer(minLength: 0)
-                Button(action: snapshotToClipboard) { Label("Copiar PNG", systemImage: "photo") }.fixedSize()
+                if !showSource {
+                    Button(action: snapshotToClipboard) { Label("Copiar PNG", systemImage: "photo") }.fixedSize()
+                }
             } else {
                 control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
-                control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
+                if !showSource {
+                    control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
+                }
             }
             if let onStudio {
                 Button(action: onStudio) { Label("Abrir ao lado", systemImage: "rectangle.righthalf.inset.filled") }
@@ -177,6 +215,22 @@ public struct PrismVisualCanvasView: View {
         case .html: "HTML"
         case .svg: "SVG"
         }
+    }
+
+    private func modeToggleButton(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(metrics.font(11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color(red: 0.929, green: 0.945, blue: 0.969) : Color.white.opacity(0.68))
+                .padding(.horizontal, metrics.space(8))
+                .frame(height: metrics.controlHeight(22))
+                .background(
+                    Capsule().fill(isSelected ? Color.white.opacity(0.14) : Color.clear)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 
     private func control(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
@@ -256,11 +310,39 @@ public struct PrismVisualCanvasView: View {
     })();
     """
 
+    static func allowsContentJavaScript(for artifact: PrismVisualArtifact) -> Bool {
+        switch artifact {
+        case .mermaid, .html: return true
+        case .svg: return false
+        }
+    }
+
+    static func navigationPolicy(for url: URL?) -> WKNavigationActionPolicy {
+        guard let url else { return .cancel }
+        let raw = url.absoluteString
+        if raw == "about:blank" || raw.hasPrefix("about:blank#") || raw.hasPrefix("about:blank%23") {
+            return .allow
+        }
+        return .cancel
+    }
+
+    static func copySourceToastTitle(for artifact: PrismVisualArtifact) -> String {
+        switch artifact {
+        case .html: return "HTML copiado"
+        case .svg: return "SVG copiado"
+        case .mermaid: return "Diagrama copiado"
+        }
+    }
+
+    static let copyImageToastTitle = "Imagem copiada"
+
     static func wrappedHTML(for artifact: PrismVisualArtifact) -> String {
         let base = """
         <!doctype html><html><head><meta charset="utf-8">
         <style>
           \(MiniBoxTheme.obsidianCSSVariables)
+          *, *::before, *::after { box-sizing: border-box; }
+          :root { color-scheme: dark; }
           body { margin:0; background:var(--mb-bg); color:var(--mb-fg); font:13px/1.5 -apple-system,sans-serif; }
           button, .btn { background:var(--mb-secondary-bg); color:var(--mb-secondary-fg); border:1px solid var(--mb-border); border-radius:7px; padding:6px 12px; font-weight:600; }
           button.primary, .btn-primary { background:var(--mb-primary-bg); color:var(--mb-primary-fg); border-color:rgba(255,255,255,0.20); }
@@ -271,7 +353,9 @@ public struct PrismVisualCanvasView: View {
         </style>
         """
         if case .html(let raw) = artifact {
-            if raw.localizedCaseInsensitiveContains("<html") { return raw }
+            if raw.localizedCaseInsensitiveContains("<html") || raw.localizedCaseInsensitiveContains("<!doctype html") {
+                return raw
+            }
             return base + "</head><body style='padding:16px'>\(raw)</body></html>"
         }
         let diagram: String
@@ -339,7 +423,7 @@ public struct PrismVisualCanvasView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(artifact.rawSource, forType: .string)
         ToastHUD.shared.show(
-            title: "Copied \(artifact.kindLabel) Source",
+            title: Self.copySourceToastTitle(for: artifact),
             symbolName: "doc.on.clipboard.fill",
             accent: MiniBoxTheme.signalGreen
         )
@@ -362,7 +446,7 @@ public struct PrismVisualCanvasView: View {
                     NSPasteboard.general.writeObjects([image])
                 }
                 ToastHUD.shared.show(
-                    title: "Copied Visual Image",
+                    title: Self.copyImageToastTitle,
                     symbolName: "photo.fill",
                     accent: MiniBoxTheme.signalGreen
                 )
@@ -395,16 +479,12 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
     @Binding var zoom: Int
     let onMermaidError: (@MainActor (String) -> Void)?
 
-    private var isMermaid: Bool {
-        if case .mermaid = artifact { return true }
-        return false
-    }
-
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        // Generated HTML/SVG renders strictly as static content (JS disabled); only controlled Mermaid module script runs.
-        config.defaultWebpagePreferences.allowsContentJavaScript = isMermaid
+        // Interactive HTML and Mermaid diagrams run inside an isolated non-persistent WebKit sandbox;
+        // external top-level navigations remain strictly blocked by WKNavigationDelegate.
+        config.defaultWebpagePreferences.allowsContentJavaScript = PrismVisualCanvasView.allowsContentJavaScript(for: artifact)
         let bridge = MermaidErrorBridge(coordinator: context.coordinator)
         config.userContentController.add(bridge, name: "miniboxMermaidError")
         if artifact.kind != .html {
@@ -477,12 +557,8 @@ private struct PrismWebCanvasRepresentable: NSViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
-            // Allow only the initial local `loadHTMLString` (`about:blank`); cancel all external links & remote navigations.
-            if let url = navigationAction.request.url, url.absoluteString == "about:blank" {
-                decisionHandler(.allow)
-                return
-            }
-            decisionHandler(.cancel)
+            // Allow only the initial local `loadHTMLString` (`about:blank` + in-page anchors); cancel all external links & remote navigations.
+            decisionHandler(PrismVisualCanvasView.navigationPolicy(for: navigationAction.request.url))
         }
     }
 

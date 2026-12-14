@@ -108,7 +108,7 @@ struct MainRail: View {
     private func place(for place: MainPlace, isShort: Bool) -> some View {
         let count = navigation.count(place)
         let words = count == 0 ? place.phrase : place == .radar ? "\(count) esperam você" : "\(count) para resolver"
-        return RailButton(symbol: place.symbol, name: place.name, color: place.color, help: "\(place.name): \(words) · \(place.shortcutLabel)",
+        return RailButton(symbol: place.railSymbol(isOn: navigation.place == place), name: place.name, color: place.color, help: "\(place.name): \(words) · \(place.shortcutLabel)",
                           count: count, countColor: place == .settings ? MiniBoxTheme.signalAmber : place.color,
                           isOn: navigation.place == place, isShort: isShort, glide: glide) { navigation.open(place) }
     }
@@ -195,4 +195,15 @@ private struct RailButton: View {
     }
 
     private func bounce() { if !reduceMotion { bounces += 1 } }
+}
+
+extension MainPlace {
+    /// Rail weight: every place rests as a calm outline; Chat fills only while selected, so it
+    /// matches the monochrome weight of Radar and SnapShot.
+    func railSymbol(isOn: Bool) -> String {
+        switch self {
+        case .chat: isOn ? "bubble.left.fill" : "bubble.left"
+        default: symbol
+        }
+    }
 }

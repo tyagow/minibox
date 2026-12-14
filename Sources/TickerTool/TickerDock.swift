@@ -112,7 +112,8 @@ struct TickerDock: View {
         let error = voice.state.errorMessage ?? draft.commitFeedback
         if isOpen {
             // The buttons view also carries ⌘Return, so it stays mounted even with no visible decision.
-            let trailing = !(shownActions.isEmpty && !showsSuggestions)
+            let trailing = !shownActions.isEmpty
+            suggestions
             if trailing {
                 // The caption trails the decisions when both fit on one line; otherwise it sits under them, never squeezed.
                 ViewThatFits(in: .horizontal) {
@@ -320,8 +321,16 @@ struct TickerDock: View {
 
     @ViewBuilder private var suggestions: some View {
         if showsSuggestions {
-            TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
-                suggestionPills
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: metrics.space(8)) { suggestionPills }
+                    .fixedSize().padding(.trailing, metrics.space(24))
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: metrics.space(24))
+                }
             }
         }
     }
@@ -360,7 +369,7 @@ struct TickerDock: View {
         if effectiveTarget == .worker {
             return "Enviar direto para \(item.source)…"
         }
-        return "Troque ideia com sua IA sobre este card…"
+        return "Pergunte sobre este card…"
     }
 
     /// Row 1: field, `Sua IA | agente` toggle, the private model lock, mic and send, on one line.
@@ -373,8 +382,15 @@ struct TickerDock: View {
             : focused == .note ? (isWorker ? TickerTheme.radar.opacity(0.75) : .mint.opacity(0.6))
             : palette.line
         return HStack(alignment: .center, spacing: metrics.space(6)) {
-            TextField(placeholder, text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
+            TextField("", text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
                 .textFieldStyle(.plain).font(metrics.font(14)).lineLimit(1...5)
+                .overlay(alignment: .leading) {
+                    if !listening && draft.inputText.isEmpty {
+                        Text(placeholder).font(metrics.font(14)).foregroundStyle(palette.tertiaryText)
+                            .lineLimit(1).minimumScaleFactor(0.75).allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel(placeholder)
                 .focused($focused, equals: .note).onSubmit(submit)
                 .frame(minHeight: metrics.controlHeight(24))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -580,6 +596,9 @@ struct TickerDock: View {
             let words = text
             draft.inputText = ""
             _ = controller.askSender(words, about: item)
+        } else if effectiveTarget != .worker, draft.pendingInputActionID == nil,
+                  controller.applyVoiceLens(draft.inputText, to: item) {
+            return
         } else {
             controller.chatWithAI(draft.inputText, about: item)
         }
@@ -649,7 +668,6 @@ struct TickerDock: View {
                 .buttonStyle(.plain)
                 .help(text.isEmpty ? sheetMeta.label : "“\(sheetMeta.label)”, junto com o que você escreveu")
             }
-            if showsSuggestions { suggestionPills }
         }
         .background {
             Button("") {

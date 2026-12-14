@@ -592,4 +592,92 @@ struct SurfacePreviewTests {
             try await Self.write(strip, NSSize(width: 340, height: 52), "fluid-strip-340-\(label)")
         }
     }
+
+    /// Live Q-04/Q-05 wiring: the real Faixa with Z0 spatial slots, and a story card in Leitura with the ×N badge,
+    /// "O que mudou", the branch switcher and the visible `⌘⇧A` whisper button, at 1.0×, 1.25× and 1.44× XL.
+    @Test func faixaSlotsAndStoryCard() async throws {
+        let suite = "minibox.test.preview.w6b.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        }
+        // Heartbeats and updates are "good to know", so the slots show both the radar dot and the calm one.
+        let reader = TickerReader { _, prompt in
+            prompt.contains("Midas") || prompt.contains("Vita") || prompt.contains("Fila estável")
+                ? Self.answer("saber", "Atualização sem ação.", "informativo")
+                : Self.answer("precisa", "A fila Queue.9 voltou a crescer e duas decisões esperam você.", "espera você")
+        }
+        let store = TickerStore(storageURL: url)
+        let hud = TickerHUDController(store: store, config: .init(defaults: defaults), urgency: .init(defaults: defaults),
+                                      defaults: defaults, reader: reader)
+        let seenKey = "minibox.ticker.storySeenRevisions"
+
+        // Three identical heartbeats fold into one story with a ×3 badge.
+        var heartbeats: [TickerItem] = []
+        for _ in 0..<3 {
+            heartbeats.append(try #require(store.post(text: "Fila estável", details: "inc_XYZ", fullContent: "entity:Queue.9",
+                                                      source: "Queue Watch", channel: "ops")))
+        }
+        hud.storyController.update(hud.visibleItems)
+        let story = try #require(hud.storyController.story(for: heartbeats[0].id))
+        hud.storyController.markSeen(story)
+        let baseline = defaults.dictionary(forKey: seenKey)
+
+        let report = """
+        A fila Queue.9 passou de 120 para 980 mensagens em 10 minutos. O worker 3 reiniciou duas vezes. \
+        O consumo de memória subiu 40% desde o deploy das 10h. A reversão leva 2 minutos e não perde mensagens. \
+        Pausar o worker evita novas falhas até a análise.
+        """
+        let pause = try #require(store.post(
+            text: "Pausar o worker 3 da fila?", details: "inc_XYZ", fullContent: report,
+            source: "Queue Watch", channel: "ops", priority: .urgent,
+            interaction: TickerInteractionState(interactionID: "ix-w6b-pause",
+                                                actions: [TickerCardAction(id: "yes", label: "Pausar", style: .primary),
+                                                          TickerCardAction(id: "no", label: "Manter")])
+        ))
+        _ = try #require(store.post(
+            text: "Reverter o deploy das 10h?", details: "inc_XYZ", source: "Queue Watch", channel: "ops", priority: .urgent,
+            interaction: TickerInteractionState(interactionID: "ix-w6b-revert",
+                                                actions: [TickerCardAction(id: "yes", label: "Reverter", style: .primary)])
+        ))
+        _ = try #require(store.post(text: "Carteira +1,8% no fechamento", source: "Midas", channel: "finance"))
+        _ = try #require(store.post(text: "Recuperação 88% hoje", source: "Vita", channel: "health"))
+        for item in hud.visibleItems { _ = await reader.waitForReading(item, seconds: 5) }
+        hud.storyController.update(hud.visibleItems)
+        let live = try #require(hud.storyController.story(for: pause.id))
+        #expect(live.noiseFoldBadge != nil)
+        #expect(hud.storyController.baselineDiff(for: live.id)?.hasMaterialChange == true)
+        hud.open(pause)
+        hud.handsFree.reconcileFaixaSlots(items: hud.visibleItems, reader: hud.reader)
+
+        for (label, text, density) in [("100", 1.0, MiniBoxVisualDensity.balanced), ("125", 1.25, .balanced), ("144xl", 1.44, .xl)] {
+            hud.config.displayScale.set(readingScale: text, density: density, persist: false)
+            let metrics = hud.config.displayScale.metrics
+            let strip = TickerFluidStripView(controller: hud).environment(\.miniboxScale, metrics)
+            try await Self.write(strip, NSSize(width: 620, height: 52), "w6b-faixa-slots-\(label)")
+            try await Self.write(strip, NSSize(width: 360, height: 52), "w6b-faixa-narrow-\(label)")
+            let readingSize = NSSize(width: 640 * max(1, text * 0.9), height: 760 * max(1, text * 0.9))
+            // Opening the card marks the story seen; restore the older baseline so every scale shows "O que mudou".
+            defaults.set(baseline, forKey: seenKey)
+            try await Self.write(Self.storyReading(hud, pause.id, metrics), readingSize, "w6b-story-card-\(label)")
+            // Seen story: no delta, so the full report and its 6-sentence playhead show.
+            try await Self.write(Self.storyReading(hud, pause.id, metrics), readingSize, "w6b-story-playhead-\(label)")
+        }
+        // Whisper active: the header button turns into a radar-tinted stop.
+        hud.toggleAudioWhisper(for: pause)
+        #expect(hud.handsFree.whisperPlayer.isActive)
+        hud.config.displayScale.set(readingScale: 1.0, density: .balanced, persist: false)
+        let metrics = hud.config.displayScale.metrics
+        try await Self.write(TickerFluidStripView(controller: hud).environment(\.miniboxScale, metrics),
+                             NSSize(width: 620, height: 52), "w6b-faixa-whisper-active-100")
+        try await Self.write(Self.storyReading(hud, pause.id, metrics), NSSize(width: 640, height: 300), "w6b-story-compact-whisper-100")
+        hud.handsFree.cancelWhisper()
+    }
+
+    private static func storyReading(_ hud: TickerHUDController, _ id: UUID, _ metrics: MiniBoxScaleMetrics) -> some View {
+        TickerFluidReadingView(controller: hud, itemID: id, detachedLensKind: nil, canDetachLens: false, onToggleLens: {}, onClose: {})
+            .environment(\.miniboxScale, metrics)
+    }
 }
