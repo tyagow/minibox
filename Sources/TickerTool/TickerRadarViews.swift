@@ -425,7 +425,7 @@ struct TickerRadarOptions: View {
 
     var body: some View {
         let scale = controller.config.displayScale
-        MiniBoxPopoverShell(size: .compact, fill: AnyShapeStyle(RadarGlass.popover)) {
+        MiniBoxPopoverShell(size: .compact) {
             MiniBoxPopoverHeader(icon: "slider.horizontal.3", accent: RadarGlass.amber, title: "Personalizar",
                                  subtitle: controller.place == .floating ? "Só a janela flutuante" : "Só o Radar dentro do Veto")
             switch controller.layout.view {

@@ -19,7 +19,7 @@ struct TickerContextPicker: View {
                     .overlay(Capsule().strokeBorder(.mint.opacity(0.28)))
             }
             .foregroundStyle(.mint)
-            .popover(isPresented: $picking) { picker }
+            .popover(isPresented: $picking) { picker.miniBoxPopoverGlass() }
             ForEach(context.sources.filter { $0.id.source != "prism" }) { source in
                 chip(source.label, sources: [source])
             }
@@ -37,7 +37,7 @@ struct TickerContextPicker: View {
                         Text(source.evidence).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                 }.padding(metrics.space(16)).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(width: 350, height: 230)
+            }.frame(width: 350, height: 230).miniBoxPopoverGlass()
         }
     }
 

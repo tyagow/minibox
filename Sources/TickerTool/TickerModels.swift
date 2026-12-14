@@ -12,7 +12,7 @@ public enum TickerTheme {
     public static let accent = Color(red: 0.24, green: 0.62, blue: 0.88)
     public static let accentDeep = Color(red: 0.14, green: 0.46, blue: 0.72)
     /// Radar is warm because AIs call the user. Chat is violet because the user calls the AI.
-    public static let radar = Color(red: 1, green: 0.54, blue: 0.39)
+    public static let radar = MiniBoxTheme.PlaceAccent.radar.color
     public static let breaking = Color(red: 0.88, green: 0.31, blue: 0.25)
     public static let urgent = Color(red: 0.90, green: 0.60, blue: 0.18)
 }
@@ -159,8 +159,8 @@ public enum TickerPriority: String, CaseIterable, Identifiable, Codable, Sendabl
     public var displayName: String {
         switch self {
         case .normal: return "Normal"
-        case .urgent: return "Urgent"
-        case .breaking: return "Breaking"
+        case .urgent: return "Urgente"
+        case .breaking: return "Alerta"
         }
     }
 
