@@ -40,6 +40,29 @@ struct MiniBoxTooltipTests {
         #expect(flipped.maxX <= edgeIcon.minX && benq.contains(flipped))
     }
 
+    /// Logged in the installed app: a 32×32 rail icon reported the whole rail (35×796) or the whole page
+    /// (1024×767) as its visible rect, so its tip landed in the middle of the window, far from the icon.
+    @Test func tipsAnchorOnTheHoveredControlNeverOnItsContainer() {
+        let icon = CGRect(x: 2054, y: 1580, width: 32, height: 32)
+        let mouse = CGPoint(x: 2069, y: 1597)
+        let rail = CGRect(x: 2052, y: 907, width: 35, height: 796)
+        let page = CGRect(x: 2092, y: 996, width: 1024, height: 767)
+        #expect(MiniBoxTooltipPlacement.anchor(candidates: [rail, icon], control: icon.size, mouse: mouse) == icon)
+        #expect(MiniBoxTooltipPlacement.anchor(candidates: [page], control: icon.size, mouse: mouse).contains(mouse))
+        #expect(MiniBoxTooltipPlacement.anchor(candidates: [page], control: icon.size, mouse: mouse).width <= 20)
+        // A rect that does not hold the pointer is stale: fall back to the pointer.
+        let elsewhere = icon.offsetBy(dx: 0, dy: -300)
+        #expect(MiniBoxTooltipPlacement.anchor(candidates: [elsewhere], control: icon.size, mouse: mouse).contains(mouse))
+        // Wide rows keep their own frame.
+        let row = CGRect(x: 2400, y: 1000, width: 672, height: 30)
+        #expect(MiniBoxTooltipPlacement.anchor(candidates: [row], control: row.size, mouse: CGPoint(x: 2600, y: 1012)) == row)
+        // The tip then sits right beside the icon, on the requested side.
+        let screen = CGRect(x: 2036, y: -67, width: 1080, height: 1920)
+        let anchor = MiniBoxTooltipPlacement.anchor(candidates: [rail, icon], control: icon.size, mouse: mouse)
+        let origin = MiniBoxTooltipPlacement.origin(anchor: anchor, size: CGSize(width: 195, height: 26), visible: screen, side: .trailing)
+        #expect(origin.x == icon.maxX + 8 && abs((origin.y + 13) - icon.midY) < 1)
+    }
+
     // Only direct Image labels are unambiguous here. The composer tests cover its data-driven buttons.
     @Test func iconButtonsHaveHelp() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

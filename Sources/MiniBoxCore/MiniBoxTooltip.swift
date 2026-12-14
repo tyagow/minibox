@@ -31,6 +31,19 @@ private struct TooltipModifier: ViewModifier {
 }
 
 enum MiniBoxTooltipPlacement {
+    /// The control the tip belongs to, in screen coordinates. Never `visibleRect`: inside SwiftUI hosting it
+    /// reported the whole scroll area (a 32×32 button with a 1024×767 visible rect), which put every tip in the
+    /// middle of the window. Take the first candidate that holds the pointer and is not much larger than the
+    /// control; when none does, anchor on the pointer itself so a tip can never land far from what was hovered.
+    static func anchor(candidates: [CGRect], control: CGSize, mouse: CGPoint) -> CGRect {
+        let limit = CGSize(width: max(control.width, 1) * 1.5 + 8, height: max(control.height, 1) * 1.5 + 8)
+        let fits = candidates.first { rect in
+            rect.width >= 1 && rect.height >= 1 && rect.width <= limit.width && rect.height <= limit.height &&
+                rect.insetBy(dx: -6, dy: -6).contains(mouse)
+        }
+        return fits ?? CGRect(x: mouse.x - 10, y: mouse.y - 10, width: 20, height: 20)
+    }
+
     /// AppKit screen coordinates. Prefer the requested edge, then the opposite, then a free side.
     static func origin(anchor: CGRect, size: CGSize, visible: CGRect, edge: VerticalEdge = .top) -> CGPoint {
         origin(anchor: anchor, size: size, visible: visible, side: edge == .top ? .top : .bottom)
@@ -158,19 +171,20 @@ private final class TooltipView: NSView {
     private func show() {
         let mouse = NSEvent.mouseLocation
         guard !text.isEmpty, let window, window.isVisible, !isHiddenOrHasHiddenAncestor,
-              visibleRect.contains(convert(window.convertPoint(fromScreen: mouse), from: nil)),
               let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? window.screen
         else { return dismiss() }
 
         let visible = screen.visibleFrame
-        let anchor = window.convertToScreen(convert(visibleRect, to: nil))
+        var candidates = [window.convertToScreen(convert(bounds, to: nil))]
+        if let superview { candidates.append(window.convertToScreen(superview.convert(frame, to: nil))) }
+        let anchor = MiniBoxTooltipPlacement.anchor(candidates: candidates, control: frame.size, mouse: mouse)
         let pill = MiniBoxTooltipPill(text: text, maxWidth: min(360 * metrics.text, visible.width - 12))
         let host = NSHostingView(rootView: pill.environment(\.miniboxScale, metrics))
         let size = host.fittingSize
         let origin = MiniBoxTooltipPlacement.origin(anchor: anchor, size: size, visible: visible, side: side)
         // Geometry only, never the tooltip text: it can quote a private card.
         Logger(subsystem: "com.tiago.minibox", category: "tooltip").notice(
-            "tip anchor=\(NSStringFromRect(anchor), privacy: .public) mouse=\(NSStringFromPoint(mouse), privacy: .public) origin=\(NSStringFromPoint(origin), privacy: .public) size=\(NSStringFromSize(size), privacy: .public) window=\(NSStringFromRect(window.frame), privacy: .public) view=\(NSStringFromRect(self.frame), privacy: .public) visible=\(NSStringFromRect(self.visibleRect), privacy: .public)")
+            "tip anchor=\(NSStringFromRect(anchor), privacy: .public) mouse=\(NSStringFromPoint(mouse), privacy: .public) origin=\(NSStringFromPoint(origin), privacy: .public) size=\(NSStringFromSize(size), privacy: .public) window=\(NSStringFromRect(window.frame), privacy: .public) view=\(NSStringFromRect(self.frame), privacy: .public) visible=\(NSStringFromRect(self.visibleRect), privacy: .public) candidates=\(candidates.map(NSStringFromRect).joined(separator: "|"), privacy: .public)")
         // minibox-audit:ignore APPKIT-004 -- click-through tooltip
         let tip = NSPanel(contentRect: CGRect(origin: origin, size: size), styleMask: [.borderless, .nonactivatingPanel],
                           backing: .buffered, defer: false)
