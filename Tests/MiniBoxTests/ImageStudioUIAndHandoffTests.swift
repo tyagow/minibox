@@ -750,10 +750,11 @@ struct ImageStudioRenderTests {
         let rep = try await Self.render(view, size: size)
         #expect(rep.pixelsWide >= 1440 && rep.pixelsHigh >= 900)
 
-        // The dusk sky shows in the top-right corner: dark, blue over red, never OLED black or a gray box.
+        // The dusk sky shows in the top-right corner: the Radar's slate blue, never OLED black, a gray box or plum.
         let corner = try #require(rep.colorAt(x: rep.pixelsWide - 6, y: 6)?.usingColorSpace(.sRGB))
-        #expect(corner.brightnessComponent > 0.1 && corner.brightnessComponent < 0.4)
-        #expect(corner.blueComponent > corner.redComponent)
+        #expect(corner.brightnessComponent > 0.25 && corner.brightnessComponent < 0.55, "corner \(corner)")
+        #expect(corner.blueComponent > corner.greenComponent && corner.greenComponent > corner.redComponent, "corner \(corner)")
+        #expect(abs(corner.hueComponent * 360 - 215) < 12, "corner hue \(corner.hueComponent * 360)")
         // The library takes the left column; the picture sits in the canvas beside it.
         let column = ImageStudioSidebarMetrics.clamp(state.sidebarWidth, available: size.width) + ImageStudioSidebarMetrics.inset
         let layout = ImageStudioCanvasLayout.make(canvas: CGSize(width: size.width - column, height: size.height), imageAspect: 1.6,

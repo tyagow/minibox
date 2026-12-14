@@ -783,4 +783,18 @@ struct ImageStudioSidebarLogicTests {
         #expect(MiniBoxTheme.wcagContrastRatio(StudioDusk.accentSRGB, StudioDusk.panelSRGB) >= 4.5)
         #expect(MiniBoxTheme.wcagContrastRatio(StudioDusk.pearlInkSRGB, StudioDusk.accentSRGB) >= 5.3)
     }
+
+    @Test("Sky and glass sit on the Radar's slate-blue hue, within 12° of its glass tint and cards")
+    func duskMatchesRadar() {
+        func hue(_ c: MiniBoxTheme.SRGB) -> Double {
+            Double(NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1).hueComponent) * 360
+        }
+        let radar = hue(MiniBoxTheme.GlassShell.tintSRGB)
+        #expect(abs(radar - hue(MiniBoxTheme.GlassShell.cardSRGB)) < 12)
+        for surface in [StudioDusk.skyTopSRGB, StudioDusk.skyMidSRGB, StudioDusk.skyLowSRGB, StudioDusk.ridgeSRGB,
+                        StudioDusk.panelTopSRGB, StudioDusk.panelSRGB, StudioDusk.insetSRGB] {
+            #expect(abs(hue(surface) - radar) < 12, "\(surface): hue \(hue(surface)) vs Radar \(radar)")
+            #expect(surface.b > surface.g && surface.g > surface.r, "\(surface) is blue, never plum")
+        }
+    }
 }

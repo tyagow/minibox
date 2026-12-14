@@ -4,20 +4,22 @@ import SwiftUI
 
 // MARK: - Palette
 
-/// The dusk glass of the Estúdio, the same language as the Radar: a deep blue-violet sky with a warm horizon,
-/// layered glass panels, large radii and thin luminous rims. Text colors pass WCAG 4.5:1 on every panel.
+/// The dusk glass of the Estúdio, in the Radar's cool slate blue (its glass tint and cards sit near hue 215°):
+/// a blue dusk sky with a faint warm horizon, layered glass panels, large radii and thin luminous rims.
+/// The violet accent is the one Chat uses. Text colors pass WCAG 4.5:1 on every panel and on the sky.
 enum StudioDusk {
     // Sky
-    static let skyTopSRGB = MiniBoxTheme.SRGB(r: 0.082, g: 0.102, b: 0.212)      // #151A36
-    static let skyMidSRGB = MiniBoxTheme.SRGB(r: 0.137, g: 0.141, b: 0.290)      // #23244A
-    static let skyLowSRGB = MiniBoxTheme.SRGB(r: 0.200, g: 0.161, b: 0.275)      // #332946
-    static let horizonSRGB = MiniBoxTheme.SRGB(r: 1.0, g: 0.56, b: 0.42)         // warm glow
-    static let ridgeSRGB = MiniBoxTheme.SRGB(r: 0.075, g: 0.094, b: 0.184)
+    static let skyTopSRGB = MiniBoxTheme.SRGB(r: 0.176, g: 0.282, b: 0.431)      // #2D486E
+    static let skyMidSRGB = MiniBoxTheme.SRGB(r: 0.137, g: 0.220, b: 0.341)      // #233857
+    static let skyLowSRGB = MiniBoxTheme.SRGB(r: 0.102, g: 0.161, b: 0.251)      // #1A2940
+    static let horizonSRGB = MiniBoxTheme.SRGB(r: 1.0, g: 0.62, b: 0.46)         // warm glow
+    static let hazeSRGB = MiniBoxTheme.SRGB(r: 0.55, g: 0.72, b: 0.95)           // cool light, high on the left
+    static let ridgeSRGB = MiniBoxTheme.SRGB(r: 0.051, g: 0.086, b: 0.141)
 
     // Glass, as composited on the sky. The fills are nearly opaque so text never depends on what is behind.
-    static let panelTopSRGB = MiniBoxTheme.SRGB(r: 0.161, g: 0.200, b: 0.329)    // #29334F
-    static let panelSRGB = MiniBoxTheme.SRGB(r: 0.110, g: 0.137, b: 0.239)       // #1C233D
-    static let insetSRGB = MiniBoxTheme.SRGB(r: 0.078, g: 0.098, b: 0.184)       // #14192F
+    static let panelTopSRGB = MiniBoxTheme.SRGB(r: 0.145, g: 0.200, b: 0.290)    // #253349
+    static let panelSRGB = MiniBoxTheme.SRGB(r: 0.094, g: 0.133, b: 0.200)       // #182233
+    static let insetSRGB = MiniBoxTheme.SRGB(r: 0.063, g: 0.090, b: 0.141)       // #101724
 
     // Ink
     static let inkSRGB = MiniBoxTheme.SRGB(r: 1, g: 1, b: 1)
@@ -78,10 +80,10 @@ public struct ImageStudioBackdrop: View {
                                        .init(color: StudioDusk.skyMidSRGB.color, location: 0.55),
                                        .init(color: StudioDusk.skyLowSRGB.color, location: 1)],
                                startPoint: .top, endPoint: .bottom)
-                // Warm horizon low on the right, a violet haze high on the left.
-                RadialGradient(colors: [StudioDusk.horizonSRGB.color.opacity(0.26), StudioDusk.horizonSRGB.color.opacity(0)],
-                               center: UnitPoint(x: 0.82, y: 0.88), startRadius: 0, endRadius: max(size.width, size.height) * 0.62)
-                RadialGradient(colors: [StudioDusk.accent.opacity(0.14), StudioDusk.accent.opacity(0)],
+                // A faint warm horizon low on the right, a cool haze high on the left.
+                RadialGradient(colors: [StudioDusk.horizonSRGB.color.opacity(0.16), StudioDusk.horizonSRGB.color.opacity(0)],
+                               center: UnitPoint(x: 0.82, y: 0.92), startRadius: 0, endRadius: max(size.width, size.height) * 0.55)
+                RadialGradient(colors: [StudioDusk.hazeSRGB.color.opacity(0.12), StudioDusk.hazeSRGB.color.opacity(0)],
                                center: UnitPoint(x: 0.12, y: 0.05), startRadius: 0, endRadius: max(size.width, size.height) * 0.6)
                 ridge(size, height: 0.30, phase: 0.3).fill(StudioDusk.ridgeSRGB.color.opacity(0.38)).blur(radius: 18)
                 ridge(size, height: 0.18, phase: 1.7).fill(StudioDusk.ridgeSRGB.color.opacity(0.55)).blur(radius: 10)
