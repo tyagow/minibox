@@ -87,7 +87,9 @@ struct TickerMouseTests {
         let desk = try await Desk(view)
         defer { desk.close() }
         let size = desk.window.frame.size
-        for x in stride(from: CGFloat(12), to: size.width, by: 40) {
+        for sample in stride(from: CGFloat(12), to: size.width, by: 40) {
+            // A 1080 pt display gives a 734 pt bar. Its last sample (732) hits the 7 pt resize handle.
+            let x = min(sample, size.width - 12)
             let before = desk.window.frame
             try await drag(desk, from: NSPoint(x: x, y: size.height - (view == .bar ? size.height / 2 : 22)), by: NSPoint(x: 40, y: -20))
             #expect(desk.window.frame == before.offsetBy(dx: 40, dy: -20), "x \(x)")
