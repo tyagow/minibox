@@ -149,6 +149,25 @@ extension ChatView {
         .fixedSize()
     }
 
+    /// Workspace, memory and instructions belong beside the conversation list.
+    var conversationTools: some View {
+        ChatGhostActionBar(groups: [composerActionGroups[1]], hovered: $window.hoveredTool, iconSize: 32)
+            .padding(6).background(MiniBoxTheme.GlassShell.card, in: Capsule())
+            .popover(isPresented: .init(get: { panel != nil && panel != .shortcuts }, set: { if !$0 { panel = nil } })) {
+                if let panel { panelContent(panel) }
+            }
+    }
+
+    private var commandField: some View {
+        TextField(commandPlaceholder, text: commandTextBinding, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(isGlassShell ? metrics.font(MiniBoxTheme.GlassShell.body) : metrics.font(.body))
+            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+            .lineLimit(1...6)
+            .focused($isCommandFocused)
+            .onSubmit { submitCommand() }
+    }
+
     var commandBar: some View {
         let listening = voiceController.state.isListening
         let hasText = !session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -167,41 +186,60 @@ extension ChatView {
             }
 
             VStack(alignment: .leading, spacing: metrics.space(isGlassShell ? 4 : 10)) {
-                // Return sends. Shift+Return adds a line.
-                TextField(commandPlaceholder, text: commandTextBinding, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(isGlassShell ? metrics.font(MiniBoxTheme.GlassShell.body) : metrics.font(.body))
-                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-                    .lineLimit(1...6)
-                    .focused($isCommandFocused)
-                    .onSubmit { submitCommand() }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.space(4)) {
-                        modelPill
-                        composerGap(8)
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 28, dividerHeight: 0, dividerPadding: 5)
-                        Spacer(minLength: metrics.space(4))
-                        composerTrailingControls(listening: listening, hasText: hasText)
-                    }
-                    HStack(spacing: metrics.space(3)) {
-                        modelPill
-                        composerGap(5)
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
-                        Spacer(minLength: metrics.space(2))
-                        composerTrailingControls(listening: listening, hasText: hasText)
-                    }
-                    VStack(alignment: .leading, spacing: metrics.space(6)) {
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
-                        HStack(spacing: metrics.space(6)) {
+                if isGlassShell {
+                    let actions = showsInlineList ? [groups[2]] : [groups[1], groups[2]]
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: metrics.space(10)) {
+                            ChatGhostActionBar(groups: actions, hovered: $window.hoveredTool, iconSize: 30)
+                            commandField.frame(minWidth: 180)
+                            ChatGhostActionBar(groups: [groups[0]], hovered: $window.hoveredTool, iconSize: 30)
                             modelPill
+                            composerTrailingControls(listening: listening, hasText: hasText)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            commandField
+                            ScrollView(.horizontal) {
+                                HStack {
+                                    ChatGhostActionBar(groups: actions + [groups[0]], hovered: $window.hoveredTool, iconSize: 30)
+                                    modelPill
+                                    composerTrailingControls(listening: listening, hasText: hasText)
+                                }
+                            }.fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .popover(isPresented: .init(get: { panel == .shortcuts || (!showsInlineList && panel != nil) },
+                                                set: { if !$0 { panel = nil } }), arrowEdge: .top) {
+                        if let panel { panelContent(panel) }
+                    }
+                } else {
+                    commandField
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: metrics.space(4)) {
+                            modelPill
+                            composerGap(8)
+                            ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 28, dividerHeight: 0, dividerPadding: 5)
                             Spacer(minLength: metrics.space(4))
                             composerTrailingControls(listening: listening, hasText: hasText)
                         }
+                        HStack(spacing: metrics.space(3)) {
+                            modelPill
+                            composerGap(5)
+                            ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
+                            Spacer(minLength: metrics.space(2))
+                            composerTrailingControls(listening: listening, hasText: hasText)
+                        }
+                        VStack(alignment: .leading, spacing: metrics.space(6)) {
+                            ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
+                            HStack(spacing: metrics.space(6)) {
+                                modelPill
+                                Spacer(minLength: metrics.space(4))
+                                composerTrailingControls(listening: listening, hasText: hasText)
+                            }
+                        }
                     }
-                }
-                .popover(isPresented: .init(get: { panel != nil }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
-                    if let panel { panelContent(panel) }
+                    .popover(isPresented: .init(get: { panel != nil }, set: { if !$0 { panel = nil } }), arrowEdge: .top) {
+                        if let panel { panelContent(panel) }
+                    }
                 }
             }
             .padding(.horizontal, metrics.space(isGlassShell ? 18 : 14))
