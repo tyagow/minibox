@@ -210,6 +210,7 @@ struct ImageStudioPreviewTests {
                     state.librarySelection.click(ids[2], modifier: .command, ordered: ids)
                     state.librarySelection.click(ids[4], modifier: .command, ordered: ids)
                 }
+                await state.waitForOpen()
                 await setup.library.waitForThumbnails()
                 let placeView: @MainActor (MainPlace, MiniApp) -> AnyView? = { place, _ in
                     place == .studio ? AnyView(ChatImageStudioView(state: state, session: nil, now: Self.now)) : nil

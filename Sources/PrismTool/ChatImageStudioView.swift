@@ -270,6 +270,14 @@ public final class ChatImageStudioState {
     /// What the root of a new family is: a capture by default, an import when the user brings a file.
     @ObservationIgnored private var rootOrigin: ImageStudioLibraryItem.Origin = .capture
     @ObservationIgnored public private(set) var lastReceipt: ImageStudioTrashReceipt?
+    /// The library picture being opened. The canvas shows its thumbnail until the full file arrives.
+    public private(set) var openingItem: ImageStudioLibraryItem?
+    @ObservationIgnored private var openTask: Task<Void, Never>?
+    @ObservationIgnored private var openToken = UUID()
+    /// How long a picture may take before its thumbnail stands in. Tests set zero.
+    @ObservationIgnored var placeholderDelay: Duration = .milliseconds(120)
+    /// The open whose clicked picture is still on its way from disk.
+    @ObservationIgnored private var openPending: UUID?
 
     @ObservationIgnored let store: MiniBoxImageProviderStore
     @ObservationIgnored private let engine: MiniBoxImageGenerationEngine
@@ -489,29 +497,87 @@ public final class ChatImageStudioState {
     }
 
     /// Opens a library picture with every version of its family, so the version strip shows them.
-    public func open(_ item: ImageStudioLibraryItem) {
-        guard let library else { return }
+    /// Files are read off the main actor: first the picture that was clicked, then the rest of the family.
+    /// The returned task finishes when the whole family is on the canvas. A newer open makes an older one stop.
+    @discardableResult
+    public func open(_ item: ImageStudioLibraryItem) -> Task<Void, Never>? {
+        guard let library else { return nil }
         if versions.contains(where: { $0.id == item.id }) {
             select(item.id)
-            return
+            return nil
         }
+        openTask?.cancel()
+        let token = UUID()
+        openToken = token
+        openPending = token
+        openingItem = nil
         let family = library.lineage(of: item)
-        let loaded = family.compactMap { member -> ImageStudioVersion? in
-            guard let data = library.imageData(member) else { return nil }
-            return ImageStudioVersion(id: member.id, imageData: data, label: member.label, prompt: member.prompt,
-                                      modelDisplayName: member.model, provider: member.provider.flatMap(MiniBoxImageProvider.init(rawValue:)),
-                                      createdAt: member.createdAt, parentVersionID: member.parentID)
+        let load = library.loadData
+        let clickedURL = library.imageURL(item)
+        let rest = family.filter { $0.id != item.id }.map { ($0, library.imageURL($0)) }
+        // A slow disk shows the thumbnail and "Abrindo…" after a beat; a fast one never flashes it.
+        let delay = placeholderDelay
+        Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, self.openPending == token else { return }
+            self.openingItem = item
         }
-        guard loaded.contains(where: { $0.id == item.id }) else {
-            lastError = ImageStudioLibraryError.missingFile.errorDescription
-            return
+        let task = Task { [weak self] in
+            let opened = await Task.detached(priority: .userInitiated) { () -> (Data, ImageStudioThumbnailCache.Box?)? in
+                guard let data = try? load(clickedURL) else { return nil }
+                return (data, StudioImageCache.decode(data).map(ImageStudioThumbnailCache.Box.init))
+            }.value
+            guard let self, self.openToken == token, !Task.isCancelled else { return }
+            self.openPending = nil
+            self.openingItem = nil
+            if let decoded = opened?.1 { StudioImageCache.store(decoded.image, id: item.id) }
+            guard let clicked = opened?.0 else {
+                self.lastError = ImageStudioLibraryError.missingFile.errorDescription
+                return
+            }
+            let familyIDs = Set(family.map(\.id))
+            if self.versions.contains(where: { familyIDs.contains($0.id) }) {
+                // Same family already on the canvas (Desfazer, a toast): slot the picture in without a reset.
+                self.mergeFamily(family, loaded: [(item, clicked)])
+                self.select(item.id)
+            } else {
+                self.versions = [Self.version(item, data: clicked)]
+                self.rootOrigin = family.first?.origin ?? .imported
+                self.sourceLabel = family.first?.title ?? item.title
+                self.resetCanvas(selecting: item.id)
+            }
+            self.lastError = nil
+            self.providerNeedingKey = nil
+            let present = Set(self.versions.map(\.id))
+            let missing = rest.filter { !present.contains($0.0.id) }
+            guard !missing.isEmpty else { return }
+            let others = await Task.detached(priority: .utility) {
+                missing.compactMap { member, url in (try? load(url)).map { (member, $0) } }
+            }.value
+            guard self.openToken == token, !Task.isCancelled else { return }
+            self.mergeFamily(family, loaded: others)
         }
-        versions = loaded
-        rootOrigin = family.first?.origin ?? .imported
-        sourceLabel = family.first?.title ?? item.title
-        resetCanvas(selecting: item.id)
-        lastError = nil
-        providerNeedingKey = nil
+        openTask = task
+        return task
+    }
+
+    /// Waits until the last `open` has put its whole family on the canvas.
+    public func waitForOpen() async { await openTask?.value }
+
+    nonisolated static func version(_ member: ImageStudioLibraryItem, data: Data) -> ImageStudioVersion {
+        ImageStudioVersion(id: member.id, imageData: data, label: member.label, prompt: member.prompt,
+                           modelDisplayName: member.model, provider: member.provider.flatMap(MiniBoxImageProvider.init(rawValue:)),
+                           createdAt: member.createdAt, parentVersionID: member.parentID)
+    }
+
+    /// Puts the family in order around what is already on the canvas: the selection stays, and a version made while the
+    /// family was loading stays at the end.
+    private func mergeFamily(_ family: [ImageStudioLibraryItem], loaded: [(ImageStudioLibraryItem, Data)]) {
+        let current = Dictionary(versions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let fresh = Dictionary(loaded.map { ($0.0.id, Self.version($0.0, data: $0.1)) }, uniquingKeysWith: { first, _ in first })
+        let familyIDs = Set(family.map(\.id))
+        let ordered = family.compactMap { current[$0.id] ?? fresh[$0.id] }
+        versions = ordered + versions.filter { !familyIDs.contains($0.id) }
     }
 
     /// Imports files into the library and opens the first one.
@@ -1124,13 +1190,19 @@ struct ChatImageStudioView: View {
     // MARK: Canvas
 
     private func canvasView(_ canvas: CGSize) -> some View {
-        let version = state.selectedVersion
-        let layout = ImageStudioCanvasLayout.make(canvas: canvas, imageAspect: version.flatMap(StudioImageCache.aspect),
-                                                  showsRail: version != nil, showsStrip: state.versions.count > 1)
+        let opening = state.library.flatMap { library in state.openingItem.map { (library, $0) } }
+        let version = opening == nil ? state.selectedVersion : nil
+        let layout = ImageStudioCanvasLayout.make(canvas: canvas, imageAspect: opening.flatMap { Self.aspect(of: $0.1) } ?? version.flatMap(StudioImageCache.aspect),
+                                                  showsRail: version != nil, showsStrip: opening == nil && state.versions.count > 1)
         return ZStack(alignment: .topLeading) {
             if let version {
                 ImageStudioHeroView(state: state, version: version, size: layout.hero.size)
                     .overlay { if state.isGenerating { GeneratingVeil() } }
+                    .frame(width: layout.hero.width, height: layout.hero.height)
+                    .offset(x: layout.hero.minX, y: layout.hero.minY)
+                    .transition(.opacity)
+            } else if let opening {
+                openingStage(opening.0, opening.1)
                     .frame(width: layout.hero.width, height: layout.hero.height)
                     .offset(x: layout.hero.minX, y: layout.hero.minY)
                     .transition(.opacity)
@@ -1529,6 +1601,29 @@ struct ChatImageStudioView: View {
     }
 
     // MARK: Empty stage
+
+    static func aspect(of item: ImageStudioLibraryItem) -> CGFloat? {
+        guard item.pixelWidth > 0, item.pixelHeight > 0 else { return nil }
+        return CGFloat(item.pixelWidth) / CGFloat(item.pixelHeight)
+    }
+
+    /// A picture still coming from disk: its thumbnail, softly, with a small "Abrindo…" pill.
+    private func openingStage(_ library: ImageStudioLibrary, _ item: ImageStudioLibraryItem) -> some View {
+        let shape = RoundedRectangle(cornerRadius: StudioDusk.cardRadius + 2, style: .continuous)
+        return StudioThumbnail(source: .library(library, item), cache: library.thumbnails)
+            .blur(radius: 6, opaque: true)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(StudioDusk.rim, lineWidth: 0.75))
+            .overlay {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(StudioDusk.ink)
+                    Text("Abrindo…").font(metrics.font(12.5, weight: .semibold)).foregroundStyle(StudioDusk.ink)
+                }
+                .padding(.horizontal, 14).frame(height: 32).studioGlass(Capsule(style: .circular))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Abrindo \(item.title)")
+    }
 
     private var emptyStage: some View {
         VStack(spacing: 14) {

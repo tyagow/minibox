@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import MiniBoxCore
 import SwiftUI
 
@@ -64,6 +65,16 @@ enum StudioImageCache {
         guard let image = NSImage(data: version.imageData) else { return nil }
         images.setObject(image, forKey: version.id as NSUUID)
         return image
+    }
+
+    /// Decodes every pixel now, off the main actor, so the first draw of a big picture costs nothing on screen.
+    nonisolated static func decode(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+
+    @MainActor static func store(_ image: CGImage, id: UUID) {
+        images.setObject(NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)), forKey: id as NSUUID)
     }
 
     @MainActor static func aspect(_ version: ImageStudioVersion) -> CGFloat? {
@@ -362,7 +373,7 @@ struct ImageStudioVersionStrip: View {
                                     .frame(width: 18, height: 1)
                                     .frame(height: Self.thumb.height)
                             }
-                            VersionChip(version: version, cache: cache, isSelected: version.id == state.selectedVersion?.id,
+                            VersionChip(version: version, library: state.library, cache: cache, isSelected: version.id == state.selectedVersion?.id,
                                         isBefore: state.isComparingBeforeAfter && version.id == state.compareVersion?.id) {
                                 withAnimation(StudioDusk.spring(reduceMotion)) { state.select(version.id) }
                             }
@@ -408,6 +419,7 @@ struct ImageStudioVersionStrip: View {
 private struct VersionChip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let version: ImageStudioVersion
+    let library: ImageStudioLibrary?
     let cache: ImageStudioThumbnailCache
     let isSelected: Bool
     let isBefore: Bool
@@ -418,7 +430,9 @@ private struct VersionChip: View {
         let shape = RoundedRectangle(cornerRadius: StudioDusk.thumbRadius, style: .continuous)
         Button(action: action) {
             VStack(spacing: 5) {
-                StudioThumbnail(source: .data(version.id, version.imageData), cache: cache)
+                // The library's small thumbnail file when there is one, so a long family never decodes every full picture.
+                StudioThumbnail(source: library.flatMap { lib in lib.item(version.id).map { .library(lib, $0) } }
+                                    ?? .data(version.id, version.imageData), cache: cache)
                     .frame(width: ImageStudioVersionStrip.thumb.width, height: ImageStudioVersionStrip.thumb.height)
                     .clipShape(shape)
                     .overlay(shape.strokeBorder(isSelected ? StudioDusk.accent : isBefore ? Color.white.opacity(0.6) : Color.white.opacity(0.14),

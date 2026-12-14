@@ -167,7 +167,11 @@ public final class ImageStudioLibrary {
 
     public nonisolated let root: URL
     /// Newest first.
-    public private(set) var items: [ImageStudioLibraryItem] = []
+    public private(set) var items: [ImageStudioLibraryItem] = [] {
+        didSet { positions = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
+    /// Where each id sits in `items`, so the version strip finds 40 pictures in a library of thousands without a scan each.
+    @ObservationIgnored private var positions: [UUID: Int] = [:]
     public private(set) var isLoaded = false
     /// The last file problem, for the sidebar to show in words.
     public var lastError: String?
@@ -182,11 +186,17 @@ public final class ImageStudioLibrary {
     public nonisolated var thumbnailFolder: URL { metaFolder.appendingPathComponent("miniaturas", isDirectory: true) }
     public nonisolated var exportFolder: URL { root.appendingPathComponent("Exportadas", isDirectory: true) }
 
+    /// Reads a picture file. Memory-mapped by default: opening a 4K family costs a few system calls, and the pages load only
+    /// when a picture is drawn. Tests pass a slow loader to prove the main actor stays free.
+    public nonisolated let loadData: @Sendable (URL) throws -> Data
+
     /// `trash` moves a file to the Trash and returns where it went. Tests pass their own folder.
     public init(root: URL, thumbnails: ImageStudioThumbnailCache? = nil,
-                trash: (@Sendable (URL) throws -> URL?)? = nil) {
+                trash: (@Sendable (URL) throws -> URL?)? = nil,
+                loader: (@Sendable (URL) throws -> Data)? = nil) {
         self.root = root
         self.thumbnails = thumbnails ?? ImageStudioThumbnailCache()
+        self.loadData = loader ?? { url in try Data(contentsOf: url, options: .alwaysMapped) }
         self.trash = trash ?? { url in
             var result: NSURL?
             try FileManager.default.trashItem(at: url, resultingItemURL: &result)
@@ -268,7 +278,7 @@ public final class ImageStudioLibrary {
     public func add(imageData: Data, id: UUID = UUID(), label: String, prompt: String? = nil, model: String, provider: String? = nil,
                     ratio: String? = nil, parentID: UUID? = nil, lineageID: UUID? = nil, origin: ImageStudioLibraryItem.Origin,
                     name: String? = nil, createdAt: Date = Date(), favorite: Bool = false) throws -> ImageStudioLibraryItem {
-        if let existing = items.first(where: { $0.id == id }) { return existing }
+        if let existing = item(id) { return existing }
         guard let size = ChatImageStudioState.pixelSize(of: imageData) else { throw ImageStudioLibraryError.notAnImage }
         let ext = Self.fileExtension(for: imageData)
         let fileName = uniqueFileName(Self.baseName(createdAt: createdAt, label: label, name: name), ext: ext)
@@ -281,7 +291,9 @@ public final class ImageStudioLibrary {
             throw ImageStudioLibraryError.writeFailed(error.localizedDescription)
         }
         let item = ImageStudioLibraryItem(id: id, fileName: fileName, name: name, label: label, prompt: prompt, model: model,
-                                          provider: provider, ratio: ratio, parentID: parentID, lineageID: lineageID, createdAt: createdAt,
+                                          provider: provider, ratio: ratio, parentID: parentID,
+                                          // An edit joins its parent's family even when the caller names no family.
+                                          lineageID: lineageID ?? parentID.map { self.item($0)?.lineageID ?? $0 }, createdAt: createdAt,
                                           favorite: favorite, origin: origin, pixelWidth: Int(size.width), pixelHeight: Int(size.height),
                                           sha256: Self.sha256(imageData))
         makeThumbnail(id: id, imageData: imageData)
@@ -372,9 +384,12 @@ public final class ImageStudioLibrary {
     public nonisolated func thumbnailURL(_ id: UUID) -> URL { thumbnailFolder.appendingPathComponent(id.uuidString + ".jpg") }
     public nonisolated func sidecarURL(_ id: UUID) -> URL { metaFolder.appendingPathComponent(id.uuidString + ".json") }
 
-    public func item(_ id: UUID) -> ImageStudioLibraryItem? { items.first { $0.id == id } }
+    public func item(_ id: UUID) -> ImageStudioLibraryItem? {
+        guard let index = positions[id], items.indices.contains(index), items[index].id == id else { return nil }
+        return items[index]
+    }
 
-    public func imageData(_ item: ImageStudioLibraryItem) -> Data? { try? Data(contentsOf: imageURL(item)) }
+    public func imageData(_ item: ImageStudioLibraryItem) -> Data? { try? loadData(imageURL(item)) }
 
     /// Every version of the family of `item`, oldest first.
     public func lineage(of item: ImageStudioLibraryItem) -> [ImageStudioLibraryItem] {

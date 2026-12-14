@@ -92,13 +92,13 @@ struct LibraryContext {
     }
 
     /// A library on the same folder, as after a restart. Deletes go to the test's own Lixo folder.
-    func library() -> ImageStudioLibrary {
+    func library(loader: (@Sendable (URL) throws -> Data)? = nil) -> ImageStudioLibrary {
         let trash = trash
-        return ImageStudioLibrary(root: root, thumbnails: ImageStudioThumbnailCache()) { url in
+        return ImageStudioLibrary(root: root, thumbnails: ImageStudioThumbnailCache(), trash: { url in
             let target = trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
             try FileManager.default.moveItem(at: url, to: target)
             return target
-        }
+        }, loader: loader)
     }
 
     func state(_ library: ImageStudioLibrary) -> ChatImageStudioState {
@@ -140,7 +140,11 @@ struct ImageStudioLibraryPersistenceTests {
         #expect(ctx.files(library.metaFolder).filter { $0.hasSuffix(".json") }.count == 3)
         await library.waitForThumbnails()
         #expect(ctx.files(library.thumbnailFolder).filter { $0.hasSuffix(".jpg") }.count == 3)
-        #expect(library.thumbnails.cached(v2.id) != nil)
+        // NSCache may drop an entry under memory pressure, so check the thumbnail can be had without the full picture.
+        let v2Item = try #require(library.item(v2.id))
+        let thumb = await library.thumbnails.load(id: v2.id, imageURL: URL(fileURLWithPath: "/nonexistent"),
+                                                  thumbnailURL: library.thumbnailURL(v2Item.id))
+        #expect(thumb != nil)
 
         // "Restart": a new library and a new state on the same folder.
         let reopened = ctx.library()
@@ -159,7 +163,7 @@ struct ImageStudioLibraryPersistenceTests {
         #expect(reopened.item(original.id)?.title == "SnapShot · Safari")
 
         let fresh = ctx.state(reopened)
-        fresh.open(item2)
+        await fresh.open(item2)?.value
         #expect(fresh.versions.map(\.id) == [original.id, v1.id, v2.id])
         #expect(fresh.selectedVersion?.id == v2.id)
         #expect(fresh.compareVersion?.id == v1.id)
@@ -282,7 +286,7 @@ struct ImageStudioLibraryPersistenceTests {
     }
 
     @Test("Import copies an outside file once; the same picture again returns the same item")
-    func importOutsideFileOnce() throws {
+    func importOutsideFileOnce() async throws {
         let ctx = LibraryContext()
         defer { ctx.tearDown() }
         let outside = ctx.trash.deletingLastPathComponent().appendingPathComponent("Praia.png")
@@ -290,6 +294,7 @@ struct ImageStudioLibraryPersistenceTests {
         let library = ctx.library()
         let state = ctx.state(library)
         let first = state.importImages([outside])
+        await state.waitForOpen()
         let second = library.importFiles([outside])
         #expect(first.count == 1 && second.count == 1)
         #expect(first.first?.id == second.first?.id)
@@ -326,6 +331,7 @@ struct ImageStudioLibraryPersistenceTests {
         #expect(afterDelete.item(v1.id) == nil)
 
         state.undoDelete(receipt)
+        await state.waitForOpen()
         #expect(FileManager.default.fileExists(atPath: file.path))
         #expect(FileManager.default.fileExists(atPath: library.sidecarURL(v1.id).path))
         #expect(library.item(v1.id)?.prompt == "Neve")
@@ -348,12 +354,13 @@ struct ImageStudioLibraryPersistenceTests {
     }
 
     @Test("Favorite, rename and saved survive a restart; rename renames the file too")
-    func favoriteRenameSaved() throws {
+    func favoriteRenameSaved() async throws {
         let ctx = LibraryContext()
         defer { ctx.tearDown() }
         let library = ctx.library()
         let state = ctx.state(library)
         _ = state.importImageData(LibraryFixtures.png(), name: "Foto")
+        await state.waitForOpen()
         state.toggleFavorite()
         state.renameSelected("Rua: ao / anoitecer")
         let url = try #require(state.exportSelected())
@@ -389,6 +396,139 @@ struct ImageStudioLibraryPersistenceTests {
         }
         #expect(library.item(item.id)?.isSaved == true)
         #expect(ctx.files(library.exportFolder).count == 9)
+    }
+}
+
+// MARK: - Opening a family
+
+@Suite("Image Studio · Opening a family off the main actor")
+@MainActor
+struct ImageStudioOpenFamilyTests {
+    /// A fake disk: counts reads and main-thread reads, takes `delay` a file, and holds any file the test names until it lets go.
+    final class Disk: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all = 0, onMain = 0
+        private var held: Set<String> = []
+        let delay: TimeInterval
+        init(delay: TimeInterval = 0) { self.delay = delay }
+
+        var counts: (all: Int, onMain: Int) { lock.lock(); defer { lock.unlock() }; return (all, onMain) }
+        func hold(_ item: ImageStudioLibraryItem) { lock.lock(); held.insert(item.fileName); lock.unlock() }
+        func release() { lock.lock(); held.removeAll(); lock.unlock() }
+        private func isHeld(_ url: URL) -> Bool { lock.lock(); defer { lock.unlock() }; return held.contains(url.lastPathComponent) }
+
+        var loader: @Sendable (URL) throws -> Data {
+            { [self] url in
+                lock.lock(); all += 1; if Thread.isMainThread { onMain += 1 }; lock.unlock()
+                if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+                // Never wait on the main thread: a regression would fail the counts instead of hanging the run.
+                while !Thread.isMainThread, isHeld(url) { Thread.sleep(forTimeInterval: 0.005) }
+                return try Data(contentsOf: url)
+            }
+        }
+    }
+
+    /// Root + edits, each made from the one before.
+    static func family(_ library: ImageStudioLibrary, count: Int) throws -> [ImageStudioLibraryItem] {
+        var made: [ImageStudioLibraryItem] = []
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        for index in 0..<count {
+            made.append(try library.add(imageData: LibraryFixtures.png(hue: Double(index) / Double(count)), label: index == 0 ? "Original" : "v\(index)",
+                                        model: "x", parentID: made.last?.id, origin: index == 0 ? .imported : .edited,
+                                        createdAt: start.addingTimeInterval(Double(index))))
+        }
+        return made
+    }
+
+    /// Waits on the main actor, a few milliseconds at a time, until `condition` holds.
+    static func until(_ condition: () -> Bool) async throws {
+        while !condition() { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test("Opening a 40-version family on a slow disk reads nothing on the main actor, then shows all 40 in order")
+    func fortyVersionsStayOffMain() async throws {
+        let ctx = LibraryContext()
+        defer { ctx.tearDown() }
+        let made = try Self.family(ctx.library(), count: 40)
+        // 60 ms a file: on the main actor, these 40 reads would freeze the window for 2.4 s.
+        let disk = Disk(delay: 0.06)
+        let library = ctx.library(loader: disk.loader)
+        library.reloadNow()
+        let state = ctx.state(library)
+        let clicked = try #require(library.item(made[29].id))
+
+        let before = Date()
+        let task = try #require(state.open(clicked))
+        let callTime = Date().timeIntervalSince(before)
+        #expect(callTime < 0.1, "open returns before any file is read (took \(callTime) s)")
+        #expect(state.versions.isEmpty && disk.counts.all == 0, "nothing was read during the call")
+
+        // The main actor keeps running other work while the disk is busy.
+        var beats = 0
+        var finished = false
+        let waiter = Task { await task.value; finished = true }
+        while !finished {
+            try await Task.sleep(for: .milliseconds(5))
+            beats += 1
+        }
+        await waiter.value
+        #expect(Date().timeIntervalSince(before) > 2.3, "the slow disk really took its time")
+        #expect(disk.counts.all == 40 && disk.counts.onMain == 0, "every file was read off the main thread: \(disk.counts)")
+        #expect(beats >= 3, "the main actor kept beating while the family loaded (\(beats) beats)")
+        #expect(state.versions.map(\.id) == made.map(\.id))
+        #expect(state.selectedVersion?.id == clicked.id)
+        #expect(state.selectedVersion?.imageData == LibraryFixtures.png(hue: 29.0 / 40.0))
+    }
+
+    @Test("The clicked picture comes first; a slow one shows its thumbnail with Abrindo…, a newer click wins")
+    func clickedFirstPlaceholderAndNewestWins() async throws {
+        let ctx = LibraryContext()
+        defer { ctx.tearDown() }
+        let made = try Self.family(ctx.library(), count: 3)
+        let other = try ctx.library().add(imageData: LibraryFixtures.png(hue: 0.95), label: "Original", model: "x", origin: .imported)
+        let disk = Disk()
+        let library = ctx.library(loader: disk.loader)
+        library.reloadNow()
+        let state = ctx.state(library)
+        state.placeholderDelay = .zero
+
+        // A first click overtaken by a second one never reaches the canvas; the slow one shows its thumbnail meanwhile.
+        let staleItem = try #require(library.item(made[1].id))
+        let otherItem = try #require(library.item(other.id))
+        disk.hold(staleItem)
+        disk.hold(otherItem)
+        let stale = try #require(state.open(staleItem))
+        let task = try #require(state.open(otherItem))
+        try await Self.until { state.openingItem != nil }
+        #expect(state.openingItem?.id == other.id, "the slow picture shows as a thumbnail")
+        #expect(state.versions.isEmpty)
+        disk.release()
+        await stale.value
+        await task.value
+        #expect(state.openingItem == nil)
+        #expect(state.versions.map(\.id) == [other.id])
+        #expect(state.selectedVersion?.id == other.id)
+
+        // The clicked picture is on the canvas, alone, before the rest of its family.
+        let lastItem = try #require(library.item(made[2].id))
+        disk.hold(try #require(library.item(made[0].id)))
+        let family = try #require(state.open(lastItem))
+        try await Self.until { state.selectedVersion?.id == made[2].id }
+        #expect(state.versions.map(\.id) == [made[2].id])
+        disk.release()
+        await family.value
+        #expect(state.versions.map(\.id) == made.map(\.id))
+        #expect(state.selectedVersion?.id == made[2].id, "the rest of the family arrives without moving the selection")
+
+        // A missing file says so and leaves no placeholder behind.
+        let lost = try #require(library.item(made[0].id))
+        let fresh = ctx.state(library)
+        fresh.placeholderDelay = .zero
+        try FileManager.default.removeItem(at: library.imageURL(lost))
+        await fresh.open(lost)?.value
+        await Task.yield()
+        #expect(fresh.openingItem == nil)
+        #expect(fresh.lastError == ImageStudioLibraryError.missingFile.errorDescription)
     }
 }
 
