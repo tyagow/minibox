@@ -174,8 +174,8 @@ struct FloatingToolbarView: View {
                     HUDActionButton(
                         symbol: "wand.and.stars",
                         tooltip: CaptureHoverTooltip(
-                            state.smartGeometryEnabled ? "Smart Ink + Vision ligado" : "Smart Ink + Vision desligado",
-                            keycap: "Ctrl livre",
+                            state.smartGeometryEnabled ? "Desligar alinhamento automático" : "Ativar alinhamento automático",
+                            keycap: "Ctrl para traço livre",
                             detail: state.smartGeometryEnabled
                                 ? "Converte rabiscos em formas limpas e alinha aos elementos (\(state.visionElementCount) detectados)"
                                 : "Clique para reativar alinhamento magnético e formas limpas"
@@ -188,7 +188,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "viewfinder.rectangular",
-                        tooltip: CaptureHoverTooltip("Auto-enquadrar", keycap: "F", detail: "Ajusta o recorte ao card principal com margem simétrica")
+                        tooltip: CaptureHoverTooltip("Enquadrar", keycap: "F", detail: "Ajusta o recorte ao card principal com margem simétrica")
                     ) {
                         state.onAutoFrame?()
                     }
@@ -213,7 +213,7 @@ struct FloatingToolbarView: View {
 
                     HUDActionButton(
                         symbol: "sparkles",
-                        tooltip: CaptureHoverTooltip("Enviar ao Chat (IA)", keycap: "⌘I", detail: "Manda imagem + OCR focado dos rabiscos + app de origem")
+                        tooltip: CaptureHoverTooltip("Enviar ao Chat", keycap: "⌘I", detail: "Manda imagem + OCR focado dos rabiscos + app de origem")
                     ) {
                         state.onAskPrism?()
                     }
@@ -263,7 +263,7 @@ struct FloatingToolbarView: View {
                         HUDColorSwatchButton(
                             color: swatch.swiftUIColor,
                             isSelected: state.activeColor == swatch,
-                            tooltip: CaptureHoverTooltip("Cor do traço", detail: "Altera a cor ativa ou do item selecionado")
+                            tooltip: CaptureHoverTooltip("Usar " + swatch.colorName)
                         ) {
                             state.activeColor = swatch
                             state.onSelectColor?(swatch)
@@ -410,8 +410,8 @@ private struct HUDToolButton: View {
                 isHovering = hovering
             }
         }
-        .miniBoxTooltip(tooltip.text)
-        .accessibilityLabel(tooltip.title)
+        .miniBoxIconLabel(name: tooltip.title, shortcut: tooltip.keycap)
+        .accessibilityHint(tooltip.detail ?? "")
     }
 }
 
@@ -442,8 +442,24 @@ private struct HUDActionButton: View {
                 isHovering = hovering
             }
         }
-        .miniBoxTooltip(tooltip.text)
-        .accessibilityLabel(tooltip.title)
+        .miniBoxIconLabel(name: tooltip.title, shortcut: tooltip.keycap)
+        .accessibilityHint(tooltip.detail ?? "")
+    }
+}
+
+private extension AnnotationColor {
+    var colorName: String {
+        switch self {
+        case .crimson: "vermelho"
+        case .orange: "laranja"
+        case .yellow: "amarelo"
+        case .green: "verde"
+        case .blue: "azul"
+        case .purple: "roxo"
+        case .white: "branco"
+        case .black: "preto"
+        default: "esta cor"
+        }
     }
 }
 
@@ -477,7 +493,7 @@ private struct HUDColorSwatchButton: View {
                 isHovering = hovering
             }
         }
-        .miniBoxTooltip(tooltip.text)
+        .miniBoxIconLabel(name: tooltip.title)
     }
 }
 
@@ -511,7 +527,8 @@ private struct HUDStrokePresetButton: View {
                 isHovering = hovering
             }
         }
-        .miniBoxTooltip(tooltip.text)
+        .miniBoxIconLabel(name: tooltip.title, shortcut: tooltip.keycap)
+        .accessibilityHint(tooltip.detail ?? "")
     }
 }
 

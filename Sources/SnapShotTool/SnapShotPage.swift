@@ -127,7 +127,7 @@ struct SnapShotPage: View {
                 .onExitCommand { query = ""; focus = .grid }
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.faint) }
-                    .buttonStyle(.plain).help("Limpar")
+                    .buttonStyle(.plain).miniBoxIconLabel(name: "Limpar a busca", side: .bottom)
             }
         }
         .font(metrics.font(.callout))
@@ -221,14 +221,14 @@ struct SnapShotPage: View {
     private func tools(_ item: SavedScreenshot, size: CGFloat) -> some View {
         let violet = Color(red: 0.73, green: 0.67, blue: 1), coral = Color(red: 1, green: 0.54, blue: 0.39)
         return MiniBoxToolDock(groups: [[
-            .init(id: "copy", symbol: "doc.on.doc", title: "Copiar", color: Self.color) { SnapShotActions.copy(item, from: storage) },
+            .init(id: "copy", symbol: "doc.on.doc", title: "Copiar", hint: "⌘C", color: Self.color) { SnapShotActions.copy(item, from: storage) },
             .init(id: "chat", symbol: "bubble.left", title: "Perguntar ao Chat", color: violet) { SnapShotActions.askChat(item, storage) },
             .init(id: "studio", symbol: "wand.and.stars", title: "Abrir no Estúdio", color: violet) { SnapShotActions.openInStudio(item, storage) },
             .init(id: "radar", symbol: "dot.radiowaves.left.and.right", title: "Mandar ao Radar", color: coral) { SnapShotActions.sendToRadar(item) },
             .init(id: "pin", symbol: "pin", title: "Fixar na tela", color: MiniBoxTheme.signalAmber) { SnapShotActions.pin(item, storage) },
             .init(id: "draw", symbol: "pencil.tip", title: "Desenhar em cima", color: MiniBoxTheme.signalGreen) { onAnnotate(item) }
         ], [
-            .init(id: "delete", symbol: "trash", title: "Apagar", color: MiniBoxTheme.actionToken(for: .destructive).foregroundColor) { remove(item) }
+            .init(id: "delete", symbol: "trash", title: "Apagar", hint: "⌫", color: MiniBoxTheme.actionToken(for: .destructive).foregroundColor) { remove(item) }
         ]], hovered: $hoveredTool, size: size)
     }
 
@@ -252,7 +252,7 @@ struct SnapShotPage: View {
 
     @ViewBuilder private func step(_ delta: Int, _ symbol: String, _ title: String) -> some View {
         if let index = items.firstIndex(where: { $0.id == openedID }), items.indices.contains(index + delta) {
-            MiniBoxBarButton(title, symbol: symbol, isIconOnly: true) { show(items[index + delta]) }.padding(metrics.space(12))
+            MiniBoxBarButton(icon: symbol, title, keycap: delta < 0 ? "←" : "→", tooltipAlignment: .top) { show(items[index + delta]) }.padding(metrics.space(12))
         }
     }
 
