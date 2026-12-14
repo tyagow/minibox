@@ -2295,6 +2295,11 @@ public final class TickerMCPHandler {
         defaultSource: String,
         remoteTailscalePeerIP: String? = nil
     ) -> Result<PostedItemResult, CardCreationError> {
+        let origin = TickerReplyOrigin(arguments["origin"])
+        if arguments["origin"] != nil && origin == nil {
+            return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
+                                              summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
+        }
         guard let rawText = Self.nonEmptyString(arguments["text"]) else {
             return .failure(CardCreationError(
                 message: "Error: 'text' is required and cannot be empty.",
@@ -2585,7 +2590,7 @@ public final class TickerMCPHandler {
             ttlMinutes: ttlMinutes,
             pinned: pinned,
             interaction: builtInteraction,
-            principal: principal
+            principal: principal, origin: origin
         ) else {
             return .failure(CardCreationError(
                 message: "Error: could not create ticker item.",
@@ -2613,6 +2618,11 @@ public final class TickerMCPHandler {
         synthesizeDefaultAskActionsIfEmpty: Bool,
         remoteTailscalePeerIP: String? = nil
     ) -> Result<CreatedInteractionResult, CardCreationError> {
+        let origin = TickerReplyOrigin(arguments["origin"])
+        if arguments["origin"] != nil && origin == nil {
+            return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
+                                              summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
+        }
         guard let rawText = Self.nonEmptyString(arguments["text"]) else {
             return .failure(CardCreationError(
                 message: "Error: 'text' is required and cannot be empty.",
@@ -2920,7 +2930,7 @@ public final class TickerMCPHandler {
             ttlMinutes: ttlMinutes,
             pinned: pinned,
             interaction: interaction,
-            principal: principal
+            principal: principal, origin: origin
         ) else {
             return .failure(CardCreationError(
                 message: "Error: could not persist interactive ticker item.",
@@ -3931,6 +3941,11 @@ public final class TickerMCPHandler {
                        "description": "Optional local session. Reuse on every call, including polls and receipts."]
         properties["session_id"] = session
         properties["agent_id"] = session
+        if let name = definition["name"] as? String, ["ticker_post", "ticker_post_interactive", "ticker_ask"].contains(name) {
+            properties["origin"] = ["type": "object", "description": TickerProtocolContract.originInstructions,
+                "required": ["app"], "properties": ["app": ["type": "string"], "environment_id": ["type": "string"],
+                    "thread_id": ["type": "string"], "url": ["type": "string"]]] as [String: Any]
+        }
         schema["properties"] = properties
         var result = definition
         result["inputSchema"] = schema

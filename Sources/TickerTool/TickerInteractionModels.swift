@@ -2576,6 +2576,7 @@ public final class TickerResponseBroker {
         // Delivery is stamped strictly when:
         // - HTTP/SSE transport completes with `sendError == nil` (TickerMCPServer),
         // - or a webhook callback returns HTTP 2xx for this exact `response.id`.
+        if let persisted { store.wake.autoWake(persisted, store: store, broker: self) }
         let committedResponseID = response.id
 
         if let safeCallbackURL = TickerInteractionState.validatedSafeCallbackURL(interaction.callbackURL) {

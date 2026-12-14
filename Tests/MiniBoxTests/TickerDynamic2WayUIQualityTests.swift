@@ -48,12 +48,12 @@ struct TickerDynamic2WayUIQualityTests {
                 response: .init(actionID: action, actionLabel: "OK"), agentReceipt: receipt,
                 deliveredToAgentAt: read.map { now.addingTimeInterval(-$0) }), sender: "Codex", isListening: listening, now: now)
         }
-        #expect(line(read: nil)?.text == "Salvo. Codex não está ouvindo agora e recebe quando voltar")
+        #expect(line(read: nil)?.text == "Não entregue. Codex não está ouvindo agora")
         #expect(line(read: nil, listening: true)?.tone == .live)
-        #expect(line()?.text == "Codex leu há 10 s. Ainda não confirmou")
-        #expect(line(action: "need_more_context")?.text == "Codex leu há 10 s. Esperando a resposta")
+        #expect(line()?.text == "Entregue a Codex há 10 s. Leitura pendente")
+        #expect(line(action: "need_more_context")?.text == "Entregue a Codex há 10 s. Leitura pendente")
         #expect(line(read: 300)?.tone == .waiting)
-        #expect(line(TickerAgentReceipt(phase: .received, declaredByAgent: true, updatedAt: now))?.text == "Codex está trabalhando nisso · agora")
+        #expect(line(TickerAgentReceipt(phase: .received, declaredByAgent: true, updatedAt: now))?.text == "Codex confirmou leitura · agora")
         #expect(line(TickerAgentReceipt(phase: .completed, declaredByAgent: true))?.tone == .done)
         let failed = line(TickerAgentReceipt(phase: .failed, declaredByAgent: true, detail: "Timeout"))
         #expect(failed?.tone == .failed && failed?.text == "Falhou: Timeout")

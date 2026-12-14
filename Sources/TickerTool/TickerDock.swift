@@ -48,7 +48,7 @@ struct TickerDock: View {
         HStack(spacing: metrics.space(9)) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(20), weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.signalGreen).symbolEffect(.bounce, value: checks)
-            Text("Enviado para \(item.source)").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
+            Text("Resposta salva no Radar").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
         }
         .miniBoxGlassLabel()
         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(44))
@@ -299,7 +299,19 @@ struct TickerDock: View {
                 Circle().fill(line.tone.color).frame(width: 7, height: 7)
                 Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
                 if line.tone == .waiting, item.streamID == nil, let state, let response = state.response {
-                    Button(copied ? "Copiado" : "Copiar para a IA") { copy(response, of: state) }
+                    if live.wakeKey != nil, state.deliveredToAgentAt == nil {
+                        Button("Encaminhar ao T3") {
+                            let target = live
+                            Task { await store.wake.forward(target, responseID: response.id, store: store) }
+                        }
+                        .disabled(store.wake.sending.contains(response.id))
+                        .foregroundStyle(MiniBoxTheme.actionToken(for: .positive).foregroundColor)
+                        .help("Chamar a conversa original para buscar esta resposta no Radar")
+                    }
+                    Button(copied ? "Copiado" : item.origin == nil ? "Copiar para a IA" : "Copiar e abrir") {
+                        copy(response, of: state)
+                        if copied, let origin = item.origin { NSWorkspace.shared.open(origin.link) }
+                    }
                         .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
                 }
             }.font(metrics.font(12))
@@ -315,8 +327,7 @@ struct TickerDock: View {
             return false
         }
         let broker = TickerResponseBroker.shared
-        return broker.hasLiveListener(for: state)
-            || broker.hasActiveListeners(for: state.interactionID, ownerPrincipalID: state.ownerPrincipalID)
+        return broker.hasActiveListeners(for: state.interactionID, ownerPrincipalID: state.ownerPrincipalID)
     }
 
     private func copy(_ response: TickerUserResponse, of state: TickerInteractionState) {
@@ -889,15 +900,15 @@ struct TickerReceiptLine: Equatable {
         case .completed: return .init(tone: .done, text: isQuestion ? "\(sender) respondeu" : "Concluído" + detail)
         case .failed: return .init(tone: .failed, text: "Falhou" + detail)
         case .received where state.agentReceipt?.declaredByAgent == true:
-            return .init(tone: .live, text: "\(sender) está trabalhando nisso · " + ago(state.agentReceipt?.updatedAt, now) + detail)
+            return .init(tone: .live, text: "\(sender) confirmou leitura · " + ago(state.agentReceipt?.updatedAt, now) + detail)
         default:
-            if let read = state.deliveredToAgentAt ?? (state.agentReceipt != nil ? state.agentReceipt?.updatedAt : nil) {
+            if let read = state.deliveredToAgentAt {
                 return .init(tone: now.timeIntervalSince(read) < 120 ? .live : .waiting,
-                             text: "\(sender) leu \(ago(read, now)). " + (isQuestion ? "Esperando a resposta" : "Ainda não confirmou"))
+                             text: "Entregue a \(sender) \(ago(read, now)). Leitura pendente")
             }
             if isListening { return .init(tone: .live, text: "Entregando para \(sender)…") }
             let error = state.deliveryError.map { " (\($0))" } ?? ""
-            return .init(tone: .waiting, text: "Salvo. \(sender) não está ouvindo agora e recebe quando voltar" + error)
+            return .init(tone: .waiting, text: "Não entregue. \(sender) não está ouvindo agora" + error)
         }
     }
 

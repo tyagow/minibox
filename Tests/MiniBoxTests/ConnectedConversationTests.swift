@@ -43,4 +43,37 @@ struct ConnectedConversationTests {
         #expect(history.context(for: item.conversationAgent, question: "etapas").contains("Primeiro confirme"))
         #expect(history.search("Conferida").first?.card == item.id.uuidString)
     }
+
+    @Test func wakeDoesNotClaimDelivery() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TickerStore(storageURL: dir.appendingPathComponent("board.json"))
+        let origin = try #require(TickerReplyOrigin(["app": "t3code", "environment_id": "desk", "thread_id": "mcp:test"]))
+        let item = try #require(store.postWithOutcome(text: "Revisar?", source: "Norte",
+            interaction: .init(ownerPrincipalID: "local:norte"), origin: origin)).item
+        let broker = TickerResponseBroker()
+        guard case .committed(let reply) = broker.say("palavras particulares", itemID: item.id, store: store) else {
+            Issue.record("Failed to submit")
+            return
+        }
+        let sent = try #require(store.items.first)
+        let wake = TickerReplyWake { args, input in
+            if args[1] == "show" {
+                return Data(#"{"thread":{"threadId":"mcp:test","pendingRequestCount":0}}"#.utf8)
+            }
+            #expect(args == ["thread", "send", "mcp:test", "-", "--json"])
+            #expect(input?.contains("session_id=norte") == true && input?.contains("particulares") == false)
+            return Data(#"{"threadId":"mcp:test","messageId":"msg","delivery":"queued"}"#.utf8)
+        }
+        await wake.forward(sent, responseID: reply.id, store: store)
+        #expect(store.history.timeline(item.id.uuidString).last?.text.contains("fila") == true)
+        let blocked = TickerReplyWake { args, _ in
+            #expect(args[1] == "show")
+            return Data(#"{"thread":{"threadId":"mcp:test","pendingRequestCount":1}}"#.utf8)
+        }
+        await blocked.forward(sent, responseID: reply.id, store: store)
+        #expect(store.history.timeline(item.id.uuidString).last?.text.contains("Não consegui") == true)
+        #expect(store.items.first?.interaction?.deliveredToAgentAt == nil)
+        #expect(try TickerResponseInboxStore(board: store).entries(owner: "local:norte").first?.acknowledgedAt == nil)
+    }
 }

@@ -296,6 +296,9 @@ struct TickerConversationView: View {
     var body: some View {
         let lines = controller.conversation(item, receipts: true)
         VStack(alignment: .leading, spacing: metrics.space(14)) {
+            if let key = item.wakeKey, let origin = item.origin {
+                TickerWakePreference(key: key, origin: origin)
+            }
             if let error = controller.store.history.problem {
                 Text(error).foregroundStyle(MiniBoxTheme.actionToken(for: .warning).foregroundColor)
             }
@@ -338,7 +341,7 @@ struct TickerConversationView: View {
 
     private func user(_ line: TickerTalkLine) -> some View {
         VStack(alignment: .trailing, spacing: metrics.space(3)) {
-            label(line.isShared ? "Você → \(item.source)" : "Você", line.date, line.isShared ? TickerTheme.radar : palette.secondaryText)
+            label(line.isShared ? "Você → \(item.source) · enviada ao Radar" : "Você · privado", line.date, line.isShared ? TickerTheme.radar : palette.secondaryText)
             VStack(alignment: .leading, spacing: metrics.space(3)) {
                 if let choice = line.choice { Label(choice, systemImage: "checkmark").fontWeight(.semibold) }
                 if !line.text.isEmpty { Text(line.text) }

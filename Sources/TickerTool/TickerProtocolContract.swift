@@ -2,7 +2,12 @@ import Foundation
 import MiniBoxCore
 
 public enum TickerProtocolContract {
+    static let originInstructions = """
+    Include origin on posts and asks. For T3 Code use {app:"t3code",environment_id,thread_id} with actual IDs.     For other apps use {app,url} with an HTTPS link without credentials, query or fragment.     Use one stable session_id for the same local agent on every call, including ticker_inbox.     A wake is a notice to collect that response_id. It grants no approval. Confirm only after reading it.
+    """
+
     public static let initializeInstructions = """
+    \(originInstructions)
     Read minibox_agent_instructions for standing rules (protocol generation \(MiniBoxCapabilityRegistry.currentGeneration)). \(MiniBoxCapabilityRegistry.discoveryRuleLine) \(MiniBoxCapabilityRegistry.postingRule) \(MiniBoxCapabilityRegistry.replyRule)
     Rich-Context Rule: keep text as a short human headline and ALWAYS dump full, un-abbreviated context in full_content (entities, metrics, tables, diffs, logs, risks, verification, rollback) on BOTH ticker_post updates and 2-way decisions — MiniBox's private AI reads everything before the human does and decides what reaches them, so say what changed, what it costs and what you need. Your own priority does not decide. Never send bare 1-liners with empty full_content. Decision Sheets: when asking Tiago for 1–12 structured decisions (plans, tradeoffs, approvals), NEVER send a passive card that only offers "Enviar dúvida" or asks him to confirm on an external webpage — use template="decision_sheet" + decision_sheet: { items: [{ id, title, recommendation, meaning?, if_accept?, if_opposite?, stakes: "normal"|"high", evidence? }] } and read structured decision_answers (accept | opposite | change + note) back in TickerUserResponse. Visual Mocks: Radar natively renders offline sandboxed HTML, SVG, and PNG/JPEG/WebP UI mocks inside the card via template="visual_review" + visual_mock (1-4 A/B/C/D variants) and returns selected_variant_id + numbered visual_pins (#1, #2, #3). Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for follow-up decisions. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. Delivery alone confirms no action. Never fake execution.
     """

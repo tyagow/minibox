@@ -19,7 +19,10 @@ struct TickerDesktopReading: View {
     var body: some View {
         let current = controller.store.items.first { $0.id == item.id } ?? item
         ScrollViewReader { proxy in
-            TickerReadingView(item: current, controller: controller, palette: palette, scrollProxy: proxy, desktop: true)
+            VStack(alignment: .leading, spacing: 16) {
+                TickerReadingView(item: current, controller: controller, palette: palette, scrollProxy: proxy, desktop: true)
+                TickerConversationView(controller: controller, palette: palette, item: current)
+            }
         }
         .buttonStyle(.plain)
     }

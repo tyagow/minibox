@@ -588,6 +588,7 @@ public enum TickerInstructionPackBuilder {
         var lines = [
             "Live rules: GET \(snapshot.instructionsEndpointURL)",
             "Updates: POST \(snapshot.restEndpointURL)",
+            TickerProtocolContract.originInstructions,
             "- Topics: \(ins.topicsOfInterest)",
             "- Urgency: \(ins.urgentCriteria)",
             "- Channels: \(ins.preferredChannels)",
@@ -971,6 +972,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     public var fullContent: String?
     public var source: String
     public var authenticatedPrincipalID: String?
+    public var origin: TickerReplyOrigin?
     public var authenticatedSource: String?
     public var channel: String
     public var category: String?
@@ -1051,7 +1053,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, text, details, fullContent, source, channel, category, messageType, priority
-        case authenticatedPrincipalID, authenticatedSource
+        case authenticatedPrincipalID, authenticatedSource, origin
         case incidentStatus, visual, interaction, streamID
         case urlString, dedupeKey, symbolName, createdAt, updatedAt, expiresAt, isPinned, isRead, lastRemoteIncomingDigest
     }
@@ -1063,6 +1065,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.details = try c.decodeIfPresent(String.self, forKey: .details)
         self.fullContent = Self.sanitizeFullContent(try c.decodeIfPresent(String.self, forKey: .fullContent))
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "Board"
+        origin = try c.decodeIfPresent(TickerReplyOrigin.self, forKey: .origin)
         authenticatedPrincipalID = try c.decodeIfPresent(String.self, forKey: .authenticatedPrincipalID)
         authenticatedSource = try c.decodeIfPresent(String.self, forKey: .authenticatedSource)
         self.channel = Self.normalizeChannel(try c.decodeIfPresent(String.self, forKey: .channel))
@@ -1092,6 +1095,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(details, forKey: .details)
         try c.encodeIfPresent(fullContent, forKey: .fullContent)
         try c.encode(source, forKey: .source)
+        try c.encodeIfPresent(origin, forKey: .origin)
         try c.encodeIfPresent(authenticatedPrincipalID, forKey: .authenticatedPrincipalID)
         try c.encodeIfPresent(authenticatedSource, forKey: .authenticatedSource)
         try c.encode(channel, forKey: .channel)
@@ -1710,6 +1714,7 @@ public final class TickerStore {
     public private(set) var feeds: [TickerFeedSubscription] = []
     public private(set) var lastPersistenceError: String? = nil
     let history: TickerConversationStore
+    let wake = TickerReplyWake()
     public let storageURL: URL
     public let feedsStorageURL: URL
     @ObservationIgnored
@@ -2129,7 +2134,8 @@ public final class TickerStore {
         ttlMinutes: Int? = nil,
         pinned: Bool = false,
         interaction: TickerInteractionState? = nil,
-        principal: TickerAuthenticatedPrincipal? = nil
+        principal: TickerAuthenticatedPrincipal? = nil,
+        origin: TickerReplyOrigin? = nil
     ) -> TickerPostOutcome? {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
@@ -2177,6 +2183,8 @@ public final class TickerStore {
                 return nil
             }
             var candidate = existing
+            if let origin, let existing = candidate.origin, existing != origin { return nil }
+            candidate.origin = origin ?? candidate.origin
             candidate.authenticatedPrincipalID = principal?.id
             candidate.authenticatedSource = principal?.displayName
             candidate.text = cleaned
@@ -2223,6 +2231,7 @@ public final class TickerStore {
             let substantiveChanged = candidate.text != existing.text
                 || candidate.details != existing.details
                 || candidate.fullContent != existing.fullContent
+                || candidate.origin != existing.origin
                 || candidate.source != existing.source
                 || candidate.authenticatedPrincipalID != existing.authenticatedPrincipalID
                 || candidate.authenticatedSource != existing.authenticatedSource
@@ -2318,6 +2327,7 @@ public final class TickerStore {
             interaction: interaction
         )
 
+        item.origin = origin
         item.authenticatedPrincipalID = principal?.id
         item.authenticatedSource = principal?.displayName
         item.lastRemoteIncomingDigest = incomingRemoteDigest
