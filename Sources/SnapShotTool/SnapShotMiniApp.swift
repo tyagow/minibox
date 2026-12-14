@@ -25,6 +25,7 @@ public final class SnapShotMiniApp: MiniApp {
     public init() {
         SnapShotPreferences.registerDefaults()
         _ = SnapShotStorage.shared
+        ReplayCoordinator.shared.bootstrap()
         overlayController.onCaptureCompleted = { [weak self] image in
             self?.lastCapturedImage = image
         }
@@ -202,6 +203,32 @@ public final class SnapShotMiniApp: MiniApp {
         }
     }
 
+    public func captureActiveWindow() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ownPID = ProcessInfo.processInfo.processIdentifier
+            let candidates = (try? await CaptureWindowResolver.fetchShareableWindows(excludingPID: ownPID)) ?? []
+            guard let top = candidates.first,
+                  let image = try? await CaptureWindowResolver.captureWindow(windowID: top.windowID, ignoreShadows: true) else {
+                self.captureRegion()
+                return
+            }
+            self.syncOverlaySettings()
+            self.overlayController.beginAnnotating(existingImage: image)
+        }
+    }
+
+    public func openReplayFrameForCrop(_ image: CGImage) {
+        syncOverlaySettings()
+        overlayController.beginAnnotating(existingImage: image)
+    }
+
+    public func openReplayFrameInStudio(_ image: CGImage, sourceLabel: String) {
+        let rep = NSBitmapImageRep(cgImage: image)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        MiniBoxImageStudioBus.open(MiniBoxImageStudioHandoff(imagePNGData: png, sourceLabel: sourceLabel))
+    }
+
     public func annotateExisting(_ item: SavedScreenshot) {
         guard let cg = SnapShotStorage.shared.loadCGImage(for: item) else { return }
         Task { @MainActor [weak self] in
@@ -220,8 +247,11 @@ public final class SnapShotMiniApp: MiniApp {
             storage: .shared,
             shortcut: MiniAppRegistry.persistedHotkeyDisplayString(forActionID: id, defaultHotkey: defaultHotkey) ?? "",
             onCapture: { [weak self] in self?.captureRegion() },
+            onCaptureWindow: { [weak self] in self?.captureActiveWindow() },
             onCaptureScreen: { [weak self] in self?.captureFullScreen() },
-            onAnnotate: { [weak self] in self?.annotateExisting($0) }
+            onAnnotate: { [weak self] in self?.annotateExisting($0) },
+            onCropReplayFrame: { [weak self] image in self?.openReplayFrameForCrop(image) },
+            onOpenReplayInStudio: { [weak self] image, label in self?.openReplayFrameInStudio(image, sourceLabel: label) }
         ))
     }
 

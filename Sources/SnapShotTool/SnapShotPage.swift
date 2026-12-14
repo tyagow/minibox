@@ -11,12 +11,17 @@ struct SnapShotPage: View {
     @Bindable var storage: SnapShotStorage
     let shortcut: String
     let onCapture: () -> Void
+    var onCaptureWindow: () -> Void = {}
     let onCaptureScreen: () -> Void
     let onAnnotate: (SavedScreenshot) -> Void
+    var onCropReplayFrame: (CGImage) -> Void = { _ in }
+    var onOpenReplayInStudio: (CGImage, String) -> Void = { _, _ in }
     var canSeeScreen: @MainActor () -> Bool = { Permissions.hasScreenRecordingPermission }
 
     @State var selectedID: String?
     @State var openedID: String?
+    @State private var showReplay = false
+    @State private var captureMode = SnapShotCaptureMode.loadSaved()
     @State private var query = ""
     @State private var hoveredID: String?
     @State private var hoveredTool: String?
@@ -43,10 +48,17 @@ struct SnapShotPage: View {
             bar
             if !isAllowed { permissionNotice }
             ZStack {
-                if storage.items.isEmpty { empty }
-                else if items.isEmpty { noMatch }
-                else { grid }
-                if let opened { preview(opened).transition(previewTransition) }
+                if showReplay {
+                    ReplayLiveStageView(
+                        onCropFrame: onCropReplayFrame,
+                        onOpenInStudio: onOpenReplayInStudio
+                    )
+                } else {
+                    if storage.items.isEmpty { empty }
+                    else if items.isEmpty { noMatch }
+                    else { grid }
+                    if let opened { preview(opened).transition(previewTransition) }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) { undoPill }
@@ -73,13 +85,31 @@ struct SnapShotPage: View {
         let count = storage.items.count
         let phrase = count == 0 ? "marque uma área da tela" : count == 1 ? "1 captura" : "\(count) capturas"
         return MiniBoxPlaceBar(symbol: "camera.viewfinder", name: "SnapShot", phrase: phrase, color: Self.color,
-                               onBack: opened == nil ? nil : { openedID = nil }) {
+                               onBack: showReplay ? { showReplay = false } : (opened == nil ? nil : { openedID = nil })) {
             HStack(spacing: metrics.space(8)) {
-                if count > 0 { search }
+                if !showReplay && count > 0 { search }
+                if !showReplay {
+                    CaptureModePicker(selection: $captureMode, compact: true, showsFloatingTooltip: false)
+                        .onChange(of: captureMode) { _, mode in mode.save() }
+                }
+                MiniBoxBarButton(
+                    showReplay ? "Capturas" : "Replay",
+                    symbol: "clock.arrow.circlepath",
+                    help: showReplay ? "Voltar para capturas" : "Voltar no tempo nos últimos minutos da tela",
+                    color: Self.color,
+                    isOn: showReplay || ReplayCoordinator.shared.state == .recording
+                ) {
+                    showReplay.toggle()
+                }
                 MiniBoxBarButton("Abrir a pasta", symbol: "folder", isIconOnly: true, action: storage.openFolderInFinder)
-                MiniBoxBarButton("Tela inteira", symbol: "macwindow", help: "Capturar a tela inteira", action: onCaptureScreen)
-                MiniBoxBarButton("Capturar", symbol: "camera.viewfinder", keycap: shortcut, help: "Marcar uma área da tela",
-                                 color: Self.color, isPrimary: true, action: onCapture)
+                MiniBoxBarButton("Capturar", symbol: captureMode.symbolName, keycap: captureMode == .area ? shortcut : "",
+                                 help: captureMode.tooltip, color: Self.color, isPrimary: true) {
+                    switch captureMode {
+                    case .area: onCapture()
+                    case .window: onCaptureWindow()
+                    case .monitor: onCaptureScreen()
+                    }
+                }
             }
         }
         .zIndex(1)
