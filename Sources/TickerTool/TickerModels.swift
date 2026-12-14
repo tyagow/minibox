@@ -1672,10 +1672,12 @@ public final class TickerStore {
     public nonisolated static let maxArchivedRemoteFingerprints = 1000
 
     // Keep both sides of a move and remote archive suppression in the same atomic write.
-    private struct Board: Codable {
+    struct Board: Codable {
         let items: [TickerItem]
         let archivedItems: [TickerItem]
         let archivedRemoteFingerprints: [String: TickerRemoteArchiveFingerprint]
+        /// Cards present in the file that this build could not decode. Never encoded.
+        var droppedCount = 0
 
         init(
             items: [TickerItem],
@@ -1691,7 +1693,7 @@ public final class TickerStore {
             case items, archivedItems, archivedRemoteFingerprints
         }
 
-        private struct LossyEntry<Value: Decodable>: Decodable {
+        struct LossyEntry<Value: Decodable>: Decodable {
             let value: Value?
             init(from decoder: Decoder) {
                 value = try? Value(from: decoder)
@@ -1700,8 +1702,12 @@ public final class TickerStore {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            items = try c.decode([TickerItem].self, forKey: .items)
-            archivedItems = (try? c.decodeIfPresent([TickerItem].self, forKey: .archivedItems)) ?? []
+            // One card a newer or older build cannot read must never take the whole board with it.
+            let rawItems = try c.decode([LossyEntry<TickerItem>].self, forKey: .items)
+            items = rawItems.compactMap(\.value)
+            let rawArchived = (try? c.decodeIfPresent([LossyEntry<TickerItem>].self, forKey: .archivedItems)) ?? []
+            archivedItems = rawArchived.compactMap(\.value)
+            droppedCount = (rawItems.count - items.count) + (rawArchived.count - archivedItems.count)
             if let rawMap = try? c.decodeIfPresent([String: LossyEntry<TickerRemoteArchiveFingerprint>].self, forKey: .archivedRemoteFingerprints) {
                 archivedRemoteFingerprints = rawMap.compactMapValues(\.value)
             } else {
@@ -2761,7 +2767,10 @@ public final class TickerStore {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
+        var dropped = 0
+        defer { if dropped > 0 { preserveUnreadableBoard(data, dropped: dropped) } }
         if let board = try? decoder.decode(Board.self, from: data) {
+            dropped = board.droppedCount
             items = board.items
             archivedItems = Array(board.archivedItems.prefix(Self.maxStoredItems))
             archivedRemoteFingerprints = board.archivedRemoteFingerprints
@@ -2771,10 +2780,26 @@ public final class TickerStore {
                     archivedRemoteFingerprints[fp.key] = fp
                 }
             }
-        } else if let decoded = try? decoder.decode([TickerItem].self, from: data) {
-            items = decoded
+        } else if let decoded = try? decoder.decode([Board.LossyEntry<TickerItem>].self, from: data) {
+            items = decoded.compactMap(\.value)
+            dropped = decoded.count - items.count
         } else {
             items = []
+            dropped = 1
+        }
+    }
+
+    /// Keeps the original bytes before the next save rewrites the board, so no card is lost for good.
+    private func preserveUnreadableBoard(_ data: Data, dropped: Int) {
+        guard !data.isEmpty else { return }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let copy = storageURL.deletingLastPathComponent()
+            .appendingPathComponent("ticker-board.unreadable-\(stamp).json", isDirectory: false)
+        do {
+            try data.write(to: copy, options: .withoutOverwriting)
+            lastPersistenceError = "\(dropped) card(s) could not be read. Original kept at \(copy.lastPathComponent)."
+        } catch {
+            lastPersistenceError = "\(dropped) card(s) could not be read and the original could not be copied: \(error.localizedDescription)"
         }
     }
 
