@@ -121,12 +121,12 @@ struct MobileVoiceButton: View {
     @State private var pressing = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
             Label(pressing ? "Ouvindo…" : "Segure para falar", systemImage: pressing ? "waveform" : "mic")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(pressing ? MobileObsidian.obsidianInk : MobileObsidian.ink)
-                .frame(maxWidth: .infinity, minHeight: MobileObsidian.minTouch)
-                .duskGlass(tint: pressing ? Dusk.mint : Dusk.navy.opacity(0.48))
+                .foregroundStyle(pressing ? Veto.darkInk : Veto.ink)
+                .frame(maxWidth: .infinity, minHeight: Veto.minTouch)
+                .vetoGlass(fill: pressing ? Veto.mint : Veto.card)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { _ in
@@ -147,10 +147,10 @@ struct MobileVoiceButton: View {
                 .accessibilityLabel("Falar")
                 .accessibilityHint("Diga compare, barras, só exceções, etapas, frases ou desfazer. Voz nunca aprova nada.")
             if !voice.transcript.isEmpty {
-                Text("“\(voice.transcript)”").font(.footnote).foregroundStyle(MobileObsidian.muted)
+                Text("“\(voice.transcript)”").font(.footnote).foregroundStyle(Veto.mist)
             }
             if case .unavailable(let message) = voice.state {
-                Text(message).font(.footnote).foregroundStyle(MobileObsidian.amber)
+                Text(message).font(.footnote).foregroundStyle(Veto.amber)
             }
         }
         .onDisappear { voice.cancel() }
@@ -267,7 +267,7 @@ struct MobileQuickChatSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+                VStack(alignment: .leading, spacing: Veto.Spacing.md) {
                     Text(MobileCardReading(card: card).headline)
                         .font(.subheadline)
                         .foregroundStyle(.white)
@@ -278,17 +278,17 @@ struct MobileQuickChatSheet: View {
                             Text(question).font(.body).foregroundStyle(.white).textSelection(.enabled)
                         }
                         Text("Conecte sua IA nos Ajustes para conversar em privado.")
-                            .font(.subheadline).foregroundStyle(Dusk.secondary)
-                        Button("Abrir Ajustes") { settings = true }.buttonStyle(DuskButtonStyle(primary: true))
+                            .font(.subheadline).foregroundStyle(Veto.pearl)
+                        Button("Abrir Ajustes") { settings = true }.buttonStyle(VetoButtonStyle(primary: true))
                     } else {
                         TextField("Perguntar à minha IA", text: $question,
-                                  prompt: Text("Perguntar à minha IA").foregroundColor(Dusk.secondary), axis: .vertical)
+                                  prompt: Text("Perguntar à minha IA").foregroundColor(Veto.pearl), axis: .vertical)
                             .lineLimit(1...5)
                             .focused($focused)
-                            .padding(MobileObsidian.Spacing.sm)
-                            .frame(minHeight: MobileObsidian.minTouch)
-                            .duskGlass()
-                            .foregroundStyle(MobileObsidian.ink)
+                            .padding(Veto.Spacing.sm)
+                            .frame(minHeight: Veto.minTouch)
+                            .vetoGlass()
+                            .foregroundStyle(Veto.ink)
                             .submitLabel(.send)
                             .onSubmit(ask)
                         let layout = type >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
@@ -297,7 +297,7 @@ struct MobileQuickChatSheet: View {
                                 Label(streaming == nil ? "Perguntar" : "Parar", systemImage: streaming == nil ? "paperplane" : "stop.fill")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(DuskButtonStyle(primary: true))
+                            .buttonStyle(VetoButtonStyle(primary: true))
                             .disabled(question.trimmingCharacters(in: .whitespaces).isEmpty && streaming == nil)
                             Button {
                                 Task { status = await store.semanticLens(instruction: question, for: card.id) ?? "Lente aplicada e verificada." }
@@ -305,7 +305,7 @@ struct MobileQuickChatSheet: View {
                                 Label("Mudar lente", systemImage: "eye")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(DuskButtonStyle())
+                            .buttonStyle(VetoButtonStyle())
                             .disabled(question.isEmpty || streaming != nil)
                         }
                     }
@@ -318,28 +318,28 @@ struct MobileQuickChatSheet: View {
                         }
                     }
                     if let status {
-                        Text(status).font(.footnote).foregroundStyle(MobileObsidian.muted)
+                        Text(status).font(.footnote).foregroundStyle(Veto.mist)
                     }
                     if !answer.isEmpty {
-                        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+                        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
                             MobilePill("Inferido · sua IA", systemImage: "cpu", role: .warning)
                             MobileMarkdown(answer)
                                 .font(.body)
-                                .foregroundStyle(MobileObsidian.ink)
+                                .foregroundStyle(Veto.ink)
                                 .textSelection(.enabled)
                         }
-                        .padding(MobileObsidian.Spacing.md)
+                        .padding(Veto.Spacing.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .duskGlass()
+                        .vetoGlass()
                         Text("A resposta é só leitura. Nada é enviado ao agente nem aprovado por aqui.")
                             .font(.footnote)
-                            .foregroundStyle(MobileObsidian.muted)
+                            .foregroundStyle(Veto.mist)
                     }
                 }
-                .padding(MobileObsidian.Spacing.lg)
+                .padding(Veto.Spacing.lg)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(MobileDusk())
+            .background(VetoStage())
             .navigationTitle("Conversa privada")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -349,7 +349,7 @@ struct MobileQuickChatSheet: View {
         .tint(.white)
         .sheet(isPresented: $settings) { MobileSettingsSheet() }
         .presentationDetents([.large])
-        .presentationBackground { MobileDusk() }
+        .presentationBackground { VetoStage() }
         .onAppear {
             question = initialQuestion
             focused = store.hasInference && initialQuestion.isEmpty
@@ -405,7 +405,7 @@ struct MobileConversationHistory: View {
                     Button(expanded ? "Mostrar só as últimas" : "Ver conversa completa (\(lines.count))") {
                         expanded.toggle()
                     }
-                    .buttonStyle(DuskButtonStyle(compact: true))
+                    .buttonStyle(VetoButtonStyle(compact: true))
                 }
                 ForEach(lines.suffix(preview && !expanded ? 2 : lines.count)) { line in
                     let answer = line.role == "answer"
@@ -418,23 +418,23 @@ struct MobileConversationHistory: View {
                             HStack {
                                 Text(line.author).font(.footnote.weight(.semibold))
                                 Text(MobileStatusLine.age(from: line.timestamp, now: .now))
-                                    .font(.caption).foregroundStyle(Dusk.muted)
+                                    .font(.caption).foregroundStyle(Veto.mist)
                             }
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             if preview && !expanded {
                                 Text(MobileCardReading.lines(line.text, report: true).first ?? "Ver em Ler tudo")
                                     .font(.footnote).lineLimit(3)
-                                    .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                                    .foregroundStyle(answer ? Veto.mint : Veto.pearl)
                             } else {
                                 MobileMarkdown(line.text).font(.subheadline)
-                                    .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                                    .foregroundStyle(answer ? Veto.mint : Veto.pearl)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .foregroundStyle(answer ? Dusk.mint : .white)
+                    .foregroundStyle(answer ? Veto.mint : .white)
                     .padding(12)
-                    .duskGlass(radius: 18, tint: answer ? Color(hex: 0x14483F, opacity: 0.62) : Dusk.navy.opacity(0.37))
+                    .vetoGlass(radius: 18, fill: answer ? Veto.ActionRole.positive.surface : Veto.card)
                 }
             }
         }
@@ -462,7 +462,7 @@ struct MobileComposer: View {
         VStack(spacing: 4) {
             if case .unavailable(let reason) = voice.state {
                 Text(reason).font(.footnote).foregroundStyle(.white)
-                    .padding(12).duskGlass().frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(12).vetoGlass().frame(maxWidth: .infinity, alignment: .trailing)
                     .task(id: reason) {
                         do { try await Task.sleep(for: .seconds(4)) } catch { return }
                         voice.dismissError()
@@ -470,14 +470,14 @@ struct MobileComposer: View {
             }
             if compact, let card, editing || !draft.isEmpty || listening {
                 Text("Sobre \(MobileCardReading(card: card).headline)")
-                    .font(.footnote).foregroundStyle(Dusk.secondary).lineLimit(1)
+                    .font(.footnote).foregroundStyle(Veto.pearl).lineLimit(1)
             }
             HStack(spacing: 0) {
                 Button { target = card } label: {
                     Image(systemName: "terminal").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("Abrir conversa privada")
                 let prompt = "Pergunte à sua IA…"
-                TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(Dusk.muted))
+                TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(Veto.mist))
                     .font(.subheadline).frame(minHeight: 44).focused($editing).submitLabel(.continue)
                     .onSubmit { target = card }
                 Button {
@@ -493,13 +493,13 @@ struct MobileComposer: View {
                 } label: {
                     Image(systemName: listening ? "stop.fill" : "mic")
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                        .foregroundStyle(listening ? Dusk.amber : Dusk.muted)
+                        .foregroundStyle(listening ? Veto.coral : Veto.mist)
                 }.accessibilityLabel(listening ? "Terminar ditado" : "Ditar pergunta")
                 if !compact || !draft.isEmpty {
                     Button { target = card } label: {
                         Image(systemName: "arrow.up").font(.headline)
-                            .frame(width: 30, height: 30).foregroundStyle(Dusk.navy)
-                            .background(Dusk.mint, in: Circle())
+                            .frame(width: 30, height: 30).foregroundStyle(Veto.darkInk)
+                            .background(Veto.mint, in: Circle())
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel("Continuar na conversa privada")
                 }
@@ -507,7 +507,7 @@ struct MobileComposer: View {
             .font(.system(size: 17, weight: .semibold))
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .padding(.horizontal, 3).padding(.vertical, 2)
-            .duskGlass(radius: 24, tint: .white.opacity(0.035))
+            .vetoGlass(radius: 24, fill: Veto.band)
             .disabled(card == nil)
         }
         .sheet(item: $target) { selected in MobileQuickChatSheet(card: selected, initialQuestion: draft) }

@@ -199,6 +199,76 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "Revisar o arquivo")).firstMatch.exists)
     }
 
+    // MARK: Swipes, archive and undo
+
+    private func row(_ text: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    func testSwipeLeftArchivesAndUndoBringsTheRowBack() {
+        launch()
+        let update = row("A galeria abre")
+        XCTAssertTrue(update.waitForExistence(timeout: 5))
+        update.swipeLeft(velocity: .fast)
+        XCTAssertFalse(button("Prova").exists, "A swipe must not open the card")
+        let archive = app.buttons["Arquivar"].firstMatch
+        if archive.waitForExistence(timeout: 1), archive.isHittable { archive.tap() }   // partial swipe: tap the revealed action
+        XCTAssertFalse(button("Prova").exists, "Arquivar came from the open card, not from the row swipe")
+        let undo = button("Desfazer arquivar")
+        XCTAssertTrue(undo.waitForExistence(timeout: 3), "No undo after archiving")
+        XCTAssertTrue(row("A galeria abre").waitForNonExistence(timeout: 2), "The archived row must leave the list")
+        XCTAssertGreaterThanOrEqual(undo.frame.height, 44)
+        undo.tap()
+        XCTAssertTrue(row("A galeria abre").waitForExistence(timeout: 3), "Desfazer did not bring the row back")
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
+    }
+
+    func testSwipeRightOnADecisionOpensItsReviewOnly() {
+        launch()
+        let title = app.staticTexts["Publicar a versão 2.4 agora?"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.swipeRight(velocity: .fast)
+        XCTAssertFalse(button("Prova").exists, "A swipe must not open the card")
+        let choice = app.buttons.matching(NSPredicate(format: "label == 'Publicar'")).allElementsBoundByIndex
+            .first { $0.frame.minX < 120 && $0.isHittable }
+        if !app.navigationBars["Decidir"].exists {
+            XCTAssertNotNil(choice, "Swipe right must reveal the main choice at the leading edge")
+            choice?.tap()
+        }
+        XCTAssertTrue(app.navigationBars["Decidir"].waitForExistence(timeout: 3), "Swipe right must open the review")
+    }
+
+    func testOpenCardKeepsArquivarUnderTheThumbAndPagesSideways() {
+        launch()
+        let update = row("A galeria abre")
+        XCTAssertTrue(update.waitForExistence(timeout: 5))
+        update.tap()
+        let archive = button("Arquivar")
+        XCTAssertTrue(archive.waitForExistence(timeout: 3), "Arquivar must be in the open card's bar")
+        XCTAssertTrue(archive.isHittable)
+        let height = app.windows.firstMatch.frame.height
+        XCTAssertGreaterThan(archive.frame.minY, height * 0.8, "Arquivar must sit in the bottom fifth")
+        XCTAssertGreaterThanOrEqual(archive.frame.height, 44)
+        let position = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Item '")).firstMatch
+        let before = position.label
+        app.swipeLeft()
+        sleep(1)
+        XCTAssertNotEqual(position.label, before, "Swiping sideways must move to the next item")
+        archive.tap()
+        XCTAssertTrue(button("Desfazer arquivar").waitForExistence(timeout: 3))
+        XCTAssertTrue(button("Arquivar").exists, "The reader stays open on the neighbor after archiving")
+    }
+
+    func testOpenDecisionArquivarExplainsInsteadOfHiding() {
+        launch(["-VetoScreen", "card"])
+        let archive = button("Arquivar")
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        archive.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Decida antes de arquivar'"))
+            .firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(button("Publicar").exists, "The open decision must stay")
+    }
+
     // MARK: Pairing
 
     func testPairingTypedAddressPath() {

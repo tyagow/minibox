@@ -105,10 +105,10 @@ struct MobileMetricStrip: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(facts[index].value)
                         .font(compact ? .footnote.bold() : .title3.bold())
-                        .foregroundStyle(Dusk.mint)
+                        .foregroundStyle(Veto.mint)
                     Text(facts[index].label)
                         .font(compact ? .caption2 : .subheadline)
-                        .foregroundStyle(Dusk.muted)
+                        .foregroundStyle(Veto.mist)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
@@ -130,14 +130,14 @@ struct MobileDecisionRow: View {
         layout {
             Button(action: open) {
                 HStack(alignment: .top, spacing: 7) {
-                    Circle().fill(Dusk.amber).frame(width: 6, height: 6).padding(.top, 6)
+                    Circle().fill(Veto.coral).frame(width: 6, height: 6).padding(.top, 6)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(reading.headline).font(.subheadline.weight(.semibold)).lineLimit(type.isAccessibilitySize ? nil : 2)
                         if !reading.summary.isEmpty {
-                            Text(reading.summary).lineLimit(type.isAccessibilitySize ? nil : 3).font(.caption).foregroundStyle(Dusk.secondary)
+                            Text(reading.summary).lineLimit(type.isAccessibilitySize ? nil : 3).font(.caption).foregroundStyle(Veto.pearl)
                         }
                         if let warning = reading.warning {
-                            Text(warning).font(.caption.bold()).foregroundStyle(Dusk.gold)
+                            Text(warning).font(.caption.bold()).foregroundStyle(Veto.amber)
                         }
                         if !reading.metrics.isEmpty {
                             MobileMetricStrip(facts: reading.metrics, compact: true).padding(.vertical, 1)
@@ -158,7 +158,7 @@ struct MobileDecisionRow: View {
             }
         }
         .padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 8)
-        .duskGlass(radius: 18, urgent: true)
+        .vetoGlass(radius: 18, urgent: true)
     }
 }
 
@@ -168,15 +168,15 @@ struct MobileSourceLine: View {
 
     var body: some View {
         HStack(spacing: compact ? 4 : 9) {
-            if !compact { Circle().fill(Dusk.amber).frame(width: 7, height: 7) }
+            if !compact { Circle().fill(Veto.coral).frame(width: 7, height: 7) }
             Text("\(card.source) · \(MobileStatusLine.age(from: card.updatedAt, now: .now))").lineLimit(2)
-                .foregroundStyle(Dusk.muted)
+                .foregroundStyle(Veto.mist)
             if card.isRead == false {
                 Text(compact ? "· nova" : "nova")
                     .accessibilityHidden(compact)
-                    .fontWeight(.semibold).foregroundStyle(Dusk.gold)
+                    .fontWeight(.semibold).foregroundStyle(Veto.amber)
                     .padding(.horizontal, compact ? 0 : 9).padding(.vertical, compact ? 0 : 3)
-                    .background(Dusk.navy.opacity(compact ? 0 : 0.32), in: Capsule())
+                    .background(Veto.coral.opacity(compact ? 0 : 0.16), in: Capsule())
             }
         }
         .font(compact ? .caption2 : .footnote)
@@ -193,11 +193,11 @@ struct MobileNewsRow: View {
         Button(action: open) {
             let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 9))
             layout {
-                Circle().fill(card.isRead == true ? Dusk.muted : Dusk.amber).frame(width: 6, height: 6)
+                Circle().fill(card.isRead == true ? Veto.mist : Veto.coral).frame(width: 6, height: 6)
                 Text(MobileCardReading.lines(card.title).first ?? card.source).lineLimit(type.isAccessibilitySize ? nil : 2).font(card.isFiltered ? .caption.weight(.medium) : .footnote.weight(.semibold)).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 if let metric = MobileCardReading(card: card).metrics.first {
-                    Text(metric.value).font(.subheadline.bold()).foregroundStyle(Dusk.mint).layoutPriority(1)
+                    Text(metric.value).font(.subheadline.bold()).foregroundStyle(Veto.mint).layoutPriority(1)
                 }
             }
             .padding(.horizontal, 8)

@@ -57,7 +57,7 @@ struct MobileMarkdown: View {
                         .accessibilityAddTraits(.isHeader)
                 case .paragraph(let marker, let text):
                     HStack(alignment: .firstTextBaseline) {
-                        if let marker { Text(marker).foregroundStyle(Dusk.mint) }
+                        if let marker { Text(marker).foregroundStyle(Veto.mint) }
                         Text(text)
                     }
                 case .code(let code):

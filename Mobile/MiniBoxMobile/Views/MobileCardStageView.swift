@@ -33,7 +33,7 @@ struct MobileCardOverview: View {
                 Spacer(minLength: 0)
                 if let readAll {
                     Button(action: readAll) {
-                        Text("Ler tudo").font(.footnote.weight(.semibold)).foregroundStyle(Dusk.mint)
+                        Text("Ler tudo").font(.footnote.weight(.semibold)).foregroundStyle(Veto.mint)
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }.fixedSize()
                 }
@@ -42,12 +42,12 @@ struct MobileCardOverview: View {
             Text(reading.headline).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
             if !reading.summary.isEmpty {
                 HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(Dusk.amber)
-                    Text(reading.summary).lineLimit(type.isAccessibilitySize ? nil : 3).font(.subheadline).foregroundStyle(Dusk.secondary)
+                    Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(Veto.coral)
+                    Text(reading.summary).lineLimit(type.isAccessibilitySize ? nil : 3).font(.subheadline).foregroundStyle(Veto.pearl)
                 }
             }
             if let warning = reading.warning {
-                Text(warning).foregroundStyle(Dusk.gold).font(.subheadline.bold())
+                Text(warning).foregroundStyle(Veto.amber).font(.subheadline.bold())
             }
             if !reading.metrics.isEmpty {
                 MobileMetricStrip(facts: reading.metrics).padding(.vertical, 4)
@@ -61,22 +61,22 @@ struct MobileCardOverview: View {
     @ViewBuilder private func factRows(_ rows: [MobileCardReading.Fact]) -> some View {
         if !rows.isEmpty {
             VStack(spacing: 0) {
-                DuskLine()
+                VetoLine()
                 ForEach(rows) { row in
                     let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
                                                          : AnyLayout(HStackLayout(spacing: 8))
                     layout {
                         HStack(spacing: 7) {
-                            Image(systemName: row.symbol).font(.system(size: 15)).foregroundStyle(Dusk.muted).frame(width: 18)
+                            Image(systemName: row.symbol).font(.system(size: 15)).foregroundStyle(Veto.mist).frame(width: 18)
                             Text(row.label).font(.footnote.weight(.semibold))
                         }
                         .frame(width: type.isAccessibilitySize ? nil : 122, alignment: .leading)
-                        Text(row.value).lineLimit(type.isAccessibilitySize ? nil : 3).font(.caption).foregroundStyle(Dusk.secondary)
+                        Text(row.value).lineLimit(type.isAccessibilitySize ? nil : 3).font(.caption).foregroundStyle(Veto.pearl)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, 10)
                     .accessibilityElement(children: .combine)
-                    DuskLine()
+                    VetoLine()
                 }
             }
         }
@@ -89,20 +89,22 @@ struct MobileCardStageView: View {
     let card: MobileRadarCard
     let layout: Layout
     let onProof: (MobileProofFocus) -> Void
+    /// Phone: opens the full text. Nil falls back to the proof sheet in reading mode.
+    var onReadAll: (() -> Void)? = nil
 
     @Environment(MobileRadarStore.self) private var store
     var body: some View {
         VStack(alignment: .leading, spacing: layout == .phone ? 8 : 17) {
             if layout == .phone {
                 MobileCardOverview(card: card) {
-                    onProof(MobileProofFocus(cardID: card.id, spans: [], reading: true))
+                    if let onReadAll { onReadAll() } else { onProof(MobileProofFocus(cardID: card.id, spans: [], reading: true)) }
                 }
             } else {
                 identityLine
                 dominantChange
             }
             if let warning {
-                Text(warning).font(.footnote.weight(.semibold)).foregroundStyle(Dusk.gold)
+                Text(warning).font(.footnote.weight(.semibold)).foregroundStyle(Veto.amber)
             }
             if store.scenes[card.id] != nil {
                 if layout == .phone {
@@ -111,19 +113,19 @@ struct MobileCardStageView: View {
                     lenses
                 }
             } else if let error = store.evidenceErrors[card.id] {
-                Label(error, systemImage: "icloud.slash").font(.subheadline).foregroundStyle(Dusk.gold)
+                Label(error, systemImage: "icloud.slash").font(.subheadline).foregroundStyle(Veto.amber)
                 if layout == .pad, let summary = card.summary {
-                    Text(summary).font(.body).foregroundStyle(MobileObsidian.ink)
+                    Text(summary).font(.body).foregroundStyle(Veto.ink)
                 }
             } else if store.evidence[card.id] == nil {
-                ProgressView("Lendo a prova…").tint(Dusk.muted)
+                ProgressView("Lendo a prova…").tint(Veto.mist)
             }
             if let sheet = card.decisionSheet {
                 if layout == .pad {
                     MobileDecisionSheetSection(card: card, sheet: sheet)
                 } else {
                     Label("\(sheet.items.count) decisões · \(sheet.items.filter(\.isHighStakes).count) de alto impacto",
-                          systemImage: "checklist").font(.footnote).foregroundStyle(Dusk.gold)
+                          systemImage: "checklist").font(.footnote).foregroundStyle(Veto.amber)
                 }
             }
             if let mock = card.visualMock {
@@ -156,15 +158,15 @@ struct MobileCardStageView: View {
     }
 
     private var identityLine: some View {
-        HStack(spacing: MobileObsidian.Spacing.xs) {
+        HStack(spacing: Veto.Spacing.xs) {
             Text(card.source)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(MobileObsidian.ink)
+                .foregroundStyle(Veto.ink)
                 .lineLimit(1)
             Text("· \(MobileStatusLine.age(from: card.updatedAt, now: .now))")
                 .font(.subheadline)
-                .foregroundStyle(MobileObsidian.muted)
-            Spacer(minLength: MobileObsidian.Spacing.xs)
+                .foregroundStyle(Veto.mist)
+            Spacer(minLength: Veto.Spacing.xs)
             if card.isPendingDecision {
                 MobilePill(card.isAnswerable(at: .now) ? "Decisão" : "Expirada",
                            systemImage: card.isAnswerable(at: .now) ? "hand.raised.fill" : "clock.badge.xmark",
@@ -178,7 +180,7 @@ struct MobileCardStageView: View {
         let headline = store.scenes[card.id]?.current.spec.headline
         return Text(headline?.isEmpty == false ? headline! : card.title)
             .font(layout == .pad ? .title.weight(.semibold) : .title2.weight(.semibold))
-            .foregroundStyle(MobileObsidian.ink)
+            .foregroundStyle(Veto.ink)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
@@ -208,24 +210,24 @@ struct MobileLensCarousel: View {
 
     var body: some View {
         let lenses = spec.suggestedLenses
-        HStack(spacing: MobileObsidian.Spacing.xs) {
+        HStack(spacing: Veto.Spacing.xs) {
             Button { step(-1, lenses) } label: {
-                Image(systemName: "chevron.left").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                Image(systemName: "chevron.left").frame(width: Veto.minTouch, height: Veto.minTouch)
             }
             .disabled(lenses.firstIndex { $0.id == active } ?? 0 == 0)
             .accessibilityLabel("Lente anterior")
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: MobileObsidian.Spacing.xs) {
+                    HStack(spacing: Veto.Spacing.xs) {
                         ForEach(lenses, id: \.id) { lens in
                             Button { onSelect(lens.id) } label: {
                                 Text(lens.label.isEmpty ? Self.name(lens.id) : lens.label)
                                     .font(.subheadline.weight(lens.id == active ? .semibold : .regular))
-                                    .foregroundStyle(lens.id == active ? MobileObsidian.obsidianInk : MobileObsidian.ink)
-                                    .padding(.horizontal, MobileObsidian.Spacing.md)
-                                    .frame(minHeight: MobileObsidian.minTouch)
-                                    .background(lens.id == active ? MobileObsidian.ActionRole.primaryMint.surface
-                                                                  : MobileObsidian.inset, in: Capsule())
+                                    .foregroundStyle(lens.id == active ? Veto.darkInk : Veto.ink)
+                                    .padding(.horizontal, Veto.Spacing.md)
+                                    .frame(minHeight: Veto.minTouch)
+                                    .background(lens.id == active ? Veto.ActionRole.primaryMint.surface
+                                                                  : Veto.inset, in: Capsule())
                             }
                             .buttonStyle(.plain)
                             .id(lens.id)
@@ -236,19 +238,19 @@ struct MobileLensCarousel: View {
                 .onChange(of: active) { _, lens in proxy.scrollTo(lens, anchor: .center) }
             }
             Button { step(1, lenses) } label: {
-                Image(systemName: "chevron.right").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                Image(systemName: "chevron.right").frame(width: Veto.minTouch, height: Veto.minTouch)
             }
             .disabled((lenses.firstIndex { $0.id == active } ?? 0) >= lenses.count - 1)
             .accessibilityLabel("Próxima lente")
             if canUndo {
                 Button(action: onUndo) {
-                    Image(systemName: "arrow.uturn.backward").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                    Image(systemName: "arrow.uturn.backward").frame(width: Veto.minTouch, height: Veto.minTouch)
                 }
                 .accessibilityLabel("Desfazer lente")
                 .keyboardShortcut("z", modifiers: .command)
             }
         }
-        .foregroundStyle(MobileObsidian.ink)
+        .foregroundStyle(Veto.ink)
         .accessibilityElement(children: .contain)
         .accessibilityAdjustableAction { direction in
             step(direction == .increment ? 1 : -1, lenses)
@@ -299,7 +301,7 @@ struct MobileProofSheet: View {
                             }
                             MobileMarkdown(body)
                             if evidence == nil {
-                                Text("O texto completo ainda não chegou do Mac.").foregroundStyle(Dusk.muted)
+                                Text("O texto completo ainda não chegou do Mac.").foregroundStyle(Veto.mist)
                             }
                             MobileConversationHistory(cardID: card.id)
                         }
@@ -314,7 +316,7 @@ struct MobileProofSheet: View {
                                            description: Text("Ações de alto impacto ficam bloqueadas até a prova carregar."))
                 }
             }
-            .background(MobileDusk())
+            .background(VetoStage())
             .navigationTitle(reading ? "Texto completo" : "Prova")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -326,7 +328,7 @@ struct MobileProofSheet: View {
         .tint(.white)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground { MobileDusk() }
+        .presentationBackground { VetoStage() }
     }
 
     private func content(_ evidence: MobileEvidence) -> some View {
@@ -335,56 +337,56 @@ struct MobileProofSheet: View {
         let focused = Set(spans.flatMap { span in Array(span.startLine...max(span.startLine, span.endLine)) })
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+                VStack(alignment: .leading, spacing: Veto.Spacing.md) {
                     ForEach(Array(spans.enumerated()), id: \.offset) { _, span in
-                        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+                        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
                             Text(document.slice(for: span).map { "“\($0)”" } ?? "Trecho não encontrado nesta revisão.")
                                 .font(.body)
-                                .foregroundStyle(MobileObsidian.ink)
+                                .foregroundStyle(Veto.ink)
                                 .textSelection(.enabled)
-                            HStack(spacing: MobileObsidian.Spacing.xs) {
+                            HStack(spacing: Veto.Spacing.xs) {
                                 MobilePill(EpistemicTag.observed.label, role: EpistemicTag.observed.role)
-                                Text(span.lineLabel).font(.caption.monospacedDigit()).foregroundStyle(MobileObsidian.muted)
+                                Text(span.lineLabel).font(.caption.monospacedDigit()).foregroundStyle(Veto.mist)
                             }
                         }
-                        .padding(MobileObsidian.Spacing.md)
+                        .padding(Veto.Spacing.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .duskGlass()
+                        .vetoGlass()
                     }
                     if spans.count == 2 {
                         Label("A diferença entre os dois trechos é Derivada: calculada aqui, não escrita na fonte.",
                               systemImage: "function")
                             .font(.footnote)
-                            .foregroundStyle(MobileObsidian.muted)
+                            .foregroundStyle(Veto.mist)
                     }
                     metadata(evidence)
                     Text("Dossiê completo")
                         .font(.headline)
-                        .foregroundStyle(MobileObsidian.ink)
+                        .foregroundStyle(Veto.ink)
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(lines.enumerated()), id: \.offset) { offset, line in
                             let number = offset + 1
-                            HStack(alignment: .firstTextBaseline, spacing: MobileObsidian.Spacing.sm) {
+                            HStack(alignment: .firstTextBaseline, spacing: Veto.Spacing.sm) {
                                 Text("\(number)")
                                     .font(.caption.monospacedDigit())
-                                    .foregroundStyle(MobileObsidian.muted)
+                                    .foregroundStyle(Veto.mist)
                                     .frame(minWidth: 32, alignment: .trailing)
                                     .accessibilityHidden(true)
                                 Text(line.isEmpty ? " " : line)
                                     .font(.callout.monospaced())
-                                    .foregroundStyle(MobileObsidian.ink)
+                                    .foregroundStyle(Veto.ink)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(.vertical, 2)
-                            .background(focused.contains(number) ? MobileObsidian.ActionRole.warning.surface : Color.clear)
+                            .background(focused.contains(number) ? Veto.ActionRole.warning.surface : Color.clear)
                             .id(number)
                         }
                     }
-                    .padding(MobileObsidian.Spacing.sm)
-                    .duskGlass()
+                    .padding(Veto.Spacing.sm)
+                    .vetoGlass()
                 }
-                .padding(MobileObsidian.Spacing.lg)
+                .padding(Veto.Spacing.lg)
             }
             .onAppear {
                 if let first = spans.first?.startLine { proxy.scrollTo(first, anchor: .center) }
@@ -393,7 +395,7 @@ struct MobileProofSheet: View {
     }
 
     private func metadata(_ evidence: MobileEvidence) -> some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xxs) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.xxs) {
             row("Fonte", evidence.sourceLabel)
             if let captured = evidence.capturedAt {
                 row("Hora", captured.formatted(date: .abbreviated, time: .shortened))
@@ -406,8 +408,8 @@ struct MobileProofSheet: View {
 
     private func row(_ title: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).foregroundStyle(MobileObsidian.muted).frame(width: 72, alignment: .leading)
-            Text(value).foregroundStyle(MobileObsidian.ink).textSelection(.enabled)
+            Text(title).foregroundStyle(Veto.mist).frame(width: 72, alignment: .leading)
+            Text(value).foregroundStyle(Veto.ink).textSelection(.enabled)
         }
     }
 }

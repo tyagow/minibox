@@ -33,11 +33,11 @@ struct MobilePairingView: View {
                             .font(.system(size: 44, weight: .light))
                             .overlay { Image(systemName: "apple.logo").font(.system(size: 13)).offset(y: -2) }
                             .frame(width: 80, height: 80)
-                            .duskGlass(radius: 23, tint: .white.opacity(0.07))
+                            .vetoGlass(radius: 23, fill: Veto.inset)
                             .accessibilityHidden(true)
                         header
                         if let reason = store.banner {
-                            Text(reason).font(.subheadline).foregroundStyle(Dusk.gold)
+                            Text(reason).font(.subheadline).foregroundStyle(Veto.amber)
                         }
                         switch step {
                         case .intro, .scanning: scanner
@@ -47,12 +47,12 @@ struct MobilePairingView: View {
                         case .failed(let message): failure(message)
                         }
                         Label("Conexão privada pela sua rede Tailscale", systemImage: "lock")
-                            .font(.footnote).foregroundStyle(Dusk.muted)
+                            .font(.footnote).foregroundStyle(Veto.mist)
                             .multilineTextAlignment(.center)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 27)
                     .frame(maxWidth: .infinity)
-                    .duskGlass(radius: 24, tint: Dusk.navy.opacity(0.32))
+                    .vetoGlass(radius: 24)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 10)
                 .frame(maxWidth: 540)
@@ -61,7 +61,7 @@ struct MobilePairingView: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(MobileDusk())
+        .background(VetoStage())
         .foregroundStyle(.white)
         .onDisappear { pairingTask?.cancel() }
         .onAppear { consumeLink() }
@@ -75,26 +75,26 @@ struct MobilePairingView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
-                Circle().fill(Dusk.amber).frame(width: 8, height: 8)
+                Circle().fill(Veto.coral).frame(width: 8, height: 8)
                 Text("Parear com o Mac").font(.title2.bold()).dynamicTypeSize(...DynamicTypeSize.accessibility2)
             }
             if step == .intro || step == .scanning {
                 Text(cameraInstruction)
-                    .font(.footnote).foregroundStyle(Dusk.secondary)
+                    .font(.footnote).foregroundStyle(Veto.pearl)
             }
         }
         .padding(.leading, 15).padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .leading) { Capsule().fill(Dusk.amber).frame(width: 5) }
+        .overlay(alignment: .leading) { Capsule().fill(Veto.coral).frame(width: 5) }
     }
 
     @ViewBuilder private var scanner: some View {
         if cameraDenied && step == .scanning {
             Text("O Veto não tem acesso à câmera. Libere em Ajustes ou digite o endereço.")
-                .foregroundStyle(Dusk.gold)
+                .foregroundStyle(Veto.amber)
             Button("Abrir Ajustes") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-            }.buttonStyle(DuskButtonStyle())
+            }.buttonStyle(VetoButtonStyle())
         } else {
             ZStack {
                 if step == .scanning {
@@ -104,7 +104,7 @@ struct MobilePairingView: View {
                     Button(action: startScanning) {
                         Image(systemName: "qrcode")
                             .font(.system(size: 74, weight: .regular))
-                            .foregroundStyle(Dusk.secondary.opacity(0.86))
+                            .foregroundStyle(Veto.pearl.opacity(0.86))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .contentShape(Rectangle())
                     }
@@ -114,23 +114,23 @@ struct MobilePairingView: View {
                 Image(systemName: "viewfinder")
                     .resizable().scaledToFit()
                     .fontWeight(.ultraLight)
-                    .foregroundStyle(Color(hex: 0xFFF4DA))
-                    .shadow(color: Dusk.amber, radius: 3)
-                    .shadow(color: Dusk.amber, radius: 7)
+                    .foregroundStyle(Veto.pearl)
+                    .shadow(color: Veto.coral, radius: 3)
+                    .shadow(color: Veto.coral, radius: 7)
                     .padding(.vertical, 36)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             .aspectRatio(1.36, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .duskGlass(radius: 24, tint: .clear)
+            .vetoGlass(radius: 24, fill: .clear)
             .padding(.horizontal, 18)
         }
         Button("Digitar endereço Tailscale") { step = .manual }
-            .buttonStyle(DuskButtonStyle())
+            .buttonStyle(VetoButtonStyle())
             .padding(.horizontal, 6)
         if step == .scanning {
-            Button("Voltar") { step = .intro }.buttonStyle(DuskButtonStyle())
+            Button("Voltar") { step = .intro }.buttonStyle(VetoButtonStyle())
         }
     }
 
@@ -138,84 +138,84 @@ struct MobilePairingView: View {
         Text(Self.grouped(code))
             .font(.system(size: 36, weight: .medium, design: .monospaced))
             .tracking(2)
-            .foregroundStyle(Dusk.mint)
+            .foregroundStyle(Veto.mint)
             .accessibilityLabel("Código \(code.map(String.init).joined(separator: " "))")
     }
 
     private var manualForm: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             Text("Endereço do Mac")
                 .font(.headline)
-                .foregroundStyle(MobileObsidian.ink)
+                .foregroundStyle(Veto.ink)
             TextField("https://seu-mac.tailnet.ts.net:8443", text: $manualOrigin,
-                      prompt: Text("https://seu-mac.tailnet.ts.net:8443").foregroundColor(Dusk.secondary))
+                      prompt: Text("https://seu-mac.tailnet.ts.net:8443").foregroundColor(Veto.pearl))
                 .textContentType(.URL)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .padding(MobileObsidian.Spacing.sm)
-                .frame(minHeight: MobileObsidian.minTouch)
-                .duskGlass()
-                .foregroundStyle(MobileObsidian.ink)
+                .padding(Veto.Spacing.sm)
+                .frame(minHeight: Veto.minTouch)
+                .vetoGlass()
+                .foregroundStyle(Veto.ink)
             Text("Chave de pareamento abaixo do QR")
                 .font(.headline)
-                .foregroundStyle(MobileObsidian.ink)
+                .foregroundStyle(Veto.ink)
             TextField("abcd efgh ijkl …", text: $manualCode,
-                      prompt: Text("abcd efgh ijkl …").foregroundColor(Dusk.secondary))
+                      prompt: Text("abcd efgh ijkl …").foregroundColor(Veto.pearl))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(.body.monospaced())
-                .padding(MobileObsidian.Spacing.sm)
-                .frame(minHeight: MobileObsidian.minTouch)
-                .duskGlass()
-                .foregroundStyle(MobileObsidian.ink)
+                .padding(Veto.Spacing.sm)
+                .frame(minHeight: Veto.minTouch)
+                .vetoGlass()
+                .foregroundStyle(Veto.ink)
             Text("Só endereços HTTPS terminados em .ts.net são aceitos.")
                 .font(.footnote)
-                .foregroundStyle(Dusk.muted)
+                .foregroundStyle(Veto.mist)
             Button("Continuar") { submitManual() }
-                .buttonStyle(DuskButtonStyle(primary: true))
+                .buttonStyle(VetoButtonStyle(primary: true))
                 .disabled(manualOrigin.isEmpty || manualCode.isEmpty)
             Button("Voltar") { step = .intro }
-                .buttonStyle(DuskButtonStyle())
+                .buttonStyle(VetoButtonStyle())
         }
     }
 
     private func confirmation(code: String, hubName: String, host: String) -> some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             Text("Confira no Mac")
                 .font(.title2.weight(.semibold))
-                .foregroundStyle(MobileObsidian.ink)
+                .foregroundStyle(Veto.ink)
             Text("\(hubName) · \(host)")
                 .font(.subheadline)
-                .foregroundStyle(Dusk.muted)
+                .foregroundStyle(Veto.mist)
             digits(code).frame(maxWidth: .infinity)
             Text("Se o código for igual, aprove no Mac. Se for diferente, cancele o pareamento.")
                 .font(.body)
-                .foregroundStyle(MobileObsidian.ink)
-            HStack(spacing: MobileObsidian.Spacing.sm) {
-                ProgressView().tint(MobileObsidian.emerald)
+                .foregroundStyle(Veto.ink)
+            HStack(spacing: Veto.Spacing.sm) {
+                ProgressView().tint(Veto.mint)
                 Text("Aguardando aprovação no Mac…")
                     .font(.subheadline)
-                    .foregroundStyle(Dusk.muted)
+                    .foregroundStyle(Veto.mist)
             }
             Button("Cancelar") {
                 pairingTask?.cancel()
                 step = .intro
             }
-            .buttonStyle(DuskButtonStyle())
+            .buttonStyle(VetoButtonStyle())
         }
     }
 
     private func failure(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(MobileObsidian.amber)
-                .padding(MobileObsidian.Spacing.md)
+                .foregroundStyle(Veto.amber)
+                .padding(Veto.Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(MobileObsidian.ActionRole.warning.surface,
-                            in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.md, style: .continuous))
+                .background(Veto.ActionRole.warning.surface,
+                            in: RoundedRectangle(cornerRadius: Veto.Radius.md, style: .continuous))
             Button("Tentar de novo") { step = manualOrigin.isEmpty ? .intro : .manual }
-                .buttonStyle(DuskButtonStyle())
+                .buttonStyle(VetoButtonStyle())
         }
     }
 

@@ -62,6 +62,40 @@ final class VetoScreenshotTour: XCTestCase {
         shot("f11-card-responder")
         app.buttons["Responder"].firstMatch.tap(); pause(2)
         shot("f12-responder-sheet")
+        app.buttons["Fechar"].firstMatch.tap(); pause(1)
+        app.buttons["Veto"].firstMatch.tap(); pause(1)
+        let update = app.buttons.matching(NSPredicate(format: "label CONTAINS 'A galeria abre'")).firstMatch
+        update.swipeLeft(velocity: .fast)   // partial swipe: reveals Arquivar without committing
+        pause(1)
+        shot("f13-swipe-arquivar")
+        closeRevealedSwipe()
+        let decision = app.staticTexts["Escolher a capa do filme?"].firstMatch
+        decision.swipeRight(velocity: .fast)   // partial swipe: reveals the main choice
+        pause(1)
+        shot("f14-swipe-acao")
+        closeRevealedSwipe()
+        update.tap(); pause(2)
+        shot("f15-card-atualizacao")
+        app.buttons["Arquivar"].firstMatch.tap(); pause(1)
+        shot("f16-arquivado-desfazer")
+        app.buttons["Desfazer arquivar"].firstMatch.tap(); pause(1)
+        app.buttons["Veto"].firstMatch.tap(); pause(1)
+        app.buttons["Foco"].firstMatch.tap(); pause(2)
+        shot("f17-foco")
+        app.buttons["Lista"].firstMatch.tap(); pause(1)
+        app.buttons["Veto, fila e ajustes"].tap(); pause(1)
+        app.buttons["Ajustes"].firstMatch.tap(); pause(2)
+        app.buttons["Fosco"].firstMatch.tap(); pause(1)
+        shot("f18-ajustes-vidro")
+        app.buttons["Vidro"].firstMatch.tap(); pause(1)
+        app.buttons["Fechar"].firstMatch.tap(); pause(1)
+    }
+
+    /// Taps the screen title, which closes a revealed row swipe without opening a card.
+    private func closeRevealedSwipe() {
+        let title = app.staticTexts["Radar"].firstMatch
+        if title.exists { title.tap() } else { app.navigationBars.firstMatch.tap() }
+        pause(1)
     }
 
     private func realTour() {
@@ -83,8 +117,6 @@ final class VetoScreenshotTour: XCTestCase {
         shot("r06-card-rolado")
         app.swipeUp(); pause(1)
         shot("r07-card-fim")
-        app.buttons["Mais opções"].firstMatch.tap(); pause(1)
-        shot("r08-menu-mais")
         app.buttons["Prova"].firstMatch.tap(); pause(2)
         shot("r09-prova-sheet")
         app.buttons["Fechar"].firstMatch.tap(); pause(1)

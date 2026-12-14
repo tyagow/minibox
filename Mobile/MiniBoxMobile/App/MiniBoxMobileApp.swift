@@ -2,6 +2,7 @@ import BackgroundTasks
 import os
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// One store for every scene (iPhone has one; iPad may open several windows on the same Hub).
 @MainActor
@@ -19,7 +20,7 @@ struct MiniBoxMobileApp: App {
             MobileSceneRoot()
                 .environment(store)
                 .preferredColorScheme(.dark)
-                .tint(MobileObsidian.emerald)
+                .tint(Veto.mint)
         }
     }
 }
@@ -32,7 +33,7 @@ struct MobileSceneRoot: View {
 
     var body: some View {
         ZStack {
-            MobileObsidian.canvas.ignoresSafeArea()
+            VetoStage()
             if store.isPaired {
                 MobileRadarRootView()
             } else {
@@ -72,14 +73,14 @@ struct MobileSceneRoot: View {
 struct MobilePrivacyCurtain: View {
     var body: some View {
         ZStack {
-            MobileObsidian.canvas.ignoresSafeArea()
-            VStack(spacing: MobileObsidian.Spacing.sm) {
-                Image(systemName: "square.stack.3d.up.fill")
+            VetoStage()
+            VStack(spacing: Veto.Spacing.sm) {
+                Image(systemName: "dot.radiowaves.left.and.right")
                     .font(.system(size: 44, weight: .semibold))
-                    .foregroundStyle(MobileObsidian.emerald)
-                Text("MiniBox")
+                    .foregroundStyle(Veto.coral)
+                Text("Veto")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(MobileObsidian.ink)
+                    .foregroundStyle(Veto.ink)
             }
             .accessibilityHidden(true)
         }
@@ -93,6 +94,10 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Must register before launch finishes.
         MobileBackgroundRefresh.register()
+        UNUserNotificationCenter.current().delegate = MobileNotificationRouter.shared
+        Task { @MainActor in
+            if MobileAppServices.store.notifications.isEnabledByUser { MobileAppServices.store.notifications.registerCategories() }
+        }
         return true
     }
 

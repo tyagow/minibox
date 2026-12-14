@@ -120,8 +120,8 @@ targets:
       - path: MiniBoxMobileWidgets
         excludes:
           - "**/.DS_Store"
-      # Obsidian tokens are SwiftUI-only and shared with the app.
-      - path: MiniBoxMobile/Design/MobileObsidianTheme.swift
+      # The Veto glass tokens are SwiftUI-only and shared with the app.
+      - path: MiniBoxMobile/Design/MobileVetoTheme.swift
         group: MiniBoxMobileWidgets/Shared
     settings:
       base:
