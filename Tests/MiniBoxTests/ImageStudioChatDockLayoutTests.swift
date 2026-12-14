@@ -52,17 +52,22 @@ struct ImageStudioChatDockLayoutTests {
     static func changedShare(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, in rect: CGRect, size: NSSize) -> Double {
         let scale = CGFloat(a.pixelsWide) / size.width
         let box = rect.intersection(CGRect(origin: .zero, size: size))
-        guard !box.isNull, box.width > 2, box.height > 2 else { return 0 }
+        guard !box.isNull, box.width > 2, box.height > 2,
+              a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh,
+              a.bitsPerSample == 8, b.bitsPerSample == 8, a.samplesPerPixel >= 3,
+              a.samplesPerPixel == b.samplesPerPixel, a.bytesPerRow == b.bytesPerRow, !a.isPlanar, !b.isPlanar,
+              let pa = a.bitmapData, let pb = b.bitmapData else { return 1 }
+        // Raw bytes, not colorAt: the same check in a fraction of the time, so the suite's timing tests keep their CPU.
+        let row = a.bytesPerRow, step = a.samplesPerPixel
         var changed = 0, total = 0
         var y = Int(box.minY * scale) + 1
-        while y < Int(box.maxY * scale) - 1 {
+        while y < min(Int(box.maxY * scale) - 1, a.pixelsHigh) {
             var x = Int(box.minX * scale) + 1
-            while x < Int(box.maxX * scale) - 1 {
+            while x < min(Int(box.maxX * scale) - 1, a.pixelsWide) {
                 total += 1
-                if let p = a.colorAt(x: x, y: y), let q = b.colorAt(x: x, y: y),
-                   abs(p.redComponent - q.redComponent) + abs(p.greenComponent - q.greenComponent) + abs(p.blueComponent - q.blueComponent) > 0.06 {
-                    changed += 1
-                }
+                let i = y * row + x * step
+                let d = abs(Int(pa[i]) - Int(pb[i])) + abs(Int(pa[i + 1]) - Int(pb[i + 1])) + abs(Int(pa[i + 2]) - Int(pb[i + 2]))
+                if d > 15 { changed += 1 }
                 x += 3
             }
             y += 3
