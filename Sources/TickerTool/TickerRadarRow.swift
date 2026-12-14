@@ -104,6 +104,8 @@ struct TickerQuickAnswers: View {
                     pill(action.label, primary: action.id == actions[0].id) { answer(action) }
                 }
             }
+        } else if glass == .front || glass == .wing {
+            pill("Abrir", primary: true) { controller.open(item) }
         }
     }
 
@@ -395,14 +397,14 @@ extension TickerRadarRow {
         return Group {
             if layout == .compact { compactRow }
             else if filtered { filteredRow }
-            else if decision { decisionCard }
+            else if decision || front || wing { card }
             else if layout == .chip { chip }
             else { brief }
         }
         .foregroundStyle(.white)
         .contentShape(Rectangle())
         .onTapGesture { controller.open(item) }
-        .overlay(alignment: decision ? .topTrailing : .trailing) {
+        .overlay(alignment: decision || front ? .topTrailing : .trailing) {
             HStack(spacing: 0) {
                 if filtered {
                     TickerPill(title: "Mostrar", action: rescue)
@@ -413,7 +415,7 @@ extension TickerRadarRow {
             }
             .padding(.horizontal, 4).background(RadarGlass.popover, in: Capsule())
             .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
-            .padding(.trailing, front ? 28 : 10).padding(.top, decision ? 5 : 0)
+            .padding(.trailing, front ? 28 : 10).padding(.top, decision || front ? 5 : 0)
             .opacity(showsTools ? 1 : 0).allowsHitTesting(showsTools).disabled(!showsTools)
             .accessibilityHidden(!showsTools)
         }
@@ -439,7 +441,7 @@ extension TickerRadarRow {
         .contextMenu { menu(entry) }
     }
 
-    private var decisionCard: some View {
+    private var card: some View {
         let wide = layout == .list(wide: true)
         let shape = RoundedRectangle(cornerRadius: metrics.corner(front ? 38 : wing ? 32 : 17), style: .continuous)
         let highlighted = isHovered || controller.state.selectedItemID == item.id
@@ -447,7 +449,11 @@ extension TickerRadarRow {
             VStack(alignment: .leading, spacing: front ? 18 : metrics.space(wing ? 14 : 4)) {
                 glassHeadline
                 summary
-                if !wing && !facts.isEmpty { numbers.padding(.vertical, front ? 11 : metrics.space(6)) }
+                if front && !decision {
+                    singleMetric.padding(.leading, metrics.space(11))
+                } else if !wing && !facts.isEmpty {
+                    numbers.padding(.vertical, front ? 11 : metrics.space(6))
+                }
                 if !wide { answers }
                 metadata.padding(.top, metrics.space(front ? 6 : 3))
             }
@@ -495,8 +501,13 @@ extension TickerRadarRow {
         .padding(.bottom, front || wing ? 0 : metrics.space(Self.rowGap))
     }
 
+    private var cardTitle: String {
+        if front || wing { return controller.engine.cleanLayer1Title(for: item, followsThread: false) }
+        return controller.line(item)
+    }
+
     private var glassHeadline: some View {
-        let line = controller.line(item)
+        let line = cardTitle
         let size: CGFloat = front ? 32 : wing ? 19 : layout == .chip ? 14 : decision ? 21 : 16
         let dot = metrics.icon(front ? 15 : 8)
         let baseline = dot / 2 + size * metrics.text * 0.34
@@ -524,7 +535,7 @@ extension TickerRadarRow {
         let news = controller.news(item)
         let sentence = news ?? reading?.sentence ?? reader.digest(for: item)?.sentence
         Group {
-            if let sentence, !sentence.isEmpty, sentence != controller.line(item), news != nil || details.contains(.summary) {
+            if let sentence, !sentence.isEmpty, sentence != cardTitle, news != nil || details.contains(.summary) {
                 Text(sentence).font(metrics.font(front ? 21 : wing ? 16 : 15))
                     .foregroundStyle(RadarGlass.secondary).lineLimit(wing ? 4 : front ? 3 : nil).fixedSize(horizontal: false, vertical: true)
             }
@@ -552,7 +563,7 @@ extension TickerRadarRow {
     }
 
     @ViewBuilder private var answers: some View {
-        if details.contains(.answers), item.isAnswerablePendingInteraction, controller.state.selectedItemID != item.id {
+        if details.contains(.answers), front || wing || item.isAnswerablePendingInteraction, controller.state.selectedItemID != item.id {
             TickerCardActionFlowLayout(spacing: metrics.space(16)) {
                 TickerQuickAnswers(controller: controller, item: item, glass: layout)
             }
@@ -569,9 +580,9 @@ extension TickerRadarRow {
     @ViewBuilder private var singleMetric: some View {
         if let fact = facts.first(where: { Self.isMeaningfulMetric($0.value, title: controller.line(item)) }) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(fact.value).font(metrics.font(17, weight: .semibold)).monospacedDigit().foregroundStyle(RadarGlass.metric)
-                Text(fact.name).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
-            }.lineLimit(1).fixedSize()
+                Text(fact.value).font(metrics.font(front ? 25 : 17, weight: .semibold)).monospacedDigit().foregroundStyle(RadarGlass.metric)
+                Text(fact.name).font(metrics.font(front ? 16 : 13)).foregroundStyle(RadarGlass.secondary)
+            }.lineLimit(1).fixedSize(horizontal: !front, vertical: true)
         }
     }
 

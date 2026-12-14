@@ -4,9 +4,8 @@ import SwiftUI
 /// Keep the feed's order within each priority. Only an explicit choice overrides the lead.
 struct TickerFocusOrder {
     let items: [TickerItem]
-    let index: Int
-
     let news: [TickerItem]
+    let index: Int
 
     init(_ visible: [TickerItem], selection: UUID?, placement: (TickerItem) -> TickerPlacement) {
         let decisions = visible.filter { placement($0) == .needsYou }
@@ -53,7 +52,8 @@ struct TickerFocusDeck: View {
                         TickerRadarEmpty(title: "Nenhum item por aqui")
                             .frame(maxHeight: .infinity)
                     } else {
-                        heading(order)
+                        heading(order, width: width)
+                        if news.isEmpty { Spacer(minLength: 0) }
                         cards(order, width: width)
                             .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.90),
                                        value: order.item(at: 0)?.id)
@@ -109,16 +109,19 @@ struct TickerFocusDeck: View {
             .foregroundStyle(RadarGlass.secondary).shadow(color: .black.opacity(0.5), radius: 2, y: 1)
     }
 
-    private func heading(_ order: TickerFocusOrder) -> some View {
-        HStack {
-            title("Precisa de você")
-            Spacer()
+    private func heading(_ order: TickerFocusOrder, width: CGFloat) -> some View {
+        let layout = width < 480 * metrics.text ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Text(order.items.count > 1 ? "Um item por vez · ← → para passar, Return para abrir" : "Um item por vez · Return para abrir")
+                .font(metrics.font(16, weight: .medium)).foregroundStyle(RadarGlass.secondary)
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if order.items.count > 1 {
                 HStack(spacing: 4) {
-                    MiniBoxBarButton(icon: "chevron.left", "Decisão à esquerda", keycap: "←") { _ = move(order, by: 1) }
+                    MiniBoxBarButton(icon: "chevron.left", "Item à esquerda", keycap: "←") { _ = move(order, by: 1) }
                     Text("\(order.index + 1) de \(order.items.count)").monospacedDigit()
                         .font(metrics.font(.body)).foregroundStyle(RadarGlass.secondary)
-                    MiniBoxBarButton(icon: "chevron.right", "Decisão à direita", keycap: "→") { _ = move(order, by: -1) }
+                    MiniBoxBarButton(icon: "chevron.right", "Item à direita", keycap: "→") { _ = move(order, by: -1) }
                 }
                 .background(RadarGlass.row, in: Capsule())
             }
