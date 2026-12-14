@@ -47,6 +47,14 @@ struct ConnectedConversationTests {
             return "Você confirmou que já tinha uma cópia."
         }
         #expect(history.timeline("space/" + item.conversationAgent).map(\.kind) == [.question, .answer])
+        let long = String(repeating: "trecho de apoio ", count: 120) + "O protocolo é girassol."
+        let other = try #require(fresh.postWithOutcome(text: "Segunda etapa", fullContent: long, source: "Norte · Planejamento",
+                                                      interaction: .init(ownerPrincipalID: "local:norte"))).item
+        #expect(other.conversationAgent == item.conversationAgent)
+        #expect(history.context(for: item.conversationAgent, question: "protocolo").contains("girassol"))
+        history.prune(now: Date().addingTimeInterval(1200 * 86400))
+        #expect(history.timeline("space/" + item.conversationAgent).isEmpty)
+        #expect(history.timeline(item.id.uuidString).last?.kind == .completed)
     }
 
     @Test func wakeDoesNotClaimDelivery() async throws {
@@ -64,7 +72,7 @@ struct ConnectedConversationTests {
         let sent = try #require(store.items.first)
         let wake = TickerReplyWake { args, input in
             if args[1] == "show" {
-                return Data(#"{"thread":{"threadId":"mcp:test","pendingRequestCount":0}}"#.utf8)
+                return Data(#"{"thread":{"threadId":"mcp:test","link":"[Demo](t3-thread://v2/desk/mcp:test)","pendingRequestCount":0}}"#.utf8)
             }
             #expect(args == ["thread", "send", "mcp:test", "-", "--json"])
             #expect(input?.contains("session_id=norte") == true && input?.contains("particulares") == false)
@@ -74,7 +82,7 @@ struct ConnectedConversationTests {
         #expect(store.history.timeline(item.id.uuidString).last?.text.contains("fila") == true)
         let blocked = TickerReplyWake { args, _ in
             #expect(args[1] == "show")
-            return Data(#"{"thread":{"threadId":"mcp:test","pendingRequestCount":1}}"#.utf8)
+            return Data(#"{"thread":{"threadId":"mcp:test","link":"[Demo](t3-thread://v2/desk/mcp:test)","pendingRequestCount":1}}"#.utf8)
         }
         await blocked.forward(sent, responseID: reply.id, store: store)
         #expect(store.history.timeline(item.id.uuidString).last?.text.contains("Não consegui") == true)

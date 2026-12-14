@@ -96,6 +96,7 @@ final class TickerConversationStore {
     @ObservationIgnored private var cached: [String: [Event]] = [:]
     private let url: URL
     private let boardURL: URL
+    private var inboxURL: URL?
 
     init(boardURL: URL) {
         self.boardURL = boardURL
@@ -103,12 +104,14 @@ final class TickerConversationStore {
     }
 
     private static let schema = """
+        PRAGMA auto_vacuum=FULL;
         CREATE TABLE events(seq INTEGER PRIMARY KEY, uid TEXT UNIQUE, card TEXT, agent TEXT,
           kind TEXT, author TEXT, body TEXT, stamp REAL, choice TEXT);
         CREATE INDEX by_card ON events(card,stamp,seq);
         CREATE INDEX by_arrival ON events(card,seq);
         CREATE INDEX by_agent ON events(agent,stamp,seq);
         CREATE INDEX by_time ON events(stamp);
+        CREATE INDEX by_sender ON events(agent,seq,author) WHERE kind='post';
         CREATE VIRTUAL TABLE words USING fts5(author,body,choice,content='events',content_rowid='seq',
             tokenize='unicode61 remove_diacritics 2');
         CREATE TRIGGER inserted AFTER INSERT ON events BEGIN
@@ -122,6 +125,7 @@ final class TickerConversationStore {
     /// The import is invisible until all legacy rows, FTS entries and backups are complete.
     func open(items: [TickerItem], inboxURL: URL) {
         let fm = FileManager.default
+        self.inboxURL = inboxURL
         do {
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             indexed.removeAll()
@@ -216,7 +220,7 @@ final class TickerConversationStore {
             try put(db, key + ":delivered", card, agent, .delivered, "Radar", "Entregue ao agente", date)
         }
         if let date = entry.acknowledgedAt {
-            if entry.terminalPhase == nil || entry.terminalPhase == "continued" || entry.terminalAt != date {
+            if entry.terminalPhase == nil || entry.terminalPhase == "continued" || (entry.terminalAt != nil && entry.terminalAt != date) {
                 try put(db, key + ":received", card, agent, .received, "Radar", "Leitura confirmada pelo agente", date)
             }
             if let phase = entry.terminalPhase, phase == "completed" || phase == "failed" {
@@ -268,10 +272,10 @@ final class TickerConversationStore {
         } catch { failed() }
     }
 
-    private func rows(_ query: String, _ args: [String]) -> [Event] {
+    private func rows(_ query: String, _ args: [String], excerpt: String = "events.body") -> [Event] {
         _ = revision
         do {
-            let columns = "SELECT uid,card,agent,kind,events.author,events.body,stamp,events.choice FROM events "
+            let columns = "SELECT uid,card,agent,kind,events.author,\(excerpt),stamp,events.choice FROM events "
             return try (db?.sql(columns + query, args) ?? []).compactMap { r in
                 guard let kind = Event.Kind(rawValue: r[3]), let stamp = Double(r[6]) else { return nil }
                 return Event(id: r[0], card: r[1], agent: r[2], kind: kind, author: r[4],
@@ -300,10 +304,11 @@ final class TickerConversationStore {
         let scope = agent == nil ? "" : "agent=? AND "
         let params = agent.map { [$0] } ?? []
         if terms.isEmpty {
-            return rows("WHERE \(scope)1 ORDER BY stamp DESC,seq DESC LIMIT \(count)", params)
+            return rows("WHERE \(scope)1 ORDER BY stamp DESC,seq DESC LIMIT \(count)", params,
+                        excerpt: "substr(events.body,1,900)")
         }
         return rows("JOIN words ON words.rowid=events.seq WHERE \(scope)words MATCH ? ORDER BY rank,stamp DESC LIMIT \(count)",
-                    params + [terms.joined(separator: " OR ")])
+                    params + [terms.joined(separator: " OR ")], excerpt: "snippet(words,1,'','',' … ',48)")
     }
 
     struct Agent: Identifiable {
@@ -323,10 +328,13 @@ final class TickerConversationStore {
     }
 
     func context(for agent: String, question: String) -> String {
-        let matches = search(question, agent: agent, limit: 12)
-        let recent = search("", agent: agent, limit: 18)
+        let terms = question.split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 2 || $0.contains(where: \.isNumber) }
+        let matches = search(terms.map { String($0) }.joined(separator: " "), agent: agent, limit: 10)
+        let decisions = rows("WHERE agent=? AND kind='human' ORDER BY stamp DESC,seq DESC LIMIT 8", [agent],
+                             excerpt: "substr(events.body,1,700)")
+        let recent = search("", agent: agent, limit: 14)
         var seen = Set<String>()
-        let lines = (matches + recent).filter { seen.insert($0.id).inserted }
+        let lines = (matches + decisions + recent).filter { seen.insert($0.id).inserted }
             .map { "[\($0.card.prefix(8))] " + String($0.line.prefix(700)) }
         return MiniBoxContextVault.truncateUTF8(lines.joined(separator: "\n"), maxBytes: 14_000).value
     }
@@ -342,16 +350,19 @@ final class TickerConversationStore {
                 SELECT card,max(stamp),sum(length(cast(body AS blob))) FROM events
                 GROUP BY card ORDER BY max(stamp) DESC
                 """)
+            // An acknowledgment for a later turn must never release a different, unread reply.
+            var waiting = Set<String>()
+            if let inboxURL, FileManager.default.fileExists(atPath: inboxURL.path) {
+                let entries = try JSONDecoder().decode([TickerInboxResponseEntry].self, from: Data(contentsOf: inboxURL))
+                for entry in entries where entry.acknowledgedAt == nil { waiting.insert(entry.itemID.uuidString) }
+            }
             var used = 0
             var expired = [String]()
             for group in groups {
                 used += Int(group[2]) ?? 0
                 guard used > limit || (Double(group[1]) ?? 0) < cutoff.timeIntervalSince1970 else { continue }
                 if let id = UUID(uuidString: group[0]), indexed[id] != nil { continue }
-                guard try db.sql("""
-                    SELECT 1 FROM events h WHERE h.card=? AND h.kind='human' AND NOT EXISTS
-                    (SELECT 1 FROM events r WHERE r.card=h.card AND r.kind IN ('received','completed','failed') AND r.stamp>=h.stamp)
-                    """, [group[0]]).isEmpty else { continue }
+                guard !waiting.contains(group[0]) else { continue }
                 expired.append(group[0])
             }
             guard !expired.isEmpty else { return }

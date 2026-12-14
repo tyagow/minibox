@@ -193,9 +193,14 @@ struct TickerAgentSpace: View {
                             Text(hit.author)
                             Text(hit.card.hasPrefix("space/") ? "Privado" : String(hit.card.prefix(8))).monospaced()
                             Spacer()
-                            Text(hit.date, style: .date)
+                            Text(hit.date.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "pt_BR"))))
                         }.font(metrics.font(.caption)).foregroundStyle(muted)
-                        Text(history.title(hit.card) ?? hit.text).lineLimit(2).multilineTextAlignment(.leading)
+                        let title = history.title(hit.card)
+                        Text(title ?? hit.text).lineLimit(2).multilineTextAlignment(.leading)
+                        if searchMode, !query.isEmpty, let title, title != hit.text {
+                            Text(hit.text).font(metrics.font(.caption)).foregroundStyle(muted)
+                                .lineLimit(2).multilineTextAlignment(.leading)
+                        }
                     }.contentShape(Rectangle())
                 }
             }

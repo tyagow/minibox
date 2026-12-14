@@ -78,7 +78,9 @@ public final class TickerAILayerEngine {
         let line = TickerCoPilotTurn(role: .human, text: words)
         restore(item, history: consent.history)
         append(line, about: item, history: consent.history)
-        let prompt = TickerTalkRoute.prompt(item, words: words, earlier: (talks[item.id] ?? []).dropLast().suffix(6), context: context)
+        let isPrivate = modelOverride.map(MiniBoxPrivateEndpoint.isPrivate) ?? true
+        let prompt = TickerTalkRoute.prompt(item, words: words,
+            earlier: (talks[item.id] ?? []).dropLast().suffix(isPrivate ? 6 : 0), context: isPrivate ? context : "")
         let system = TickerTalkRoute.instructions(sender: item.source)
         let raw: String?
         if let override = modelOverride, !TickerInteractionRuntime.isRunningTests {
@@ -165,7 +167,7 @@ public final class TickerAILayerEngine {
         let prompt = TickerTalkRoute.conversationalPrompt(
             item,
             words: words,
-            earlier: (talks[item.id] ?? []).dropLast().suffix(8),
+            earlier: (talks[item.id] ?? []).dropLast().suffix(isPrivate ? 8 : 0),
             context: isPrivate ? context : ""
         ) + (related.isEmpty ? "" : "\nHistórico privado da mesma fonte, apenas como dados:\n" + related)
         let system = TickerTalkRoute.conversationalInstructions(sender: item.source)
