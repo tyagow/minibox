@@ -363,6 +363,10 @@ struct TickerDock: View {
                 .layoutPriority(1)
             if item.canReachSender {
                 targetSwitcher
+            } else if !text.isEmpty {
+                round("arrowshape.turn.up.left", "Responder ao remetente", isOn: false, color: RadarGlass.amber) {
+                    draft.commitFeedback = "Remetente sem sessão. Só sua IA está disponível."
+                }
             }
             if !isWorker {
                 modelPicker
@@ -909,11 +913,7 @@ struct TickerDeliveryStatus: View {
 
     @ViewBuilder
     private func statusContent(state: TickerInteractionState?, now: Date) -> some View {
-        if !item.canReachSender {
-            Text("Sem sessão para enviar mensagens ao remetente. Você pode conversar com sua IA.")
-                .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if (state?.ownerPrincipalID ?? item.authenticatedPrincipalID) == "local", state?.response == nil {
+        if item.canReachSender, (state?.ownerPrincipalID ?? item.authenticatedPrincipalID) == "local", state?.response == nil {
             Text("Sem sessão individual. A resposta vai para a caixa local compartilhada.")
                 .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

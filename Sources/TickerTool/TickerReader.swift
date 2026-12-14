@@ -491,7 +491,7 @@ extension TickerReader {
         var answers: [String: Citation] = [:]
         var lastQuestion: String?
         var diagram: String?
-        var complete = false
+        var explained: Bool?
     }
 
     struct Progress: Codable {
@@ -512,9 +512,13 @@ extension TickerReader {
     }
 
     func hasChosenMode(_ item: TickerItem) -> Bool { saved.modes[preference(item)] != nil }
-    func mode(_ item: TickerItem) -> TickerReadingMode { saved.modes[preference(item)] ?? .summary }
+    func mode(_ item: TickerItem) -> TickerReadingMode {
+        guard let choice = saved.modes[preference(item)], choice.available(for: item) else { return .summary }
+        return choice
+    }
 
     func select(_ mode: TickerReadingMode, for item: TickerItem) {
+        guard mode.available(for: item) else { return }
         saved.modes[preference(item)] = mode
         save()
     }
@@ -597,16 +601,17 @@ extension TickerReader {
     /// therefore overtake a 64 KB prefetch after just one call.
     func prepare(_ item: TickerItem, idle: Bool = false) async {
         let key = Self.key(item)
-        guard isLive, !item.reportBody.isEmpty, !guide(item).complete, preparing.insert(key).inserted else { return }
+        guard isLive, !item.reportBody.isEmpty, guide(item).explained != true, preparing.insert(key).inserted else { return }
         defer { preparing.remove(key) }
         let index = index(item)
         let packets = await Task.detached { index.packets() }.value
         var points = [Citation]()
-        for packet in packets {
+        for (offset, packet) in packets.enumerated() {
             guard !Task.isCancelled,
                   let mapped = await citations(index, task: TickerReadingIndex.map, packet: packet,
                                                priority: idle && openKey != key ? .idle : .open) else { return }
             var current = guide(item)
+            if offset == 0 { current.summaries.removeAll() }
             for point in mapped {
                 guard let chapter = index.chapter(at: point.line) else { continue }
                 if current.summaries[chapter.id] == nil { current.summaries[chapter.id] = point }
@@ -634,7 +639,7 @@ extension TickerReader {
             }
         }
         saved.guides[key, default: Guide()].points = Array(points.prefix(3))
-        saved.guides[key, default: Guide()].complete = true
+        saved.guides[key, default: Guide()].explained = true
         save()
     }
 

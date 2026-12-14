@@ -20,6 +20,7 @@ struct TickerReadingIndexTests {
         [{"line":\(row),"quote":"Instalar pelo cabo","text":"Instale pelo cabo."},
          {"line":\(row-1),"quote":"Instalar pelo cabo","text":"Linha errada"},
          {"line":\(row),"quote":"Instalar pelo cabo","text":"Custa 500"},
+         {"line":\(row),"quote":"Instalar pelo cabo","text":"Instale.","why":"Leva 10 minutos."},
          {"line":\(row),"quote":"Trecho inventado","text":"Sem origem"}]
         """
         let points = index.verified(raw, in: index.packets()[0])
@@ -28,6 +29,18 @@ struct TickerReadingIndexTests {
         let passage = index.passage(row, in: table)
         #expect(table.title == "Instalação" && passage.contains("Como fazer"))
         #expect(passage.contains("Instalar pelo cabo") && !passage.contains("Conectar o telefone"))
+    }
+
+    @Test func technicalLinesStayInTheProof() {
+        let index = TickerReadingIndex("```diff\n- let timeout = 3\n+ let timeout = 12\n```")
+        let chapter = index.chapters[0]
+        let raw = #"[{"line":1,"quote":"let timeout = 3","text":"- let timeout = 3"}]"#
+        let points = index.points(index.verified(raw, in: index.packets()[0]))
+        #expect(points.map(\.text) == ["O valor configurado passou de 3 para 12."])
+        #expect(index.preview(chapter, ai: nil, excluding: points).isEmpty)
+        #expect(index.sample(chapter).contains("- let timeout = 3\n+ let timeout = 12"))
+        let log = TickerReadingIndex("ERROR: conexão perdida")
+        #expect(log.points([]).first?.text == "O registro aponta uma falha nesta etapa.")
     }
 
     @Test func versionAndModeSurviveRestart() async throws {
@@ -43,6 +56,12 @@ struct TickerReadingIndexTests {
         #expect(restored.mode(item) == .guided && restored.progress(item).cursor == 1)
         #expect(restored.mode(.init(text: "Outro", source: "B", messageType: "report")) == .summary)
         #expect(restored.mode(.init(text: "Outro", source: "A", messageType: "note")) == .summary)
+        var pending = item
+        pending.interaction = .init(actions: [.init(id: "ok", label: "Aceitar")])
+        restored.select(.decision, for: pending)
+        #expect(restored.mode(pending) == .decision && restored.mode(item) == .summary)
+        let note = TickerItem(text: "Concluído", source: "A", messageType: "report")
+        #expect(!TickerReadingMode.allCases.contains { $0.available(for: note) })
         item.fullContent = "## Testes\nPassaram\n## Risco\nNovo prazo"
         restored.visit(item)
         let progress = restored.progress(item)
@@ -73,7 +92,7 @@ struct TickerReadingIndexTests {
                 return #"[{"line":2,"quote":"expira amanhã","text":"Renove amanhã."}]"#
             }
             if prompt.contains("expira amanhã") {
-                return #"[{"line":2,"quote":"expira amanhã","text":"Expira amanhã."}]"#
+                return #"[{"line":2,"quote":"expira amanhã","text":"Expira amanhã.","detail":"O prazo termina amanhã.","why":"Planeje a renovação."}]"#
             }
             return prompt.contains("Tudo certo") ? #"[{"line":4,"quote":"Tudo certo","text":"Sem erros."}]"# : "[]"
         }
@@ -81,6 +100,9 @@ struct TickerReadingIndexTests {
         #expect(packets.count > 5 && packets.last?.contains("Tudo certo") == true)
         await reader.prepare(item)
         #expect(reader.guide(item).points.first?.text == "Renove amanhã.")
+        let index = reader.index(item)
+        let step = index.explanation(index.chapters[1], ai: reader.guide(item).summaries[1])
+        #expect(step.body.contains("O prazo termina amanhã.") && step.why == "Planeje a renovação.")
         await reader.ask("Quando a assinatura expira?", about: item)?.value
         #expect(reader.guide(item).answers.values.first?.line == 2)
     }
