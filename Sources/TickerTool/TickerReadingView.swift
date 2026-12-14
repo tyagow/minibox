@@ -22,6 +22,9 @@ struct TickerDesktopReading: View {
             VStack(alignment: .leading, spacing: 16) {
                 TickerReadingView(item: current, controller: controller, palette: palette, scrollProxy: proxy, desktop: true)
                 TickerConversationView(controller: controller, palette: palette, item: current)
+                if current.interaction?.response != nil {
+                    TickerDeliveryStatus(store: controller.store, palette: palette, item: current)
+                }
             }
         }
         .buttonStyle(.plain)

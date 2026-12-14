@@ -59,7 +59,8 @@ final class TickerReplyWake {
     }
 
     func forward(_ item: TickerItem, responseID: UUID, store: TickerStore) async {
-        guard item.wakeKey != nil, let thread = item.origin?.threadID, let state = item.interaction,
+        guard item.wakeKey != nil, let thread = item.origin?.threadID, let environment = item.origin?.environmentID,
+              let state = item.interaction,
               sending.insert(responseID).inserted else { return }
         defer { sending.remove(responseID) }
         func stillPending() -> Bool {
@@ -76,7 +77,13 @@ final class TickerReplyWake {
             let info = try await command(["thread", "show", thread, "--messages", "0", "--json"], nil)
             let payload = try JSONSerialization.jsonObject(with: info) as? [String: Any]
             guard let meta = payload?["thread"] as? [String: Any], meta["threadId"] as? String == thread,
-                  meta["pendingRequestCount"] as? Int == 0 else { throw CocoaError(.userCancelled) }
+                  meta["pendingRequestCount"] as? Int == 0, meta["archived"] as? Bool != true,
+                  let link = (meta["link"] as? String)?.removingPercentEncoding else { throw CocoaError(.userCancelled) }
+            let target = "t3-thread://v2/\(environment)/\(thread)"
+            guard link.hasSuffix("](\(target))") || link == "<\(target)>" ||
+                    (link.hasPrefix("https://") && link.hasSuffix("/threads/\(environment)/\(thread)")) else {
+                throw CocoaError(.userCancelled)
+            }
             guard stillPending() else { return }
             let data = try await command(["thread", "send", thread, "-", "--json"], notice)
             let sent = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -101,7 +108,12 @@ final class TickerReplyWake {
             process.standardOutput = output
             process.standardInput = stdin
             process.standardError = FileHandle.nullDevice
-            process.environment = ProcessInfo.processInfo.environment.merging(["PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]) { _, v in v }
+            var environment = ProcessInfo.processInfo.environment
+            let directories = [path, MiniBoxCLI.resolve("node")].compactMap { $0 }.map {
+                URL(fileURLWithPath: $0).deletingLastPathComponent().path
+            }
+            environment["PATH"] = (directories + ["/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]).joined(separator: ":")
+            process.environment = environment
             guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
                 throw CocoaError(.fileWriteUnknown)
             }

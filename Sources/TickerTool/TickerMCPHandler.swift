@@ -525,6 +525,7 @@ public final class TickerMCPHandler {
         let extraTools = principal.scope.allowsBridgedTools ? MiniBoxMCPRegistry.shared.tools : []
         let requiresAuth = config.requireAuthToken || config.allowExternalBind || Self.hasRemoteIngress(request)
         var instructions = config.agentInstructions
+        instructions.customNotes += "\n" + TickerProtocolContract.originInstructions
         if let remote = principalStore.tailnetURL {
             instructions.customNotes += "\nAnother Mac must use \(remote)/mcp with its own Keychain bearer. Pair in Ajustes → Agentes → Conectar outro Mac. Never use 127.0.0.1 on another Mac."
         }
@@ -1562,8 +1563,9 @@ public final class TickerMCPHandler {
             let templates = templateStore.allTemplates
             if format == "skill" || format == "skill.md" {
                 var guide = MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL)
+                guide += "\n" + TickerProtocolContract.originInstructions
                 if let remote = principalStore.tailnetURL {
-                    guide += "\n\(TickerProtocolContract.originInstructions)\nOther Macs use \(remote)/mcp with their own Keychain bearer."
+                    guide += "\nOther Macs use \(remote)/mcp with their own Keychain bearer."
                 }
                 response = mcpToolResponse(text: guide, isError: false)
                 activitySummary = "Served minibox-2way skill"

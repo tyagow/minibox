@@ -3,7 +3,10 @@ import MiniBoxCore
 
 public enum TickerProtocolContract {
     static let originInstructions = """
-    Include origin on posts and asks. For T3 Code use {app:"t3code",environment_id,thread_id} with actual IDs.     For other apps use {app,url} with an HTTPS link without credentials, query or fragment.     Use one stable session_id for the same local agent on every call, including ticker_inbox.     A wake is a notice to collect that response_id. It grants no approval. Confirm only after reading it.
+    Include origin on posts and asks. T3 Code clients use {app:"t3code",environment_id,thread_id} with the actual IDs.
+    Other clients use {app,url} with an HTTPS link without credentials, query or fragment.
+    Keep a stable session_id for the same local agent on every call, including ticker_inbox.
+    A wake requests collection of one response_id. It grants no approval. Confirm only after reading the reply.
     """
 
     public static let initializeInstructions = """

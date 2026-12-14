@@ -210,7 +210,11 @@ extension TickerHUDController {
     @discardableResult
     func askSender(_ words: String, about item: TickerItem) -> Bool {
         guard case .committed = TickerResponseBroker.shared.say(words, itemID: item.id, store: store) else {
-            engine.note("Não consegui mandar para \(item.source). Tente de novo.", about: item.id)
+            let error = "Não consegui mandar para \(item.source). Tente de novo."
+            store.decisions.draft(for: item).inputText = words
+            store.history.append(card: item.id.uuidString, agent: item.conversationAgent,
+                                 turn: .init(role: .agent, text: error, modelLabel: "Radar"), kind: .wake)
+            engine.note(error, about: item.id)
             return false
         }
         didRespond(to: item.id)
