@@ -155,11 +155,12 @@ actor ReplayRingBufferStore {
             try? Self.unlinkFast(tempURL)
             return
         }
+        // Another process or a wipe can unlink the movie before it closes. Drop this one segment.
+        guard let size = Self.fileSizeFast(tempURL) else { return }
         let id = UUID()
         let folder = try prepare(displayID)
         let url = folder.appendingPathComponent("filtered-\(id)_\(start.timeIntervalSince1970)_\(end.timeIntervalSince1970).mov")
         try Self.chmodFast(tempURL, mode: 0o600)
-        let size = Self.fileSizeFast(tempURL) ?? 0
         try Self.renameFast(from: tempURL, to: url, fallback: files)
         if !keyframes.isEmpty {
             ReplayKeyframeIndex.shared.store(keyframes: keyframes, for: url)
