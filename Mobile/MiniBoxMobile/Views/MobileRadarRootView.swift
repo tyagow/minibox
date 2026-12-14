@@ -2,7 +2,7 @@ import MiniBoxSharedCore
 import SwiftUI
 
 // Adaptive shell (plan §1 Z0/Z1, §6 iPad):
-// - iPhone (compact width): Z0 status bar, one card per page, thumb dock in the bottom safe area.
+// - iPhone (compact width): Radar list, focus and card review.
 // - iPad (regular width): NavigationSplitView queue + detail, and a 1-tap Teatro that hides the queue
 //   and gives ~65% to the canvas and ~35% to the verbatim proof rail with a welded decision footer.
 // No auto-advance during review. The current selection is preserved while new data arrives.
@@ -34,6 +34,7 @@ private struct MobileSheets: ViewModifier {
     @Binding var decisionCard: MobileRadarCard?
     @Binding var showQueue: Bool
     @Binding var showSettings: Bool
+    var choice: MobileRadarAction? = nil
     @Environment(MobileRadarStore.self) private var store
 
     func body(content: Content) -> some View {
@@ -44,7 +45,7 @@ private struct MobileSheets: ViewModifier {
                 }
             }
             .sheet(item: $chatCard) { card in MobileQuickChatSheet(card: card) }
-            .sheet(item: $decisionCard) { card in MobileDecisionSheetContainer(card: card) }
+            .sheet(item: $decisionCard) { card in MobileDecisionSheetContainer(card: card, choice: choice) }
             .sheet(isPresented: $showQueue) { MobileQueueSheet() }
             .sheet(isPresented: $showSettings) { MobileSettingsSheet() }
     }
@@ -55,137 +56,294 @@ private struct MobileSheets: ViewModifier {
 struct MobilePhoneRadarView: View {
     let brief: MobileAudioBriefPlayer
     @Environment(MobileRadarStore.self) private var store
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var geometry
+    @AppStorage("veto.radar.decisions") private var decisions = true
+    @AppStorage("veto.radar.news") private var news = true
+    @AppStorage("veto.radar.filtered") private var filtered = false
 
-    @State private var scrolledID: UUID?
+    @State private var opened: UUID?
+    @State private var focus = false
     @State private var proof: MobileProofFocus?
     @State private var chatCard: MobileRadarCard?
     @State private var decisionCard: MobileRadarCard?
+    @State private var choice: MobileRadarAction?
     @State private var showQueue = false
     @State private var showSettings = false
+    @State private var searching = false
+    @State private var query = ""
+
+    private var animation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.38, bounce: 0.12)
+    }
 
     var body: some View {
         let cards = store.visibleCards
-        VStack(spacing: 0) {
-            MobileZ0Bar(showQueue: $showQueue, showSettings: $showSettings, onJumpToNew: jumpToNewest)
-            if cards.isEmpty {
-                MobileEmptyRadar()
-            } else if dynamicTypeSize.isAccessibilitySize {
-                // One scrolling column at accessibility sizes: no nested vertical pagers.
-                ScrollView {
-                    LazyVStack(spacing: MobileObsidian.Spacing.lg) {
-                        ForEach(cards) { card in stage(card).mobileCardSurface() }
-                    }
-                    .padding(MobileObsidian.Spacing.sm)
+        ZStack {
+            if let card = cards.first(where: { $0.id == opened }) {
+                VStack(spacing: 5) {
+                    navigation(card)
+                    detail(card)
+                        .matchedGeometryEffect(id: card.id, in: geometry, properties: reduceMotion ? [] : .frame)
                 }
+                .padding(.horizontal, 12)
+                .transition(.opacity)
             } else {
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(cards) { card in
-                            ScrollView { stage(card) }
-                                .scrollBounceBehavior(.basedOnSize)
-                                .containerRelativeFrame(.vertical)
-                                .id(card.id)
+                VStack(spacing: 6) {
+                    if focus {
+                        HStack {
+                            Text("Veto").font(.headline)
+                            Spacer()
+                            modePicker
+                        }
+                        if let card = store.selectedCard {
+                            focusControls(card, cards)
+                            detail(card).id(card.id)
+                        } else {
+                            MobileEmptyRadar()
+                        }
+                    } else {
+                        list(cards)
+                        MobileComposer(card: store.selectedCard, brief: brief, compact: true)
+                            .padding(.horizontal, 16)
+                    }
+                }
+                .padding(.horizontal, focus ? 12 : 0)
+                .transition(.opacity)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.bottom, 5)
+        .background(MobileDusk())
+        .buttonStyle(.plain)
+        .modifier(MobileSheets(proof: $proof, chatCard: $chatCard, decisionCard: $decisionCard,
+                               showQueue: $showQueue, showSettings: $showSettings, choice: choice))
+        .onChange(of: store.selectedID) { _, id in
+            store.prefetchAround(id)
+            if showQueue && !focus { opened = id }
+        }
+        .onChange(of: cards.map(\.id)) { _, ids in
+            if let opened, !ids.contains(opened) { self.opened = nil }
+        }
+        #if DEBUG
+        .onAppear {
+            guard store.fixtureMode else { return }
+            switch MobileRadarFixtures.screen {
+            case "focus": focus = true
+            case "card": opened = cards.first?.id
+            default: break
+            }
+        }
+        #endif
+    }
+
+    private func list(_ cards: [MobileRadarCard]) -> some View {
+        let matches = cards.filter { query.isEmpty || [$0.title, $0.source, $0.summary ?? ""].joined(separator: " ").localizedCaseInsensitiveContains(query) }
+        let cut = matches.filter(\.isFiltered)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                heading
+                if searching {
+                    TextField("Buscar no Radar", text: $query)
+                        .padding(12).duskGlass()
+                }
+                if cards.isEmpty {
+                    MobileEmptyRadar()
+                } else if matches.isEmpty {
+                    Text("Nenhum resultado").foregroundStyle(Dusk.muted)
+                } else {
+                    section("Precisa de você", expanded: $decisions) {
+                        ForEach(matches.filter(\.isPendingDecision)) { card in
+                            MobileDecisionRow(card: card, open: { open(card) }, review: { review(card, $0) })
+                                .matchedGeometryEffect(id: card.id, in: geometry, properties: reduceMotion ? [] : .frame)
                         }
                     }
-                    .scrollTargetLayout()
+                    section("Vale saber", expanded: $news) {
+                        updates(matches.filter { !$0.isPendingDecision && !$0.isFiltered })
+                    }
+                    section("Filtradas", expanded: $filtered, count: cut.count) {
+                        updates(cut)
+                    }
+                    if !filtered && query.isEmpty { DuskLine() }
                 }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $scrolledID)
-                .scrollIndicators(.hidden)
             }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 2)
         }
-        .background(MobileObsidian.canvas.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom) {
-            if let card = store.selectedCard {
-                MobileThumbDock(card: card, brief: brief,
-                                onProof: { proof = MobileProofFocus(cardID: card.id, spans: firstSpans(card)) },
-                                onAsk: { chatCard = card },
-                                onDecide: { decisionCard = card })
-            }
-        }
-        .onChange(of: scrolledID) { _, id in
-            store.selectedID = id
-            store.clearNewCount()
-            store.prefetchAround(id)
-        }
-        .onAppear { scrolledID = store.selectedID ?? cards.first?.id }
-        .modifier(MobileSheets(proof: $proof, chatCard: $chatCard, decisionCard: $decisionCard,
-                               showQueue: $showQueue, showSettings: $showSettings))
-        .onChange(of: store.selectedID) { _, id in
-            if id != scrolledID { withAnimation(.snappy) { scrolledID = id } }
-        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { store.requestRefresh() }
     }
 
-    private func stage(_ card: MobileRadarCard) -> some View {
-        MobileCardStageView(card: card, layout: .phone,
-                            onProof: { proof = $0 },
-                            onDecide: { decisionCard = card })
-    }
-
-    private func jumpToNewest() {
-        scrolledID = store.visibleCards.first?.id
-        store.clearNewCount()
-    }
-
-    private func firstSpans(_ card: MobileRadarCard) -> [SpanRef] {
-        guard let spec = store.scenes[card.id]?.current.spec else { return [] }
-        if let contradiction = spec.contradictions.first { return [contradiction.span] }
-        for block in spec.blocks {
-            switch block.kind {
-            case .evidenceClaims(let claims): if let claim = claims.claims.first { return [claim.span] }
-            case .deltaStrip(let delta): if let tile = delta.tiles.first { return [tile.baseline.span, tile.now.span] }
-            case .exceptionMatrix(let matrix): if let row = matrix.exceptions.first ?? matrix.rows.first { return [row.span] }
-            case .magnitudeBars(let bars): if let bar = bars.bars.first { return [bar.span] }
-            case .stageSpine(let spine): if let stage = spine.stages.first { return [stage.span] }
-            case .quadrant2D(let quad): if let point = quad.points.first { return [point.x.span, point.y.span] }
-            case .flowGraph(let flow): if let edge = flow.edges.first { return [edge.span] }
-            }
-        }
-        return []
-    }
-}
-
-/// Z0: "1 decisão · 6 ativos", freshness, the "N novas" affordance, queue jump and settings.
-struct MobileZ0Bar: View {
-    @Binding var showQueue: Bool
-    @Binding var showSettings: Bool
-    let onJumpToNew: () -> Void
-    @Environment(MobileRadarStore.self) private var store
-
-    var body: some View {
-        HStack(spacing: MobileObsidian.Spacing.sm) {
-            Button { showQueue = true } label: {
-                HStack(spacing: MobileObsidian.Spacing.xs) {
-                    Image(systemName: "list.bullet.rectangle")
-                    Text(store.statusLine)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Menu {
+                    Button("Fila e arquivados", systemImage: "tray.full") { showQueue = true }
+                    Button("Ajustes", systemImage: "gearshape") { showSettings = true }
+                } label: {
+                    HStack(spacing: 10) {
+                        Text("V").font(.title3.weight(.medium)).frame(width: 30, height: 30).duskGlass(radius: 10)
+                        Text("Veto").font(.headline)
+                    }
+                    .frame(minHeight: 36)
                 }
-                .foregroundStyle(store.pendingDecisionCount() > 0 ? MobileObsidian.amber : MobileObsidian.ink)
-                .frame(minHeight: MobileObsidian.minTouch)
+                .accessibilityLabel("Veto, fila e ajustes")
+                Spacer()
+                if store.connection != .live { MobileFreshnessPill() }
+                Button {
+                    withAnimation(animation) { focus = false; searching.toggle(); query = "" }
+                } label: {
+                    circleIcon(searching ? "xmark" : "magnifyingglass")
+                }.accessibilityLabel(searching ? "Fechar busca" : "Buscar")
             }
-            .accessibilityHint("Abre a fila para pular direto a um item")
-            Spacer(minLength: 0)
-            if store.newSinceSelection > 0 {
-                Button(action: onJumpToNew) {
-                    MobilePill("\(store.newSinceSelection) novas", systemImage: "arrow.up", role: .positive)
-                        .frame(minHeight: MobileObsidian.minTouch)
-                }
-                .buttonStyle(.plain)
+            HStack(spacing: 8) {
+                Text("Radar").font(.title.bold())
+                badge(store.pendingDecisionCount())
             }
-            MobileFreshnessPill()
-            Button { showSettings = true } label: {
-                Image(systemName: "gearshape")
-                    .frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
-            }
-            .foregroundStyle(MobileObsidian.ink)
-            .accessibilityLabel("Ajustes")
+            modePicker
         }
-        .padding(.horizontal, MobileObsidian.Spacing.md)
-        .background(MobileObsidian.canvas)
-        .overlay(alignment: .bottom) { Rectangle().fill(MobileObsidian.divider).frame(height: 1) }
+    }
+
+    private var modePicker: some View {
+        HStack(spacing: 0) {
+            ForEach([false, true], id: \.self) { value in
+                Button {
+                    withAnimation(animation) { focus = value; searching = false; query = "" }
+                } label: {
+                    Text(value ? "Foco" : "Lista")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(focus == value ? Dusk.navy : .white)
+                        .frame(minWidth: 80, minHeight: 25)
+                        .background {
+                            if focus == value {
+                                Capsule().fill(Dusk.pearl)
+                                    .matchedGeometryEffect(id: "mode", in: geometry, properties: reduceMotion ? [] : .frame)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }.accessibilityAddTraits(focus == value ? .isSelected : [])
+            }
+        }
+        .padding(3).duskGlass(radius: 24, tint: .white.opacity(0.07))
+    }
+
+    private func badge(_ count: Int) -> some View {
+        Text("\(count)").font(.footnote.bold()).foregroundStyle(Dusk.navy)
+            .padding(.horizontal, 6).frame(minWidth: 21, minHeight: 21)
+            .background(Dusk.amber, in: Capsule())
+    }
+
+    private func section<Content: View>(_ title: String, expanded: Binding<Bool>, count: Int? = nil,
+                                       @ViewBuilder content: () -> Content) -> some View {
+        let shown = expanded.wrappedValue || !query.isEmpty
+        return VStack(alignment: .leading, spacing: 5) {
+            Button {
+                withAnimation(animation) { expanded.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.right").font(.footnote.bold())
+                        .rotationEffect(.degrees(shown ? 90 : 0)).frame(width: 14)
+                    Text(title).font(.headline)
+                    if let count { badge(count) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .disabled(!query.isEmpty)
+            .accessibilityValue(shown ? "Expandida" : "Recolhida")
+            if shown {
+                content().transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+    }
+
+    private func updates(_ cards: [MobileRadarCard]) -> some View {
+        VStack(spacing: 0) {
+            DuskLine()
+            ForEach(cards) { card in
+                MobileNewsRow(card: card) { open(card) }
+                    .matchedGeometryEffect(id: card.id, in: geometry, properties: reduceMotion ? [] : .frame)
+                DuskLine()
+            }
+        }
+    }
+
+    private func open(_ card: MobileRadarCard) {
+        store.selectedID = card.id
+        withAnimation(animation) { opened = card.id }
+    }
+
+    private func review(_ card: MobileRadarCard, _ action: MobileRadarAction?) {
+        if card.visualMock != nil || (card.decisionSheet == nil && card.actions.isEmpty) { open(card); return }
+        choice = action
+        decisionCard = card
+    }
+
+    private func detail(_ card: MobileRadarCard) -> some View {
+        VStack(spacing: 18) {
+            ScrollView {
+                MobileCardStageView(card: card, layout: .phone, onProof: { proof = $0 })
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
+            if card.isAnswerable(at: .now), card.visualMock == nil, card.decisionSheet != nil || !card.actions.isEmpty {
+                MobileReviewButtons(card: card) { review(card, $0) }.padding(.horizontal, 12)
+            }
+            MobileComposer(card: card, brief: brief)
+                .padding(.horizontal, 9).padding(.bottom, 14)
+        }
+        .padding(.top, 13)
+        .duskGlass(radius: 22, tint: Color(hex: 0x152F56, opacity: 0.36), urgent: card.isPendingDecision)
+    }
+
+    private func navigation(_ card: MobileRadarCard) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(animation) { opened = nil }
+                brief.stop()
+            } label: {
+                Label("Veto", systemImage: "chevron.left").font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44).padding(.horizontal, 6)
+            }
+            Spacer()
+            if store.connection != .live { MobileFreshnessPill() }
+            tools(card)
+        }
+    }
+
+    private func focusControls(_ card: MobileRadarCard, _ cards: [MobileRadarCard]) -> some View {
+        let index = cards.firstIndex(of: card) ?? 0
+        return HStack {
+            Button { store.selectedID = cards[index - 1].id } label: { circleIcon("chevron.left") }
+                .disabled(index == 0).accessibilityLabel("Anterior")
+            Text("\(index + 1) de \(cards.count)").font(.subheadline)
+            Button { store.selectedID = cards[index + 1].id } label: { circleIcon("chevron.right") }
+                .disabled(index + 1 >= cards.count).accessibilityLabel("Próxima")
+            Spacer()
+            tools(card)
+        }
+    }
+
+    private func tools(_ card: MobileRadarCard) -> some View {
+        Group {
+            ShareLink(item: card.title) { circleIcon("square.and.arrow.up") }.accessibilityLabel("Compartilhar título")
+            Menu {
+                Button("Prova", systemImage: "doc.text.magnifyingglass") { proof = MobileProofFocus(cardID: card.id, spans: []) }
+                Button(brief.speakingCardID == card.id ? "Parar" : "Ouvir", systemImage: "speaker.wave.2") {
+                    brief.toggle(card: card, spec: store.scenes[card.id]?.current.spec)
+                }
+                Button("Perguntar à IA", systemImage: "bubble.left") { chatCard = card }
+                if card.canArchive && !card.isPendingDecision {
+                    Button("Arquivar", systemImage: "archivebox") { Task { await store.setArchived(true, card: card) } }
+                        .disabled(!store.writesEnabled)
+                }
+            } label: { circleIcon("ellipsis") }.accessibilityLabel("Mais opções")
+        }
+    }
+
+    private func circleIcon(_ name: String) -> some View {
+        Image(systemName: name).font(.body.weight(.medium)).frame(width: 34, height: 34).duskGlass()
     }
 }
 
@@ -285,6 +443,7 @@ struct MobileEmptyRadar: View {
 /// Decision input for the phone CTA: the Decision Sheet or the Hub's authorized actions.
 struct MobileDecisionSheetContainer: View {
     let card: MobileRadarCard
+    var choice: MobileRadarAction? = nil
     @Environment(MobileRadarStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
@@ -297,7 +456,7 @@ struct MobileDecisionSheetContainer: View {
                     if let sheet = card.decisionSheet {
                         MobileDecisionSheetSection(card: card, sheet: sheet)
                     } else {
-                        MobileDecisionPanel(card: card)
+                        MobileDecisionPanel(choice: choice, card: card)
                     }
                 }
                 .padding(MobileObsidian.Spacing.lg)
@@ -347,8 +506,7 @@ struct MobilePadRadarView: View {
                     } else {
                         ScrollView {
                             MobileCardStageView(card: card, layout: .pad,
-                                                onProof: { proof = $0 },
-                                                onDecide: { decisionCard = card })
+                                                onProof: { proof = $0 })
                                 .frame(maxWidth: .infinity)
                         }
                         .safeAreaInset(edge: .bottom) {
@@ -399,8 +557,7 @@ struct MobileTheaterView: View {
         HStack(spacing: 0) {
             ScrollView {
                 MobileCardStageView(card: card, layout: .pad,
-                                    onProof: { railFocus = $0.spans },
-                                    onDecide: {})
+                                    onProof: { railFocus = $0.spans })
             }
             .frame(width: size.width * 0.65)
             Rectangle().fill(MobileObsidian.divider).frame(width: 1)

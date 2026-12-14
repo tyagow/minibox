@@ -139,6 +139,8 @@ public struct MobileRadarItemSnakeWire: Decodable, Sendable {
     public let details: String?
     public let updatedAt: Date
     public let archivedAt: Date?
+    public let isRead: Bool?
+    public let isPinned: Bool?
     public let hasPendingInteraction: Bool
     public let interactionID: String?
     public let roundHash: String?
@@ -153,6 +155,8 @@ public struct MobileRadarItemSnakeWire: Decodable, Sendable {
         case id, revision, source, channel, text, details, actions
         case updatedAt = "updated_at"
         case archivedAt = "archived_at"
+        case isRead = "is_read"
+        case isPinned = "is_pinned"
         case hasPendingInteraction = "has_pending_interaction"
         case interactionID = "interaction_id"
         case roundHash = "round_hash"
@@ -391,7 +395,8 @@ public enum MobileWireBridge {
             visualMock: wire.visualMock.map(visualMock(from:)),
             receiptPhase: wire.receiptPhase.flatMap(MobileReceiptPhase.init(rawValue:)),
             canArchive: !wire.hasPendingInteraction && !isArchived,
-            isArchived: isArchived || wire.archivedAt != nil
+            isArchived: isArchived || wire.archivedAt != nil,
+            isRead: wire.isRead, isPinned: wire.isPinned
         )
     }
 

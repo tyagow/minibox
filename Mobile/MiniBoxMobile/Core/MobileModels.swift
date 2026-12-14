@@ -237,12 +237,16 @@ public struct MobileRadarCard: Codable, Equatable, Hashable, Sendable, Identifia
     public let receiptPhase: MobileReceiptPhase?
     public let canArchive: Bool
     public let isArchived: Bool
+    public let isRead: Bool?
+    public let isPinned: Bool?
+
+    public var isFiltered: Bool { !isPendingDecision && isRead == true && isPinned != true }
 
     public init(id: UUID, revision: String, source: String, title: String, summary: String?,
                 createdAt: Date, updatedAt: Date, isPendingDecision: Bool, interactionID: String?,
                 roundID: String?, expiresAt: Date?, actions: [MobileRadarAction], bodyDigest: String?,
                 decisionSheet: MobileDecisionSheet?, visualMock: MobileVisualMock?,
-                receiptPhase: MobileReceiptPhase?, canArchive: Bool, isArchived: Bool) {
+                receiptPhase: MobileReceiptPhase?, canArchive: Bool, isArchived: Bool, isRead: Bool? = nil, isPinned: Bool? = nil) {
         self.id = id
         self.revision = revision
         self.source = source
@@ -261,6 +265,8 @@ public struct MobileRadarCard: Codable, Equatable, Hashable, Sendable, Identifia
         self.receiptPhase = receiptPhase
         self.canArchive = canArchive
         self.isArchived = isArchived
+        self.isRead = isRead
+        self.isPinned = isPinned
     }
 
     /// An answerable round: pending, has an interaction, not expired at `now`.

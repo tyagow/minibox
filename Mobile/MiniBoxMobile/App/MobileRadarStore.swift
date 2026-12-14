@@ -51,7 +51,21 @@ public final class MobileRadarStore {
     private var foregroundScenes: Set<UUID> = []
     public let liveActivity = MobileLiveActivityController()
 
+    #if DEBUG
+    let fixtureMode = ProcessInfo.processInfo.arguments.contains("-VetoFixtures")
+    #endif
+
     public init() {
+        #if DEBUG
+        if fixtureMode {
+            if MobileRadarFixtures.screen != "pair" {
+                (board, evidence) = MobileRadarFixtures.make()
+                connection = .live
+                lastAppliedAt = .now
+            }
+            return
+        }
+        #endif
         protectedStore = try? MobileProtectedStore()
         biometry = MobileBiometryStatus.current()
         loadPairing()
@@ -59,7 +73,12 @@ public final class MobileRadarStore {
 
     // MARK: Derived
 
-    public var isPaired: Bool { pairing != nil }
+    public var isPaired: Bool {
+        #if DEBUG
+        if fixtureMode { return !board.active.isEmpty }
+        #endif
+        return pairing != nil
+    }
 
     public var visibleCards: [MobileRadarCard] {
         board.orderedActive.filter { !pendingArchive.contains($0.id) }
@@ -117,7 +136,10 @@ public final class MobileRadarStore {
 
     /// Public key for the enrollment transcript. Created in the Secure Enclave on first use.
     public func devicePublicKey(for offer: MobilePairingOffer) throws -> Data {
-        try MobileSecureEnclaveSigner(hubID: Self.signerTag(offer.origin)).publicKeyCreatingIfNeeded()
+        #if DEBUG
+        if fixtureMode { throw MobileHubError.forbidden }
+        #endif
+        return try MobileSecureEnclaveSigner(hubID: Self.signerTag(offer.origin)).publicKeyCreatingIfNeeded()
     }
 
     public func shortCode(for offer: MobilePairingOffer, publicKey: Data) -> String {
@@ -127,6 +149,9 @@ public final class MobileRadarStore {
 
     /// Completes pairing after Tiago approved the matching code on the Mac.
     public func completePairing(offer: MobilePairingOffer, publicKey: Data, deviceName: String) async throws {
+        #if DEBUG
+        if fixtureMode { throw MobileHubError.forbidden }
+        #endif
         let pairingClient = MobileHubClient(origin: offer.origin, bearer: nil)
         let result = try await pairingClient.pair(offer: offer, deviceName: deviceName, publicKey: publicKey)
         await pairingClient.invalidate()
@@ -141,6 +166,9 @@ public final class MobileRadarStore {
     }
 
     public func pairInference(originText: String, modelID: String, token: String) async throws {
+        #if DEBUG
+        if fixtureMode { throw MobileHubError.forbidden }
+        #endif
         let origin = try MobileOriginPolicy.canonicalOrigin(originText, requireTailnet: true)
         let m5 = MobileInferencePairing(origin: origin, modelID: modelID.trimmingCharacters(in: .whitespaces))
         let candidate = MobileInferenceClient(pairing: m5, bearer: token)
@@ -154,6 +182,9 @@ public final class MobileRadarStore {
 
     /// Unpair or observed revocation: end the activity, delete credentials, cached bodies and drafts.
     public func unpair(reason: String? = nil) async {
+        #if DEBUG
+        if fixtureMode { return }
+        #endif
         await stream?.stop()
         stream = nil
         await client?.invalidate()
@@ -178,6 +209,9 @@ public final class MobileRadarStore {
 
     /// A scene became active. Idempotent per scene; the first one opens the stream.
     public func sceneBecameActive(_ sceneID: UUID) async {
+        #if DEBUG
+        if fixtureMode { return }
+        #endif
         foregroundScenes.insert(sceneID)
         if stream != nil {
             activatedAt = .now
@@ -189,6 +223,9 @@ public final class MobileRadarStore {
 
     /// A scene went to the background. The stream stops when no scene is in the foreground.
     public func sceneLeftForeground(_ sceneID: UUID) async {
+        #if DEBUG
+        if fixtureMode { return }
+        #endif
         foregroundScenes.remove(sceneID)
         guard foregroundScenes.isEmpty else { return }
         await deactivate()

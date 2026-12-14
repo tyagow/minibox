@@ -385,15 +385,87 @@ struct MobileConversationHistory: View {
     var body: some View {
         let lines = store.conversation(for: cardID)
         if !lines.isEmpty {
-            LazyVStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+            LazyVStack(alignment: .leading, spacing: 11) {
                 ForEach(lines) { line in
-                    HStack {
-                        Text(line.author).fontWeight(.semibold)
-                        Text(line.timestamp, style: .time)
-                    }.font(.caption).foregroundStyle(MobileObsidian.muted)
-                    Text(line.text).foregroundStyle(MobileObsidian.ink).textSelection(.enabled)
+                    let answer = line.role == "answer"
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: answer ? "sparkles" : line.role == "question" ? "person" : "chevron.left.forwardslash.chevron.right")
+                            .font(.subheadline)
+                            .frame(width: 29, height: 29)
+                            .background(.white.opacity(0.065), in: Circle())
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(line.author).font(.footnote.weight(.semibold))
+                                Text(MobileStatusLine.age(from: line.timestamp, now: .now))
+                                    .font(.caption).foregroundStyle(Dusk.muted)
+                            }
+                            Text(line.text).font(.footnote).textSelection(.enabled)
+                                .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .foregroundStyle(answer ? Dusk.mint : .white)
+                    .padding(12)
+                    .duskGlass(radius: 18, tint: answer ? Color(hex: 0x27716A, opacity: 0.41) : Dusk.navy.opacity(0.12))
                 }
             }
         }
+    }
+}
+
+/// The draft stays editable in private chat. Dictation never submits a decision.
+struct MobileComposer: View {
+    let card: MobileRadarCard?
+    let brief: MobileAudioBriefPlayer
+    var compact = false
+    @State private var draft = ""
+    @State private var target: MobileRadarCard?
+    @State private var voice = MobileVoiceController()
+    @State private var listening = false
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if case .unavailable(let reason) = voice.state {
+                Text(reason).font(.footnote).foregroundStyle(Dusk.gold)
+            }
+            HStack(spacing: 6) {
+                Button { target = card } label: {
+                    Image(systemName: "terminal").frame(width: 29, height: 38)
+                }.accessibilityLabel("Abrir conversa privada")
+                let prompt = compact ? "Pergunte ou responda…" : "Pergunta ou comando…"
+                TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(Dusk.muted))
+                    .font(.subheadline).focused($editing).submitLabel(.continue)
+                    .onSubmit { target = card }
+                Button {
+                    Task {
+                        if listening {
+                            draft = await voice.finish()
+                            listening = false
+                        } else {
+                            await voice.start(stopping: brief)
+                            listening = voice.state == .listening
+                        }
+                    }
+                } label: {
+                    Image(systemName: listening ? "stop.fill" : "mic")
+                        .frame(width: 30, height: 38)
+                        .foregroundStyle(listening ? Dusk.amber : Dusk.muted)
+                }.accessibilityLabel(listening ? "Terminar ditado" : "Ditar pergunta")
+                if !compact || !draft.isEmpty {
+                    Button { target = card } label: {
+                        Image(systemName: "arrow.up").font(.headline)
+                            .frame(width: 30, height: 30).foregroundStyle(Dusk.navy)
+                            .background(Dusk.mint, in: Circle())
+                    }.accessibilityLabel("Continuar na conversa privada")
+                }
+            }
+            .padding(.leading, 10).padding(.trailing, 9).padding(.vertical, 4)
+            .duskGlass(radius: 24, tint: .white.opacity(0.035))
+            .disabled(card == nil)
+        }
+        .sheet(item: $target) { selected in MobileQuickChatSheet(card: selected, initialQuestion: draft) }
+        .onChange(of: target) { _, _ in editing = false }
+        .onDisappear { if listening { voice.cancel(); listening = false } }
     }
 }

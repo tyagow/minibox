@@ -18,50 +18,44 @@ struct MobileCardStageView: View {
     let card: MobileRadarCard
     let layout: Layout
     let onProof: (MobileProofFocus) -> Void
-    var onDecide: () -> Void = {}
 
     @Environment(MobileRadarStore.self) private var store
+    @ScaledMetric(relativeTo: .title2) private var titleSize = 24
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-            identityLine
-            dominantChange
-            warningLine
-            if let history = store.scenes[card.id] {
-                MobileLensCarousel(spec: history.current.spec, active: history.current.activeLens,
-                                   canUndo: history.canUndo,
-                                   onSelect: { lens in Task { await store.selectLens(lens, for: card.id) } },
-                                   onUndo: { store.undoLens(for: card.id) })
-                MobileVisualSceneView(spec: history.current.spec) { spans in
-                    onProof(MobileProofFocus(cardID: card.id, spans: spans))
-                }
-                if history.current.tier == .tier1SemanticReframe {
-                    MobilePill("Lente da sua IA · Inferido · verificada nas linhas", systemImage: "sparkles", role: .warning)
+        VStack(alignment: .leading, spacing: 17) {
+            if layout == .phone {
+                let reading = MobileCardReading(card: card, evidence: store.evidence[card.id])
+                phoneHeader(reading)
+                factRows(reading.rows)
+            } else {
+                identityLine
+                dominantChange
+            }
+            if let warning {
+                Text(warning).font(.footnote.weight(.semibold)).foregroundStyle(Dusk.gold)
+            }
+            if store.scenes[card.id] != nil {
+                if layout == .phone {
+                    DisclosureGroup("Explorar a prova") { lenses }.font(.subheadline)
+                } else {
+                    lenses
                 }
             } else if let error = store.evidenceErrors[card.id] {
-                Label(error, systemImage: "icloud.slash")
-                    .font(.subheadline)
-                    .foregroundStyle(MobileObsidian.amber)
-                if let summary = card.summary {
+                Label(error, systemImage: "icloud.slash").font(.subheadline).foregroundStyle(Dusk.gold)
+                if layout == .pad, let summary = card.summary {
                     Text(summary).font(.body).foregroundStyle(MobileObsidian.ink)
                 }
-            } else {
-                HStack(spacing: MobileObsidian.Spacing.sm) {
-                    ProgressView().tint(MobileObsidian.muted)
-                    Text("Lendo a prova…").font(.subheadline).foregroundStyle(MobileObsidian.muted)
-                }
+            } else if store.evidence[card.id] == nil {
+                ProgressView("Lendo a prova…").tint(Dusk.muted)
             }
             if let sheet = card.decisionSheet {
                 if layout == .pad {
                     MobileDecisionSheetSection(card: card, sheet: sheet)
                 } else {
-                    // Phone: the cue; the sheet itself opens from the thumb dock within reach.
-                    Button(action: onDecide) {
-                        Label("\(sheet.items.count) decisões · \(sheet.items.filter(\.isHighStakes).count) de alto impacto",
-                              systemImage: "checklist")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(MobileActionButtonStyle(.warning, fillWidth: true))
+                    Label("\(sheet.items.count) decisões · \(sheet.items.filter(\.isHighStakes).count) de alto impacto",
+                          systemImage: "checklist").font(.footnote).foregroundStyle(Dusk.gold)
                 }
             }
             if let mock = card.visualMock {
@@ -72,9 +66,71 @@ struct MobileCardStageView: View {
                 MobileReceiptTrack(phase: receipt)
             }
         }
-        .padding(MobileObsidian.Spacing.lg)
+        .padding(layout == .pad ? 22 : 0)
+        .padding(.horizontal, layout == .phone ? 15 : 0)
         .frame(maxWidth: layout == .pad ? 900 : .infinity, alignment: .leading)
         .task(id: "\(card.id)|\(card.revision)") { await store.loadEvidence(for: card) }
+    }
+
+    private func phoneHeader(_ reading: MobileCardReading) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MobileSourceLine(card: card)
+            Text(card.title).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
+            if !reading.summary.isEmpty {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "sparkles").foregroundStyle(Dusk.amber)
+                    Text(reading.summary).font(.subheadline).foregroundStyle(Dusk.secondary)
+                }
+            }
+            if let warning = reading.warning {
+                Text(warning).foregroundStyle(Dusk.gold).font(.subheadline.bold())
+            }
+            if !reading.metrics.isEmpty {
+                MobileMetricStrip(facts: reading.metrics).padding(.vertical, 4)
+            }
+        }
+        .padding(.horizontal, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func factRows(_ rows: [MobileCardReading.Fact]) -> some View {
+        if !rows.isEmpty {
+            VStack(spacing: 0) {
+                DuskLine()
+                ForEach(rows) { row in
+                    let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                                                         : AnyLayout(HStackLayout(spacing: 8))
+                    layout {
+                        HStack(spacing: 7) {
+                            Image(systemName: row.symbol).foregroundStyle(Dusk.muted).frame(width: 18)
+                            Text(row.label).font(.footnote.weight(.semibold))
+                        }
+                        .frame(width: type.isAccessibilitySize ? nil : 122, alignment: .leading)
+                        Text(row.value).font(.caption).foregroundStyle(Dusk.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.vertical, 10)
+                    .accessibilityElement(children: .combine)
+                    DuskLine()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var lenses: some View {
+        if let history = store.scenes[card.id] {
+            MobileLensCarousel(spec: history.current.spec, active: history.current.activeLens,
+                               canUndo: history.canUndo,
+                               onSelect: { lens in Task { await store.selectLens(lens, for: card.id) } },
+                               onUndo: { store.undoLens(for: card.id) })
+            MobileVisualSceneView(spec: history.current.spec) { spans in
+                onProof(MobileProofFocus(cardID: card.id, spans: spans))
+            }
+            if history.current.tier == .tier1SemanticReframe {
+                MobilePill("Lente da sua IA · Inferido · verificada nas linhas", systemImage: "sparkles", role: .warning)
+            }
+        }
     }
 
     private var identityLine: some View {
@@ -105,23 +161,16 @@ struct MobileCardStageView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// Always reserved, so the layout does not jump when a warning arrives.
-    private var warningLine: some View {
+    private var warning: String? {
         let spec = store.scenes[card.id]?.current.spec
-        let warning: String? = {
-            if let expires = card.expiresAt, card.isPendingDecision {
-                let minutes = Int(expires.timeIntervalSinceNow / 60)
-                if minutes <= 0 { return "Rodada expirada" }
-                if minutes < 15 { return "Expira em \(minutes) min" }
-            }
-            if let spec, !spec.contradictions.isEmpty { return "\(spec.contradictions.count) conflito(s) entre valores" }
-            if let spec, !spec.partialWarnings.isEmpty { return "Lista incompleta" }
-            return nil
-        }()
-        return Text(warning ?? " ")
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(MobileObsidian.amber)
-            .accessibilityHidden(warning == nil)
+        if let expires = card.expiresAt, card.isPendingDecision {
+            let minutes = Int(expires.timeIntervalSinceNow / 60)
+            if minutes <= 0 { return "Rodada expirada" }
+            if minutes < 15 { return "Expira em \(minutes) min" }
+        }
+        if let spec, !spec.contradictions.isEmpty { return "\(spec.contradictions.count) conflito(s) entre valores" }
+        if let spec, !spec.partialWarnings.isEmpty { return "Lista incompleta" }
+        return nil
     }
 }
 

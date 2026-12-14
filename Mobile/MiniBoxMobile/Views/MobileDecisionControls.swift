@@ -525,6 +525,8 @@ struct MobileDecisionItemCard: View {
 
 /// Actions for a non-sheet card: every action comes from the Hub snapshot, never invented here.
 struct MobileDecisionPanel: View {
+    var choice: MobileRadarAction? = nil
+    private var actions: [MobileRadarAction] { card.actions.filter { choice == nil || $0 == choice } }
     let card: MobileRadarCard
     @Environment(MobileRadarStore.self) private var store
     @State private var inputText = ""
@@ -532,7 +534,7 @@ struct MobileDecisionPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
-            if card.actions.contains(where: \.requiresInput) {
+            if actions.contains(where: \.requiresInput) {
                 TextField("Sua resposta", text: $inputText, axis: .vertical)
                     .lineLimit(1...4)
                     .padding(MobileObsidian.Spacing.sm)
@@ -545,7 +547,7 @@ struct MobileDecisionPanel: View {
                     .font(.footnote)
                     .foregroundStyle(MobileObsidian.muted)
             }
-            ForEach(card.actions) { action in
+            ForEach(actions) { action in
                 let needsText = action.requiresInput && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let proofMissing = action.requiresEvidence && store.evidence[card.id]?.revision != card.revision
                 MobileBiometricHoldButton(
@@ -578,6 +580,31 @@ struct MobileDecisionPanel: View {
         case .primary: action.requiresHold ? .primary : .primaryMint
         case .secondary: .secondary
         case .destructive: action.requiresHold ? .destructiveSolid : .destructive
+        }
+    }
+}
+
+/// An inline choice only opens review. The same hold, proof and signature gates apply.
+struct MobileReviewButtons: View {
+    let card: MobileRadarCard
+    var compact = false
+    let review: (MobileRadarAction?) -> Void
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        let layout = compact || type.isAccessibilitySize || card.actions.count > 2
+            ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            if card.decisionSheet != nil || card.visualMock != nil || card.actions.isEmpty {
+                Button("Revisar") { review(nil) }
+                    .buttonStyle(DuskButtonStyle(primary: true, compact: compact))
+            } else {
+                ForEach(card.actions) { action in
+                    Button(action.label) { review(action) }
+                        .buttonStyle(DuskButtonStyle(primary: action.role == .primary, compact: compact))
+                        .accessibilityHint("Abre a revisão antes de confirmar")
+                }
+            }
         }
     }
 }
