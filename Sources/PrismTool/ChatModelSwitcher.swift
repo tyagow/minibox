@@ -326,7 +326,7 @@ struct PrismModelCommandOverlay: View {
                                 HStack(spacing: metrics.space(5)) {
                                     Image(systemName: tier == .fast ? "bolt.fill" : "brain")
                                         .foregroundStyle(tier == .fast ? MiniBoxTheme.signalAmber : Color.purple)
-                                    Text("\(tier == .fast ? "Fast" : "Deep") · \(tier.displayName)")
+                                    Text("\(tier.tierName) · \(tier.displayName)")
                                         .font(metrics.font(13, weight: .semibold))
                                     Spacer(minLength: 0)
                                     if resident {
@@ -472,9 +472,9 @@ struct PrismModelCommandOverlay: View {
     }
 
     private var effortStrip: some View {
-        let levels: [(PrismEffort, String)] = [(.low, "Baixo"), (.medium, "Médio"), (.high, "Alto"), (.xhigh, "Máx")]
+        let levels: [(PrismEffort, String)] = [(.low, PrismEffort.low.label), (.medium, PrismEffort.medium.label), (.high, PrismEffort.high.label), (.xhigh, PrismEffort.xhigh.label)]
         return HStack(spacing: metrics.space(6)) {
-            Image(systemName: "brain").foregroundStyle(.secondary).help("Effort / Thinking")
+            Image(systemName: "brain").foregroundStyle(.secondary).help("Quanto pensar")
             ForEach(levels, id: \.0) { effort, label in
                 MiniBoxPopoverSegment(label, selected: active.effort == effort, accent: prismAccent) {
                     var profile = active

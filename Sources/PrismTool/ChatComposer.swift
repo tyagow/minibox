@@ -119,11 +119,9 @@ extension ChatView {
         }.buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 
-    private func composerDivider(padding: CGFloat = 4) -> some View {
-        Rectangle()
-            .fill(ChatStyle.hairline)
-            .frame(width: 1, height: 16)
-            .padding(.horizontal, metrics.space(padding))
+    /// A clean gap between groups: no vertical rule, just space.
+    private func composerGap(_ width: CGFloat = 8) -> some View {
+        Color.clear.frame(width: metrics.space(width), height: 1).accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -180,20 +178,20 @@ extension ChatView {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: metrics.space(4)) {
                         modelPill
-                        composerDivider()
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 28, dividerHeight: 16, dividerPadding: 4)
+                        composerGap(8)
+                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 28, dividerHeight: 0, dividerPadding: 5)
                         Spacer(minLength: metrics.space(4))
                         composerTrailingControls(listening: listening, hasText: hasText)
                     }
                     HStack(spacing: metrics.space(3)) {
                         modelPill
-                        composerDivider(padding: 2)
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 16, dividerPadding: 2)
+                        composerGap(5)
+                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
                         Spacer(minLength: metrics.space(2))
                         composerTrailingControls(listening: listening, hasText: hasText)
                     }
                     VStack(alignment: .leading, spacing: metrics.space(6)) {
-                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 16, dividerPadding: 2)
+                        ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
                         HStack(spacing: metrics.space(6)) {
                             modelPill
                             Spacer(minLength: metrics.space(4))

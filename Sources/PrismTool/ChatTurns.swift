@@ -323,12 +323,14 @@ extension ChatView {
         let text = turn.deSlopReport?.formattedMarkdown ?? turn.markdown
         let id = turn.id.uuidString
         var actions = [
-            ChatActionItem(id: id + ".copy", symbol: "doc.on.doc", title: "Copiar") { copyText(text, title: "Resposta copiada") },
-            ChatActionItem(id: id + ".listen", symbol: "speaker.wave.2", title: "Ouvir", color: PrismChatMode.web.color,
-                           isDisabled: !canListen) { listen(text) },
-            ChatActionItem(id: id + ".diagram", symbol: "wand.and.stars", title: "Ver em diagrama", color: PrismChatMode.visual.color,
-                           isDisabled: session.isRunning) { transform(.diagrama, text: text) }
+            ChatActionItem(id: id + ".copy", symbol: "doc.on.doc", title: "Copiar") { copyText(text, title: "Resposta copiada") }
         ]
+        // A voice that cannot speak is hidden, never drawn as a dimmed speaker.
+        if canListen {
+            actions.append(ChatActionItem(id: id + ".listen", symbol: "speaker.wave.2", title: "Ouvir", color: PrismChatMode.web.color) { listen(text) })
+        }
+        actions.append(ChatActionItem(id: id + ".diagram", symbol: "wand.and.stars", title: "Ver em diagrama", color: PrismChatMode.visual.color,
+                                      isDisabled: session.isRunning) { transform(.diagrama, text: text) })
         if text.count >= 140 {
             let isVisualOn = visualLensHistories[turn.id] != nil
             actions.append(.init(
@@ -367,20 +369,21 @@ extension ChatView {
             ChatActionItem(id: id + mode.rawValue, symbol: mode.symbolName, title: mode.label, hint: mode.description,
                            color: PrismChatMode.deep.color, isOn: readingMode == mode, isExclusive: true, calmWhenOn: true) { readingModeRaw = mode.rawValue }
         }
-        let restingColor = isHovered ? MiniBoxTheme.Obsidian.muted : MiniBoxTheme.Obsidian.faint
+        // Resting icons use the secondary text ink (muted), so every action passes 4.5:1 without hover.
+        let restingColor = isHovered ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
             HStack(spacing: metrics.space(6)) {
                 ChatGhostActionBar(
                     groups: [actions, reading].filter { !$0.isEmpty },
                     hovered: $window.hoveredTool,
                     iconSize: 28,
-                    dividerHeight: 14,
-                    dividerPadding: 4,
+                    dividerHeight: 0,
+                    dividerPadding: 5,
                     restingForeground: restingColor
                 )
                 if isLatest {
-                    Rectangle().fill(ChatStyle.hairline).frame(width: 1, height: 14).padding(.horizontal, metrics.space(2))
-                    followUps(restingColor: restingColor)
+                    // A clean gap, not a rule, separates "Continuar" from the icon row.
+                    followUps(restingColor: restingColor).padding(.leading, metrics.space(6))
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)

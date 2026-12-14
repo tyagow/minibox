@@ -935,19 +935,10 @@ public struct SnapshotStudioChatView: View {
                                 Text("Desfazer")
                                     .font(.system(size: 10.5, weight: .semibold))
                             }
-                            .foregroundStyle(StudioPalette.secondaryToken.foregroundColor)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(StudioPalette.secondaryToken.backgroundColor)
-                            )
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(StudioPalette.secondaryToken.borderColor, lineWidth: 0.75)
-                            )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudioGhostButtonStyle(cornerRadius: 999))
                         .onHover { hovering in
                             state.onHoverTooltip?(
                                 hovering
@@ -1152,7 +1143,7 @@ public struct SnapshotStudioChatView: View {
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                artifactCopyButton("Copiar Mermaid", artifact: artifact)
+                artifactCopyButton("Copiar diagrama", artifact: artifact)
             }
 
             if let diagram = parsed {
@@ -1437,19 +1428,10 @@ public struct SnapshotStudioChatView: View {
                     state.toggleVoiceLanguage()
                 } label: {
                     Text(state.voice.language.shortLabel)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                        .font(.system(size: 10.5, weight: .semibold))
                         .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(MiniBoxTheme.Obsidian.inset)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.13), lineWidth: 0.75)
-                        )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioGhostButtonStyle(cornerRadius: 7))
                 .onHover { hovering in
                     state.onHoverTooltip?(
                         hovering
@@ -2100,6 +2082,31 @@ private struct StudioFlowLayout: Layout {
             )
             rowHeight = max(rowHeight, size.height)
             currentX += size.width + horizontalSpacing
+        }
+    }
+}
+
+/// Calm ghost control of the Studio rail: no box and no stroke at rest, a soft fill only on hover or press.
+struct StudioGhostButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 7
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, cornerRadius: cornerRadius)
+    }
+
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let cornerRadius: CGFloat
+        @State private var isHovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            configuration.label
+                .foregroundStyle(isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
+                .background(shape.fill(configuration.isPressed ? MiniBoxTheme.Obsidian.pressed
+                    : isHovering ? MiniBoxTheme.Obsidian.hover : Color.clear))
+                .contentShape(shape)
+                .onHover { isHovering = $0 }
         }
     }
 }

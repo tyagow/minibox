@@ -133,7 +133,8 @@ struct ChatList: View {
         .padding(.leading, metrics.space(10)).padding(.trailing, metrics.space(2))
         .frame(height: metrics.controlHeight(32))
         .background(.white.opacity(0.055), in: shape)
-        .overlay(shape.strokeBorder(isSearchFocused.wrappedValue ? prismAccent.opacity(0.55) : .white.opacity(0.1)))
+        // Clean inset fill at rest; the accent stroke shows only while the field has focus.
+        .overlay(shape.strokeBorder(isSearchFocused.wrappedValue ? prismAccent.opacity(0.55) : .clear))
         .padding(.horizontal, metrics.space(10))
     }
 

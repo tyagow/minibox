@@ -86,6 +86,35 @@ struct MiniBoxVisualCanvasGridPlan: Equatable {
     }
 }
 
+/// Reads a row's status word for good news. A healthy status ("sem erros", "ok", "passou") is never
+/// drawn as danger, even when the compiler flagged its row as an exception.
+public enum MiniBoxCanvasStatusTone {
+    static let healthyPhrases: [String] = [
+        "sem erros", "sem erro", "sem mudanca", "sem mudancas", "sem regressao", "sem regressoes", "sem falhas",
+        "ok", "aprovado", "aprovada", "passou", "passaram", "estavel", "clean", "pass", "passed", "no errors", "no change"
+    ]
+
+    public static func normalized(_ status: String) -> String {
+        status.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            .replacingOccurrences(of: "  ", with: " ")
+    }
+
+    public static func isHealthy(_ status: String) -> Bool {
+        let s = normalized(status)
+        guard !s.isEmpty else { return false }
+        if healthyPhrases.contains(s) { return true }
+        let words = s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        if words.first == "ok" || words.first == "pass" || words.first == "passou" { return true }
+        return healthyPhrases.contains { $0.contains(" ") && s.hasPrefix($0) }
+    }
+
+    /// True only when the row is an exception AND its status is not good news.
+    public static func isDanger(isException: Bool, status: String) -> Bool {
+        isException && !isHealthy(status)
+    }
+}
+
 enum MiniBoxVisualCanvasFormat {
     /// "84,4%" uses a decimal comma; "1,890" is a thousands group.
     static func usesDecimalComma(_ tokens: [String]) -> Bool {
@@ -547,7 +576,9 @@ public struct MiniBoxVisualCanvasView: View {
         case .deltaStrip(let s):
             return ("Antes e agora", "arrow.left.arrow.right", MiniBoxVisualCanvasFormat.plural(s.tiles.count, "medida", "medidas"))
         case .exceptionMatrix(let s):
-            return ("Exceções", "tablecells", "\(s.exceptions.count) de \(s.rows.count)")
+            let flagged = s.rows.filter { MiniBoxCanvasStatusTone.isDanger(isException: $0.isException, status: $0.status) }.count
+            return ("Exceções", "tablecells",
+                    flagged == 0 ? MiniBoxVisualCanvasFormat.plural(s.rows.count, "registro", "registros") : "\(flagged) de \(s.rows.count)")
         case .magnitudeBars(let s):
             let unknown = s.bars.filter(\.isUnknown).count
             let measured = MiniBoxVisualCanvasFormat.plural(s.bars.count - unknown, "medida", "medidas")
@@ -575,7 +606,7 @@ public struct MiniBoxVisualCanvasView: View {
                     .font(metrics.font(.micro).weight(.semibold)).tracking(0.85).textCase(.uppercase)
                     .foregroundStyle(P.muted.color)
                 Spacer(minLength: metrics.space(6))
-                Text(head.caption).font(metrics.font(.micro).monospaced()).monospacedDigit().foregroundStyle(P.muted.color)
+                Text(head.caption).font(metrics.font(.callout)).monospacedDigit().foregroundStyle(P.muted.color)
             }
             blockBody(kind, width: inner)
         }
@@ -684,11 +715,12 @@ struct CanvasPillButton: View {
     private var colors: (fg: Color, bg: Color, border: Color, width: CGFloat) {
         switch style {
         case .lens(let isOn, let accent):
-            return isOn ? (P.ink.color, P.raised.color, accent, 1.5)
-                : (P.ink.color, isHovering ? P.raised.color : P.inset.color, P.hairlineStrong, 1)
+            // Active lens: soft accent-tinted fill + dot. Inactive: inset fill. Neither draws a stroke.
+            return isOn ? (P.ink.color, accent.opacity(isHovering ? 0.26 : 0.2), .clear, 0)
+                : (P.ink.color, isHovering ? P.raised.color : P.inset.color, .clear, 0)
         case .action(let role):
             let t = MiniBoxTheme.actionToken(for: role)
-            return (t.foregroundColor, t.backgroundColor.opacity(isHovering ? 0.88 : 1), t.borderColor, 1)
+            return (t.foregroundColor, t.backgroundColor.opacity(isHovering ? 0.88 : 1), .clear, 0)
         }
     }
 
@@ -712,7 +744,7 @@ struct CanvasPillButton: View {
             .padding(.horizontal, metrics.space(iconOnly ? 7 : 11))
             .frame(minWidth: height, maxWidth: fill ? .infinity : nil, minHeight: height)
             .background(Capsule().fill(c.bg))
-            .overlay(Capsule().strokeBorder(c.border, lineWidth: c.width))
+            .overlay(Capsule().strokeBorder(c.border, lineWidth: c.width).opacity(c.width > 0 ? 1 : 0))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -741,7 +773,6 @@ struct CanvasStatusPill: View {
             .padding(.horizontal, metrics.space(9))
             .frame(minHeight: metrics.controlHeight(height))
             .background(Capsule().fill(t.backgroundColor))
-            .overlay(Capsule().strokeBorder(t.borderColor, lineWidth: 1))
     }
 }
 
@@ -924,9 +955,10 @@ struct ExceptionMatrixBlock: View {
 
     var body: some View {
         let normal = spec.rows.filter { !$0.isException }
+        let flaggedCount = spec.rows.filter { MiniBoxCanvasStatusTone.isDanger(isException: $0.isException, status: $0.status) }.count
         VStack(alignment: .leading, spacing: metrics.space(6)) {
-            Text(spec.exceptions.isEmpty ? "Nenhuma exceção nos \(spec.rows.count) registros."
-                 : "\(MiniBoxVisualCanvasFormat.plural(spec.exceptions.count, "exceção", "exceções")) em \(spec.rows.count) registros")
+            Text(flaggedCount == 0 ? "Nenhuma exceção nos \(spec.rows.count) registros."
+                 : "\(MiniBoxVisualCanvasFormat.plural(flaggedCount, "exceção", "exceções")) em \(spec.rows.count) registros")
                 .font(metrics.font(.caption)).foregroundStyle(P.muted.color)
             ForEach(Array(spec.exceptions.enumerated()), id: \.offset) { _, row in rowView(row) }
             if showsNormal {
@@ -954,40 +986,40 @@ struct ExceptionMatrixBlock: View {
     private func rowView(_ row: ExceptionMatrixSpec.Row) -> some View {
         let isOn = ctx.selected == row.span
         let danger = MiniBoxTheme.actionToken(for: .destructive)
+        let good = MiniBoxTheme.actionToken(for: .positive)
+        let healthy = MiniBoxCanvasStatusTone.isHealthy(row.status)
+        let flagged = MiniBoxCanvasStatusTone.isDanger(isException: row.isException, status: row.status)
         return Button { ctx.select(row.span) } label: {
+            // No side rule: the tinted row and the status pill carry the signal.
             HStack(spacing: metrics.space(8)) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(row.isException ? P.coral.color : P.hairlineStrong)
-                    .frame(width: 3)
-                    .frame(maxHeight: .infinity)
                 Text(row.label)
-                    .font(metrics.font(.mono).weight(row.isException ? .semibold : .regular))
-                    .foregroundStyle(row.isException ? P.ink.color : P.muted.color)
+                    .font(metrics.font(.callout).weight(flagged ? .semibold : .medium)).monospacedDigit()
+                    .foregroundStyle(flagged || healthy ? P.ink.color : P.muted.color)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(row.status)
                     .font(metrics.font(.caption).weight(.semibold))
                     .lineLimit(1)
                     .fixedSize()
-                    .foregroundStyle(row.isException ? danger.foregroundColor : P.muted.color)
+                    .monospacedDigit()
+                    .foregroundStyle(flagged ? danger.foregroundColor : healthy ? good.foregroundColor : P.muted.color)
                     .padding(.horizontal, metrics.space(7))
                     .padding(.vertical, metrics.space(2))
-                    .background(Capsule().fill(row.isException ? danger.backgroundColor : P.inset.color))
-                    .overlay(Capsule().strokeBorder(row.isException ? danger.borderColor : P.hairline, lineWidth: 1))
+                    .background(Capsule().fill(flagged ? danger.backgroundColor : healthy ? good.backgroundColor : P.inset.color))
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, metrics.space(5))
-            .padding(.trailing, metrics.space(6))
+            .padding(.horizontal, metrics.space(8))
             .frame(minHeight: metrics.controlHeight(28))
             .background(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
-                .fill(row.isException ? danger.backgroundColor.opacity(0.45) : Color.clear))
+                .fill(flagged ? danger.backgroundColor.opacity(0.45) : Color.clear))
             .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM, style: .continuous)
                 .strokeBorder(isOn ? ctx.accent : Color.clear, lineWidth: 1.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { ctx.hover(row.span, $0) }
-        .accessibilityLabel("\(row.label): \(row.status)\(row.isException ? ", exceção" : "")")
+        .accessibilityLabel("\(row.label): \(row.status)\(flagged ? ", exceção" : "")")
     }
 }
 
@@ -1112,7 +1144,7 @@ struct QuadrantBlock: View {
         func point(_ p: Quadrant2DSpec.Point) -> CGPoint {
             CGPoint(x: rect.minX + xs.unit(p.x.value) * rect.width, y: rect.maxY - ys.unit(p.y.value) * rect.height)
         }
-        let tickFont = metrics.font(9.5, design: .monospaced)
+        let tickFont = metrics.font(.caption).monospacedDigit()
         return ZStack(alignment: .topLeading) {
             Canvas { context, _ in
                 var grid = Path()

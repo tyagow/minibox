@@ -212,13 +212,14 @@ public enum MiniBoxAIEffort: String, CaseIterable, Identifiable, Codable, Sendab
 
     public var id: String { rawValue }
 
+    /// User-facing PT-BR label. Persistence and provider APIs use `rawValue`, never this.
     public var label: String {
         switch self {
-        case .off: return "Off"
-        case .low: return "Low"
-        case .medium: return "Medium"
-        case .high: return "High"
-        case .xhigh: return "XHigh"
+        case .off: return "Desligado"
+        case .low: return "Baixo"
+        case .medium: return "Médio"
+        case .high: return "Alto"
+        case .xhigh: return "Máximo"
         }
     }
 }
