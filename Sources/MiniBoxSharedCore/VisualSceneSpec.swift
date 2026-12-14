@@ -199,9 +199,32 @@ public struct EvidenceClaimsSpec: Codable, Equatable, Sendable {
             self.span = span
             self.isUnsupported = isUnsupported
         }
+
+        /// What the reader sees. `quote` stays the raw source line so the proof lookup keeps working.
+        public var displayText: String { MiniBoxPlainText.line(quote) }
+        public var role: MiniBoxPlainText.Role { MiniBoxPlainText.role(quote) }
     }
     public let claims: [Claim]
     public init(claims: [Claim]) { self.claims = claims }
+
+    /// Every readable source line in order. Code blocks, rules and table separators are not sentences a reader can check.
+    public static func reading(_ document: IndexedSourceDocument) -> Self {
+        var claims: [Claim] = []
+        for message in document.messages {
+            var fence: Substring?
+            for (i, line) in message.lines.enumerated() where !line.evidenceTrimmed.isEmpty {
+                let trimmed = line.evidenceTrimmed
+                if let open = fence {
+                    if trimmed.hasPrefix(open) { fence = nil }
+                    continue
+                }
+                if let marker = MiniBoxPlainText.fenceMarker(trimmed) { fence = marker; continue }
+                guard !MiniBoxPlainText.isDecorative(line) else { continue }
+                claims.append(.init(quote: line, span: message.span(i), isUnsupported: line.denotesUnknown))
+            }
+        }
+        return .init(claims: claims)
+    }
 }
 
 public enum VisualReprojectionResult: Codable, Equatable, Sendable {
@@ -402,13 +425,7 @@ private struct SceneEvidence {
             let rows = matrixRows()
             return rows.isEmpty ? nil : .exceptionMatrix(.init(rows: rows))
         case .claims:
-            var claims: [EvidenceClaimsSpec.Claim] = []
-            for message in document.messages {
-                for (i, line) in message.lines.enumerated() where !line.evidenceTrimmed.isEmpty {
-                    claims.append(.init(quote: line, span: message.span(i), isUnsupported: line.denotesUnknown))
-                }
-            }
-            return .evidenceClaims(.init(claims: claims))
+            return .evidenceClaims(.reading(document))
         case .bars:
             for table in evidence.tables {
                 let headers = table.headers.dropFirst()
