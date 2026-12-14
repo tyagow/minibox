@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import MiniBoxCore
 
@@ -63,6 +64,29 @@ struct MiniBoxTooltipTests {
         #expect(origin.x == icon.maxX + 8 && abs((origin.y + 13) - icon.midY) < 1)
     }
 
+    @Test func railReadingAndBottomBarTipsClearTheirNeighborsAtScreenEdges() {
+        let screen = CGRect(x: -1440, y: 64, width: 1440, height: 810)
+        let size = CGSize(width: 184, height: 36)
+        func tip(_ icon: CGRect, side: Edge, neighbor: CGRect) -> CGRect {
+            let origin = MiniBoxTooltipPlacement.origin(anchor: icon, size: size, visible: screen, side: side)
+            let frame = CGRect(origin: origin, size: size)
+            #expect(screen.contains(frame))
+            #expect(!frame.intersects(icon))
+            #expect(!frame.intersects(neighbor))
+            return frame
+        }
+
+        let rail = CGRect(origin: screen.origin, size: CGSize(width: 32, height: 32))
+        #expect(tip(rail, side: .trailing, neighbor: rail.offsetBy(dx: 0, dy: 38)).minX == rail.maxX + 8)
+        let reading = CGRect(x: screen.maxX - 30, y: screen.maxY - 30, width: 30, height: 30)
+        #expect(tip(reading, side: .bottom, neighbor: reading.offsetBy(dx: -36, dy: 0)).maxY == reading.minY - 8)
+        let bottom = CGRect(x: screen.maxX - 30, y: screen.minY, width: 30, height: 30)
+        #expect(tip(bottom, side: .top, neighbor: bottom.offsetBy(dx: -36, dy: 0)).minY == bottom.maxY + 8)
+        // Clamping below would squeeze the gap to 6 pt. Flip above instead.
+        let low = bottom.offsetBy(dx: 0, dy: size.height + 12)
+        #expect(tip(low, side: .bottom, neighbor: low.offsetBy(dx: -36, dy: 0)).minY == low.maxY + 8)
+    }
+
     // Only direct Image labels are unambiguous here. The composer tests cover its data-driven buttons.
     @Test func iconButtonsHaveHelp() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -81,7 +105,7 @@ struct MiniBoxTooltipTests {
                 let button = line + modifiers.joined()
                 guard !button.contains("Text(") else { continue }
                 checked += 1
-                #expect(button.contains(".help(") || button.contains(".miniBoxTooltip("), "\(file.lastPathComponent):\(index + 1)")
+                #expect(button.contains(".help(") || button.contains(".miniBoxTooltip(") || button.contains(".miniBoxIconLabel("), "\(file.lastPathComponent):\(index + 1)")
             }
         }
         #expect(checked > 0)
