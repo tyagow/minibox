@@ -606,11 +606,15 @@ struct ImageStudioSpatialDarkroomTests {
         #expect(state.versions.last?.prompt == "Trocar o céu")
     }
 
-    @Test("Dial engines are the seven named motors, all in the catalog")
-    func dialEngines() {
+    @Test("Dial engines are the eight named motors, all in the catalog; Antigravity runs on the account, with no key")
+    func dialEngines() throws {
+        #expect(ImageStudioCatalog.dialModels.count == ImageStudioCatalog.dialModelIDs.count, "every dial id is in the catalog")
         let names = ImageStudioCatalog.dialModels.map(ImageStudioCatalog.dialName)
         #expect(names == ["Higgsfield Soul v1.0", "Gemini 3 Pro 4K", "Gemini 2.5 Flash", "Higgsfield Flux Pro", "Recraft", "Ideogram",
-                          "OpenAI GPT Image 1.5"])
+                          "OpenAI GPT Image 1.5", "Antigravity"])
+        let antigravity = try #require(MiniBoxImageModel.model(id: "antigravity"))
+        #expect(antigravity.provider == .antigravity)
+        #expect(ImageStudioCatalog.shortName(antigravity) == "Antigravity")
     }
 
     @Test("Branches start at two versions, skip the hero and cap at three; the sheet holds Original + 3 newest")

@@ -92,6 +92,7 @@ enum ImageStudioCatalog {
         case "recraft": "Recraft"
         case "ideogram": "Ideogram"
         case "gpt-image-1.5": "GPT Image 1.5"
+        case "antigravity": "Antigravity"
         default: model.displayName
         }
     }
@@ -103,7 +104,7 @@ enum ImageStudioCatalog {
     /// The engines of the cinema dial, in the order Tiago reaches for them.
     static let dialModelIDs = [
         "higgsfield/soul/v1.0/text-to-image", "gemini-3-pro-image-preview", "gemini-2.5-flash-image",
-        "flux-pro", "recraft", "ideogram", "gpt-image-1.5"
+        "flux-pro", "recraft", "ideogram", "gpt-image-1.5", "antigravity"
     ]
 
     static var dialModels: [MiniBoxImageModel] { dialModelIDs.compactMap(MiniBoxImageModel.model(id:)) }
@@ -119,6 +120,8 @@ enum ImageStudioCatalog {
         case "recraft": "Recraft"
         case "ideogram": "Ideogram"
         case "gpt-image-1.5": "OpenAI GPT Image 1.5"
+        // Uses the owner's Antigravity account through agy: no key.
+        case "antigravity": "Antigravity"
         default: model.displayName
         }
     }
