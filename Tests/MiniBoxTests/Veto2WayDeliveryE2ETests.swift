@@ -87,6 +87,82 @@ struct Veto2WayDeliveryE2ETests {
         }
     }
 
+    private func receive(_ f: Fixture, card: JSON, responseID: String) async throws {
+        let id = try #require(card["interaction_id"] as? String)
+        let item = try #require(card["item_id"] as? String)
+        try await f.until { f.board.item(interactionID: id)?.interaction?.deliveredToAgentAt != nil }
+        #expect(f.board.item(interactionID: id)?.interaction?.deliveredVia == "inbox_wait")
+        _ = try await f.http("/api/items/\(item)", "PATCH", ["session_id": "asker", "response_id": responseID,
+                                                           "agent_receipt_phase": "received"])
+        #expect(f.board.item(interactionID: id)?.interaction?.agentReceipt?.phase == .received)
+    }
+
+    private func listenerRound(_ f: Fixture) async throws -> Double {
+        let card = try await f.post(["text": "Review \(UUID().uuidString)?"])
+        let id = try #require(card["interaction_id"] as? String)
+        #expect((card["next"] as? JSON)?["listen"] as? String == "scripts/minibox-listen.sh --session-id asker")
+        let url = try #require(URL(string: f.base + "/api/inbox/wait?session_id=asker&wait_ms=4000"))
+        let wait = Task { try await f.client.data(from: url) }
+        defer { wait.cancel() }
+        try await f.until { f.broker.activeWaiterCount == 1 }
+        #expect(f.broker.hasActiveListeners(for: id, ownerPrincipalID: "local:asker"))
+        let start = ContinuousClock.now
+        let answer = try f.commit(id)
+        let (data, response) = try await wait.value
+        let elapsed = start.duration(to: .now)
+        #expect(elapsed < .seconds(2))
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        let result = try #require(JSONSerialization.jsonObject(with: data) as? JSON)
+        let row = try #require((result["responses"] as? [JSON])?.first)
+        #expect(row["response_id"] as? String == answer.id.uuidString)
+        try await receive(f, card: card, responseID: answer.id.uuidString)
+        #expect(f.broker.activeWaiterCount == 0)
+        let state = try #require(f.board.item(interactionID: id)?.interaction)
+        #expect(f.broker.hasLiveListener(for: state))
+        #expect(f.broker.liveSessions().contains { $0.principalID == "local:asker" })
+        return Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+    }
+
+    @Test func idleListener() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try await f.start()
+        _ = try await listenerRound(f)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["VETO_BENCH"] == "1"))
+    func benchmark() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try await f.start()
+        var times: [Double] = []
+        for _ in 0..<50 { times.append(try await listenerRound(f)) }
+        times.sort()
+        print(String(format: "VETO_BENCH n=50 p50=%.2f p95=%.2f max=%.2f ms", times[24], times[47], times[49]))
+    }
+
+    @Test func deliveryRequiresSuccessfulWrite() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try await f.start()
+        let card = try await f.post(["wait_ms": 1], tool: "ticker_ask")
+        #expect((card["next"] as? JSON)?["listen"] as? String == "scripts/minibox-listen.sh --session-id asker")
+        let id = try #require(card["interaction_id"] as? String)
+        let answer = try f.commit(id)
+        let pending = await f.handler.handleAsync(.init(method: "GET", path: "/api/inbox/wait?session_id=asker&wait_ms=1"))
+        #expect(pending.onTransportDelivered != nil)
+        #expect(f.board.item(interactionID: id)?.interaction?.deliveredToAgentAt == nil)
+        let retry = try await f.mcp("ticker_wait", ["agent_id": "asker", "wait_ms": 100])
+        #expect((retry["responses"] as? [JSON])?.first?["response_id"] as? String == answer.id.uuidString)
+        try await f.until { f.board.item(interactionID: id)?.interaction?.deliveredVia == "inbox_wait" }
+        let note = try await f.mcp("ticker_reply", ["session_id": "asker", "interaction_id": id,
+                                                     "response_id": answer.id.uuidString, "message": "Checking"])
+        #expect(note["status"] as? String == "responded")
+        #expect((note["next"] as? JSON)?["listen"] as? String == "scripts/minibox-listen.sh --session-id asker")
+        let timeout = try await f.mcp("ticker_wait", ["session_id": "asker", "wait_ms": 1])
+        #expect(timeout["timed_out"] as? Bool == true)
+    }
+
     @Test func defaultWakeAndEscalation() async throws {
         let f = try Fixture()
         defer { f.cleanup() }

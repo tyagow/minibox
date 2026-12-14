@@ -741,8 +741,9 @@ public final class TickerMCPHandler {
         let args = params?["arguments"] as? [String: Any]
         let supplied = request.headers["x-minibox-session"] ?? args?["session_id"] ?? body?["session_id"]
             ?? args?["agent_id"] ?? body?["agent_id"]
+        let query = Self.parseQueryParameters(from: request.path)
         var localID = "local"
-        if let supplied {
+        if let supplied = supplied ?? query["session_id"] ?? query["agent_id"] {
             guard let token = (supplied as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   token.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil else {
                 return .early(.json(["error": "Invalid local session ID."], statusCode: 400,
@@ -855,6 +856,9 @@ public final class TickerMCPHandler {
         cleanPath: String,
         principal: TickerAuthenticatedPrincipal
     ) async -> TickerHTTPResponse {
+        if cleanPath == "/api/inbox/wait", request.method == "GET" {
+            return await waitForInbox(Self.parseQueryParameters(from: request.path), principal: principal, request: request)
+        }
         if let interactionResp = await routeRESTInteractionsAsync(request, cleanPath: cleanPath, principal: principal) {
             return interactionResp
         }
@@ -972,8 +976,22 @@ public final class TickerMCPHandler {
         return nil
     }
 
+    private func waitForInbox(_ args: [String: Any], principal: TickerAuthenticatedPrincipal,
+                              request: TickerHTTPRequest, rpcID: Any? = nil) async -> TickerHTTPResponse {
+        let waitMs = min(55_000, max(1, intValue(args["wait_ms"]) ?? 55_000))
+        let inbox = TickerResponseInboxStore(board: store)
+        await broker.waitForInbox(principalID: principal.id, waitMs: waitMs) {
+            guard let entries = try? inbox.entries(for: principal) else { return true }
+            return entries.contains { $0.deliveredAt == nil && $0.acknowledgedAt == nil }
+        }
+        guard isPrincipalStillActive(principal, request: request) else {
+            return .json(["error": "Unauthorized"], statusCode: 401, statusText: "Unauthorized")
+        }
+        return inboxResponse([:], principal: principal, request: request, rpcID: rpcID, waiting: true)
+    }
+
     private func inboxResponse(_ args: [String: Any], principal: TickerAuthenticatedPrincipal,
-                               request: TickerHTTPRequest, rpcID: Any? = nil) -> TickerHTTPResponse {
+                               request: TickerHTTPRequest, rpcID: Any? = nil, waiting: Bool = false) -> TickerHTTPResponse {
         func failure(_ message: String, code: Int) -> TickerHTTPResponse {
             if let rpcID { return .json(jsonRPCResult(id: rpcID, result: mcpFailure(message))) }
             return .json(["error": message, "next": NSNull(), "guidance": message],
@@ -995,7 +1013,7 @@ public final class TickerMCPHandler {
                 return failure("Unknown or expired since cursor. Retry without since.", code: 400)
             }
         }
-        let matches = candidates.filter { history || $0.acknowledgedAt == nil }
+        let matches = candidates.filter { (history || $0.acknowledgedAt == nil) && (!waiting || $0.deliveredAt == nil) }
         let page = Array(matches.prefix(limit))
         let rows = page.map { entry in
             entry.dictionary(canReply: store.item(interactionID: entry.interactionID)?.interaction?.response?.id == entry.responseID)
@@ -1009,7 +1027,8 @@ public final class TickerMCPHandler {
         }
         if !Self.hasRemoteIngress(request) { result["diagnostics"] = TickerResponseInboxStore.diagnostics(entries) }
         let undelivered = page.filter { $0.deliveredAt == nil }
-        let via = rpcID == nil ? "rest_inbox" : "mcp_inbox"
+        if waiting { result["timed_out"] = page.isEmpty }
+        let via = waiting ? "inbox_wait" : rpcID == nil ? "rest_inbox" : "mcp_inbox"
         let hook: @MainActor @Sendable () -> Void = { [broker, store] in
             let now = Date()
             try? inbox.markDelivered(Set(undelivered.map(\.responseID)), via: via, at: now)
@@ -1019,7 +1038,7 @@ public final class TickerMCPHandler {
             }
         }
         if let rpcID {
-            config.recordMCPActivity(toolName: "ticker_inbox", summary: "Read \(page.count) replies", isError: false)
+            config.recordMCPActivity(toolName: waiting ? "ticker_wait" : "ticker_inbox", summary: "Read \(page.count) replies", isError: false)
             result = jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(result))
         }
         return .json(result, onTransportDelivered: undelivered.isEmpty ? nil : hook)
@@ -1283,6 +1302,9 @@ public final class TickerMCPHandler {
         case .immediate(let response):
             return response
         case .toolCall(let rpcID, let toolName, let args):
+            if toolName == "ticker_wait" {
+                return await waitForInbox(args, principal: principal, request: request, rpcID: rpcID)
+            }
             if let nativeOutcome = await executeNativeToolAsync(
                 name: toolName,
                 arguments: args,
@@ -1414,6 +1436,7 @@ public final class TickerMCPHandler {
 
     private static let asyncOnlyNativeTools: Set<String> = [
         "ticker_ask",
+        "ticker_wait",
         "ticker_get_response"
     ]
 
@@ -1507,6 +1530,7 @@ public final class TickerMCPHandler {
                     return AsyncNativeToolOutcome(result: [:], unauthorized: true)
                 }
                 var payload = waitPayload(outcome)
+                if outcome.status.isOpen { addListener(to: &payload, principal: principal) }
                 let advisories = postAdvisories(arguments, principal: principal, item: store.item(interactionID: created.interactionID),
                                                 replay: created.idempotentReplay)
                 payload.merge(advisories) { _, new in new }
@@ -2148,10 +2172,20 @@ public final class TickerMCPHandler {
         )) { _, new in new }
     }
 
+    private func addListener(to payload: inout [String: Any], principal: TickerAuthenticatedPrincipal) {
+        guard principal.id.hasPrefix("local:") else { return }
+        var next = payload["next"] as? [String: Any] ?? [:]
+        let url = config.mcpPort == 4789 ? "" : " --url http://127.0.0.1:\(config.mcpPort)"
+        next["listen"] = "scripts/minibox-listen.sh --session-id \(principal.id.dropFirst(6))\(url)"
+        payload["next"] = next
+    }
+
     private func createdPayload(_ created: CreatedInteractionResult, _ arguments: [String: Any], principal: TickerAuthenticatedPrincipal) -> [String: Any] {
         let item = store.item(interactionID: created.interactionID)
         let advisories = postAdvisories(arguments, principal: principal, item: item, replay: created.idempotentReplay)
-        return guided(created.toDictionary().merging(advisories) { _, new in new }, item: item)
+        var result = guided(created.toDictionary().merging(advisories) { _, new in new }, item: item)
+        addListener(to: &result, principal: principal)
+        return result
     }
 
     private func postError(_ error: CardCreationError, _ arguments: [String: Any], _ principal: TickerAuthenticatedPrincipal) -> [String: Any] {
@@ -3255,7 +3289,7 @@ public final class TickerMCPHandler {
             store.onItemPosted?(refreshedItem, true)
             onIncomingItem?(refreshedItem)
         }
-        return .json(guided([
+        var result = guided([
             "replied": true,
             "interaction_id": interactionID,
             "item_id": outcome.itemID?.uuidString ?? "",
@@ -3263,7 +3297,9 @@ public final class TickerMCPHandler {
             "turn_count": outcome.turnCount,
             "idempotent_replay": outcome.idempotentReplay,
             "resolved": outcome.resolved
-        ], item: store.item(interactionID: interactionID)))
+        ], item: store.item(interactionID: interactionID))
+        addListener(to: &result, principal: principal)
+        return .json(result)
     }
 
     private func handleRESTSaveTemplate(body: Data) -> TickerHTTPResponse {
@@ -4157,6 +4193,13 @@ public final class TickerMCPHandler {
             ]
         ],
         [
+            "name": "ticker_wait",
+            "description": TickerProtocolContract.Tool.wait,
+            "inputSchema": ["type": "object", "properties": [
+                "wait_ms": ["type": "integer", "minimum": 1, "maximum": 55000, "default": 55000]
+            ]]
+        ],
+        [
             "name": "ticker_inbox",
             "description": TickerProtocolContract.Tool.inbox,
             "inputSchema": [
@@ -4562,6 +4605,7 @@ public final class TickerMCPHandler {
 
 public extension TickerInstructionPackBuilder {
     static let interactiveToolSummaries: [TickerMCPToolSummary] = [
+        TickerMCPToolSummary(name: "ticker_wait", ownerAppID: "ticker", description: TickerProtocolContract.Tool.wait),
         TickerMCPToolSummary(name: "ticker_inbox", ownerAppID: "ticker", description: TickerProtocolContract.Tool.inbox),
         TickerMCPToolSummary(name: "ticker_post_interactive", ownerAppID: "ticker", description: TickerProtocolContract.Tool.interactive),
         TickerMCPToolSummary(name: "ticker_get_response", ownerAppID: "ticker", description: TickerProtocolContract.Tool.poll),
