@@ -71,6 +71,16 @@ public struct MiniBoxPlaceBar<Tools: View>: View {
     }
 }
 
+private struct BarTooltipSide: EnvironmentKey { static let defaultValue: Edge? = nil }
+
+public extension EnvironmentValues {
+    /// A vertical strip can place its tips beside the icons, including tools provided by nested views.
+    var miniBoxBarTooltipSide: Edge? {
+        get { self[BarTooltipSide.self] }
+        set { self[BarTooltipSide.self] = newValue }
+    }
+}
+
 private struct BarIsTight: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
@@ -85,6 +95,7 @@ extension EnvironmentValues {
 public struct MiniBoxBarButton: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.miniboxBarIsTight) private var isTight
+    @Environment(\.miniBoxBarTooltipSide) private var tooltipSide
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.miniboxIsGlassShell) private var isGlass
     @State private var isHovering = false
@@ -164,7 +175,7 @@ public struct MiniBoxBarButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .miniBoxTooltip(helpText, edge: tooltipAlignment.vertical == .top ? .top : .bottom)
+        .miniBoxTooltip(helpText, side: tooltipSide ?? (tooltipAlignment.vertical == .top ? .top : .bottom))
         .accessibilityLabel(title).accessibilityAddTraits(isOn ? .isSelected : [])
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .onHover { inside in

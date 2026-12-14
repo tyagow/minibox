@@ -5,6 +5,13 @@ import Testing
 
 @MainActor
 struct TickerHUDWindowTests {
+    @Test func compactListFollowsTheAvailableColumnAndKeepsItsModeInsideTheBand() {
+        #expect(TickerRadarLayout.compactList(width: 240, text: 1, wasCompact: false))
+        #expect(TickerRadarLayout.compactList(width: 780, text: 1, wasCompact: true))
+        #expect(!TickerRadarLayout.compactList(width: 780, text: 1, wasCompact: false))
+        #expect(!TickerRadarLayout.compactList(width: 810, text: 1, wasCompact: true))
+    }
+
     private func isolated(_ test: (TickerHUDController, UserDefaults) throws -> Void) throws {
         let suite = "minibox.test.presets.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))

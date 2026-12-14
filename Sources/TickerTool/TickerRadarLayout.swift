@@ -135,6 +135,11 @@ struct TickerRadarLayout: Codable, Equatable {
         collapsed = keys.isEmpty ? nil : keys
     }
 
+    /// Use the allocated list width. Keep the previous presentation while dragging inside the 40 pt band.
+    static func compactList(width: CGFloat, text: CGFloat, wasCompact: Bool) -> Bool {
+        width < 760 * text + (wasCompact ? 40 : 0)
+    }
+
     static func key(_ place: TickerRadarPlace) -> String { "minibox.ticker.radar." + place.rawValue }
 
     static func load(_ place: TickerRadarPlace, from defaults: UserDefaults) -> Self {

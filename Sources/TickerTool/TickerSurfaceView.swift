@@ -52,6 +52,8 @@ private struct TickerSurfaceContent: View {
     @State private var copiedInstruction = false
     @State private var host = TickerHostWindowBox()
     @Namespace private var glide
+    @Namespace private var readingSpace
+    @State private var compactList = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.miniboxIsGlassShell) private var isGlass
     @FocusState private var commandFocused: Bool
@@ -306,10 +308,9 @@ private struct TickerSurfaceContent: View {
                 MiniBoxBarButton(icon: "rectangle.portrait.and.arrow.right", "Destacar card na mesa") {
                     TickerDesktopReading.show(item: selected, controller: controller, palette: palette, scale: metrics)
                 }
-            } else {
-                MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
-                    controller.archiveItem(selected)
-                }
+            }
+            MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
+                controller.archiveItem(selected)
             }
             MiniBoxBarButton(icon: "sparkles", "Perguntar ao Chat sobre esta mensagem", color: RadarGlass.amber) {
                 openTickerItemInPiQuickChat(selected)
@@ -452,7 +453,7 @@ private struct TickerSurfaceContent: View {
                         railDivider
                         MiniBoxBarButton(icon: "person.2", "Fontes e filtros", color: RadarGlass.orange,
                                          isOn: showSources || controller.browsing) { showSources.toggle() }
-                            .popover(isPresented: $showSources, arrowEdge: .trailing) { sources }
+                            .popover(isPresented: $showSources, arrowEdge: .trailing) { sources.environment(\.miniBoxBarTooltipSide, .bottom) }
                         connectButton
                         pendingButton
                         storyButton
@@ -467,6 +468,7 @@ private struct TickerSurfaceContent: View {
                 }.scrollIndicators(.hidden)
             }
         }
+        .environment(\.miniBoxBarTooltipSide, .trailing)
         .brightness(0.16)
         .padding(.vertical, metrics.space(collapsed ? 3 : 10))
         .padding(.horizontal, metrics.space(collapsed ? 0 : 6))
@@ -581,7 +583,7 @@ private struct TickerSurfaceContent: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .help("\(item.question) (\(index + 1))").accessibilityLabel(item.title).accessibilityHint(item.question)
+                .miniBoxTooltip("\(item.question) (\(index + 1))", edge: .bottom).accessibilityLabel(item.title).accessibilityHint(item.question)
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
@@ -712,7 +714,7 @@ private struct TickerSurfaceContent: View {
                         .foregroundStyle(MiniBoxTheme.Obsidian.darkInk)
                         .frame(width: metrics.controlHeight(34), height: metrics.controlHeight(34))
                         .background(MiniBoxTheme.GlassShell.send, in: Circle())
-                }.help("Enviar").accessibilityLabel("Enviar")
+                }.miniBoxTooltip("Enviar").accessibilityLabel("Enviar")
             }
             .foregroundStyle(palette.primaryText)
             .padding(13).padding(.leading, 10)
@@ -740,7 +742,9 @@ private struct TickerSurfaceContent: View {
 
     @ViewBuilder private func content(split: Bool, width: CGFloat) -> some View {
         let available = max(0, width - 10)
-        let queueMin = min(available * 0.34, max(metrics.space(196), 180 * metrics.text))
+        // Leave two readable lines for a long title even with a legacy 24% split.
+        let listMinimum = inShell && view == .list ? 266 * metrics.text : 180 * metrics.text
+        let queueMin = min(available * 0.34, max(metrics.space(196), listMinimum))
         let detailMin = min(available * 0.65, max(metrics.space(344), 340 * metrics.text))
         let queueWidth = state.listWidth(available: available, minimum: queueMin, otherMinimum: detailMin)
         Group {
@@ -750,6 +754,7 @@ private struct TickerSurfaceContent: View {
                     MiniBoxSplitDivider(state: state, available: available, minimum: queueMin, otherMinimum: detailMin)
                     opened(item)
                 }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 22)))
             } else {
                 // The card rises over the list, and goes back up to where its answer stays.
                 ZStack {
@@ -764,10 +769,11 @@ private struct TickerSurfaceContent: View {
                                 removal: .scale(scale: 0.86, anchor: .top).combined(with: .offset(y: -34)).combined(with: .opacity)))
                     }
                 }
-                .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.86), value: state.selectedItemID)
+                .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(motion, value: state.selectedItemID)
         .clipped()
     }
 
@@ -791,11 +797,14 @@ private struct TickerSurfaceContent: View {
         let rows = controller.feedRows(items)
         let cut = rows.cut
         let grouping = controller.layout.listGrouping
+        let compact = inShell && TickerRadarLayout.compactList(width: width, text: metrics.text, wasCompact: compactList)
+        let layout: TickerRadarRow.Layout = compact ? .compact : .list(wide: width >= 760 * metrics.text)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: metrics.space(inShell ? 0 : 2)) {
                 ForEach(rows.groups) { group in
                     if inShell {
-                        TickerSectionHeader(title: group.title, closed: controller.layout.isCollapsed(group)) {
+                        if compact, group.id != rows.groups.first?.id { sidebarLine }
+                        TickerSectionHeader(title: group.title, closed: controller.layout.isCollapsed(group), compact: compact) {
                             controller.layout.toggle(group)
                         }
                     } else {
@@ -805,9 +814,10 @@ private struct TickerSurfaceContent: View {
                     if !controller.layout.isCollapsed(group) {
                         ForEach(group.items) { item in
                             let hides = grouping == .agent && group.id != "requests"
-                            if inShell && reader.placement(item) != .filtered {
+                            if inShell {
                                 TickerRadarRow(controller: controller, palette: palette, item: item, hidesSource: hides,
-                                               layout: .list(wide: width >= 760 * metrics.text)).id(item.id)
+                                               layout: layout, readingSpace: reduceMotion || selected != nil ? nil : readingSpace)
+                                    .id(item.id)
                             } else { row(item, hidesSource: hides) }
                         }
                     }
@@ -821,15 +831,25 @@ private struct TickerSurfaceContent: View {
                             Text(group.items.prefix(3).map(controller.line).joined(separator: " · "))
                                 .lineLimit(2).font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
                         }
-                    }.padding(metrics.space(10)).background(RadarGlass.row)
+                    }.padding(metrics.space(10)).background(RadarGlass.row, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 if !cut.isEmpty {
-                    TickerFilteredSection(controller: controller, palette: palette, items: cut, compact: !inShell)
+                    if compact { sidebarLine }
+                    TickerFilteredSection(controller: controller, palette: palette, items: cut, compact: compact || !inShell, inSidebar: compact)
                 }
             }
-            .padding(.horizontal, metrics.space(inShell ? 24 : 9))
+            .padding(.horizontal, metrics.space(compact ? 7 : inShell ? 24 : 9))
             .padding(.vertical, metrics.space(inShell ? 14 : 9))
         }
+        .radarPane(compact)
+        .padding(.leading, compact ? 9 : 0)
+        .padding(.vertical, compact ? 12 : 0)
+        .onChange(of: compact, initial: true) { _, value in compactList = value }
+    }
+
+    private var sidebarLine: some View {
+        Rectangle().fill(RadarGlass.hairline).frame(height: 0.5)
+            .padding(.horizontal, 9).padding(.vertical, 10)
     }
 
     private func row(_ item: TickerItem, hidesSource: Bool = false) -> some View {
@@ -870,7 +890,10 @@ private struct TickerSurfaceContent: View {
 
     @ViewBuilder private func message(_ item: TickerItem, proxy: ScrollViewProxy) -> some View {
         if view == .paths, item.hasPendingInteraction { TickerPathsView(controller: controller, palette: palette, item: item) }
-        else { TickerReadingView(item: item, controller: controller, palette: palette, scrollProxy: proxy) }
+        else {
+            TickerReadingView(item: item, controller: controller, palette: palette, scrollProxy: proxy,
+                              readingSpace: inShell && view == .list && !reduceMotion ? readingSpace : nil)
+        }
     }
 
     private static let talkEnd = "talk"
@@ -880,22 +903,24 @@ private struct TickerSurfaceContent: View {
         return VStack(spacing: 0) {
             if inShell {
                 HStack(spacing: metrics.space(4)) {
-                    TickerRadarChrome.backButton(controller).background(RadarGlass.surface, in: Circle())
+                    TickerRadarChrome.backButton(controller)
                     Spacer()
-                    HStack(spacing: 5) { cardTools }.padding(.horizontal, 6).background(RadarGlass.surface, in: Capsule())
+                    HStack(spacing: 5) { cardTools }
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(RadarGlass.smoke, in: Capsule())
+                        .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
                 }
-                .padding(5)
-                .padding(.horizontal, inset).padding(.top, inset)
+                .padding(.horizontal, inset).padding(.top, metrics.space(10))
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: metrics.space(22)) {
+                    VStack(alignment: .leading, spacing: metrics.space(inShell ? 8 : 22)) {
                         message(item, proxy: proxy)
                         TickerConversationView(controller: controller, palette: palette, item: item)
                             .padding(.bottom, metrics.space(4)).id(Self.talkEnd)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(inset).frame(maxWidth: .infinity)
+                    .padding(.horizontal, inset).padding(.vertical, metrics.space(inShell ? 4 : 10)).frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 // Opening an existing thread starts at the brief. Only new turns scroll to the reply.
@@ -909,12 +934,16 @@ private struct TickerSurfaceContent: View {
             if !inShell || !controller.commandOpen {
                 TickerDock(controller: controller, palette: palette, item: item, draft: draft)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, inset).padding(.vertical, metrics.space(12))
+                .padding(.horizontal, inset).padding(.vertical, metrics.space(inShell ? 9 : 12))
                 .frame(maxWidth: .infinity)
                 .background(MiniBoxGlassAwareFill(solid: palette.elevated))
                 .overlay(alignment: .top) { if !isGlass { Rectangle().fill(palette.specular).frame(height: 1) } }
                 .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             }
         }
+        .radarPane(inShell && view != .paths)
+        .padding(.vertical, inShell && view != .paths ? 12 : 0)
+        .padding(.trailing, inShell && view != .paths ? 14 : 0)
+        .padding(.leading, inShell && view != .paths ? 5 : 0)
     }
 }

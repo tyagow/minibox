@@ -275,6 +275,7 @@ public struct MiniBoxOfflineMockWebView: NSViewRepresentable {
 
 @MainActor
 public struct MiniBoxVisualMockReviewView: View {
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Environment(\.miniboxScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var variantSwitchNS
@@ -300,10 +301,12 @@ public struct MiniBoxVisualMockReviewView: View {
     private let coral = MiniBoxTheme.actionToken(for: .destructive)
     private let neutral = MiniBoxTheme.actionToken(for: .secondary)
     private let positive = MiniBoxTheme.actionToken(for: .positive)
-    private let panel = Color(red: 19/255, green: 22/255, blue: 30/255)
-    private let inset = Color(red: 26/255, green: 30/255, blue: 40/255)
-    private let canvasColor = Color(red: 11/255, green: 13/255, blue: 18/255)
-    private let muted = Color(red: 163/255, green: 172/255, blue: 188/255)
+    private var selection: Color { isGlass ? Color.white.opacity(0.13) : positive.backgroundColor }
+    private var selectedInk: Color { isGlass ? .white : positive.foregroundColor }
+    private var panel: Color { isGlass ? Color.white.opacity(0.05) : Color(red: 19/255, green: 22/255, blue: 30/255) }
+    private var inset: Color { isGlass ? Color.white.opacity(0.085) : Color(red: 26/255, green: 30/255, blue: 40/255) }
+    private var canvasColor: Color { isGlass ? MiniBoxTheme.GlassShell.tintSRGB.color.opacity(0.22) : Color(red: 11/255, green: 13/255, blue: 18/255) }
+    private var muted: Color { isGlass ? Color.white.opacity(0.84) : Color(red: 163/255, green: 172/255, blue: 188/255) }
     private nonisolated static let categories = ["Layout", "Texto", "Fluxo", "Visual"]
 
     public init(mock: MiniBoxVisualMock, selectedVariantID: Binding<String>, pins: Binding<[MiniBoxVisualPin]>,
@@ -362,7 +365,9 @@ public struct MiniBoxVisualMockReviewView: View {
     private var viewport: CGSize { CGSize(width: mock.viewportWidth, height: mock.viewportHeight) }
 
     public var body: some View {
-        let height = min(580, max(380, viewport.height * 0.85))
+        let height = isGlass && !isStageMode
+            ? min(360, max(220, containerWidth * 0.39))
+            : min(580, max(380, viewport.height * 0.85))
         let showsSideRail = rail && containerWidth >= 660
         VStack(spacing: 0) {
             toolbar
@@ -390,8 +395,8 @@ public struct MiniBoxVisualMockReviewView: View {
             if w > 0, w != containerWidth { containerWidth = w }
         }
         .background(panel)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
         .environment(\.colorScheme, .dark)
         .font(scale.font(.callout))
         .foregroundStyle(neutral.foregroundColor)
@@ -433,22 +438,22 @@ public struct MiniBoxVisualMockReviewView: View {
                 let label = variant.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 Button { select(variant.id) } label: {
                     HStack(spacing: 6) {
-                        Text(key).bold().foregroundStyle(active ? mint.backgroundColor : muted)
+                        Text(key).bold().foregroundStyle(active ? (isGlass ? .white : mint.backgroundColor) : muted)
                         if !label.isEmpty && label.uppercased() != key {
-                            Text(label).lineLimit(1).frame(maxWidth: 118, alignment: .leading)
+                            Text(label).fixedSize()
                         }
                         if count > 0 {
                             Text("\(count)").font(scale.font(10, weight: .bold)).monospacedDigit()
                                 .padding(.horizontal, 5).padding(.vertical, 2)
-                                .foregroundStyle(active ? positive.foregroundColor : muted)
-                                .background(active ? positive.backgroundColor : inset, in: Capsule())
+                                .foregroundStyle(active ? selectedInk : muted)
+                                .background(active ? selection : inset, in: Capsule())
                         }
                     }
                     .font(scale.font(12, weight: .semibold))
                     .padding(.horizontal, 10).frame(minWidth: 30, minHeight: scale.controlHeight(30))
                     .background {
                         if active {
-                            Capsule().fill(neutral.backgroundColor)
+                            Capsule().fill(isGlass ? Color.white.opacity(0.14) : neutral.backgroundColor)
                                 .overlay { Capsule().strokeBorder(neutral.borderColor) }
                                 .matchedGeometryEffect(id: "activeVariant", in: variantSwitchNS)
                         }
@@ -476,8 +481,8 @@ public struct MiniBoxVisualMockReviewView: View {
                 } label: {
                     Label(comparison.map { "Comparar \(letter(selected.id)) × \(letter($0.id))" } ?? "Comparar", systemImage: "rectangle.split.2x1")
                         .padding(.horizontal, 10).frame(minHeight: scale.controlHeight(30))
-                        .foregroundStyle(active ? positive.foregroundColor : neutral.foregroundColor)
-                        .background(active ? positive.backgroundColor : inset, in: Capsule())
+                        .foregroundStyle(active ? selectedInk : neutral.foregroundColor)
+                        .background(active ? selection : inset, in: Capsule())
                         .overlay { Capsule().strokeBorder(active ? positive.borderColor : neutral.borderColor) }
                 }
                 .accessibilityAddTraits(active ? .isSelected : [])
@@ -493,8 +498,8 @@ public struct MiniBoxVisualMockReviewView: View {
                 tool("Ajustar", "arrow.down.right.and.arrow.up.left", active: fit) { fit = true }
                 Button("100%") { fit = false }
                     .padding(.horizontal, 7).frame(minHeight: scale.controlHeight(30))
-                    .foregroundStyle(fit ? neutral.foregroundColor : positive.foregroundColor)
-                    .background(fit ? Color.clear : positive.backgroundColor, in: Capsule())
+                    .foregroundStyle(fit ? neutral.foregroundColor : selectedInk)
+                    .background(fit ? Color.clear : selection, in: Capsule())
                     .accessibilityAddTraits(fit ? [] : .isSelected)
             }
             .background(canvasColor, in: Capsule())
@@ -510,11 +515,11 @@ public struct MiniBoxVisualMockReviewView: View {
         Button(action: action) {
             Image(systemName: symbol).font(scale.font(13, weight: .medium))
                 .frame(width: scale.controlHeight(34), height: scale.controlHeight(30))
-                .foregroundStyle(active ? positive.foregroundColor : neutral.foregroundColor)
-                .background(active ? positive.backgroundColor : Color.clear, in: Capsule())
+                .foregroundStyle(active ? selectedInk : neutral.foregroundColor)
+                .background(active ? selection : Color.clear, in: Capsule())
                 .contentShape(Capsule())
         }
-        .help(title).accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
+        .miniBoxTooltip(title, edge: .bottom).accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     @ViewBuilder private var subtitle: some View {
@@ -582,7 +587,7 @@ public struct MiniBoxVisualMockReviewView: View {
         let gap: CGFloat = 12
         let width = max(1, other == nil ? available.width : (available.width - gap) / 2)
         let rawFit = min((width - 24) / viewport.width, (available.height - 24) / viewport.height)
-        let zoom = fit ? max(rawFit, other == nil ? (viewport.width > 960 ? 0.55 : 0.45) : 0.05) : 1
+        let zoom = fit ? max(rawFit, other == nil && !(isGlass && !isStageMode) ? (viewport.width > 960 ? 0.55 : 0.45) : 0.05) : 1
         let size = CGSize(width: viewport.width * zoom, height: viewport.height * zoom)
         return ScrollViewReader { scroll in
             ScrollView([.horizontal, .vertical]) {
@@ -624,8 +629,8 @@ public struct MiniBoxVisualMockReviewView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(neutral.borderColor).allowsHitTesting(false) }
             .id(variant.id)
             .transition(reduceMotion ? .identity : .asymmetric(
                 insertion: .opacity.combined(with: .offset(x: dx)),
@@ -836,7 +841,7 @@ public struct MiniBoxVisualMockReviewView: View {
     private func comment(_ pin: MiniBoxVisualPin) -> some View {
         let parsed = Self.parseCategoryTag(from: pin.note)
         let active = highlighted(pin)
-        let shape = RoundedRectangle(cornerRadius: rail ? 10 : 22)
+        let shape = RoundedRectangle(cornerRadius: rail ? 16 : 22)
         return Button { edit(pin) } label: {
             let layout = rail ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
@@ -872,7 +877,7 @@ public struct MiniBoxVisualMockReviewView: View {
             Image(systemName: "trash").frame(width: 28, height: 28)
                 .foregroundStyle(coral.foregroundColor).contentShape(Rectangle())
         }
-        .accessibilityLabel("Excluir comentário \(pin.number)").help("Excluir comentário")
+        .accessibilityLabel("Excluir comentário \(pin.number)").miniBoxTooltip("Excluir comentário")
     }
 
     private func composer(_ pin: MiniBoxVisualPin) -> some View {
@@ -904,8 +909,8 @@ public struct MiniBoxVisualMockReviewView: View {
             }
             TextField("O que ajustar aqui?", text: $note)
                 .textFieldStyle(.plain).font(scale.font(.body)).focused($focused)
-                .padding(10).background(canvasColor, in: RoundedRectangle(cornerRadius: 7))
-                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(focused ? positive.borderColor : neutral.borderColor) }
+                .padding(10).background(canvasColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(focused ? positive.borderColor : neutral.borderColor) }
                 .onSubmit { save(pin) }
             HStack(spacing: 12) {
                 Spacer()

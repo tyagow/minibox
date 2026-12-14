@@ -289,6 +289,7 @@ extension TickerHUDController {
 }
 
 struct TickerConversationView: View {
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TickerHUDController
@@ -299,7 +300,7 @@ struct TickerConversationView: View {
 
     var body: some View {
         let lines = controller.conversation(item, receipts: true)
-        VStack(alignment: .leading, spacing: metrics.space(14)) {
+        VStack(alignment: .leading, spacing: metrics.space(isGlass ? 10 : 14)) {
             if let key = item.wakeKey, let origin = item.origin {
                 TickerWakePreference(key: key, origin: origin)
             }
@@ -327,7 +328,7 @@ struct TickerConversationView: View {
                             .foregroundStyle(Self.privateAI)
                     }
                     if !liveText.isEmpty {
-                        MiniBoxMarkdownView(markdown: liveText, accent: Self.privateAI)
+                        MiniBoxMarkdownView(markdown: liveText, accent: Self.privateAI, isGlass: isGlass)
                     }
                 }
                 .padding(.trailing, metrics.space(20))
@@ -335,9 +336,11 @@ struct TickerConversationView: View {
         }
         .font(metrics.font(.body)).foregroundStyle(palette.primaryText)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, lines.isEmpty ? 0 : metrics.space(12))
-        .padding(.horizontal, metrics.space(16))
-        .background(RadarGlass.row, in: RoundedRectangle(cornerRadius: metrics.corner(17)))
+        .padding(.vertical, lines.isEmpty ? 0 : metrics.space(isGlass ? 9 : 12))
+        .padding(.horizontal, isGlass ? 0 : metrics.space(16))
+        .overlay(alignment: .top) {
+            if isGlass && !lines.isEmpty { Rectangle().fill(RadarGlass.hairline).frame(height: 0.5) }
+        }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: lines.count)
     }
 
@@ -355,7 +358,7 @@ struct TickerConversationView: View {
             }
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
-            .background(line.isShared ? RadarGlass.amber.opacity(0.16) : .white.opacity(0.1), in: RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous))
+            .background(line.isShared ? RadarGlass.amber.opacity(0.16) : .white.opacity(0.1), in: RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous))
         }
         .padding(.leading, metrics.space(44)).frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -363,7 +366,7 @@ struct TickerConversationView: View {
     private func privateAI(_ line: TickerTalkLine, offersSender: Bool) -> some View {
         VStack(alignment: .leading, spacing: metrics.space(6)) {
             label(line.modelLabel ?? "Sua IA", line.date, Self.privateAI)
-            MiniBoxMarkdownView(markdown: line.text, accent: Self.privateAI)
+            MiniBoxMarkdownView(markdown: line.text, accent: Self.privateAI, isGlass: isGlass)
             if offersSender, item.canReachSender, let question = controller.conversation(item).last(where: { $0.speaker == .user && !$0.isShared })?.text {
                 TickerPill(title: "Enviar pergunta p/ \(item.source)") { controller.askSender(question, about: item) }
                     .help("Manda direto para o worker: “\(question)”").padding(.top, metrics.space(2))

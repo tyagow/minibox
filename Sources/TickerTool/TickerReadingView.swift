@@ -40,6 +40,7 @@ struct TickerReadingView: View {
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     var scrollProxy: ScrollViewProxy? = nil
+    var readingSpace: Namespace.ID?
     var desktop = false
     var suppressDetachedLens: FluidLensKind? = nil
     var suppressDecisionSheet: Bool = false
@@ -48,6 +49,7 @@ struct TickerReadingView: View {
     var onOriginalExpandedChange: ((Bool) -> Void)? = nil
     /// Compact Modo Livre card with little height: the sentence playhead is hidden so its dots never clip.
     var isHeightConstrained: Bool = false
+    @State private var hoveringSummary = false
     @State private var delta: MiniBoxStoryDiff?
     @State private var showUnchanged = false
     @State private var segments: [SentencePlayheadSegment] = []
@@ -300,9 +302,9 @@ struct TickerReadingView: View {
         }
         .padding(.horizontal, metrics.space(12))
         .padding(.vertical, metrics.space(8))
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+            RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
                 .strokeBorder(RadarGlass.metric.opacity(0.25), lineWidth: 0.75)
                 .allowsHitTesting(false)
         )
@@ -425,9 +427,9 @@ struct TickerReadingView: View {
             .padding(.horizontal, metrics.space(12))
             .padding(.vertical, metrics.space(9))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RadarGlass.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+            .background(RadarGlass.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
                     .strokeBorder(RadarGlass.amber.opacity(0.32), lineWidth: 0.75)
                     .allowsHitTesting(false)
             )
@@ -476,7 +478,7 @@ struct TickerReadingView: View {
             }
             .font(metrics.font(.callout))
             .padding(metrics.space(10)).frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.line, in: RoundedRectangle(cornerRadius: metrics.corner(10)))
+            .background(palette.line, in: RoundedRectangle(cornerRadius: metrics.corner(16)))
         }
     }
 
@@ -513,8 +515,8 @@ struct TickerReadingView: View {
             layout {
                 highlights.frame(maxWidth: .infinity, alignment: .leading)
                 if showFullReport {
+                    if isGlass && !sideBySide { Rectangle().fill(RadarGlass.hairline).frame(height: 0.5) }
                     document.frame(maxWidth: .infinity, alignment: .leading)
-                        .radarPanel()
                 }
             }
             attachments
@@ -563,10 +565,14 @@ struct TickerReadingView: View {
     }
 
     private var highlights: some View {
-        VStack(alignment: .leading, spacing: metrics.space(16)) {
-            summary.radarPanel(urgent: reader.placement(item) == .needsYou)
+        VStack(alignment: .leading, spacing: metrics.space(isGlass ? 10 : 16)) {
+            summary
+                .contentShape(Rectangle())
+                .onHover { hoveringSummary = $0 }
+                .animation(.easeOut(duration: 0.14), value: hoveringSummary)
             if layered, let digest = reader.digest(for: item), !digest.points.isEmpty {
-                points(digest).radarPanel()
+                if isGlass { Rectangle().fill(RadarGlass.hairline).frame(height: 0.5) }
+                points(digest)
             }
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 missingRemote2WayNotice
@@ -583,7 +589,7 @@ struct TickerReadingView: View {
                 }
                 reportTools
                 storyHeader
-            }.background(RadarGlass.row, in: RoundedRectangle(cornerRadius: metrics.corner(12)))
+            }
         }
     }
 
@@ -598,23 +604,21 @@ struct TickerReadingView: View {
             if perspective == .sentences, !segments.isEmpty {
                 sentencesLens
             } else {
-                MiniBoxMarkdownView(markdown: richBody, accent: RadarGlass.amber, scrollProxy: scrollProxy)
+                MiniBoxMarkdownView(markdown: richBody, accent: RadarGlass.amber, scrollProxy: scrollProxy, isGlass: isGlass)
             }
             livingVisualCanvasSection
         }
     }
 
     @ViewBuilder private var attachments: some View {
-        VStack(alignment: .leading, spacing: metrics.space(14)) {
-            decisionSheetSection
-            passiveDecisionSection
-            visualMockSection
-            localPrototypeSection
-            if hasVisualOrReadOnlyBlocks {
-                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store,
-                                      section: .evidenceOnly, suppressDetachedLens: suppressDetachedLens)
-            }
-        }.background(RadarGlass.row, in: RoundedRectangle(cornerRadius: metrics.corner(12)))
+        decisionSheetSection
+        passiveDecisionSection
+        visualMockSection
+        localPrototypeSection
+        if hasVisualOrReadOnlyBlocks {
+            TickerDynamicCardView(item: item, style: palette.visualStyle, store: store,
+                                  section: .evidenceOnly, suppressDetachedLens: suppressDetachedLens)
+        }
     }
 
     // MARK: - Voice-to-Lens perspective
@@ -693,7 +697,7 @@ struct TickerReadingView: View {
 
     /// The exact source sentence under the playhead, tinted so the eye finds the proof at once.
     private func proofStrip(_ anchor: SentenceProofAnchor) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
         return HStack(alignment: .top, spacing: metrics.space(10)) {
             Rectangle()
                 .fill(RadarGlass.amber)
@@ -744,8 +748,16 @@ struct TickerReadingView: View {
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
             if !calmAntiSlop {
                 HStack(spacing: metrics.space(8)) {
-                    (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).lineLimit(1)
+                    if isGlass {
+                        let placement = reader.placement(item)
+                        Circle().fill(placement == .needsYou ? RadarGlass.edge : placement.color)
+                            .frame(width: 10, height: 10).radarTransition(item.id, in: readingSpace)
+                    }
+                    (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(palette.tertiaryText).help("#" + item.channel)
+                    if isGlass, let digest, item.streamID == nil {
+                        summaryLabel(digest)
+                    }
                     if item.streamID != nil, item.isAnswerablePendingInteraction {
                         Text("Pede confirmação")
                             .font(metrics.font(10.5, weight: .semibold))
@@ -770,19 +782,26 @@ struct TickerReadingView: View {
                         .foregroundStyle(palette.tertiaryText)
                         .help("Cria uma regra visível em Ajustes → Radar")
                     }
-                    Button { controller.archiveItem(item) } label: { Label("Arquivar", systemImage: "archivebox") }
-                        .foregroundStyle(palette.tertiaryText).help("Arquivar (E)")
+                    if isGlass {
+                        TickerCardSourceTools(controller: controller, item: item)
+                            .opacity(hoveringSummary ? 1 : 0)
+                            .allowsHitTesting(hoveringSummary)
+                            .accessibilityHidden(false)
+                    } else {
+                        Button { controller.archiveItem(item) } label: { Label("Arquivar", systemImage: "archivebox") }
+                            .foregroundStyle(palette.tertiaryText).help("Arquivar (E)")
+                    }
                 }
                 .font(metrics.font(.caption))
             }
             HStack(alignment: .top) {
                 Text(headline)
-                    .font(layered ? metrics.font(MiniBoxTheme.GlassShell.title, weight: .medium, design: controller.config.fontStyle.fontDesign)
+                    .font(layered ? metrics.font(isGlass ? 24 : MiniBoxTheme.GlassShell.title, weight: isGlass ? .bold : .medium, design: controller.config.fontStyle.fontDesign)
                                   : metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
                     .tracking(-0.4)
                     .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Spacer(minLength: 0)
-                TickerCardSourceTools(controller: controller, item: item)
+                if !isGlass { TickerCardSourceTools(controller: controller, item: item) }
             }
             if let digest { brief(digest, headline: headline) }
             else if isQuestion, let reading, reading.sentence != headline {
@@ -837,15 +856,20 @@ struct TickerReadingView: View {
         }
     }
 
+    private func summaryLabel(_ digest: TickerReportDigest) -> some View {
+        Label(digest.byAI ? "Resumo pela sua IA" : "Resumo automático",
+              systemImage: digest.byAI ? "sparkles" : "text.alignleft")
+            .font(metrics.font(isGlass ? .caption : .callout).weight(.medium))
+            .foregroundStyle(palette.tertiaryText)
+            .help(reading?.isPartial == true ? "Sua IA leu o começo e o fim do relatório." : "Resumo da mensagem")
+    }
+
     private func brief(_ digest: TickerReportDigest, headline: String) -> some View {
         VStack(alignment: .leading, spacing: metrics.space(12)) {
-            Label(digest.byAI ? "Resumo pela sua IA" : "Resumo automático",
-                  systemImage: digest.byAI ? "sparkles" : "text.alignleft")
-                .font(metrics.font(.callout).weight(.medium))
-                .foregroundStyle(palette.tertiaryText)
-                .help(reading?.isPartial == true ? "Sua IA leu o começo e o fim do relatório." : "Resumo da mensagem")
+            if !isGlass || calmAntiSlop || item.streamID != nil { summaryLabel(digest) }
             if !digest.sentence.isEmpty, digest.sentence != headline {
                 Text(digest.sentence).font(metrics.font(15)).lineSpacing(metrics.space(2))
+                    .foregroundStyle(isGlass ? RadarGlass.secondary : palette.primaryText)
                     .lineLimit(layered ? nil : 3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             if layered, !digest.metrics.isEmpty {
@@ -858,7 +882,7 @@ struct TickerReadingView: View {
                             Text(fact.name).font(metrics.font(.callout)).foregroundStyle(palette.secondaryText)
                         }
                         .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(7))
-                        .background(palette.raised, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
+                        .background(palette.raised, in: RoundedRectangle(cornerRadius: metrics.corner(16)))
                     }
                 }
             }
@@ -896,8 +920,7 @@ struct TickerReadingView: View {
                             Text(showOriginalMarkdown ? "Recolher" : "Ler tudo")
                         }
                         .foregroundStyle(palette.primaryText)
-                        .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(30))
-                        .background(palette.raised, in: Capsule())
+                        .frame(minHeight: metrics.controlHeight(30))
                     }
                     .buttonStyle(.plain)
                     .help(showOriginalMarkdown ? "Voltar ao resumo" : "Ler a mensagem completa")

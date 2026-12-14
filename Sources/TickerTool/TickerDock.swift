@@ -143,7 +143,7 @@ struct TickerDock: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         } else {
-            status.lineLimit(trailing ? 1 : nil).padding(5).background(RadarGlass.row, in: RoundedRectangle(cornerRadius: 10))
+            status.lineLimit(trailing ? 1 : nil)
                 .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         }
     }
@@ -166,7 +166,7 @@ struct TickerDock: View {
                                     .foregroundStyle(palette.tertiaryText)
                                     .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
                             }
-                            .help("Recolher conversa")
+                            .miniBoxTooltip("Recolher conversa").accessibilityLabel("Recolher conversa")
                         }
                     }
                     if draft.inputText.isEmpty {
@@ -320,7 +320,7 @@ struct TickerDock: View {
         if effectiveTarget == .worker {
             return "Enviar direto para \(item.source)…"
         }
-        return "Pergunte sobre este card…"
+        return isGlass ? "Pergunte aqui…" : "Pergunte sobre este card…"
     }
 
     /// Row 1: field, `Sua IA | agente` toggle, the private model lock, mic and send, on one line.
@@ -370,7 +370,7 @@ struct TickerDock: View {
         }
         .padding(.leading, metrics.space(isGlass ? 16 : 12)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
         .background {
-            if isGlass { shape.fill(RadarGlass.surface) }
+            if isGlass { shape.fill(RadarGlass.smoke) }
             else { shape.fill(palette.canvas.opacity(0.55)) }
         }
         .overlay(shape.strokeBorder(border, lineWidth: isGlass && accent == nil ? 0.75 : 1))
@@ -407,7 +407,7 @@ struct TickerDock: View {
             .symbolRenderingMode(.monochrome)
             .padding(.horizontal, metrics.space(8))
             .frame(minHeight: metrics.controlHeight(24))
-            .background(!selected ? .clear : isGlass ? MiniBoxTheme.GlassShell.selected : palette.raised, in: Capsule())
+            .background(!selected ? .clear : isGlass ? Color.white.opacity(0.12) : palette.raised, in: Capsule())
             .overlay(alignment: .bottom) {
                 if selected { Capsule().fill(color).frame(height: 1.5).padding(.horizontal, metrics.space(8)) }
             }
@@ -535,7 +535,7 @@ struct TickerDock: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Modelo: \(info.label)")
-        .help(info.isCloud
+        .miniBoxTooltip(info.isCloud
               ? "Nuvem · \(info.label). Escolha qual IA responde neste card"
               : "\(info.label). Escolha qual IA responde neste card")
     }
@@ -548,7 +548,7 @@ struct TickerDock: View {
                 .foregroundStyle(isOn || send ? .black : palette.secondaryText)
                 .frame(width: size, height: size)
                 .background(isOn ? color : send ? MiniBoxTheme.GlassShell.send : .white.opacity(0.08), in: Circle()).contentShape(Circle())
-        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+        }.buttonStyle(.plain).miniBoxTooltip(help).accessibilityLabel(help)
     }
 
     private func submit() {
@@ -622,10 +622,11 @@ struct TickerDock: View {
                     }
                     .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(isPlain ? palette.primaryText : token.foregroundColor)
-                    .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(32))
+                    .padding(.horizontal, metrics.space(14))
+                    .frame(minWidth: isGlass ? metrics.space(124) : nil, minHeight: metrics.controlHeight(isGlass ? 38 : 32))
                     .background {
                         if isGlass, isPlain || (!sheetMeta.isIncomplete && action.style != .destructive) {
-                            Capsule().fill(isPlain ? RadarGlass.surface : RadarGlass.pearl)
+                            Capsule().fill(isPlain ? RadarGlass.smoke : RadarGlass.pearl)
                                 .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
                         } else {
                             Capsule().fill(isPlain ? palette.line : token.backgroundColor)

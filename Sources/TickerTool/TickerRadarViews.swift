@@ -21,6 +21,19 @@ private struct RadarPanel: ViewModifier {
 }
 
 extension View {
+    @ViewBuilder func radarPane(_ enabled: Bool) -> some View {
+        if enabled {
+            let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
+            background(RadarGlass.pane, in: shape).clipShape(shape)
+                .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.5).allowsHitTesting(false))
+        } else { self }
+    }
+
+    @ViewBuilder func radarTransition(_ id: UUID, in space: Namespace.ID?) -> some View {
+        if let space { matchedGeometryEffect(id: id, in: space, properties: .position) }
+        else { self }
+    }
+
     func radarPanel(urgent: Bool = false) -> some View { modifier(RadarPanel(urgent: urgent)) }
 }
 
@@ -115,12 +128,11 @@ struct TickerSectionHeader: View {
             withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.86), toggle)
         } label: {
             HStack(spacing: metrics.space(compact ? 7 : 14)) {
-                Image(systemName: "chevron.right").font(metrics.font(compact ? 11 : 14, weight: .bold))
-                    .rotationEffect(.degrees(closed ? 0 : 90))
+                if !compact { chevron }
                 Text(title).font(metrics.font(compact ? 14 : 21, weight: .bold))
                 if !filtered.isEmpty {
                     Text("\(filtered.count)").monospacedDigit().font(metrics.font(compact ? 12 : 15, weight: .semibold))
-                        .padding(.horizontal, 9).padding(.vertical, 3).background(RadarGlass.row, in: Capsule())
+                        .foregroundStyle(RadarGlass.tertiary)
                     if urgent > 0 {
                         Label(compact ? "\(urgent)" : urgent == 1 ? "1 marcada urgente" : "\(urgent) marcadas urgentes",
                               systemImage: "exclamationmark.triangle")
@@ -128,7 +140,9 @@ struct TickerSectionHeader: View {
                             .accessibilityLabel("Marcadas como urgentes pela fonte: \(urgent)")
                     }
                 }
+                if compact { Spacer(minLength: 0); chevron }
             }
+            .padding(.horizontal, compact ? metrics.space(9) : 0)
             .foregroundStyle(filtered.isEmpty ? RadarGlass.primary : RadarGlass.filtered)
             .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
             .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(compact ? 40 : 60), alignment: .leading)
@@ -137,6 +151,11 @@ struct TickerSectionHeader: View {
         .buttonStyle(.plain)
         .accessibilityValue(closed ? "Recolhida" : "Expandida")
     }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right").font(metrics.font(compact ? 11 : 14, weight: .bold))
+            .rotationEffect(.degrees(closed ? 0 : 90))
+    }
 }
 
 struct TickerFilteredSection: View {
@@ -144,6 +163,7 @@ struct TickerFilteredSection: View {
     let palette: TickerHUDPalette
     let items: [TickerItem]
     var compact = false
+    var inSidebar = false
 
     var body: some View {
         TickerSectionHeader(title: "Filtradas", closed: !controller.showFiltered, filtered: items, compact: compact) {
@@ -151,7 +171,7 @@ struct TickerFilteredSection: View {
         }
         if controller.showFiltered {
             ForEach(items) { item in
-                TickerRadarRow(controller: controller, palette: palette, item: item).id(item.id)
+                TickerRadarRow(controller: controller, palette: palette, item: item, layout: inSidebar ? .compact : .standard).id(item.id)
             }
         }
     }
@@ -257,7 +277,7 @@ struct TickerRecapView: View {
             .frame(width: metrics.icon(22), height: metrics.controlHeight(26)).contentShape(Rectangle())
             .onHover { inside in hovered = inside ? item.id : hovered == item.id ? nil : hovered }
             .onTapGesture { controller.open(item) }
-            .help(help).accessibilityLabel(help).accessibilityAddTraits(.isButton)
+            .miniBoxTooltip(help).accessibilityLabel(help).accessibilityAddTraits(.isButton)
     }
 }
 
@@ -358,7 +378,7 @@ struct TickerDecisionBar: View {
             Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
         }
-        .foregroundStyle(palette.secondaryText).opacity(isOn ? 1 : 0.3).disabled(!isOn).help(title).accessibilityLabel(title)
+        .foregroundStyle(palette.secondaryText).opacity(isOn ? 1 : 0.3).disabled(!isOn).miniBoxTooltip(title, edge: .bottom).accessibilityLabel(title)
     }
 }
 
