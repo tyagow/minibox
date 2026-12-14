@@ -25,7 +25,7 @@ enum MobileRadarFixtures {
                 createdAt: updated, updatedAt: updated, isPendingDecision: pending,
                 interactionID: pending ? id.uuidString : nil, roundID: nil, expiresAt: nil, actions: choices,
                 bodyDigest: digest, decisionSheet: nil, visualMock: nil, receiptPhase: nil,
-                canArchive: false, isArchived: false, isRead: read))
+                canArchive: !pending, isArchived: false, isRead: read))
             evidence[id] = MobileEvidence(itemID: id, revision: "1", digest: digest, body: content,
                 sourceLabel: source, capturedAt: updated, conversation: conversation)
         }

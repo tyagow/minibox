@@ -12,21 +12,21 @@ struct MobileReceiptTrack: View {
     let phase: MobileReceiptPhase
 
     var body: some View {
-        HStack(spacing: MobileObsidian.Spacing.xs) {
+        HStack(spacing: Veto.Spacing.xs) {
             switch phase {
             case .failed, .unknown:
                 Label(phase.label, systemImage: phase == .failed ? "xmark.octagon.fill" : "questionmark.circle.fill")
-                    .foregroundStyle(phase == .failed ? MobileObsidian.coral : MobileObsidian.amber)
+                    .foregroundStyle(phase == .failed ? Veto.danger : Veto.amber)
             default:
                 let reached = MobileReceiptPhase.track.firstIndex(of: phase) ?? 0
                 ForEach(Array(MobileReceiptPhase.track.enumerated()), id: \.offset) { index, step in
                     if index > 0 {
                         Rectangle()
-                            .fill(index <= reached ? MobileObsidian.emerald : MobileObsidian.divider)
+                            .fill(index <= reached ? Veto.mint : Veto.divider)
                             .frame(width: 14, height: 2)
                     }
                     Label(step.label, systemImage: index <= reached ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(index <= reached ? MobileObsidian.emerald : MobileObsidian.muted)
+                        .foregroundStyle(index <= reached ? Veto.mint : Veto.mist)
                 }
             }
         }
@@ -42,7 +42,7 @@ struct MobileReceiptTrack: View {
 struct MobileBiometricHoldButton: View {
     let title: String
     let systemImage: String
-    let role: MobileObsidian.ActionRole
+    let role: Veto.ActionRole
     let revision: String
     let requiresHold: Bool
     let isEnabled: Bool
@@ -63,7 +63,7 @@ struct MobileBiometricHoldButton: View {
     @State private var armedPulse = 0
     @State private var size: CGSize = .zero
 
-    init(title: String, systemImage: String = "faceid", role: MobileObsidian.ActionRole = .primaryMint,
+    init(title: String, systemImage: String = "faceid", role: Veto.ActionRole = .primaryMint,
          revision: String, requiresHold: Bool, isEnabled: Bool, summary: String,
          onConfirmed: @escaping @MainActor () async -> MobileRadarStore.SubmitOutcome) {
         self.title = title
@@ -78,7 +78,7 @@ struct MobileBiometricHoldButton: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
             if voiceOver || !requiresHold {
                 tapButton
             } else {
@@ -87,7 +87,7 @@ struct MobileBiometricHoldButton: View {
             switch outcome {
             case .receipt(let phase)?: MobileReceiptTrack(phase: phase)
             case .refused(let reason)?:
-                Text(reason).font(.footnote).foregroundStyle(MobileObsidian.amber)
+                Text(reason).font(.footnote).foregroundStyle(Veto.amber)
             case nil: EmptyView()
             }
         }
@@ -132,7 +132,7 @@ struct MobileBiometricHoldButton: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(DuskButtonStyle(primary: role == .primaryMint || role == .primary))
+        .buttonStyle(VetoButtonStyle(primary: role == .primaryMint || role == .primary))
         .disabled(!isEnabled || busy)
         .accessibilityHint(requiresHold ? "Abre uma confirmação separada e depois pede a biometria" : "Pede a biometria e envia uma vez")
     }
@@ -140,17 +140,17 @@ struct MobileBiometricHoldButton: View {
     /// High-impact path: continuous 850 ms hold with a progress fill, then Face ID.
     private var holdBar: some View {
         ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous)
-                .fill(MobileObsidian.ActionRole.secondary.surface)
+            RoundedRectangle(cornerRadius: Veto.Radius.sm, style: .continuous)
+                .fill(Veto.ActionRole.secondary.surface)
             GeometryReader { proxy in
-                RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous)
+                RoundedRectangle(cornerRadius: Veto.Radius.sm, style: .continuous)
                     .fill(role.surface)
                     .frame(width: proxy.size.width * progress)
                     .animation(reduceMotion ? nil : .linear(duration: 0.016), value: progress)
             }
             // The label is drawn twice: light ink over the empty track, the role's own ink clipped to
             // the filled part, so every glyph keeps its measured contrast while the fill passes under it.
-            holdLabel.foregroundStyle(MobileObsidian.ink)
+            holdLabel.foregroundStyle(Veto.ink)
             holdLabel.foregroundStyle(role.ink)
                 .mask(alignment: .leading) {
                     Rectangle().frame(width: size.width * progress)
@@ -158,8 +158,8 @@ struct MobileBiometricHoldButton: View {
                 .accessibilityHidden(true)
         }
         .frame(minHeight: 56)
-        .overlay(RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous)
-            .strokeBorder(role.border == .clear ? MobileObsidian.hairline : role.border, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Veto.Radius.sm, style: .continuous)
+            .strokeBorder(role.border == .clear ? Veto.hairline : role.border, lineWidth: 1))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .contentShape(Rectangle())
         .opacity(isEnabled ? 1 : 0.5)
@@ -186,9 +186,9 @@ struct MobileBiometricHoldButton: View {
     }
 
     private var holdLabel: some View {
-        HStack(spacing: MobileObsidian.Spacing.sm) {
+        HStack(spacing: Veto.Spacing.sm) {
             if busy {
-                ProgressView().tint(MobileObsidian.ink)
+                ProgressView().tint(Veto.ink)
             } else {
                 Image(systemName: progress > 0 ? systemImage : "hand.tap")
             }
@@ -197,7 +197,7 @@ struct MobileBiometricHoldButton: View {
                 .minimumScaleFactor(0.85)
         }
         .font(.subheadline.weight(.semibold))
-        .padding(.horizontal, MobileObsidian.Spacing.md)
+        .padding(.horizontal, Veto.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -268,12 +268,12 @@ struct MobileDecisionSheetSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.md) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xxs) {
-                    Text(sheet.title).font(.headline).foregroundStyle(MobileObsidian.ink)
+                VStack(alignment: .leading, spacing: Veto.Spacing.xxs) {
+                    Text(sheet.title).font(.headline).foregroundStyle(Veto.ink)
                     if let summary = sheet.summary {
-                        Text(summary).font(.subheadline).foregroundStyle(MobileObsidian.muted)
+                        Text(summary).font(.subheadline).foregroundStyle(Veto.mist)
                     }
                 }
                 Spacer()
@@ -286,7 +286,7 @@ struct MobileDecisionSheetSection: View {
             if mode == .one {
                 oneAtATime
             } else {
-                VStack(spacing: MobileObsidian.Spacing.md) {
+                VStack(spacing: Veto.Spacing.md) {
                     ForEach(sheet.items) { item in
                         MobileDecisionItemCard(item: item, choice: binding(for: item))
                     }
@@ -296,7 +296,7 @@ struct MobileDecisionSheetSection: View {
             if card.revision != frozenRevision, frozenRevision != nil {
                 HStack {
                     Label("O item mudou desde que você abriu.", systemImage: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(MobileObsidian.amber)
+                        .foregroundStyle(Veto.amber)
                     Spacer()
                     Button("Revisar de novo") { frozenRevision = card.revision }
                         .buttonStyle(MobileActionButtonStyle(.warning))
@@ -306,7 +306,7 @@ struct MobileDecisionSheetSection: View {
 
             submitBar
             if let draftWarning {
-                Text(draftWarning).font(.footnote).foregroundStyle(MobileObsidian.amber)
+                Text(draftWarning).font(.footnote).foregroundStyle(Veto.amber)
             }
         }
         .task(id: card.id) { await restore() }
@@ -320,14 +320,14 @@ struct MobileDecisionSheetSection: View {
     // MARK: One at a time
 
     private var oneAtATime: some View {
-        VStack(spacing: MobileObsidian.Spacing.sm) {
+        VStack(spacing: Veto.Spacing.sm) {
             if sheet.items.indices.contains(index) {
                 MobileDecisionItemCard(item: sheet.items[index], choice: binding(for: sheet.items[index]))
                     .id(sheet.items[index].id)
             }
             HStack(spacing: 0) {
                 Button { index = max(index - 1, 0) } label: {
-                    Image(systemName: "chevron.left").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                    Image(systemName: "chevron.left").frame(width: Veto.minTouch, height: Veto.minTouch)
                 }
                 .disabled(index == 0)
                 .accessibilityLabel("Decisão anterior")
@@ -337,7 +337,7 @@ struct MobileDecisionSheetSection: View {
                         ForEach(Array(sheet.items.enumerated()), id: \.element.id) { position, item in
                             Button { index = position } label: {
                                 dot(answered: choices[item.id] != nil, current: position == index, high: item.isHighStakes)
-                                    .frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                                    .frame(width: Veto.minTouch, height: Veto.minTouch)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -349,12 +349,12 @@ struct MobileDecisionSheetSection: View {
                 .defaultScrollAnchor(.center)
                 Spacer(minLength: 0)
                 Button { index = min(index + 1, sheet.items.count - 1) } label: {
-                    Image(systemName: "chevron.right").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                    Image(systemName: "chevron.right").frame(width: Veto.minTouch, height: Veto.minTouch)
                 }
                 .disabled(index >= sheet.items.count - 1)
                 .accessibilityLabel("Próxima decisão")
             }
-            .foregroundStyle(MobileObsidian.ink)
+            .foregroundStyle(Veto.ink)
         }
         .accessibilityAdjustableAction { direction in
             switch direction {
@@ -368,11 +368,11 @@ struct MobileDecisionSheetSection: View {
     private func dot(answered: Bool, current: Bool, high: Bool) -> some View {
         ZStack {
             Circle()
-                .fill(answered ? MobileObsidian.emerald : Color.clear)
-                .overlay(Circle().strokeBorder(high && !answered ? MobileObsidian.amber : MobileObsidian.muted, lineWidth: 1.5))
+                .fill(answered ? Veto.mint : Color.clear)
+                .overlay(Circle().strokeBorder(high && !answered ? Veto.amber : Veto.mist, lineWidth: 1.5))
                 .frame(width: 10, height: 10)
             if current {
-                Circle().strokeBorder(MobileObsidian.ink, lineWidth: 2).frame(width: 18, height: 18)
+                Circle().strokeBorder(Veto.ink, lineWidth: 2).frame(width: 18, height: 18)
             }
         }
     }
@@ -386,18 +386,18 @@ struct MobileDecisionSheetSection: View {
         let requiresHold = MobileDecisionSelection.requiresHold(choices, for: sheet) || (action?.requiresHold ?? false)
         let fresh = frozenRevision == card.revision
         let enabled = complete && fresh && store.canDecide && action != nil
-        return VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
+        return VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
             if !complete {
                 Text(missing > 0 ? "Faltam \(missing) resposta(s). Itens de alto impacto nunca vêm marcados."
                                  : "Escreva a nota de cada “Mudar…”.")
                     .font(.footnote)
-                    .foregroundStyle(MobileObsidian.muted)
+                    .foregroundStyle(Veto.mist)
             } else if action == nil {
-                Text("O Mac não liberou envio para este card.").font(.footnote).foregroundStyle(MobileObsidian.muted)
+                Text("O Mac não liberou envio para este card.").font(.footnote).foregroundStyle(Veto.mist)
             } else if !store.canDecide {
                 Text(store.decisionUnavailableReason)
                     .font(.footnote)
-                    .foregroundStyle(Dusk.secondary)
+                    .foregroundStyle(Veto.pearl)
             }
             MobileBiometricHoldButton(
                 title: "Enviar \(sheet.items.count) respostas",
@@ -453,50 +453,50 @@ struct MobileDecisionItemCard: View {
     @FocusState private var noteFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: MobileObsidian.Spacing.xs) {
-                Text(item.id).font(.caption.weight(.bold).monospaced()).foregroundStyle(MobileObsidian.muted)
+        VStack(alignment: .leading, spacing: Veto.Spacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: Veto.Spacing.xs) {
+                Text(item.id).font(.caption.weight(.bold).monospaced()).foregroundStyle(Veto.mist)
                 if item.isHighStakes {
                     MobilePill("Alto impacto · escolha explícita", systemImage: "exclamationmark.shield", role: .warning)
                 }
             }
-            Text(item.title).font(.headline).foregroundStyle(MobileObsidian.ink)
-            Text("Recomendação: \(item.recommendation)").font(.subheadline).foregroundStyle(MobileObsidian.ink)
+            Text(item.title).font(.headline).foregroundStyle(Veto.ink)
+            Text("Recomendação: \(item.recommendation)").font(.subheadline).foregroundStyle(Veto.ink)
             if let meaning = item.meaning {
-                Text(meaning).font(.subheadline).foregroundStyle(MobileObsidian.muted)
+                Text(meaning).font(.subheadline).foregroundStyle(Veto.mist)
             }
             if let ifAccept = item.ifAccept {
-                consequence("Se aceitar", ifAccept, color: MobileObsidian.emerald)
+                consequence("Se aceitar", ifAccept, color: Veto.mint)
             }
             if let ifOpposite = item.ifOpposite {
-                consequence("Se oposto", ifOpposite, color: MobileObsidian.coral)
+                consequence("Se oposto", ifOpposite, color: Veto.danger)
             }
             if !item.evidence.isEmpty {
-                VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xxs) {
+                VStack(alignment: .leading, spacing: Veto.Spacing.xxs) {
                     ForEach(Array(item.evidence.enumerated()), id: \.offset) { _, line in
                         Label(line, systemImage: "doc.text.magnifyingglass")
                             .font(.footnote)
-                            .foregroundStyle(MobileObsidian.muted)
+                            .foregroundStyle(Veto.mist)
                     }
                 }
             }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: MobileObsidian.Spacing.xs) { answerButtons }
-                VStack(spacing: MobileObsidian.Spacing.xs) { answerButtons }
+                HStack(spacing: Veto.Spacing.xs) { answerButtons }
+                VStack(spacing: Veto.Spacing.xs) { answerButtons }
             }
             if editingNote || choice?.note != nil {
                 TextField("O que mudar?", text: $note, axis: .vertical)
                     .lineLimit(2...5)
                     .focused($noteFocused)
-                    .padding(MobileObsidian.Spacing.sm)
-                    .frame(minHeight: MobileObsidian.minTouch)
-                    .duskGlass()
-                    .foregroundStyle(MobileObsidian.ink)
+                    .padding(Veto.Spacing.sm)
+                    .frame(minHeight: Veto.minTouch)
+                    .vetoGlass()
+                    .foregroundStyle(Veto.ink)
                     .onChange(of: note) { _, text in choice = .change(note: text) }
                     .submitLabel(.done)
             }
         }
-        .padding(MobileObsidian.Spacing.md)
+        .padding(Veto.Spacing.md)
         .mobileCardSurface()
         .onAppear { note = choice?.note ?? "" }
     }
@@ -527,9 +527,9 @@ struct MobileDecisionItemCard: View {
     }
 
     private func consequence(_ title: String, _ text: String, color: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: MobileObsidian.Spacing.xs) {
+        HStack(alignment: .firstTextBaseline, spacing: Veto.Spacing.xs) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(color)
-            Text(text).font(.subheadline).foregroundStyle(MobileObsidian.ink)
+            Text(text).font(.subheadline).foregroundStyle(Veto.ink)
         }
     }
 }
@@ -547,16 +547,16 @@ struct MobileDecisionPanel: View {
     @State private var frozenRevision: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+        VStack(alignment: .leading, spacing: Veto.Spacing.sm) {
             if actions.contains(where: \.requiresInput) {
                 HStack(alignment: .bottom, spacing: 0) {
-                    TextField("Resposta", text: $inputText, prompt: Text("Resposta").foregroundColor(Dusk.secondary), axis: .vertical)
+                    TextField("Resposta", text: $inputText, prompt: Text("Resposta").foregroundColor(Veto.pearl), axis: .vertical)
                         .accessibilityLabel("Sua resposta para \(card.source)")
                         .focused($writing)
                         .onAppear { writing = true }
                         .lineLimit(1...4)
-                        .padding(MobileObsidian.Spacing.sm)
-                        .frame(minHeight: MobileObsidian.minTouch)
+                        .padding(Veto.Spacing.sm)
+                        .frame(minHeight: Veto.minTouch)
                     if writing {
                         Button { writing = false } label: {
                             Image(systemName: "keyboard.chevron.compact.down")
@@ -566,13 +566,13 @@ struct MobileDecisionPanel: View {
                         .accessibilityLabel("Ocultar teclado")
                     }
                 }
-                .duskGlass()
-                .foregroundStyle(MobileObsidian.ink)
+                .vetoGlass()
+                .foregroundStyle(Veto.ink)
             }
             if !store.canDecide {
                 Text(store.decisionUnavailableReason)
                     .font(.footnote)
-                    .foregroundStyle(Dusk.secondary)
+                    .foregroundStyle(Veto.pearl)
             }
             ForEach(actions) { action in
                 let needsText = action.requiresInput && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -592,7 +592,7 @@ struct MobileDecisionPanel: View {
                     }
                 )
                 if proofMissing {
-                    Text("Prova ausente ou desatualizada: ação bloqueada.").font(.footnote).foregroundStyle(MobileObsidian.amber)
+                    Text("Prova ausente ou desatualizada: ação bloqueada.").font(.footnote).foregroundStyle(Veto.amber)
                 }
             }
             if let receipt = store.receipts[card.id] {
@@ -602,7 +602,7 @@ struct MobileDecisionPanel: View {
         .task(id: card.id) { frozenRevision = card.revision }
     }
 
-    static func role(for action: MobileRadarAction) -> MobileObsidian.ActionRole {
+    static func role(for action: MobileRadarAction) -> Veto.ActionRole {
         switch action.role {
         case .primary: action.requiresHold ? .primary : .primaryMint
         case .secondary: .secondary
@@ -624,7 +624,7 @@ struct MobileReviewButtons: View {
         if card.decisionSheet != nil || card.visualMock != nil || card.actions.isEmpty
             || (!grid && card.actions.count > 2) || card.actions.contains(where: { $0.label.count > 24 }) {
             Button("Revisar") { review(nil) }
-                .buttonStyle(DuskButtonStyle(primary: true, compact: compact))
+                .buttonStyle(VetoButtonStyle(primary: true, compact: compact))
         } else if grid {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) { choices }
         } else if compact || type.isAccessibilitySize {
@@ -637,7 +637,7 @@ struct MobileReviewButtons: View {
     private var choices: some View {
         ForEach(card.actions) { action in
             Button(action.label) { review(action) }
-                .buttonStyle(DuskButtonStyle(primary: action.role == .primary, compact: compact))
+                .buttonStyle(VetoButtonStyle(primary: action.role == .primary, compact: compact))
                 .accessibilityHint("Abre a revisão antes de confirmar")
         }
     }

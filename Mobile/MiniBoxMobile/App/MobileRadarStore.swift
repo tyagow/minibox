@@ -34,6 +34,12 @@ public final class MobileRadarStore {
 
     public var selectedID: UUID?
     public var theaterMode = false
+    /// The 5 s "Arquivado · Desfazer" window. The card is hidden locally and committed when it ends.
+    public private(set) var archiveUndo: MobileArchiveUndo?
+    /// A short notice in the same place as the undo bar (for example why an item cannot be archived).
+    public private(set) var notice: String?
+    /// Where a tapped notification asked the app to go. The phone shell consumes it once.
+    public var route: MobileRoute?
 
     // MARK: Dependencies
 
@@ -57,6 +63,13 @@ public final class MobileRadarStore {
     /// Foreground scenes (iPad can show several windows). One stream serves all of them.
     private var foregroundScenes: Set<UUID> = []
     public let liveActivity = MobileLiveActivityController()
+    public let notifications = MobileNotificationCenter()
+    private var archiveTimer: Task<Void, Never>?
+    private var noticeTimer: Task<Void, Never>?
+    /// An "Arquivar" notification button waits here until the Mac snapshot enables writes.
+    private(set) var queuedArchive: UUID?
+    /// Tests shorten the undo window.
+    var archiveUndoWindow: TimeInterval = MobileArchiveUndo.window
 
     #if DEBUG
     let fixtureMode: Bool
@@ -244,8 +257,14 @@ public final class MobileRadarStore {
 
     public func sceneLeftForeground(_ sceneID: UUID) {
         foregroundScenes.remove(sceneID)
-        if foregroundScenes.isEmpty { deactivate() }
+        if foregroundScenes.isEmpty {
+            // Leaving the app ends the undo window: the archive Tiago saw is the archive that happens.
+            commitArchiveNow()
+            deactivate()
+        }
     }
+
+    var isInForeground: Bool { !foregroundScenes.isEmpty }
 
     /// Prefetches evidence for the cards next to the selection, so proof is ready offline.
     public func prefetchAround(_ id: UUID?) {
@@ -429,6 +448,7 @@ public final class MobileRadarStore {
                 connection = .reconnecting(attempt: 1)
             }
             apply(next)
+            runQueuedArchive()
         } catch {
             guard self.stream === stream, connection != .unauthorized else { return }
             handle(MobileHubError.connectionError(error))
@@ -439,7 +459,9 @@ public final class MobileRadarStore {
         // Drop an older result that raced a newer one.
         guard next.serverTime >= board.serverTime || board.cursor.isEmpty else { return }
         let previousIDs = Set(board.active.map(\.id))
+        let fresh = MobileNotificationPlan.newItems(previous: board, next: next)
         board = next
+        if !isInForeground, !fresh.isEmpty { notifications.post(fresh) }
         lastAppliedAt = .now
         newSinceSelection += next.active.filter { !previousIDs.contains($0.id) }.count
         // Evidence and scenes for a changed revision are discarded.
@@ -536,10 +558,131 @@ public final class MobileRadarStore {
 
     // MARK: Archive
 
-    /// Explicit archive or restore. Excludes pending decisions; needs a live, reconciled connection.
+    /// Archive with a 5 s undo: the card leaves the list at once, the Mac is told when the window ends.
+    /// Returns false (and says why in `notice`) when the Mac would refuse.
+    @discardableResult
+    public func archive(_ card: MobileRadarCard) -> Bool {
+        guard MobileThumbActions.archive(for: card) != nil else {
+            show(notice: MobileThumbActions.archiveRefusal(for: card))
+            return false
+        }
+        guard canArchiveNow else {
+            show(notice: "Arquivar exige conexão com o Mac.")
+            return false
+        }
+        commitArchiveNow()
+        notice = nil
+        pendingArchive.insert(card.id)
+        let undo = MobileArchiveUndo(card: card, window: archiveUndoWindow)
+        archiveUndo = undo
+        let window = archiveUndoWindow
+        archiveTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(window)) } catch { return }
+            guard let self, self.archiveUndo?.id == undo.id else { return }
+            self.archiveUndo = nil
+            await self.commitArchive(card)
+        }
+        return true
+    }
+
+    /// "Desfazer": the card comes back where it was. Nothing was sent to the Mac.
+    public func undoArchive() {
+        guard let undo = archiveUndo else { return }
+        archiveTimer?.cancel()
+        archiveTimer = nil
+        archiveUndo = nil
+        pendingArchive.remove(undo.card.id)
+    }
+
+    /// Ends the undo window now (app leaves the foreground, or a second archive starts).
+    public func commitArchiveNow() {
+        guard let undo = archiveUndo else { return }
+        archiveTimer?.cancel()
+        archiveTimer = nil
+        archiveUndo = nil
+        Task { await commitArchive(undo.card) }
+    }
+
+    private var canArchiveNow: Bool {
+        #if DEBUG
+        if fixtureMode { return true }
+        #endif
+        return writesEnabled && pairing?.allows(.archiveWrite) == true && client != nil
+    }
+
+    private func commitArchive(_ card: MobileRadarCard) async {
+        #if DEBUG
+        if fixtureMode {
+            board = MobileBoard(active: board.active.filter { $0.id != card.id }, archived: [card] + board.archived,
+                                activeAgents: board.activeAgents, serverTime: board.serverTime, cursor: board.cursor)
+            pendingArchive.remove(card.id)
+            return
+        }
+        #endif
+        guard let client else {
+            pendingArchive.remove(card.id)
+            banner = "Arquivar exige conexão com o Mac."
+            return
+        }
+        do {
+            if let committed = try await client.setArchived(true, itemID: card.id, revision: card.revision,
+                                                            operationID: UUID()) {
+                apply(committed)
+            } else {
+                requestRefresh()
+            }
+            notifications.clear(card.id)
+        } catch let error as MobileHubError {
+            banner = error == .conflict ? "O item mudou no Mac e voltou para o Radar." : error.message
+            if error == .conflict { requestRefresh() }
+        } catch {
+            banner = MobileHubError.transport("").message
+        }
+        pendingArchive.remove(card.id)
+    }
+
+    private func show(notice text: String) {
+        notice = text
+        noticeTimer?.cancel()
+        noticeTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if self?.notice == text { self?.notice = nil }
+        }
+    }
+
+    public func dismissNotice() { notice = nil }
+
+    // MARK: Notification routes
+
+    /// A tapped notification or one of its buttons. Nothing here commits a decision.
+    public func handle(_ response: MobileNotificationPlan.Response) {
+        switch response {
+        case .open(let id):
+            selectedID = id
+            route = MobileRoute(cardID: id, intent: .open)
+        case .archive(let id):
+            queuedArchive = id
+            runQueuedArchive()
+        case .choose(let id, let label):
+            selectedID = id
+            let action = board.active.first { $0.id == id }?.actions.first { $0.label == label }
+            route = MobileRoute(cardID: id, intent: .review(actionID: action?.id))
+        }
+    }
+
+    /// Runs a notification's "Arquivar" once the card is on the board and writes are allowed; the undo bar shows it.
+    func runQueuedArchive() {
+        guard let id = queuedArchive, let card = board.active.first(where: { $0.id == id }) else { return }
+        guard canArchiveNow else { return }
+        queuedArchive = nil
+        archive(card)
+    }
+
+    /// Explicit restore from the archive list (archiving goes through `archive(_:)` and its undo window).
     public func setArchived(_ archived: Bool, card: MobileRadarCard) async {
-        guard card.canArchive, !card.isPendingDecision else {
-            banner = "Decisões abertas não podem ser arquivadas."
+        let allowed = archived ? (card.canArchive && !card.isPendingDecision) : card.isArchived
+        guard allowed else {
+            banner = archived ? MobileThumbActions.archiveRefusal(for: card) : "Este item não está arquivado."
             return
         }
         guard writesEnabled, pairing?.allows(.archiveWrite) == true, let client else {
@@ -810,4 +953,11 @@ public final class MobileRadarStore {
         scenes[cardID] = history
         return nil
     }
+}
+
+/// Where the phone shell should go next: an opened card, optionally with one decision choice under review.
+public struct MobileRoute: Equatable, Identifiable, Sendable {
+    public let id = UUID()
+    public let cardID: UUID
+    public let intent: MobileThumbIntent
 }
