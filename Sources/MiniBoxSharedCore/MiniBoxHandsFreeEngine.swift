@@ -87,6 +87,22 @@ public struct WhisperBriefScript: Equatable, Sendable {
     public let text: String
     public let wordCount: Int
     public let estimatedDurationSeconds: Double
+
+    public init(text: String, wordCount: Int, estimatedDurationSeconds: Double) {
+        self.text = text
+        self.wordCount = wordCount
+        self.estimatedDurationSeconds = estimatedDurationSeconds
+    }
+
+    /// Counts the words and estimates the reading time at 3.2 words a second, plus short pauses at punctuation.
+    public init(speaking text: String) {
+        let tokens = text.split(whereSeparator: \.isWhitespace)
+        let pauses = tokens.reduce(0.0) { sum, token in
+            sum + (".!?…".contains(token.last!) ? 0.2 : ",:;".contains(token.last!) ? 0.1 : 0)
+        }
+        self.init(text: tokens.joined(separator: " "), wordCount: tokens.count,
+                  estimatedDurationSeconds: Double(tokens.count) / 3.2 + pauses)
+    }
 }
 
 public enum AudioBriefWhisperComposer {

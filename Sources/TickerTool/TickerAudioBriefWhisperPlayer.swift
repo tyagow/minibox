@@ -5,7 +5,7 @@ import Observation
 
 // MARK: - Speech Engine Abstraction
 
-/// Main-actor speech backend for the opt-in 6-second AudioBrief Whisper (`⌘⇧A`).
+/// Main-actor speech backend for "Ouvir resumo" (`⌘⇧A`).
 /// Production reads through `MiniBoxVoice.shared`, the one voice chosen in Ajustes › Voz;
 /// tests inject `SilentWhisperSpeechEngine`.
 @MainActor
@@ -134,8 +134,10 @@ public final class SharedVoiceWhisperSpeechEngine: WhisperSpeechEngine {
 
 // MARK: - Ticker AudioBrief Whisper Player (`⌘⇧A`)
 
-/// Opt-in, 6-second AudioBrief Whisper player for Radar cards (`⌘⇧A`), read with the voice of Ajustes › Voz.
-/// Never speaks automatically on arrival — only on explicit `toggleWhisper(for:)`, and cancels instantly on toggle, Esc, keydown, click, or window hide.
+/// "Ouvir resumo" (`⌘⇧A`): a 20 to 40 second spoken brief of a Radar card, read with the voice of Ajustes › Voz.
+/// It says what happened, the numbers that matter, the risk and what Tiago must do, grounded on the private AI.
+/// Never speaks automatically on arrival — only on explicit `toggleWhisper(for:)`, and cancels instantly on toggle,
+/// Esc, keydown, click, or window hide.
 @MainActor
 @Observable
 public final class TickerAudioBriefWhisperPlayer {
@@ -151,7 +153,10 @@ public final class TickerAudioBriefWhisperPlayer {
 
     public private(set) var phase: WhisperPlaybackPhase = .idle
     public private(set) var activeItemID: UUID?
+    /// The part being read now: the whole brief, its opening, or the rest after the opening.
     public private(set) var lastScript: WhisperBriefScript?
+    /// Everything read aloud for the current card so far.
+    public private(set) var spokenText: String = ""
     public private(set) var lastStartLatencyMs: Double?
     public private(set) var lastCancelLatencyMs: Double?
     /// Why the last card was not read. Shown to the user; never hidden behind another voice.
@@ -173,8 +178,31 @@ public final class TickerAudioBriefWhisperPlayer {
 
     public let language: String
 
+    /// Where readings and private-AI briefs come from. `nil` means `TickerReader.shared`.
+    @ObservationIgnored var briefSource: (any TickerSpokenBriefSource)?
+    /// Reports up to this size are read into the brief before speaking; longer ones after the opening starts.
+    static let parseBeforeSpeakingLimit = 4_000
+    /// How long the voice waits, after the opening, for the private AI before it reads the grounded rest.
+    @ObservationIgnored var continuationWait: Duration = .seconds(4)
+
     @ObservationIgnored private var stateMachine = WhisperBriefStateMachine()
     @ObservationIgnored let engine: any WhisperSpeechEngine
+    @ObservationIgnored private var session: Session?
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var waitTask: Task<Void, Never>?
+
+    /// A card read in two parts: the opening at once, then the private AI's rest (or the grounded rest).
+    private struct Session {
+        enum Stage { case opening, waiting, rest }
+        let itemID: UUID
+        let generation: UInt64
+        let opening: String
+        /// The grounded rest, built only when it is needed: parsing a long report must not delay the first word.
+        let fallback: @MainActor () -> String
+        var aiBrief: TickerSpokenBrief?
+        var aiDone = false
+        var stage = Stage.opening
+    }
 
     public init(
         engine: (any WhisperSpeechEngine)? = nil,
@@ -195,8 +223,11 @@ public final class TickerAudioBriefWhisperPlayer {
     }
 
     /// `⌘⇧A` entry point.
-    /// - If currently preparing or speaking: cancels immediately (`< 5ms`) and returns `nil`.
-    /// - Otherwise composes a grounded `<= 22`-word / `<= 6.0s` PT-BR brief and speaks it immediately (`< 120ms`).
+    /// - If currently preparing or speaking: cancels immediately and returns `nil`.
+    /// - With the private AI's brief already written for this content: reads it whole at once.
+    /// - With the private AI available: reads the opening (source, headline, the reading's sentence) at once, asks
+    ///   the AI for the rest from the whole card, and reads it when the opening ends.
+    /// - Without the AI: reads the brief built from the reading, the report, the numbers and the choices.
     @discardableResult
     public func toggleWhisper(
         for item: TickerItem,
@@ -210,22 +241,62 @@ public final class TickerAudioBriefWhisperPlayer {
 
         let startedAt = CFAbsoluteTimeGetCurrent()
         let itemKey = item.id.uuidString
+        generation &+= 1
+        session = nil
+        waitTask?.cancel()
 
         stateMachine.toggle(itemID: itemKey)
         phase = stateMachine.phase
         activeItemID = item.id
 
-        let input = Self.makeBriefInput(for: item, needsYou: needsYou, deltaOverride: deltaOverride)
-        guard let script = Self.composeGroundedScript(for: input, fallbackHeadline: item.text) else {
+        let source = briefSource ?? TickerReader.shared
+        let resolvedNeedsYou = needsYou ?? item.hasPendingInteraction
+        let reading = source.reading(for: item)
+        let ready = source.cachedDigest(for: item)
+        let delta = deltaOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let grounded: @MainActor () -> TickerSpokenBrief = { [weak source] in
+            var brief = TickerSpokenBriefComposer.grounded(item: item, reading: reading, digest: ready ?? source?.digest(for: item),
+                                                           needsYou: resolvedNeedsYou)
+            if !delta.isEmpty { brief.happened = TickerSpokenBriefComposer.sentence(delta) + " " + brief.happened }
+            return brief
+        }
+        // A long report whose extract is not built yet is parsed after the first words, never before them.
+        let reportSize = (item.details?.utf8.count ?? 0) + (item.fullContent?.utf8.count ?? 0)
+        let parsesLater = ready == nil && reportSize > Self.parseBeforeSpeakingLimit
+
+        let text: String
+        if let cached = source.spokenBrief(for: item) {
+            text = TickerSpokenBriefComposer.fullScript(cached, item: item, needsYou: resolvedNeedsYou)
+        } else if source.canComposeSpokenBrief || parsesLater {
+            let opening = TickerSpokenBriefComposer.opening(item: item, reading: reading, digest: ready, needsYou: resolvedNeedsYou)
+            text = opening
+            let current = generation
+            session = Session(itemID: item.id, generation: current, opening: opening,
+                              fallback: { TickerSpokenBriefComposer.continuation(grounded(), after: opening) },
+                              aiDone: !source.canComposeSpokenBrief)
+            if source.canComposeSpokenBrief {
+                Task { [weak self, weak source] in
+                    let brief = await source?.composeSpokenBrief(item, needsYou: resolvedNeedsYou)
+                    self?.aiFinished(brief, generation: current)
+                }
+            }
+        } else {
+            text = TickerSpokenBriefComposer.fullScript(grounded(), item: item, needsYou: resolvedNeedsYou)
+        }
+
+        let script = WhisperBriefScript(speaking: text)
+        guard script.wordCount > 0 else {
             stateMachine.cancel()
             phase = stateMachine.phase
             activeItemID = nil
+            session = nil
             return nil
         }
 
         stateMachine.speak(itemID: itemKey, script: script)
         phase = stateMachine.phase
         lastScript = script
+        spokenText = script.text
         lastFailure = nil
 
         engine.speak(text: script.text, itemID: item.id, language: language)
@@ -234,9 +305,14 @@ public final class TickerAudioBriefWhisperPlayer {
     }
 
     /// Instant cancellation hook for Esc, keydown, click, or window hide.
+    /// The private AI keeps writing in the background, so the next "Ouvir resumo" of this card reads it at once.
     public func cancelImmediately() {
         let startedAt = CFAbsoluteTimeGetCurrent()
         let wasActive = isActive
+        generation &+= 1
+        session = nil
+        waitTask?.cancel()
+        waitTask = nil
         if wasActive {
             stateMachine.cancel()
             phase = stateMachine.phase
@@ -248,104 +324,67 @@ public final class TickerAudioBriefWhisperPlayer {
         }
     }
 
-    /// Builds a grounded `WhisperBriefInput` from a `TickerItem` using only verbatim source fields.
-    public static func makeBriefInput(
-        for item: TickerItem,
-        needsYou: Bool? = nil,
-        deltaOverride: String? = nil
-    ) -> WhisperBriefInput {
-        let resolvedSource = (item.authenticatedSource ?? item.source)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let source = resolvedSource.isEmpty ? "Radar" : resolvedSource
-        let resolvedNeedsYou = needsYou ?? item.hasPendingInteraction
+    // MARK: Two-part reading
 
-        let choices: [String]
-        if resolvedNeedsYou, let actions = item.interaction?.actions, !actions.isEmpty {
-            choices = actions
-                .map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .prefix(2)
-                .map { $0 }
-        } else {
-            choices = []
-        }
-
-        let delta = extractGroundedDelta(for: item, override: deltaOverride)
-        return WhisperBriefInput(
-            source: source,
-            needsYou: resolvedNeedsYou,
-            headline: item.text,
-            delta: delta,
-            choices: choices
-        )
+    private func aiFinished(_ brief: TickerSpokenBrief?, generation finished: UInt64) {
+        guard var current = session, current.generation == finished, generation == finished else { return }
+        current.aiBrief = brief
+        current.aiDone = true
+        session = current
+        if current.stage == .waiting { speakRest() }
     }
 
-    private static func composeGroundedScript(
-        for input: WhisperBriefInput,
-        fallbackHeadline: String
-    ) -> WhisperBriefScript? {
-        if let composed = AudioBriefWhisperComposer.compose(input) {
-            return composed
+    private func openingFinished() {
+        guard var current = session, current.stage == .opening else { return }
+        if current.aiDone {
+            speakRest()
+            return
         }
-        guard input.delta != nil else { return nil }
-        let fallbackInput = WhisperBriefInput(
-            source: input.source,
-            needsYou: input.needsYou,
-            headline: fallbackHeadline,
-            delta: nil,
-            choices: input.choices
-        )
-        return AudioBriefWhisperComposer.compose(fallbackInput)
+        current.stage = .waiting
+        session = current
+        let waiting = current.generation
+        waitTask = Task { [weak self, continuationWait] in
+            try? await Task.sleep(for: continuationWait)
+            guard !Task.isCancelled, let self, self.session?.generation == waiting, self.session?.stage == .waiting else { return }
+            self.speakRest()
+        }
     }
 
-    private static func extractGroundedDelta(for item: TickerItem, override: String?) -> String? {
-        if let override {
-            let trimmed = override.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
+    private func speakRest() {
+        guard var current = session, current.stage != .rest else { return }
+        waitTask?.cancel()
+        waitTask = nil
+        let text = current.aiBrief.map { TickerSpokenBriefComposer.continuation($0, after: current.opening) } ?? current.fallback()
+        current.stage = .rest
+        session = current
+        guard !text.isEmpty else {
+            finish(itemID: current.itemID)
+            return
         }
-
-        if let metrics = item.visual?.metrics, !metrics.isEmpty {
-            let leadMetric = metrics.first(where: { !($0.delta?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }) ?? metrics[0]
-            let metricSummary: String
-            if let metricDelta = leadMetric.delta?.trimmingCharacters(in: .whitespacesAndNewlines), !metricDelta.isEmpty {
-                metricSummary = "\(leadMetric.label) \(leadMetric.value) (\(metricDelta))"
-            } else {
-                metricSummary = "\(leadMetric.label) \(leadMetric.value)"
-            }
-            let headlineWords = item.text.split(whereSeparator: \.isWhitespace).count
-            if headlineWords > 0 && headlineWords <= 5 {
-                return "\(item.text): \(metricSummary)"
-            }
-            return metricSummary
-        }
-
-        if let details = item.details?.trimmingCharacters(in: .whitespacesAndNewlines), !details.isEmpty {
-            let firstLine = details
-                .split(whereSeparator: \.isNewline)
-                .first
-                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-            if !firstLine.isEmpty && containsMetricOrDeltaSignal(firstLine) && !containsMetricOrDeltaSignal(item.text) {
-                let headlineWords = item.text.split(whereSeparator: \.isWhitespace).count
-                if headlineWords > 0 && headlineWords <= 4 {
-                    return "\(item.text) — \(firstLine)"
-                }
-                return firstLine
-            }
-        }
-
-        return nil
+        let script = WhisperBriefScript(speaking: text)
+        phase = .speaking(itemID: current.itemID.uuidString, script: script)
+        lastScript = script
+        spokenText += " " + script.text
+        engine.speak(text: script.text, itemID: current.itemID, language: language)
     }
 
-    private static func containsMetricOrDeltaSignal(_ text: String) -> Bool {
-        text.contains(where: { $0.isNumber || $0 == "%" })
-    }
-
-    private func handleEngineFinished(itemID: UUID) {
+    private func finish(itemID: UUID) {
+        session = nil
         stateMachine.complete(itemID: itemID.uuidString)
         phase = stateMachine.phase
         if activeItemID == itemID {
             activeItemID = nil
         }
+    }
+
+    // MARK: Engine callbacks
+
+    private func handleEngineFinished(itemID: UUID) {
+        if let current = session, current.itemID == itemID, activeItemID == itemID, current.stage == .opening {
+            openingFinished()
+            return
+        }
+        finish(itemID: itemID)
     }
 
     private func handleEngineFailed(itemID: UUID, reason: String) {
@@ -363,6 +402,10 @@ public final class TickerAudioBriefWhisperPlayer {
 
     private func handleEngineCancelled(itemID: UUID) {
         guard activeItemID == itemID || isActive else { return }
+        generation &+= 1
+        session = nil
+        waitTask?.cancel()
+        waitTask = nil
         stateMachine.cancel()
         phase = stateMachine.phase
         if activeItemID == itemID {

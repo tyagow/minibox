@@ -49,7 +49,8 @@ struct TickerFocusDeck: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 8 : 16) {
                     if order.items.isEmpty {
-                        TickerRadarEmpty(title: "Nenhum item por aqui")
+                        TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(
+                            filtered: !controller.state.pinnedFilters.isEmpty || controller.browsing))
                             .frame(maxHeight: .infinity)
                     } else {
                         heading(order, width: width)

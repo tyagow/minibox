@@ -136,6 +136,7 @@ public final class TickerReader {
     @ObservationIgnored private let timeout: Duration
     @ObservationIgnored private var digests: [String: (reading: MiniBoxReading?, digest: TickerReportDigest)] = [:]
     @ObservationIgnored private(set) var worker: Task<Void, Never>?
+    @ObservationIgnored var speaking: [String: Task<TickerSpokenBrief?, Never>] = [:]
     @ObservationIgnored private let infer: Inference
     /// The real model runs one inference at a time across the app. A test's own `infer` reaches no model,
     /// so it gets a gate of its own and never waits behind other tests' readings in the same process.
@@ -198,6 +199,11 @@ public final class TickerReader {
         return digest
     }
 
+    func cachedDigest(for item: TickerItem) -> TickerReportDigest? {
+        let key = Self.key(item)
+        guard let cached = digests[key], cached.reading == saved.readings[key] else { return nil }
+        return cached.digest
+    }
     func isReading(_ item: TickerItem) -> Bool { pending.contains(Self.key(item)) }
     func hasFailed(_ item: TickerItem) -> Bool { failed.contains(Self.key(item)) }
     @ObservationIgnored private var asked: Set<UUID> = []
@@ -495,6 +501,8 @@ extension TickerReader {
         var explained: Bool?
         /// The private AI's staging of the report for the Theater's Diretor view.
         var director: TheaterDirectorScript.AIPass?
+        /// The private AI's spoken brief for "Ouvir resumo", one per content revision.
+        var spoken: TickerSpokenBrief?
     }
 
     struct Progress: Codable {
@@ -659,6 +667,34 @@ extension TickerReader {
               let pass = TheaterDirectorScript.AIPass.decode(answer) else { return }
         saved.guides[key, default: Guide()].director = pass
         save()
+    }
+
+    func spokenBrief(for item: TickerItem) -> TickerSpokenBrief? { saved.guides[Self.key(item)]?.spoken }
+
+    var canComposeSpokenBrief: Bool { isLive }
+
+    /// Writes the spoken brief from the whole card (text, details, full content, thread, actions) on the private
+    /// model, under the shared permit, and keeps it per content revision. Never a cloud model.
+    func composeSpokenBrief(_ item: TickerItem, needsYou: Bool) async -> TickerSpokenBrief? {
+        let key = Self.key(item)
+        if let cached = saved.guides[key]?.spoken { return cached }
+        guard isLive else { return nil }
+        if let running = speaking[key] { return await running.value }
+        let reading = reading(for: item)
+        let task = Task { [weak self] () -> TickerSpokenBrief? in
+            guard let self else { return nil }
+            let (prompt, evidence) = await Task.detached {
+                (TickerSpokenBriefComposer.prompt(item: item, reading: reading, needsYou: needsYou), item.observerEvidence)
+            }.value
+            guard let answer = await request(TickerSpokenBriefComposer.instructions, prompt, priority: .question),
+                  let brief = TickerSpokenBriefComposer.parse(answer, evidence: evidence) else { return nil }
+            saved.guides[key, default: Guide()].spoken = brief
+            save()
+            return brief
+        }
+        speaking[key] = task
+        defer { speaking[key] = nil }
+        return await task.value
     }
 
     @discardableResult

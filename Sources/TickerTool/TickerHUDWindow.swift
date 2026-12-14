@@ -144,9 +144,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     static var frameKey: String { "minibox.ticker.surfaceFrame.\(MiniBoxWindowPolicy.displaySet)" }
     private static let talkModelKey = "minibox.ticker.talkModelProfile"
 
-    /// 1 to 7, in the order of the icons.
+    /// 1 to 6, in the order of the rail's icons, the same in the main window and the detached one.
     func presentView(key: String) -> Bool {
-        let views = TickerHUDPresentation.allCases.filter { place == .floating || $0 != .bar }
+        let views = TickerHUDPresentation.radarModes
         guard let number = Int(key), views.indices.contains(number - 1) else { return false }
         present(views[number - 1])
         return true
@@ -168,6 +168,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         self.store = store
         storyController = TickerStoryController(defaults: defaults)
         handsFree = TickerHandsFreeCoordinator(defaults: defaults)
+        handsFree.whisperPlayer.briefSource = reader
         self.defaults = defaults
         self.reader = reader
         self.config = config
@@ -636,7 +637,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                              accent: copied ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
     }
 
-    /// Opt-in 6-second offline AudioBrief Whisper (`⌘⇧A`) for the open card or lead waiting card.
+    /// "Ouvir resumo" (`⌘⇧A`) for the open card or the lead waiting card.
     public func toggleAudioWhisper(for item: TickerItem? = nil) {
         let target = item
             ?? state.selectedItemID.flatMap { id in

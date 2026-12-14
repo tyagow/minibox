@@ -52,27 +52,27 @@ struct RadarVisualCraftPassBTests {
         #expect(text.contains("Arquivar tudo que não espera resposta"))
         // The main-window bar has no maximize icon: the traffic lights and a double-click on the bar zoom.
         #expect(!text.contains("Maximizar ou restaurar a janela do Veto"))
-        // Comando… and its undo moved to the lens row, as visible icons.
+        // Comando… and its undo live in the composer capsule, as visible icons.
         #expect(text.contains("\"terminal\""))
         #expect(text.contains("Desfazer comando"))
-        // Hairline dividers between tool groups.
-        #expect(text.contains("Rectangle().fill(palette.line).frame(width: 1, height: metrics.space(16))"))
+        // Tool groups in the rail are split by hairlines.
+        #expect(text.contains("railDivider"))
     }
 
-    @Test("The view strip and the AI channel strip are one lens row")
+    @Test("Both Radar hosts use one rail: no view strip, no lens row; the AI channels live in the sources popover")
     func unifiedLensRow() throws {
         let surface = try Self.source("TickerSurfaceView.swift")
         let channels = try Self.source("TickerAIChannelFilter.swift")
         #expect(!surface.contains("viewStrip("))
         #expect(!surface.contains("TickerAIChannelStripView"))
         #expect(!channels.contains("struct TickerAIChannelStripView"))
-        #expect(surface.contains("lensRow(width:"))
+        #expect(!surface.contains("lensRow(width:"))
+        #expect(!surface.contains("inShell"))
         #expect(surface.contains("TickerAIChannelTabs("))
         #expect(surface.contains("TickerAIChannelFilterButton("))
         // Active AI: a 2 pt Radar underline, not a bordered capsule.
         #expect(channels.contains("Capsule().fill(RadarGlass.amber).frame(height: 2)"))
         #expect(!channels.contains("strokeBorder(token.borderColor"))
-        #expect(TickerRadarChrome.lensRowHeight == 40)
     }
 
     @Test("Chrome above the first card stays within 120 pt at 1.0×, 1.25× and 1.44× XL",
