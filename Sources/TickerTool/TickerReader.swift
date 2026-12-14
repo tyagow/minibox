@@ -110,6 +110,9 @@ public final class TickerReader {
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private(set) var worker: Task<Void, Never>?
     @ObservationIgnored private let infer: Inference
+    /// The real model runs one inference at a time across the app. A test's own `infer` reaches no model,
+    /// so it gets a gate of its own and never waits behind other tests' readings in the same process.
+    @ObservationIgnored private let gate: TickerLocalInferenceGate
     @ObservationIgnored private let cacheURL: URL?
     @ObservationIgnored private let isLive: Bool
     private static let maxReadings = 500
@@ -126,6 +129,7 @@ public final class TickerReader {
         self.retryDelay = retryDelay
         self.cacheURL = cacheURL
         self.infer = infer ?? TickerReader.localAnswer
+        gate = infer == nil ? .shared : TickerLocalInferenceGate()
         isLive = infer != nil || !TickerInteractionRuntime.isRunningTests
         if let cacheURL, let data = try? Data(contentsOf: cacheURL),
            let value = try? JSONDecoder().decode(Saved.self, from: data) { saved = value }
@@ -304,7 +308,7 @@ public final class TickerReader {
             while !queue.isEmpty {
                 let job = queue.removeLast()
                 let systemPrompt = MiniBoxReading.instructions(with: self.saved.rules)
-                let answer = await TickerLocalInferenceGate.shared.withPermit { await self.infer(systemPrompt, job.prompt) }
+                let answer = await self.gate.withPermit { await self.infer(systemPrompt, job.prompt) }
                 pending.remove(job.key)
                 if let answer, let reading = MiniBoxReading.parse(answer, source: job.prompt, isPartial: job.isPartial) {
                     store(reading, for: job.key)
