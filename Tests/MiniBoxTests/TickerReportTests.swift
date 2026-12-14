@@ -49,7 +49,7 @@ struct TickerReportTests {
         #expect(extract.points.map(\.label) == ["Mudou", "Decisão", "Risco"])
         #expect(extract.points.first?.text == "A leitura offline já funciona.")
         #expect(extract.metrics.map(\.value) == ["20", "7.631", "12"])
-        let reading = await reader.waitForReading(item, seconds: 15) // returns on arrival; the full suite shares the main actor
+        let reading = await reader.waitForReading(item, seconds: 60) // returns on arrival; under the full suite the main actor is busy for 20+ s
         let updated = try #require(reader.digest(for: item))
         #expect(reading?.isPartial == true && updated.byAI && updated.sentence == "Falta testar no telefone.")
     }
