@@ -51,6 +51,15 @@ struct MiniBoxCLIConnectionsTests {
         }
     }
 
+    @Test func piAsksItsOwnDefaultProviderFirst() {
+        let local = Data(#"{"defaultProvider":"splash","defaultModel":"qwen"}"#.utf8)
+        #expect(MiniBoxCLI.piProviders(settings: local) == ["splash", "openai-codex", "anthropic", "google-gemini-cli", "github-copilot"])
+        let cloud = Data(#"{"defaultProvider":"anthropic"}"#.utf8)
+        #expect(MiniBoxCLI.piProviders(settings: cloud) == ["anthropic", "openai-codex", "google-gemini-cli", "github-copilot"])
+        #expect(MiniBoxCLI.piProviders(settings: nil).first == "openai-codex")
+        #expect(MiniBoxCLI.piProviders(settings: Data(#"{"defaultProvider":"x; rm -rf"}"#.utf8)).first == "openai-codex")
+    }
+
     @Test func externalServer() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

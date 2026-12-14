@@ -93,7 +93,7 @@ public enum MiniBoxCLI: String, CaseIterable, Sendable, Identifiable {
         let command = CLIProcess(bin)
         let output = try? await command.run(["--version"], timeout: 6)
         let version = output?.text.firstMatch(of: /\d+\.\d+\.\d+/).map { String($0.output) } ?? ""
-        let args: [String]
+        var args: [String]
         switch self {
         case .claude: args = ["auth", "status", "--json"]
         case .codex: args = ["login", "status"]
@@ -122,16 +122,35 @@ public enum MiniBoxCLI: String, CaseIterable, Sendable, Identifiable {
             default: return .unknown
             }
         }
+        if self == .pi { args[3] = Self.piProviders(settings: Self.piSettings()).first ?? args[3] }
         var state = await check(args)
         if self == .pi && state != .connected {
             var other = args
-            for provider in ["anthropic", "google-gemini-cli", "github-copilot"] {
+            for provider in Self.piProviders(settings: Self.piSettings()).dropFirst() {
                 other[3] = provider
                 state = await check(other)
                 if state == .connected || Task.isCancelled { break }
             }
         }
         return Status(state, version: version)
+    }
+
+    /// Pi's own default provider comes first: a local provider such as splash needs no cloud login.
+    /// Only `settings.json` is read, for its `defaultProvider` key. Never the credentials file.
+    static func piProviders(settings: Data?) -> [String] {
+        let fixed = ["openai-codex", "anthropic", "google-gemini-cli", "github-copilot"]
+        let json = settings.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        guard let preferred = (json?["defaultProvider"] as? String)?.trimmingCharacters(in: .whitespaces),
+              !preferred.isEmpty, preferred.allSatisfy({ $0.isLetter || $0.isNumber || "-_.".contains($0) })
+        else { return fixed }
+        return [preferred] + fixed.filter { $0 != preferred }
+    }
+
+    static func piSettings() -> Data? {
+        let env = ProcessInfo.processInfo.environment
+        let dir = env["PI_CODING_AGENT_DIR"].map { URL(fileURLWithPath: $0) } ??
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".pi/agent")
+        return try? Data(contentsOf: dir.appendingPathComponent("settings.json"))
     }
 
     public func waitForLogin(path: String? = nil, attempts: Int = 60) async throws -> Status {
