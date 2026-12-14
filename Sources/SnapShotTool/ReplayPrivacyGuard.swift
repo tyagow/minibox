@@ -224,14 +224,25 @@ final class ReplayPrivacyGuard: NSObject {
         }
     }
 
-    @objc func receive(_ notification: Notification) {
-        if notification.name == NSWorkspace.didLaunchApplicationNotification,
+    /// Thermal, power and distributed notifications arrive on background threads. A main-actor selector trapped
+    /// there and took the whole app down, so this reads the name here and changes state on the main actor.
+    @objc nonisolated func receive(_ notification: Notification) {
+        let name = notification.name
+        if name == NSWorkspace.didLaunchApplicationNotification,
            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
            app.activationPolicy == .prohibited {
             // Background helper/daemon processes have no GUI windows and never need a filter refresh.
             return
         }
-        switch notification.name {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { apply(name) }
+        } else {
+            Task { @MainActor in self.apply(name) }
+        }
+    }
+
+    func apply(_ name: Notification.Name) {
+        switch name {
         case NSWorkspace.willSleepNotification: sleeping = true
         case NSWorkspace.didWakeNotification: sleeping = false
         case NSWorkspace.screensDidSleepNotification: screensSleeping = true
@@ -244,7 +255,7 @@ final class ReplayPrivacyGuard: NSObject {
         case NSWorkspace.sessionDidBecomeActiveNotification: active = true
         default: break
         }
-        changed(notification.name)
+        changed(name)
     }
 }
 
