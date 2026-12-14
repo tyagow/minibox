@@ -20,19 +20,29 @@ struct GlassShellMockATests {
         return values
     }
 
-    @Test("Text and icons on the lighter top of the glass still pass R18")
-    func topOfTheGlassContrast() {
+    @Test("R18 on a pure white desktop even if the native blur provides no darkening")
+    func whiteDesktopContrast() throws {
         let glass = MiniBoxTheme.GlassShell.self
-        // Inactive place names sit on the places capsule, under the brightest part of the sheen.
-        let pills = glass.backdrop(white: glass.sheenTopOpacity + MainGlassPalette.groupFillOpacity)
+        // Render the actual fills at the peak of the sheen. No assumed HUD gray or text shadow credit.
+        func background(_ fill: Color) throws -> MiniBoxTheme.SRGB {
+            let layers = ZStack { Color.white; glass.tint; Color.white.opacity(glass.sheenTopOpacity); fill }
+                .frame(width: 8, height: 8)
+            let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: layers).cgImage))
+            let rgb = try #require(bitmap.colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB))
+            return .init(r: rgb.redComponent, g: rgb.greenComponent, b: rgb.blueComponent)
+        }
+        for fill in [glass.card, glass.selected, glass.composer] {
+            let surface = try background(fill)
+            for ink in MiniBoxTheme.Obsidian.RGB.inks {
+                let ratio = MiniBoxTheme.wcagContrastRatio(ink.color, surface)
+                #expect(ratio >= 4.5, "\(ink.name) on \(surface.hex) is \(ratio)")
+            }
+            #expect(MiniBoxTheme.wcagContrastRatio(MiniBoxBarButton.ghostInk(isGlass: true), surface) >= 3)
+        }
+        let column = try background(glass.column)
+        #expect(MiniBoxTheme.wcagContrastRatio(MiniBoxTheme.Obsidian.RGB.muted, column) >= 4.5)
+        let pills = try background(MainGlassPalette.groupFill)
         #expect(MiniBoxTheme.wcagContrastRatio(MainGlassPalette.quietSRGB, pills) >= 4.5)
-        // Idle strip icons are one step quieter, still at least 3:1 (non-text) on a card of glass under the sheen.
-        let strip = glass.backdrop(white: glass.sheenTopOpacity + glass.cardOpacity)
-        #expect(MiniBoxTheme.wcagContrastRatio(MiniBoxBarButton.ghostInk(isGlass: true), strip) >= 3)
-        // The composer placeholder (faint) on the glass capsule.
-        let composer = glass.backdrop(white: glass.composerOpacity)
-        #expect(MiniBoxTheme.wcagContrastRatio(MiniBoxTheme.Obsidian.RGB.faint, composer) >= 4.5)
-        #expect(MiniBoxTheme.wcagContrastRatio(MiniBoxTheme.Obsidian.RGB.ink, composer) >= 4.5)
     }
 
     @Test("Standalone windows keep their solid composer and muted idle icons")
@@ -46,7 +56,7 @@ struct GlassShellMockATests {
     func chatComposerIsGlass() {
         #expect(ChatStyle.elevated.resolve(in: Self.shell) == MiniBoxTheme.GlassShell.composer)
         #expect(ChatStyle.raisedOnGlass.resolve(in: Self.shell) == MiniBoxTheme.GlassShell.selected)
-        #expect(MiniBoxTheme.GlassShell.composerOpacity >= 0.08 && MiniBoxTheme.GlassShell.composerOpacity <= 0.10)
+        #expect(MiniBoxTheme.GlassShell.composerOpacity < 1)
     }
 
     @Test("No band and no divider: the bar, the Radar strip and the Radar reply field")

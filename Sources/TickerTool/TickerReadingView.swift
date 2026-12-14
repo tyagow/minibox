@@ -5,6 +5,7 @@ import SwiftUI
 /// One message, from the headline to the rendered Markdown proof and structured cards.
 /// The conversation about it comes after, in `TickerConversationView`.
 struct TickerReadingView: View {
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @Environment(\.miniboxScale) private var metrics
     let item: TickerItem
     let controller: TickerHUDController
@@ -744,13 +745,14 @@ struct TickerReadingView: View {
                 .font(metrics.font(.caption))
             }
             Text(headline)
-                .font(metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
+                .font(isGlass ? metrics.font(MiniBoxTheme.GlassShell.title, weight: .medium, design: controller.config.fontStyle.fontDesign)
+                              : metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
                 .tracking(-0.4)
                 .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if showQuickDigest, let reading {
                 // Editorial prose, no rule beside it.
                 Text(reading.sentence)
-                    .font(metrics.font(15, weight: .regular))
+                    .font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.body : 15, weight: .regular))
                     .foregroundStyle(palette.secondaryText)
                     .lineSpacing(metrics.space(3))
                     .fixedSize(horizontal: false, vertical: true)

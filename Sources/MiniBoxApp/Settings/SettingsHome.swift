@@ -54,7 +54,7 @@ struct SettingsHome: View {
                 .font(scale.font(15, weight: .medium))
                 .foregroundStyle(results == nil ? navigation.pane.color : SettingsLook.muted)
                 .frame(width: 22 * scale.text)
-            Text(results == nil ? navigation.pane.title : "Ajustes").font(scale.font(15, weight: .semibold)).lineLimit(1)
+            Text(results == nil ? navigation.pane.title : "Ajustes").font(scale.font(15, weight: .semibold)).lineLimit(1).miniBoxGlassLabel()
             if let line = Self.headline(results) {
                 Text(line).font(scale.font(.body)).foregroundStyle(SettingsLook.muted).lineLimit(1)
             }
@@ -272,7 +272,7 @@ private struct SettingGroupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: scale.space(8)) {
             HStack(spacing: 6) {
-                Text(group.title).font(scale.font(14, weight: .semibold))
+                Text(group.title).font(scale.font(14, weight: .semibold)).miniBoxGlassLabel()
                 if isSearch { Text("em \(group.pane.title)").font(scale.font(13)).foregroundStyle(SettingsLook.muted) }
                 Spacer(minLength: 8)
                 if !isSearch { groupButton }

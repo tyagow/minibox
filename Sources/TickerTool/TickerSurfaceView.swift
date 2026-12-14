@@ -429,6 +429,7 @@ private struct TickerSurfaceContent: View {
                     if !tight { groupDivider }
                     TickerAIChannelTabs(filter: $controller.channelFilter, channels: controller.channelSummaries, palette: palette,
                                         compact: width < 1100 || width < 900 * metrics.text)
+                        .miniBoxGlassLabel().padding(.trailing, isGlass ? metrics.space(MiniBoxTheme.GlassShell.gap) : 0)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Spacer(minLength: 0)
@@ -449,7 +450,7 @@ private struct TickerSurfaceContent: View {
                     }
                     if merged, floatingRadar != nil { floatButton }
                 }
-                .fixedSize()
+                .fixedSize().miniBoxGlassLabel()
             }
             .padding(.leading, metrics.space(merged ? 14 : 10)).padding(.trailing, metrics.space(8))
             .frame(maxWidth: .infinity)
@@ -507,7 +508,7 @@ private struct TickerSurfaceContent: View {
             }
         }
         .padding(metrics.space(2))
-        .background(Color.white.opacity(isGlass ? MiniBoxTheme.GlassShell.cardOpacity : 0.03), in: group)
+        .background(isGlass ? MiniBoxTheme.GlassShell.card : Color.white.opacity(0.03), in: group)
         .overlay { if isGlass { group.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75) } }
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: view)
         .fixedSize()
@@ -653,16 +654,16 @@ private struct TickerSurfaceContent: View {
         let cut = items.filter { reader.placement($0) == .filtered }
         let grouping = controller.layout.listGrouping
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: metrics.space(2)) {
+            LazyVStack(alignment: .leading, spacing: metrics.space(isGlass ? MiniBoxTheme.GlassShell.gap : 2)) {
                 ForEach(controller.groups(by: grouping, told)) { group in
                     // Group titles start on the same edge as the row titles (4 pt inset + 14 pt gutter).
-                    Text(group.title).font(metrics.font(.caption).weight(.semibold)).foregroundStyle(palette.tertiaryText)
+                    Text(group.title).font(metrics.font(.caption).weight(isGlass ? .medium : .semibold)).foregroundStyle(palette.tertiaryText).miniBoxGlassLabel()
                         .padding(.horizontal, metrics.space(4 + TickerRadarRow.gutterWidth)).padding(.top, metrics.space(10))
                     ForEach(group.items) { row($0, hidesSource: grouping == .agent) }
                 }
                 if !cut.isEmpty { TickerCutLine(controller: controller, palette: palette, items: cut) }
                 if controller.showFiltered { ForEach(cut) { row($0) } }
-            }.padding(metrics.space(9))
+            }.padding(metrics.space(isGlass ? MiniBoxTheme.GlassShell.inset : 9))
         }
     }
 
@@ -714,13 +715,13 @@ private struct TickerSurfaceContent: View {
     private static let talkEnd = "talk"
 
     private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
-        let inset = metrics.space(18)
+        let inset = metrics.space(isGlass ? MiniBoxTheme.GlassShell.margin : 18)
         let columnMaxWidth: CGFloat = item.visual?.visualMock != nil ? 1040 : (item.interaction?.decisionSheet != nil ? 880 : 760)
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: metrics.space(22)) {
-                        message(item)
+                        message(item).miniBoxGlassTile(accent: TickerTheme.radar)
                         TickerConversationView(controller: controller, palette: palette, item: item)
                             .padding(.bottom, metrics.space(4)).id(Self.talkEnd)
                     }
@@ -742,7 +743,7 @@ private struct TickerSurfaceContent: View {
             // Alone the dock is an elevated band with a lit top edge. On the glass shell it floats on the page,
             // with no band and no divider: the field itself is the glass capsule (Mock A).
             TickerDock(controller: controller, palette: palette, item: item, draft: draft)
-                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: isGlass ? MiniBoxTheme.GlassShell.composerWidth : 760, alignment: .leading)
                 .padding(.horizontal, inset).padding(.vertical, metrics.space(12))
                 .frame(maxWidth: .infinity)
                 .background(MiniBoxGlassAwareFill(solid: palette.elevated))

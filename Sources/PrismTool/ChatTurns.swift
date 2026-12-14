@@ -127,7 +127,7 @@ extension ChatView {
             PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count) {
                 VStack(alignment: .leading, spacing: metrics.space(28)) {
                     ForEach(session.turns) { turn in
-                        turnCard(turn, isLatest: turn.id == session.turns.last?.id)
+                        turnCard(turn, isLatest: turn.id == session.turns.last?.id).miniBoxGlassTile(accent: prismAccent)
                     }
                 }
                 .frame(maxWidth: readingWidth, alignment: .leading)
@@ -145,7 +145,7 @@ extension ChatView {
                 Image(systemName: session.isEphemeral ? "theatermasks.fill" : "bubble.left.fill")
                     .font(.system(size: metrics.icon(26) * metrics.text)).foregroundStyle(session.isEphemeral ? PrismChatMode.web.color : prismAccent)
                 Text(session.isEphemeral ? "Conversa anônima" : "O que você quer saber?")
-                    .font(metrics.font(22, weight: .semibold)).foregroundStyle(.white).multilineTextAlignment(.center)
+                    .font(metrics.font(22, weight: .semibold)).foregroundStyle(.white).multilineTextAlignment(.center).miniBoxGlassLabel()
             }
             .padding(metrics.space(18))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

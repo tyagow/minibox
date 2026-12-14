@@ -57,7 +57,7 @@ final class MainWindowController {
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
-        // Clear and non-opaque, so the vibrancy under the glass bar sees the desktop; the view draws the darkroom veil.
+        // AppKit samples behind the clear host and draws the outer shadow around its non-opaque silhouette.
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
@@ -65,6 +65,11 @@ final class MainWindowController {
         window.setFrameAutosaveName(Self.frameName)
         let host = NSHostingView(rootView: makeView())
         host.sizingOptions = []
+        // Mask the AppKit blur as well as the SwiftUI content. AppKit owns the outer window shadow.
+        host.wantsLayer = true
+        host.layer?.cornerRadius = MiniBoxTheme.GlassShell.windowRadius
+        host.layer?.cornerCurve = .continuous
+        host.layer?.masksToBounds = true
         window.contentView = host
         MiniBoxWindowDragInstaller.install(on: window)
         // AppKit lays the window buttons out again after a resize or full screen; put them back in the glass bar each time.
