@@ -16,9 +16,10 @@ struct MobileCardReading {
     var warning: String?
 
     /// Only a bounded excerpt is parsed in the list. Keep the signed source intact.
-    static func lines(_ source: String) -> [String] {
+    static func lines(_ source: String, report: Bool = false) -> [String] {
         var fence: String?
         var lines: [String] = []
+        var section: String?
         for raw in source.prefix(4096).split(whereSeparator: \.isNewline) {
             var line = raw.trimmingCharacters(in: .whitespaces)
             if let marker = fence {
@@ -30,12 +31,26 @@ struct MobileCardReading {
                 continue
             }
             guard !line.hasPrefix("|"), !line.hasPrefix("---") else { continue }
+            if report, line.hasPrefix("#") {
+                let heading = line.drop(while: { $0 == "#" || $0 == " " }).lowercased()
+                switch heading {
+                case "o que mudou", "mudanças": section = "Mudou"
+                case "riscos", "risco": section = "Risco"
+                case "próximos passos", "próximo passo": section = "Próximo passo"
+                default: section = nil
+                }
+                continue
+            }
             line = line.replacingOccurrences(of: #"^(?:#{1,6}|>|[-*+•]|\d+[.)])\s+"#, with: "", options: .regularExpression)
             if let parsed = try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
                 line = String(parsed.characters)
             }
             line = line.replacingOccurrences(of: #"(?i)^(summary|resumo|tl;dr|título)(?:\s*:\s*|$)"#, with: "", options: .regularExpression)
-            if !line.isEmpty { lines.append(line) }
+            if !line.isEmpty {
+                if let section { line = section + ": " + line }
+                section = nil
+                lines.append(line)
+            }
         }
         return lines
     }
@@ -43,8 +58,8 @@ struct MobileCardReading {
     init(card: MobileRadarCard, evidence: MobileEvidence? = nil) {
         let title = Self.lines(card.title)
         headline = title.first ?? card.source
-        let details = Self.lines(card.summary ?? card.decisionSheet?.summary ?? "")
-        let body = evidence.map { Self.lines($0.body) } ?? []
+        let details = Self.lines(card.summary ?? card.decisionSheet?.summary ?? "", report: true)
+        let body = evidence.map { Self.lines($0.body, report: true) } ?? []
         let facts = [("Mudou", "point.3.connected.trianglepath.dotted"), ("Risco", "bolt"), ("Próximo passo", "scope")]
         let preview = details.isEmpty ? Array(title.dropFirst()) + body : details
         for line in preview where line != headline {
@@ -60,7 +75,7 @@ struct MobileCardReading {
             } else if values.count == pieces.count {
                 metrics += values.prefix(3 - metrics.count)
             } else if summary.isEmpty, !facts.contains(where: { line.hasPrefix($0.0 + ": ") }) {
-                summary = line.count > 180 ? String(line.prefix(177)) + "…" : line
+                summary = line.count > 140 ? String(line.prefix(139)) + "…" : line
             }
         }
         for (label, symbol) in facts {
@@ -135,6 +150,7 @@ struct MobileDecisionRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(card.isRead == false ? "Nova" : "")
             if card.isAnswerable(at: .now) {
                 MobileReviewButtons(card: card, compact: true, review: review)
                     .frame(width: stack ? nil : 92)
@@ -156,6 +172,7 @@ struct MobileSourceLine: View {
                 .foregroundStyle(Dusk.muted)
             if card.isRead == false {
                 Text(compact ? "· nova" : "nova")
+                    .accessibilityHidden(compact)
                     .fontWeight(.semibold).foregroundStyle(Dusk.gold)
                     .padding(.horizontal, compact ? 0 : 9).padding(.vertical, compact ? 0 : 3)
                     .background(Dusk.navy.opacity(compact ? 0 : 0.32), in: Capsule())

@@ -45,6 +45,8 @@ public final class MobileRadarStore {
     private let compiler = MobileSceneCompiler()
     private var activation: Task<Void, Never>?
     private var retry: Task<Void, Never>?
+    private var backoff = MobileReconnectBackoff()
+    private(set) var snapshotIssue: String?
     private var monitor: NWPathMonitor?
     private var streamConnected = false
     private var activatedAt: Date = .distantPast
@@ -69,7 +71,6 @@ public final class MobileRadarStore {
     public init() {
         #if DEBUG
         fixtureMode = ProcessInfo.processInfo.arguments.contains("-VetoFixtures")
-            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         if fixtureMode {
             if MobileRadarFixtures.screen != "pair" {
                 (board, evidence) = MobileRadarFixtures.make()
@@ -114,7 +115,7 @@ public final class MobileRadarStore {
 
     /// Writes need a live stream and a snapshot applied after the last activation.
     public var writesEnabled: Bool {
-        guard connection == .live, let lastAppliedAt else { return false }
+        guard connection == .live, snapshotIssue == nil, let lastAppliedAt else { return false }
         return lastAppliedAt >= activatedAt
     }
 
@@ -145,6 +146,7 @@ public final class MobileRadarStore {
         guard let protectedStore, let client, let cached = await protectedStore.loadSnapshot(),
               self.client === client, board.cursor.isEmpty else { return }
         board = cached
+        lastAppliedAt = cached.serverTime
     }
 
     /// The Enclave key is tagged by the Hub's exact origin, so QR and manual pairing use the same key.
@@ -276,15 +278,17 @@ public final class MobileRadarStore {
     }
 
     /// Starts independently of the view that requested pairing or retry.
-    func activate() {
+    func activate(automatic: Bool = false) {
         guard let client, !foregroundScenes.isEmpty, connection != .unauthorized else { return }
+        if !automatic { backoff.reset() }
         if pairing != nil { watchPath() }
+        clearSnapshotIssue()
         activation?.cancel()
         retry?.cancel()
         let previous = stream
         stream = nil
         streamConnected = false
-        connection = .reconnecting(attempt: 0)
+        if !automatic { connection = .reconnecting(attempt: 0) }
         activatedAt = .now
         biometry = MobileBiometryStatus.current()
         activation = Task { [self] in
@@ -315,6 +319,7 @@ public final class MobileRadarStore {
         activation?.cancel()
         activation = nil
         retry?.cancel()
+        clearSnapshotIssue()
         monitor?.cancel()
         monitor = nil
         if let stream { Task { await stream.stop() } }
@@ -331,10 +336,14 @@ public final class MobileRadarStore {
             connection = .reconnecting(attempt: 0)
         case .invalidated, .reset:
             requestRefresh()
-        case .reconnecting(let attempt, let error):
+        case .reconnecting(let attempt, _):
             streamConnected = false
-            connection = attempt < 3 ? .reconnecting(attempt: attempt) : .offline(error)
+            // A proxy may block events while the board endpoint still works.
+            if attempt >= 3 { requestRefresh() }
+            if case .offline = connection { return } // Keep retry visible until a request succeeds.
+            connection = .reconnecting(attempt: attempt)
         case .stopped(let error):
+            stream = nil
             streamConnected = false
             handle(error)
         }
@@ -347,13 +356,33 @@ public final class MobileRadarStore {
             Task { await unpair(reason: error.message) }
             return
         }
-        connection = .offline(error)
-        guard error != .forbidden, error != .versionMismatch else { return }
-        retry = Task {
-            do { try await Task.sleep(for: .seconds(10)) } catch { return }
-            if streamConnected { requestRefresh() }
-            else if stream == nil { activate() }
+        switch error {
+        case .transport, .networkUnavailable:
+            clearSnapshotIssue()
+            connection = .offline(error)
+        default:
+            if streamConnected {
+                // The stream is healthy, but the board has not been validated for writes.
+                connection = .live
+                snapshotIssue = error.connectionHint
+                banner = snapshotIssue
+            } else {
+                connection = .offline(error)
+            }
         }
+        guard error != .forbidden, error != .versionMismatch else { return }
+        let delay = backoff.nextDelay(unit: Double.random(in: 0..<1))
+        retry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self else { return }
+            if self.streamConnected { self.requestRefresh() }
+            else if self.stream == nil { self.activate(automatic: true) }
+        }
+    }
+
+    private func clearSnapshotIssue() {
+        if banner == snapshotIssue { banner = nil }
+        snapshotIssue = nil
     }
 
     public func dismissBanner() { banner = nil }
@@ -393,7 +422,11 @@ public final class MobileRadarStore {
             guard started >= activatedAt || !streamConnected else { return }
             if streamConnected {
                 retry?.cancel()
+                backoff.reset()
+                clearSnapshotIssue()
                 connection = .live
+            } else if case .offline = connection {
+                connection = .reconnecting(attempt: 1)
             }
             apply(next)
         } catch {

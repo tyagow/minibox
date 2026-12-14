@@ -140,6 +140,7 @@ public extension View {
 
 /// Button style for semantic roles. Minimum 44 pt target, words plus glyphs, Reduce Motion aware.
 public struct MobileActionButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     let role: MobileObsidian.ActionRole
     let fillWidth: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -150,6 +151,7 @@ public struct MobileActionButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
+        let role = enabled ? self.role : .secondary
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(role.ink)
@@ -159,7 +161,7 @@ public struct MobileActionButtonStyle: ButtonStyle {
             .background(role.surface, in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous)
                 .strokeBorder(role.border, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.82 : 1)
+            .opacity(!enabled ? 0.54 : configuration.isPressed ? 0.82 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
             .contentShape(Rectangle())

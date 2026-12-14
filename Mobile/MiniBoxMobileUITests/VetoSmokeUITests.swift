@@ -2,8 +2,6 @@ import XCTest
 
 /// Smoke flows on `-VetoFixtures` (no Mac, no network). The app has no accessibility identifiers yet, so the
 /// queries use the Portuguese labels a VoiceOver user hears.
-///
-/// Tests named `…_vermelhoEsperado` fail on 809e2b2 because of a real defect listed in /tmp/w10x/achados.md.
 final class VetoSmokeUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -46,8 +44,7 @@ final class VetoSmokeUITests: XCTestCase {
         }
     }
 
-    /// Apple HIG: 44 × 44 pt minimum. Search is 34 pt, Lista/Foco are 31 pt tall, section headers 37 pt.
-    func testTopBarHitTargetsAreAtLeast44pt_vermelhoEsperado() {
+    func testTopBarHitTargetsAreAtLeast44pt() {
         launch()
         var small: [String] = []
         for control in topBar + [button("Precisa de você"), button("Vale saber")] {
@@ -59,8 +56,7 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertTrue(small.isEmpty, "Below 44 pt: \(small.joined(separator: ", "))")
     }
 
-    /// The Lista/Foco switch jumps from under the title (Lista) to the top-right corner (Foco).
-    func testModeSwitchStaysInPlaceBetweenListAndFocus_vermelhoEsperado() {
+    func testModeSwitchStaysInPlaceBetweenListAndFocus() {
         launch()
         let foco = button("Foco")
         XCTAssertTrue(foco.waitForExistence(timeout: 5))
@@ -104,8 +100,7 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertGreaterThan(publish.frame.midY, app.windows.firstMatch.frame.height / 2)
     }
 
-    /// The full agent text must be one visible tap away. Today it hides behind "Mais opções" → "Prova".
-    func testLerTudoOpensTheFullText_vermelhoEsperado() {
+    func testLerTudoOpensTheFullText() {
         launch(["-VetoScreen", "card"])
         let readAll = button("Ler tudo")
         XCTAssertTrue(readAll.waitForExistence(timeout: 5), "No visible \"Ler tudo\" on the open card")
@@ -136,8 +131,7 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertFalse(row.exists, "Filtradas did not collapse")
     }
 
-    /// The bottom composer: chat and mic buttons are drawn at their glyph size (about 20 × 15 and 12 × 18 pt).
-    func testComposerButtonsAreAtLeast44pt_vermelhoEsperado() {
+    func testComposerButtonsAreAtLeast44pt() {
         launch()
         let chat = button("Abrir conversa privada")
         let mic = button("Ditar pergunta")
@@ -149,8 +143,7 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertTrue(small.isEmpty, "Below 44 pt: \(small.joined(separator: ", "))")
     }
 
-    /// Row decision buttons are 88 × 26 pt: the most used control on the screen is the smallest.
-    func testRowDecisionButtonsAreAtLeast44ptTall_vermelhoEsperado() {
+    func testRowDecisionButtonsAreAtLeast44ptTall() {
         launch()
         let publish = button("Publicar")
         XCTAssertTrue(publish.waitForExistence(timeout: 5))

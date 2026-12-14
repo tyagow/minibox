@@ -10,66 +10,20 @@ struct MobileProofFocus: Identifiable, Equatable {
     let id = UUID()
     let cardID: UUID
     let spans: [SpanRef]
+    var reading = false
 }
 
-struct MobileCardStageView: View {
-    enum Layout { case phone, pad }
-
+struct MobileCardOverview: View {
     let card: MobileRadarCard
-    let layout: Layout
-    let onProof: (MobileProofFocus) -> Void
-
+    var readAll: (() -> Void)?
     @Environment(MobileRadarStore.self) private var store
     @ScaledMetric(relativeTo: .title2) private var titleSize = 24
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        VStack(alignment: .leading, spacing: layout == .phone ? 8 : 17) {
-            if layout == .phone {
-                let reading = MobileCardReading(card: card, evidence: store.evidence[card.id])
-                phoneHeader(reading)
-                factRows(reading.rows)
-            } else {
-                identityLine
-                dominantChange
-            }
-            if let warning {
-                Text(warning).font(.footnote.weight(.semibold)).foregroundStyle(Dusk.gold)
-            }
-            if store.scenes[card.id] != nil {
-                if layout == .phone {
-                    DisclosureGroup("Explorar a prova") { lenses }.font(.subheadline)
-                } else {
-                    lenses
-                }
-            } else if let error = store.evidenceErrors[card.id] {
-                Label(error, systemImage: "icloud.slash").font(.subheadline).foregroundStyle(Dusk.gold)
-                if layout == .pad, let summary = card.summary {
-                    Text(summary).font(.body).foregroundStyle(MobileObsidian.ink)
-                }
-            } else if store.evidence[card.id] == nil {
-                ProgressView("Lendo a prova…").tint(Dusk.muted)
-            }
-            if let sheet = card.decisionSheet {
-                if layout == .pad {
-                    MobileDecisionSheetSection(card: card, sheet: sheet)
-                } else {
-                    Label("\(sheet.items.count) decisões · \(sheet.items.filter(\.isHighStakes).count) de alto impacto",
-                          systemImage: "checklist").font(.footnote).foregroundStyle(Dusk.gold)
-                }
-            }
-            if let mock = card.visualMock {
-                MobileVisualMockDeckView(card: card, mock: mock)
-            }
-            MobileConversationHistory(cardID: card.id, preview: layout == .phone)
-            if let receipt = store.receipts[card.id] ?? card.receiptPhase {
-                MobileReceiptTrack(phase: receipt)
-            }
-        }
-        .padding(layout == .pad ? 22 : 0)
-        .padding(.horizontal, layout == .phone ? 15 : 0)
-        .frame(maxWidth: layout == .pad ? 900 : .infinity, alignment: .leading)
-        .task(id: "\(card.id)|\(card.revision)") { await store.loadEvidence(for: card) }
+        let reading = MobileCardReading(card: card, evidence: store.evidence[card.id])
+        phoneHeader(reading)
+        factRows(reading.rows)
     }
 
     private func phoneHeader(_ reading: MobileCardReading) -> some View {
@@ -77,13 +31,12 @@ struct MobileCardStageView: View {
             HStack(spacing: 6) {
                 MobileSourceLine(card: card)
                 Spacer(minLength: 0)
-                Button {
-                    onProof(MobileProofFocus(cardID: card.id, spans: []))
-                } label: {
-                    Text("Ler tudo").font(.footnote.weight(.semibold)).foregroundStyle(Dusk.mint)
-                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                if let readAll {
+                    Button(action: readAll) {
+                        Text("Ler tudo").font(.footnote.weight(.semibold)).foregroundStyle(Dusk.mint)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.fixedSize()
                 }
-                .fixedSize()
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             Text(reading.headline).lineLimit(2).minimumScaleFactor(0.68).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
@@ -127,6 +80,64 @@ struct MobileCardStageView: View {
                 }
             }
         }
+    }
+}
+
+struct MobileCardStageView: View {
+    enum Layout { case phone, pad }
+
+    let card: MobileRadarCard
+    let layout: Layout
+    let onProof: (MobileProofFocus) -> Void
+
+    @Environment(MobileRadarStore.self) private var store
+    var body: some View {
+        VStack(alignment: .leading, spacing: layout == .phone ? 8 : 17) {
+            if layout == .phone {
+                MobileCardOverview(card: card) {
+                    onProof(MobileProofFocus(cardID: card.id, spans: [], reading: true))
+                }
+            } else {
+                identityLine
+                dominantChange
+            }
+            if let warning {
+                Text(warning).font(.footnote.weight(.semibold)).foregroundStyle(Dusk.gold)
+            }
+            if store.scenes[card.id] != nil {
+                if layout == .phone {
+                    DisclosureGroup("Explorar a prova") { lenses }.font(.subheadline)
+                } else {
+                    lenses
+                }
+            } else if let error = store.evidenceErrors[card.id] {
+                Label(error, systemImage: "icloud.slash").font(.subheadline).foregroundStyle(Dusk.gold)
+                if layout == .pad, let summary = card.summary {
+                    Text(summary).font(.body).foregroundStyle(MobileObsidian.ink)
+                }
+            } else if store.evidence[card.id] == nil {
+                ProgressView("Lendo a prova…").tint(Dusk.muted)
+            }
+            if let sheet = card.decisionSheet {
+                if layout == .pad {
+                    MobileDecisionSheetSection(card: card, sheet: sheet)
+                } else {
+                    Label("\(sheet.items.count) decisões · \(sheet.items.filter(\.isHighStakes).count) de alto impacto",
+                          systemImage: "checklist").font(.footnote).foregroundStyle(Dusk.gold)
+                }
+            }
+            if let mock = card.visualMock {
+                MobileVisualMockDeckView(card: card, mock: mock)
+            }
+            MobileConversationHistory(cardID: card.id, preview: layout == .phone)
+            if let receipt = store.receipts[card.id] ?? card.receiptPhase {
+                MobileReceiptTrack(phase: receipt)
+            }
+        }
+        .padding(layout == .pad ? 22 : 0)
+        .padding(.horizontal, layout == .phone ? 15 : 0)
+        .frame(maxWidth: layout == .pad ? 900 : .infinity, alignment: .leading)
+        .task(id: "\(card.id)|\(card.revision)") { await store.loadEvidence(for: card) }
     }
 
     @ViewBuilder private var lenses: some View {
@@ -270,13 +281,14 @@ struct MobileLensCarousel: View {
 struct MobileProofSheet: View {
     let card: MobileRadarCard
     let spans: [SpanRef]
+    var reading = false
     @Environment(MobileRadarStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Group {
-                if spans.isEmpty {
+                if reading {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             let evidence = store.evidence[card.id]
@@ -294,7 +306,6 @@ struct MobileProofSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(20)
                     }
-                    .background(MobileDusk())
                 } else if let evidence = store.evidence[card.id] {
                     content(evidence)
                 } else {
@@ -303,8 +314,8 @@ struct MobileProofSheet: View {
                                            description: Text("Ações de alto impacto ficam bloqueadas até a prova carregar."))
                 }
             }
-            .background(MobileObsidian.canvas)
-            .navigationTitle(spans.isEmpty ? "Texto completo" : "Prova")
+            .background(MobileDusk())
+            .navigationTitle(reading ? "Texto completo" : "Prova")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -315,7 +326,7 @@ struct MobileProofSheet: View {
         .tint(.white)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(MobileObsidian.canvas)
+        .presentationBackground { MobileDusk() }
     }
 
     private func content(_ evidence: MobileEvidence) -> some View {
@@ -338,7 +349,7 @@ struct MobileProofSheet: View {
                         }
                         .padding(MobileObsidian.Spacing.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .mobileCardSurface()
+                        .duskGlass()
                     }
                     if spans.count == 2 {
                         Label("A diferença entre os dois trechos é Derivada: calculada aqui, não escrita na fonte.",
@@ -371,7 +382,7 @@ struct MobileProofSheet: View {
                         }
                     }
                     .padding(MobileObsidian.Spacing.sm)
-                    .mobileInsetSurface()
+                    .duskGlass()
                 }
                 .padding(MobileObsidian.Spacing.lg)
             }

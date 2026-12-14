@@ -41,7 +41,7 @@ private struct MobileSheets: ViewModifier {
         content
             .sheet(item: $proof) { focus in
                 if let card = store.board.active.first(where: { $0.id == focus.cardID }) {
-                    MobileProofSheet(card: card, spans: focus.spans)
+                    MobileProofSheet(card: card, spans: focus.spans, reading: focus.reading)
                 }
             }
             .sheet(item: $chatCard) { card in MobileQuickChatSheet(card: card) }
@@ -70,6 +70,7 @@ struct MobilePhoneRadarView: View {
     @State private var choice: MobileRadarAction?
     @State private var showQueue = false
     @State private var showSettings = false
+    @FocusState private var searchFocused: Bool
     @State private var searching = false
     @State private var query = ""
 
@@ -90,22 +91,23 @@ struct MobilePhoneRadarView: View {
                 .transition(.opacity)
             } else {
                 VStack(spacing: 6) {
+                    heading.padding(.horizontal, 18)
                     if focus {
                         if let card = store.selectedCard {
-                            focusControls(card, cards)
-                            detail(card).id(card.id)
+                            focusControls(card, cards).padding(.horizontal, 18)
+                            detail(card).id(card.id).padding(.horizontal, 12)
                         } else {
-                            modePicker
-                            MobileConnectionNotice()
+                            MobileConnectionNotice().padding(.horizontal, 18)
                             MobileEmptyRadar()
                         }
                     } else {
                         list(cards)
-                        MobileComposer(card: store.selectedCard, brief: brief, compact: true)
-                            .padding(.horizontal, 16)
+                        if let selected = store.selectedCard {
+                            MobileComposer(card: selected, brief: brief, compact: true)
+                                .padding(.horizontal, 16)
+                        }
                     }
                 }
-                .padding(.horizontal, focus ? 12 : 0)
                 .transition(.opacity)
             }
         }
@@ -133,7 +135,7 @@ struct MobilePhoneRadarView: View {
             case "markdown":
                 if let first = cards.first {
                     opened = first.id
-                    proof = MobileProofFocus(cardID: first.id, spans: [])
+                    proof = MobileProofFocus(cardID: first.id, spans: [], reading: true)
                 }
             default: break
             }
@@ -146,11 +148,16 @@ struct MobilePhoneRadarView: View {
         let cut = matches.filter(\.isFiltered)
         return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                heading
                 MobileConnectionNotice()
                 if searching {
-                    TextField("Buscar no Radar", text: $query)
-                        .padding(12).duskGlass()
+                    HStack {
+                        Image(systemName: "magnifyingglass")
+                        TextField("Buscar no Radar", text: $query,
+                                  prompt: Text("Buscar no Radar").foregroundColor(Dusk.secondary))
+                            .focused($searchFocused)
+                            .onAppear { searchFocused = true }
+                    }
+                    .padding(12).duskGlass()
                 }
                 if cards.isEmpty {
                     MobileEmptyRadar()
@@ -193,9 +200,10 @@ struct MobilePhoneRadarView: View {
                     }
                     .frame(minHeight: 44).contentShape(Rectangle())
                 }
+                .fixedSize()
                 .accessibilityLabel("Veto, fila e ajustes")
                 Spacer()
-                if store.connection == .live { MobileFreshnessPill() }
+                MobileFreshnessPill()
                 Button {
                     withAnimation(animation) { focus = false; searching.toggle(); query = "" }
                 } label: {
@@ -203,11 +211,19 @@ struct MobilePhoneRadarView: View {
                 }.accessibilityLabel(searching ? "Fechar busca" : "Buscar")
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            HStack(spacing: 8) {
-                Text("Radar").font(.title.bold())
-                badge(store.pendingDecisionCount())
+            let count = store.pendingDecisionCount()
+            HStack(spacing: 4) {
+                HStack(spacing: 7) {
+                    Text("Radar").font(.title.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                    if count > 0 { badge(count) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(count == 1 ? "Radar, uma decisão pendente" : "Radar, \(count) decisões pendentes")
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                modePicker
             }
-            modePicker
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
     }
 
@@ -221,7 +237,7 @@ struct MobilePhoneRadarView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(focus == value ? Dusk.navy : .white)
                         .padding(.horizontal, 12)
-                        .frame(minWidth: 80, minHeight: 38)
+                        .frame(minWidth: 68, minHeight: 38)
                         .background {
                             if focus == value {
                                 Capsule().fill(Dusk.pearl)
@@ -293,9 +309,6 @@ struct MobilePhoneRadarView: View {
         VStack(spacing: 10) {
             ScrollView {
                 MobileConnectionNotice().padding(.horizontal, 15)
-                if focus, store.connection == .live {
-                    MobileFreshnessPill().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18)
-                }
                 MobileCardStageView(card: card, layout: .phone, onProof: { proof = $0 })
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -304,10 +317,11 @@ struct MobilePhoneRadarView: View {
                 MobileReviewButtons(card: card) { review(card, $0) }
                     .dynamicTypeSize(...DynamicTypeSize.accessibility2).padding(.horizontal, 12)
             }
-            MobileComposer(card: card, brief: brief)
-                .padding(.horizontal, 9).padding(.bottom, 14)
+            if !card.actions.contains(where: \.requiresInput) {
+                MobileComposer(card: card, brief: brief).padding(.horizontal, 9)
+            }
         }
-        .padding(.top, 13)
+        .padding(.top, 13).padding(.bottom, 14)
         .duskGlass(radius: 22, tint: Color(hex: 0x152F56, opacity: 0.36), urgent: card.isPendingDecision)
     }
 
@@ -321,7 +335,7 @@ struct MobilePhoneRadarView: View {
                     .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6).contentShape(Rectangle())
             }
             Spacer()
-            if store.connection == .live { MobileFreshnessPill() }
+            MobileFreshnessPill()
             tools(card)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -330,10 +344,6 @@ struct MobilePhoneRadarView: View {
     private func focusControls(_ card: MobileRadarCard, _ cards: [MobileRadarCard]) -> some View {
         let index = cards.firstIndex(of: card) ?? 0
         return HStack(spacing: 3) {
-            Button { withAnimation(animation) { focus = false } } label: {
-                circleIcon("list.bullet")
-            }.accessibilityLabel("Voltar à lista")
-            Spacer(minLength: 0)
             Button { store.selectedID = cards[index - 1].id } label: { circleIcon("chevron.left") }
                 .disabled(index == 0).accessibilityLabel("Anterior")
             Text("\(index + 1) de \(cards.count)").font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
@@ -373,49 +383,74 @@ struct MobileFreshnessPill: View {
     @Environment(MobileRadarStore.self) private var store
 
     var body: some View {
+        let label = status
         HStack(spacing: 6) {
-            Circle().fill(store.connection == .live ? Dusk.mint : Dusk.gold).frame(width: 6, height: 6)
-            Text(store.connection.label).font(.caption.weight(.semibold))
+            Circle().fill(store.connection == .live && store.snapshotIssue == nil ? Dusk.mint : Dusk.gold)
+                .frame(width: 6, height: 6)
+            ViewThatFits(in: .horizontal) {
+                Text(label).fixedSize()
+                Text(compact).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .font(.caption.weight(.semibold))
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(Dusk.navy.opacity(0.6), in: Capsule())
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Conexão, \(label)")
+        .accessibilityValue(age)
+    }
+
+    private var status: String {
+        if store.snapshotIssue != nil && store.connection == .live { return "Mac conectado" }
+        if store.connection == .reconnecting(attempt: 0) && store.lastAppliedAt == nil { return "Conectando…" }
+        return store.connection.label
+    }
+
+    private var compact: String {
+        if case .offline = store.connection { return "Sem conexão" }
+        return status
+    }
+
+    private var age: String {
+        guard store.connection != .live, let date = store.lastAppliedAt else { return "" }
+        return Self.updated(date, now: .now)
+    }
+
+    static func updated(_ date: Date, now: Date) -> String {
+        let value = MobileStatusLine.age(from: date, now: now)
+        return value == "agora" ? "Atualizado agora" : "Atualizado há \(value)"
     }
 }
 
 private struct MobileConnectionNotice: View {
     @Environment(MobileRadarStore.self) private var store
 
+    private var isOffline: Bool {
+        if case .offline = store.connection { return true }
+        return false
+    }
+
     var body: some View {
-        if store.connection != .live {
-            VStack(alignment: .leading, spacing: 8) {
-                ViewThatFits(in: .horizontal) {
-                    HStack { MobileFreshnessPill(); Spacer(); age }
-                    VStack(alignment: .leading, spacing: 6) { MobileFreshnessPill(); age }
+        if store.connection != .live && (store.lastAppliedAt != nil || isOffline) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let date = store.lastAppliedAt {
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(MobileFreshnessPill.updated(date, now: context.date))
+                            .font(.caption.weight(.semibold)).foregroundStyle(Dusk.gold)
+                    }
                 }
                 if case .offline(let error) = store.connection {
                     Text(error.connectionHint).font(.subheadline).foregroundStyle(Dusk.secondary)
                     Button("Tentar de novo") { store.activate() }
                         .buttonStyle(DuskButtonStyle(compact: true))
-                        .frame(minHeight: 44)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .duskGlass()
             .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        }
-    }
-
-    @ViewBuilder private var age: some View {
-        if let date = store.lastAppliedAt ?? (store.board.cursor.isEmpty ? nil : store.board.serverTime) {
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                let value = MobileStatusLine.age(from: date, now: context.date)
-                Text(value == "agora" ? "Atualizado agora" : "Atualizado há \(value)")
-                    .font(.caption).foregroundStyle(Dusk.muted)
-            }
         }
     }
 }
@@ -478,7 +513,7 @@ struct MobileEmptyRadar: View {
     @Environment(MobileRadarStore.self) private var store
 
     var body: some View {
-        if store.connection == .live {
+        if store.connection == .live && store.snapshotIssue == nil {
             ContentUnavailableView {
                 Label("Nada precisa de você agora", systemImage: "checkmark.circle")
             } description: {
@@ -504,8 +539,10 @@ struct MobileDecisionSheetContainer: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-                    Text(MobileCardReading(card: card).headline).lineLimit(2).font(.headline).foregroundStyle(MobileObsidian.ink)
-                    Text(card.source).font(.subheadline).foregroundStyle(MobileObsidian.muted)
+                    VStack(alignment: .leading, spacing: 8) {
+                        MobileCardOverview(card: card)
+                    }
+                    .padding(14).duskGlass(urgent: card.isPendingDecision)
                     if let sheet = card.decisionSheet {
                         MobileDecisionSheetSection(card: card, sheet: sheet)
                     } else {
@@ -514,13 +551,14 @@ struct MobileDecisionSheetContainer: View {
                 }
                 .padding(MobileObsidian.Spacing.lg)
             }
-            .background(MobileObsidian.canvas)
+            .background(MobileDusk())
             .navigationTitle("Decidir")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
         }
         .presentationDetents([.large])
-        .presentationBackground(MobileObsidian.canvas)
+        .presentationBackground { MobileDusk() }
+        .tint(.white)
         .task { await store.loadEvidence(for: card) }
     }
 }
@@ -720,7 +758,7 @@ struct MobileQueueList: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(MobileObsidian.canvas)
+        .background(MobileDusk())
         .refreshable { if store.connection == .live { store.requestRefresh() } else { store.activate() } }
     }
 
@@ -737,7 +775,7 @@ struct MobileQueueList: View {
             Text(MobileCardReading(card: card).headline).font(.subheadline).foregroundStyle(MobileObsidian.ink).lineLimit(2)
         }
         .frame(minHeight: MobileObsidian.minTouch)
-        .listRowBackground(MobileObsidian.card)
+        .listRowBackground(Dusk.navy.opacity(0.42))
     }
 }
 
@@ -755,7 +793,8 @@ struct MobileQueueSheet: View {
                 .onChange(of: store.selectedID) { _, _ in dismiss() }
         }
         .presentationDetents([.medium, .large])
-        .presentationBackground(MobileObsidian.canvas)
+        .presentationBackground { MobileDusk() }
+        .tint(.white)
     }
 }
 
@@ -789,6 +828,7 @@ struct MobileSettingsSheet: View {
                         Text(MobileBiometryStatus.readOnlyMessage).font(.footnote).foregroundStyle(MobileObsidian.amber)
                     }
                 }
+                .listRowBackground(Dusk.navy.opacity(0.45))
                 Section {
                     Toggle("Radar na Ilha Dinâmica", isOn: $liveActivityOn)
                         .onChange(of: liveActivityOn) { _, on in
@@ -812,48 +852,53 @@ struct MobileSettingsSheet: View {
                 } footer: {
                     Text("Mostra só contagens e horário. Nunca títulos, nomes ou links.")
                 }
+                .listRowBackground(Dusk.navy.opacity(0.45))
                 Section {
-                    if let m5 = store.inference {
-                        LabeledContent("M5 Max", value: m5.origin.host ?? "")
-                        LabeledContent("Modelo", value: m5.modelID)
-                    }
-                    TextField("https://m5.tailnet.ts.net", text: $m5Origin)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Modelo (ex.: qwen3.8-flash)", text: $m5Model)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Token só de inferência", text: $m5Token)
-                    Button("Parear M5 Max") {
-                        Task {
-                            do {
-                                try await store.pairInference(originText: m5Origin, modelID: m5Model, token: m5Token)
-                                m5Status = "Pareado e respondendo."
-                                m5Token = ""
-                            } catch let error as MobileHubError {
-                                m5Status = error.message
-                            } catch {
-                                m5Status = "Endereço inválido. Use https://…ts.net."
+                    DisclosureGroup("Avançado · IA privada") {
+                        if let m5 = store.inference {
+                            LabeledContent("M5 Max", value: m5.origin.host ?? "")
+                            LabeledContent("Modelo", value: m5.modelID)
+                        }
+                        TextField("https://m5.tailnet.ts.net", text: $m5Origin,
+                                  prompt: Text("https://m5.tailnet.ts.net").foregroundColor(Dusk.secondary))
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Modelo (ex.: qwen3.8-flash)", text: $m5Model,
+                                  prompt: Text("Modelo (ex.: qwen3.8-flash)").foregroundColor(Dusk.secondary))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Token só de inferência", text: $m5Token,
+                                  prompt: Text("Token só de inferência").foregroundColor(Dusk.secondary))
+                        Button("Parear M5 Max") {
+                            Task {
+                                do {
+                                    try await store.pairInference(originText: m5Origin, modelID: m5Model, token: m5Token)
+                                    m5Status = "Pareado e respondendo."
+                                    m5Token = ""
+                                } catch let error as MobileHubError {
+                                    m5Status = error.message
+                                } catch {
+                                    m5Status = "Endereço inválido. Use https://…ts.net."
+                                }
                             }
                         }
+                        .disabled(m5Origin.isEmpty || m5Model.isEmpty || m5Token.isEmpty)
+                        if let m5Status { Text(m5Status).font(.footnote).foregroundStyle(MobileObsidian.muted) }
+                        Text("Conexão direta com o M5 Max via Tailscale.").font(.footnote)
                     }
-                    .disabled(m5Origin.isEmpty || m5Model.isEmpty || m5Token.isEmpty)
-                    if let m5Status { Text(m5Status).font(.footnote).foregroundStyle(MobileObsidian.muted) }
-                } header: {
-                    Text("Sua IA (M5 Max)")
-                } footer: {
-                    Text("Conexão direta pela Tailscale. Sem ferramentas, sem nuvem, sem aprovar nada.")
                 }
+                .listRowBackground(Dusk.navy.opacity(0.45))
                 Section {
                     Button("Desparear este iPhone", role: .destructive) { confirmUnpair = true }
                         .foregroundStyle(MobileObsidian.coral)
                 } footer: {
                     Text("Apaga token, chave de assinatura, cache de provas e rascunhos deste aparelho.")
                 }
+                .listRowBackground(Dusk.navy.opacity(0.45))
             }
             .scrollContentBackground(.hidden)
-            .background(MobileObsidian.canvas)
+            .background(MobileDusk())
             .navigationTitle("Ajustes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fechar") { dismiss() } } }
@@ -868,6 +913,8 @@ struct MobileSettingsSheet: View {
                 Text("Para voltar, gere um novo QR no Mac.")
             }
         }
+        .presentationBackground { MobileDusk() }
+        .tint(.white)
         .onAppear {
             liveActivityOn = store.liveActivity.isRunning
             hideCounts = store.liveActivity.hideCounts
