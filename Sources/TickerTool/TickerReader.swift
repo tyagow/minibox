@@ -363,7 +363,11 @@ public final class TickerReader {
                 let position = queue.lastIndex { $0.key == openKey } ?? (queue.count - 1)
                 let job = queue.remove(at: position)
                 let systemPrompt = MiniBoxReading.instructions(with: self.saved.rules)
-                let evidence = await Task.detached { Self.evidence(job.item) }.value
+                let needsIndex = indexes[job.key] == nil && !job.item.reportBody.isEmpty
+                let (evidence, sourceIndex) = await Task.detached {
+                    (Self.evidence(job.item), needsIndex ? TickerReadingIndex(job.item.reportBody) : nil)
+                }.value
+                if let sourceIndex { cacheIndex(sourceIndex, key: job.key) }
                 let prompt = "MENSAGEM:\n" + evidence.text
                 let answer = await request(systemPrompt, prompt, priority: job.key == openKey ? .open : .normal)
                 let reading = await Task.detached {
@@ -486,6 +490,7 @@ extension TickerReader {
         var summaries: [Int: Citation] = [:]
         var answers: [String: Citation] = [:]
         var lastQuestion: String?
+        var diagram: String?
         var complete = false
     }
 
@@ -497,10 +502,16 @@ extension TickerReader {
         var cursor = 0
     }
 
+    func cacheDiagram(_ source: String, for item: TickerItem) {
+        saved.guides[Self.key(item), default: Guide()].diagram = source
+        save()
+    }
+
     private func preference(_ item: TickerItem) -> String {
         (item.authenticatedPrincipalID ?? item.source) + "\u{1f}" + (item.messageType ?? (item.interaction == nil ? "note" : "question"))
     }
 
+    func hasChosenMode(_ item: TickerItem) -> Bool { saved.modes[preference(item)] != nil }
     func mode(_ item: TickerItem) -> TickerReadingMode { saved.modes[preference(item)] ?? .summary }
 
     func select(_ mode: TickerReadingMode, for item: TickerItem) {
@@ -513,9 +524,13 @@ extension TickerReader {
         if let index = indexes[key] { return index }
         let body = item.reportBody
         let index = TickerReadingIndex(body.isEmpty ? item.text : body)
-        if indexes.count >= 12 { indexes.removeAll() }
-        indexes[key] = index
+        cacheIndex(index, key: key)
         return index
+    }
+
+    private func cacheIndex(_ index: TickerReadingIndex, key: String) {
+        if indexes.count >= 12, let old = indexes.keys.first(where: { $0 != openKey }) { indexes[old] = nil }
+        indexes[key] = index
     }
 
     func guide(_ item: TickerItem) -> Guide { saved.guides[Self.key(item)] ?? Guide() }

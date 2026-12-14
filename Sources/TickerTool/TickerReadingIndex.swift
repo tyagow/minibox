@@ -46,6 +46,7 @@ struct TickerReadingIndex: Sendable {
     }
 
     let lines: [String]
+    let extract: TickerReportDigest
     let chapters: [Chapter]
     let essentials: [Int]
     let risk: Int?
@@ -60,6 +61,7 @@ struct TickerReadingIndex: Sendable {
     init(_ body: String) {
         let lines = body.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         self.lines = lines
+        extract = TickerReportDigest(body: body, reading: nil)
         var result: [Chapter] = [], start = 0, title = "", fence: String?
         var code = Set<Int>(), table = Set<Int>()
         var errors = [Int](), changes = [Int](), candidates = [Int](), risk: Int?
@@ -78,7 +80,7 @@ struct TickerReadingIndex: Sendable {
                 if list.count < 5, !list.contains(line) { list.append(line) }
             }
             let label = title.isEmpty ? (kind.isEmpty ? "Mensagem" : kind.capitalized) : title
-            let compact = count > 12 && (log || diff || !code.isEmpty) ? (diff ? "diff" : "log") : nil
+            let compact = count > 12 && (log || diff || !code.isEmpty) ? (diff ? "diff" : log ? "log" : "") : nil
             result.append(.init(id: result.count, title: label, lines: range, fingerprint: fingerprint,
                                 hint: hint, highlights: picks, compactCode: compact))
             code.removeAll()
@@ -140,8 +142,31 @@ struct TickerReadingIndex: Sendable {
 
     func excerpt(_ line: Int) -> String {
         var raw = lines[line]
-        if raw.hasPrefix("- ") || raw.hasPrefix("* ") { raw.removeFirst(2) }
+        if raw.hasPrefix("- ") || raw.hasPrefix("* "), chapter(at: line)?.hint.hasPrefix("diff") != true { raw.removeFirst(2) }
         return Self.plain(String(raw.prefix(360)))
+    }
+
+    /// Keep table headings with the exact row. A wrapped paragraph is one
+    /// passage, while bullets, diff lines and log records stand on their own.
+    func passage(_ line: Int, in chapter: Chapter) -> String {
+        let raw = lines[line]
+        if chapter.hint.hasPrefix("tabela"), raw.contains("|"),
+           let separator = chapter.lines.last(where: { $0 < line && lines[$0].contains("|") &&
+               lines[$0].allSatisfy { " :|-".contains($0) } }), separator > 0 {
+            return [lines[separator - 1], lines[separator], raw].joined(separator: "\n")
+        }
+        if ["log", "diff", "código"].contains(where: { chapter.hint.hasPrefix($0) }) {
+            return "```\n\(raw)\n```"
+        }
+        func prose(_ i: Int) -> Bool {
+            let value = lines[i].trimmingCharacters(in: .whitespaces)
+            return !value.isEmpty && !["#", "- ", "* ", "|", "```", "~~~"].contains(where: value.hasPrefix)
+        }
+        guard prose(line) else { return raw }
+        var first = line, last = line
+        while first > chapter.lines.lowerBound && prose(first - 1) { first -= 1 }
+        while last + 1 < chapter.lines.upperBound && prose(last + 1) { last += 1 }
+        return lines[first...last].joined(separator: "\n")
     }
 
     func markdown(_ chapter: Chapter, full: Bool) -> String {
@@ -194,7 +219,12 @@ struct TickerReadingIndex: Sendable {
                     let plain = line.lowercased()
                     return terms.filter { plain.contains($0) }.count
                 }
-                order.sort { scores[$0] > scores[$1] }
+                let important = Set(essentials)
+                order.sort {
+                    let lhs = scores[$0] * 2 + (important.contains($0) ? 1 : 0)
+                    let rhs = scores[$1] * 2 + (important.contains($1) ? 1 : 0)
+                    return lhs > rhs
+                }
             }
             for i in order {
                 append(i, lines[i])

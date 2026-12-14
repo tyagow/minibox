@@ -24,7 +24,10 @@ struct TickerReadingIndexTests {
         """
         let points = index.verified(raw, in: index.packets()[0])
         #expect(points.map(\.line) == [row])
-        #expect(index.chapter(at: row)?.title == "Instalação")
+        let table = try #require(index.chapter(at: row))
+        let passage = index.passage(row, in: table)
+        #expect(table.title == "Instalação" && passage.contains("Como fazer"))
+        #expect(passage.contains("Instalar pelo cabo") && !passage.contains("Conectar o telefone"))
     }
 
     @Test func versionAndModeSurviveRestart() async throws {
@@ -50,12 +53,12 @@ struct TickerReadingIndexTests {
 
     @Test func openItemOvertakesIdleWork() async {
         let gate = TickerLocalInferenceGate()
-        var order = [String]()
+        var order = [String](), enqueued = 0
         await gate.withPermit {
-            Task { await gate.withPermit(priority: .idle) { order.append("idle") } }
-            await Task.yield()
-            Task { await gate.withPermit(priority: .open) { order.append("open") } }
-            await Task.yield()
+            Task { enqueued += 1; await gate.withPermit(priority: .idle) { order.append("idle") } }
+            while enqueued < 1 { await Task.yield() }
+            Task { enqueued += 1; await gate.withPermit(priority: .open) { order.append("open") } }
+            while enqueued < 2 { await Task.yield() }
         }
         await gate.withPermit(priority: .idle) {}
         #expect(order == ["open", "idle"])
