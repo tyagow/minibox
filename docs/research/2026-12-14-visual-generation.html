@@ -66,7 +66,7 @@
       <span class="tag t-acc">OPCIONAL · FLAG</span>
       <div class="n">US$ 0,11</div>
       <h3>Ilustração sem texto no fundo do card</h3>
-      <p class="sub">Local: grátis, 2–5 min por imagem com o Mac carregado. Nuvem: US$ 0,11 por 100 imagens (Runware FLUX.2 klein), ~2 s cada.</p>
+      <p class="sub">Local: grátis, 2–5 min por imagem com o Mac carregado. Nuvem: US$ 0,11 por 100 imagens (Runware FLUX.2 klein), ~2 s cada. Alta qualidade com texto certo: Codex com a sua assinatura (44 s, US$ 0 extra); Higgsfield GPT Image 2.6 high (~US$ 0,06) só se a cota do Codex acabar.</p>
     </div>
     <div class="v">
       <span class="tag t-warn">EXPERIMENTAL · FLAG</span>
@@ -85,6 +85,10 @@
     <tr><td><b>IA escreve SVG animado livre</b></td><td>Qwen4 local / M5</td><td class="num">11–15 s / 25–33 s</td><td>2 de 5 limpos</td><td>Texto cortado, passo 3 sumiu, barras saindo da caixa; M5 estourou 3.500 tokens em 1 caso</td><td><span class="tag t-warn">6/10</span></td></tr>
     <tr><td><b>Imagem gerada (Z-Image-Turbo 6B, 4-bit)</b></td><td>mflux 0.24, este Mac</td><td class="num">113 / 136 / 241 / 329 s</td><td>Bonita; texto 2 de 3 certo</td><td>"SQite" em vez de "SQLite"; foguete cobriu a "/" de 38/40; passo 5 virou uma pessoa</td><td><span class="tag t-warn">7/10 como ilustração</span></td></tr>
     <tr class="win"><td><b>Híbrido: imagem sem texto + card SwiftUI</b></td><td>Z-Image + SwiftUI</td><td class="num">1 imagem (~2–5 min, em fila) + card instantâneo</td><td>Números 100% certos</td><td>Rodapé encostou na borda (ajuste de layout)</td><td><span class="tag t-good">9/10</span></td></tr>
+    <tr class="win"><td><b>Codex (assinatura ChatGPT) · gerador de imagem embutido</b><br><span class="small"><code>codex exec</code>, sem chave de API</span></td><td>Codex CLI 0.177.4, na sua conta</td><td class="num">44 s</td><td>Todos os textos e números certos</td><td>Nenhum visto; 1664×936</td><td><span class="tag t-good">10/10 · US$ 0 extra</span></td></tr>
+    <tr class="win"><td><b>Higgsfield · GPT Image 2.6 high, 2K</b><br><span class="small">card de status com texto exato</span></td><td>Nuvem (MCP Higgsfield)</td><td class="num">~20 s</td><td>Todos os textos e números certos</td><td>Nenhum visto</td><td><span class="tag t-good">10/10 · 2 créditos</span></td></tr>
+    <tr class="win"><td><b>Higgsfield · GPT Image 2.6 GIF animado</b></td><td>Nuvem (MCP Higgsfield)</td><td class="num">~20 s</td><td>5 de 5 rótulos certos</td><td>Pedi 24 quadros, vieram 16; 768×432</td><td><span class="tag t-good">9/10 · 1,25 crédito</span></td></tr>
+    <tr><td><b>Higgsfield · Seedance 2.5, 1080p, 5 s, com som</b></td><td>Nuvem (MCP Higgsfield)</td><td class="num">~34 s</td><td>Visual de cinema</td><td>Errou o sentido: o anel inteiro ficou vermelho (parece falha total, eram 2 de 40)</td><td><span class="tag t-warn">7/10 · 80 créditos</span></td></tr>
     <tr id="video-row"><td><b>Vídeo local (FastMetal-5B, 720p, 3 passos)</b></td><td>FastVideo MLX, este Mac</td><td class="num">em teste</td><td>—</td><td>—</td><td>—</td></tr>
   </table>
   <p class="small">Tempos de imagem incluem carregar o modelo a cada imagem e foram medidos com a carga do Mac entre 100 e 140 e 21 GB de swap em uso. Com o modelo já carregado, publicações dão 50–88 s num M4 Pro. Pico de RAM medido: 7,6–9,1 GB.</p>
@@ -116,6 +120,22 @@
     <figure><img src="assets/2026-12-14-visual-gen/sheet_svg_m5.jpg" alt=""><figcaption><b>Qwen3.8-Flash no M5.</b> O melhor visual do teste, mas as barras de leitura saem da caixa e há um botão verde vazio.</figcaption></figure>
   </div>
 
+  <h3 style="margin-top:22px">Codex com a sua assinatura (sem Higgsfield, sem custo extra)</h3>
+  <div class="grid g2">
+    <figure><img src="assets/2026-12-14-visual-gen/codex_card.jpg" alt=""><figcaption><b>Codex, gerador de imagem embutido · 44 s · US$ 0 extra.</b> Mesmo pedido do card do Higgsfield: todos os textos certos. Gasta cota do Codex (3 a 5 vezes mais rápido que texto).</figcaption></figure>
+    <figure><img src="assets/2026-12-14-visual-gen/hf_gptimage_card.jpg" alt=""><figcaption><b>Higgsfield GPT Image 2.6 high · 2 créditos.</b> Para comparar: qualidade parecida, resolução maior (2688×1520).</figcaption></figure>
+  </div>
+
+  <h3 style="margin-top:22px">Higgsfield (alta qualidade, pago): 3 testes, 83,25 créditos</h3>
+  <div class="grid g2">
+    <figure><img src="assets/2026-12-14-visual-gen/hf_gptimage_card.jpg" alt=""><figcaption><b>GPT Image 2.6 high, 2K · 2 créditos.</b> O mesmo card de status, todo gerado pela IA: todos os textos e números certos.</figcaption></figure>
+    <figure><img src="assets/2026-12-14-visual-gen/hf_gptimage_flow.gif" alt=""><figcaption><b>GPT Image 2.6 GIF nativo · 1,25 crédito.</b> Os 5 passos aparecem um a um e a seta volta ao início. Rótulos certos.</figcaption></figure>
+  </div>
+  <div class="grid" style="margin-top:14px">
+    <figure><video src="assets/2026-12-14-visual-gen/hf_seedance_1080p.mp4" controls loop muted playsinline poster="assets/2026-12-14-visual-gen/hf_seedance_frames.jpg"></video><figcaption><b>Seedance 2.5, 1080p, 5 s, com som · 80 créditos.</b> Nível de cinema, pronto em ~34 s. Mas o anel termina todo vermelho: um vídeo bonito que comunica o contrário do texto.</figcaption></figure>
+    <figure><img src="assets/2026-12-14-visual-gen/hf_seedance_frames.jpg" alt=""><figcaption>Quadros 10, 60 e 115 do Seedance.</figcaption></figure>
+  </div>
+
   <div id="video-section"></div>
 
   <h2>3. Custo por 100 cards</h2>
@@ -127,6 +147,10 @@
     <tr><td>Nuvem: Runware FLUX.2 klein 4B</td><td class="num">US$ 0,11</td><td class="num">~2 s</td><td>Só a descrição da cena</td><td>Fraco</td></tr>
     <tr><td>Nuvem: Replicate/Pruna P-Image-Ideogram</td><td class="num">US$ 0,30</td><td class="num">~4 s</td><td>Descrição da cena</td><td>Médio</td></tr>
     <tr><td>Nuvem: Ideogram Medium (melhor tipografia barata)</td><td class="num">US$ 1,00</td><td class="num">3–5 s</td><td>Descrição + texto curto</td><td>Bom</td></tr>
+    <tr class="win"><td><b>Codex, assinatura ChatGPT (testado)</b></td><td class="num">US$ 0 extra (usa cota)</td><td class="num">44 s</td><td>Descrição + textos do card (vai para a OpenAI)</td><td>Certos no teste</td></tr>
+    <tr class="win"><td><b>Higgsfield GPT Image 2.6 high 2K (testado)</b></td><td class="num">200 créditos ≈ US$ 5,80</td><td class="num">~20 s</td><td>Descrição + textos do card</td><td>Certos no teste</td></tr>
+    <tr><td><b>Higgsfield GPT Image 2.6 GIF animado (testado)</b></td><td class="num">125 créditos ≈ US$ 3,60</td><td class="num">~20 s</td><td>Descrição + rótulos</td><td>Certos no teste</td></tr>
+    <tr><td><b>Higgsfield Seedance 2.5 1080p 5 s (testado)</b></td><td class="num">8.000 créditos ≈ US$ 232</td><td class="num">~34 s</td><td>Descrição da cena</td><td>Errou o sentido</td></tr>
     <tr><td>Nuvem: Higgsfield Soul 2 (1080p)</td><td class="num">US$ 0,57</td><td class="num">não publicado</td><td>Descrição; treinam nos dados se você não desligar</td><td>Fraco</td></tr>
     <tr><td>Nuvem: OpenAI GPT Image (baixo)</td><td class="num">~US$ 2,47</td><td class="num">até 2 min</td><td>Descrição</td><td>Forte</td></tr>
     <tr><td>Nuvem: Recraft vetor (SVG)</td><td class="num">US$ 5–8</td><td class="num">~3 s</td><td>Descrição</td><td>Médio; ícones ótimos</td></tr>
@@ -137,7 +161,7 @@
     <tr><td>Vídeo nuvem: Google Veo 3.1 Lite 720p</td><td class="num">US$ 30</td><td class="num">~76 s</td><td>Descrição</td><td>—</td></tr>
     <tr id="video-cost-row"><td>Vídeo local FastMetal-5B</td><td class="num">US$ 0</td><td class="num">em teste</td><td>Nada</td><td>Não use texto no vídeo</td></tr>
   </table>
-  <p class="small">Preços públicos lidos em 14/12/2026 (fontes na seção 6). Não incluem retentativas. Higgsfield: créditos do site não pagam a API; API é pré-paga com mínimo de US$ 5.</p>
+  <p class="small">Preços públicos lidos em 14/12/2026 (fontes na seção 6). Não incluem retentativas. Higgsfield: créditos do site não pagam a API; API é pré-paga com mínimo de US$ 5. Os testes usaram o MCP do Higgsfield (créditos do seu plano); a conversão usa o plano Plus, US$ 29 por 1.000 créditos ≈ US$ 0,029 por crédito, e cai para ≈ US$ 0,02 no plano Ultra.</p>
 
   <h2>4. Racional</h2>
   <ol>
@@ -154,7 +178,7 @@
     <tr><th>Flag</th><th>O que faz</th><th>Padrão</th><th>Custo</th></tr>
     <tr><td><code>visual.cards</code></td><td>IA local (runner já existente) → JSON → 5 moldes SwiftUI: status, decisão, fluxo, gráfico, linha do tempo. Checagem de números contra o texto.</td><td>Ligada</td><td>US$ 0</td></tr>
     <tr><td><code>visual.illustration</code></td><td>Fila em segundo plano gera 1 ilustração sem texto por card (Z-Image ou FLUX.2 klein local; nuvem só se você permitir). Pausa quando a carga do Mac passa de um limite.</td><td>Desligada</td><td>US$ 0 local</td></tr>
-    <tr><td><code>visual.video</code></td><td>Clipe de 5 s sem texto para cards importantes (FastMetal local ou Wan na nuvem).</td><td>Desligada</td><td>US$ 0 local / US$ 0,0125–0,025 por clipe</td></tr>
+    <tr><td><code>visual.video</code></td><td>Só local e grátis (FastMetal), só se o teste local for bom. Vídeo pago descartado: o Seedance custou ~US$ 2,30 e mostrou o contrário do texto (Tiago, 14/12: "não vale").</td><td>Desligada</td><td>US$ 0</td></tr>
   </table>
 
   <h2>6. Fontes (lidas em 14/12/2026)</h2>

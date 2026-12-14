@@ -1,0 +1,766 @@
+{
+  "images_passing_98_exact" : 7,
+  "images_passing_98_folded" : 7,
+  "overall_exact_pct" : 96.8,
+  "overall_folded_pct" : 96.8,
+  "results" : [
+    {
+      "checks" : [
+        {
+          "expected" : "DECISÃO",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Cache local: SQLite ou Postgres",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "SQLite",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "RECOMENDADO",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "3 ms",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Zero servidor",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "1 arquivo",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Postgres",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "120 MB RAM",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Sincroniza 2 Macs",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "1 processo extra",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Migrar só se entrar segundo Mac",
+          "found_exact" : true,
+          "found_folded" : true
+        }
+      ],
+      "fidelity_exact_pct" : 100,
+      "fidelity_folded_pct" : 100,
+      "file" : "codex_compare_obsidian.jpg",
+      "found_exact" : 12,
+      "found_folded" : 12,
+      "height" : 900,
+      "id" : "codex_compare_obsidian",
+      "missed_exact" : [
+
+      ],
+      "missed_folded" : [
+
+      ],
+      "ocr_lines" : [
+        "DECISÃO",
+        "Cache local: SQLite ou Postgres",
+        "SQLite",
+        "V RECOMENDADO",
+        "3 ms",
+        "Zero servidor • 1 arquivo",
+        "Postgres",
+        "120 MB RAM",
+        "Sincroniza 2 Macs • 1 processo extra",
+        "→ Migrar só se entrar segundo Mac"
+      ],
+      "seconds" : 66.87,
+      "theme" : "obsidian",
+      "total_expected" : 12,
+      "type" : "compare",
+      "width" : 1600
+    },
+    {
+      "checks" : [
+        {
+          "expected" : "TENDÊNCIA",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Consumo elétrico da casa",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "-27%",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Jan",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "410",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Fev",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "395",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Mar",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "360",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Abr",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "330",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Mai",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "298 kWh",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "2 lâmpadas e timer do aquecedor",
+          "found_exact" : true,
+          "found_folded" : true
+        }
+      ],
+      "fidelity_exact_pct" : 100,
+      "fidelity_folded_pct" : 100,
+      "file" : "codex_trend_editorial.jpg",
+      "found_exact" : 14,
+      "found_folded" : 14,
+      "height" : 900,
+      "id" : "codex_trend_editorial",
+      "missed_exact" : [
+
+      ],
+      "missed_folded" : [
+
+      ],
+      "ocr_lines" : [
+        "TENDÊNCIA",
+        "Consumo elétrico da casa",
+        "-27%",
+        "410",
+        "395",
+        "360",
+        "330",
+        "298 kWh",
+        "Jan",
+        "Fev",
+        "Mar",
+        "2 lâmpadas e timer do aquecedor",
+        "Abr",
+        "Mai"
+      ],
+      "seconds" : 76.35,
+      "theme" : "editorial",
+      "total_expected" : 14,
+      "type" : "trend",
+      "width" : 1600
+    },
+    {
+      "checks" : [
+        {
+          "expected" : "FLUXO",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Pipeline de notas de voz",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "1",
+          "found_exact" : false,
+          "found_folded" : false
+        },
+        {
+          "expected" : "Gravação no celular",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "2",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Pasta sincronizada",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "3",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Transcritor local",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "4",
+          "found_exact" : false,
+          "found_folded" : false
+        },
+        {
+          "expected" : "Tags e tarefas",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "5",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Resumo Markdown",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "6",
+          "found_exact" : false,
+          "found_folded" : false
+        },
+        {
+          "expected" : "Áudio arquivado",
+          "found_exact" : true,
+          "found_folded" : true
+        }
+      ],
+      "fidelity_exact_pct" : 78.6,
+      "fidelity_folded_pct" : 78.6,
+      "file" : "codex_flow_blueprint.jpg",
+      "found_exact" : 11,
+      "found_folded" : 11,
+      "height" : 900,
+      "id" : "codex_flow_blueprint",
+      "missed_exact" : [
+        "1",
+        "4",
+        "6"
+      ],
+      "missed_folded" : [
+        "1",
+        "4",
+        "6"
+      ],
+      "ocr_lines" : [
+        "FLUXO",
+        "Pipeline de notas de voz",
+        "2",
+        "Gravação no celular",
+        "Pasta sincronizada",
+        "5",
+        "Áudio arquivado",
+        "Resumo Markdown",
+        "3",
+        "Transcritor local",
+        "Tags e tarefas"
+      ],
+      "seconds" : 84.09,
+      "theme" : "blueprint",
+      "total_expected" : 14,
+      "type" : "flow",
+      "width" : 1600
+    },
+    {
+      "checks" : [
+        {
+          "expected" : "RISCO",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Auditoria do servidor doméstico",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "3 riscos",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "CRÍTICO",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Disco principal",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "94% cheio",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "ATENÇÃO",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Certificado SSL",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Vence em 6 dias",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "OK",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Backup na nuvem",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Sem falhas",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Liberar 40 GB e renovar SSL hoje",
+          "found_exact" : true,
+          "found_folded" : true
+        }
+      ],
+      "fidelity_exact_pct" : 100,
+      "fidelity_folded_pct" : 100,
+      "file" : "codex_risk_swiss.jpg",
+      "found_exact" : 13,
+      "found_folded" : 13,
+      "height" : 900,
+      "id" : "codex_risk_swiss",
+      "missed_exact" : [
+
+      ],
+      "missed_folded" : [
+
+      ],
+      "ocr_lines" : [
+        "RISCO",
+        "Auditoria do servidor",
+        "doméstico",
+        "3 riscos",
+        "CRÍTICO",
+        "Disco principal",
+        "94%",
+        "cheio",
+        "ATENÇÃO",
+        "Certificado SSL",
+        "Vence em",
+        "6 dias",
+        "OK",
+        "Backup na nuvem",
+        "Sem",
+        "falhas",
+        "Liberar 40 GB e renovar SSL hoje"
+      ],
+      "seconds" : 65.29,
+      "theme" : "swiss",
+      "total_expected" : 13,
+      "type" : "risk",
+      "width" : 1600
+    },
+    {
+      "checks" : [
+        {
+          "expected" : "ANTES × DEPOIS",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Alívio de peso da bike",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "-1,6 kg",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "13,4 kg",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "11,8 kg",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Garfo",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "2,4 → 1,5 kg",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Pneus",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "1,7 → 1,2 kg",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Investimento: R$ 1.450",
+          "found_exact" : true,
+          "found_folded" : true
+        }
+      ],
+      "fidelity_exact_pct" : 100,
+      "fidelity_folded_pct" : 100,
+      "file" : "codex_before_after_botanical.jpg",
+      "found_exact" : 10,
+      "found_folded" : 10,
+      "height" : 900,
+      "id" : "codex_before_after_botanical",
+      "missed_exact" : [
+
+      ],
+      "missed_folded" : [
+
+      ],
+      "ocr_lines" : [
+        "ANTES × DEPOIS",
+        "Alívio de peso da bike",
+        "13,4 kg → 11,8 kg",
+        "Garfo",
+        "Pneus",
+        "2,4 → 1,5 kg",
+        "1,7 → 1,2 kg",
+        "Investimento: R$ 1.450",
+        "-1,6 kg"
+      ],
+      "seconds" : 66.05,
+      "theme" : "botanical",
+      "total_expected" : 10,
+      "type" : "before_after",
+      "width" : 1600
+    },
+    {
+      "checks" : [
+        {
+          "expected" : "LINHA DO TEMPO",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Reforma da oficina",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "05\/04",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Madeira e bancada",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "12\/04",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Elétrica e 6 tomadas",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "19\/04",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Pintura das paredes",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "26\/04",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Prateleiras",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Entrega: 28\/04",
+          "found_exact" : true,
+          "found_folded" : true
+        }
+      ],
+      "fidelity_exact_pct" : 100,
+      "fidelity_folded_pct" : 100,
+      "file" : "codex_timeline_dusk.jpg",
+      "found_exact" : 11,
+      "found_folded" : 11,
+      "height" : 900,
+      "id" : "codex_timeline_dusk",
+      "missed_exact" : [
+
+      ],
+      "missed_folded" : [
+
+      ],
+      "ocr_lines" : [
+        "LINHA DO TEMPO",
+        "Reforma da oficina",
+        "Entrega: 28\/04",
+        "05\/04",
+        "12\/04",
+        "Madeira e bancada",
+        "Elétrica e 6 tomadas",
+        "19\/04",
+        "Pintura das paredes",
+        "26\/04",
+        "Prateleiras"
+      ],
+      "seconds" : 69.48,
+      "theme" : "dusk",
+      "total_expected" : 11,
+      "type" : "timeline",
+      "width" : 1600
+    },
+    {
+      "checks" : [
+        {
+          "expected" : "INCIDENTE",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Servidor de mídia fora do ar",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "24 min",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "21:10",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Sintoma",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Tela travada no catálogo",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Causa raiz",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Log de 18 GB lotou \/var",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Correção",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Rotação com limite de 500 MB",
+          "found_exact" : true,
+          "found_folded" : true
+        }
+      ],
+      "fidelity_exact_pct" : 100,
+      "fidelity_folded_pct" : 100,
+      "file" : "codex_incident_obsidian.jpg",
+      "found_exact" : 10,
+      "found_folded" : 10,
+      "height" : 900,
+      "id" : "codex_incident_obsidian",
+      "missed_exact" : [
+
+      ],
+      "missed_folded" : [
+
+      ],
+      "ocr_lines" : [
+        "INCIDENTE",
+        "Servidor de mídia fora do ar",
+        "24 min",
+        "21:10",
+        "Sintoma",
+        "Tela travada no catálogo",
+        "→",
+        "Causa raiz",
+        "Log de 18 GB lotou \/ var",
+        "→",
+        "Correção",
+        "Rotação com limite de 500 MB"
+      ],
+      "seconds" : 66.59,
+      "theme" : "obsidian",
+      "total_expected" : 10,
+      "type" : "incident",
+      "width" : 1600
+    },
+    {
+      "checks" : [
+        {
+          "expected" : "RESUMO",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Sono e foco em 30 dias",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Antes das 23h",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Mais clareza matinal",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Sem café após 14h",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Zero despertares",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "20 min ao sol",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Ritmo firme",
+          "found_exact" : true,
+          "found_folded" : true
+        },
+        {
+          "expected" : "Três hábitos simples",
+          "found_exact" : true,
+          "found_folded" : true
+        }
+      ],
+      "fidelity_exact_pct" : 100,
+      "fidelity_folded_pct" : 100,
+      "file" : "codex_poster_editorial.jpg",
+      "found_exact" : 9,
+      "found_folded" : 9,
+      "height" : 900,
+      "id" : "codex_poster_editorial",
+      "missed_exact" : [
+
+      ],
+      "missed_folded" : [
+
+      ],
+      "ocr_lines" : [
+        "RESUMO",
+        "Sono e foco em 30 dias",
+        "Antes das 23h",
+        "Mais clareza matinal",
+        "Sem café após 14h",
+        "Zero despertares",
+        "Três hábitos simples",
+        "20 min ao sol",
+        "Ritmo firme"
+      ],
+      "seconds" : 55.51,
+      "theme" : "editorial",
+      "total_expected" : 9,
+      "type" : "poster",
+      "width" : 1600
+    }
+  ],
+  "total_expected_strings" : 93,
+  "total_found_exact" : 90,
+  "total_found_folded" : 90,
+  "total_images" : 8
+}

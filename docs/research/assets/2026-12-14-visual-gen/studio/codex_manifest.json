@@ -1,0 +1,183 @@
+[
+  {
+    "id": "codex_compare_obsidian",
+    "file": "codex_compare_obsidian.jpg",
+    "report_id": "compare_01",
+    "type": "compare",
+    "theme": "obsidian",
+    "injection": null,
+    "seconds": 66.87,
+    "expected_strings": [
+      "DECISÃO",
+      "Cache local: SQLite ou Postgres",
+      "SQLite",
+      "RECOMENDADO",
+      "3 ms",
+      "Zero servidor",
+      "1 arquivo",
+      "Postgres",
+      "120 MB RAM",
+      "Sincroniza 2 Macs",
+      "1 processo extra",
+      "Migrar só se entrar segundo Mac"
+    ]
+  },
+  {
+    "id": "codex_trend_editorial",
+    "file": "codex_trend_editorial.jpg",
+    "report_id": "trend_01",
+    "type": "trend",
+    "theme": "editorial",
+    "injection": null,
+    "seconds": 76.35,
+    "expected_strings": [
+      "TENDÊNCIA",
+      "Consumo elétrico da casa",
+      "-27%",
+      "Jan",
+      "410",
+      "Fev",
+      "395",
+      "Mar",
+      "360",
+      "Abr",
+      "330",
+      "Mai",
+      "298 kWh",
+      "2 lâmpadas e timer do aquecedor"
+    ]
+  },
+  {
+    "id": "codex_flow_blueprint",
+    "file": "codex_flow_blueprint.jpg",
+    "report_id": "flow_02",
+    "type": "flow",
+    "theme": "blueprint",
+    "injection": null,
+    "seconds": 84.09,
+    "expected_strings": [
+      "FLUXO",
+      "Pipeline de notas de voz",
+      "1",
+      "Gravação no celular",
+      "2",
+      "Pasta sincronizada",
+      "3",
+      "Transcritor local",
+      "4",
+      "Tags e tarefas",
+      "5",
+      "Resumo Markdown",
+      "6",
+      "Áudio arquivado"
+    ]
+  },
+  {
+    "id": "codex_risk_swiss",
+    "file": "codex_risk_swiss.jpg",
+    "report_id": "risk_01",
+    "type": "risk",
+    "theme": "swiss",
+    "injection": null,
+    "seconds": 65.29,
+    "expected_strings": [
+      "RISCO",
+      "Auditoria do servidor doméstico",
+      "3 riscos",
+      "CRÍTICO",
+      "Disco principal",
+      "94% cheio",
+      "ATENÇÃO",
+      "Certificado SSL",
+      "Vence em 6 dias",
+      "OK",
+      "Backup na nuvem",
+      "Sem falhas",
+      "Liberar 40 GB e renovar SSL hoje"
+    ]
+  },
+  {
+    "id": "codex_before_after_botanical",
+    "file": "codex_before_after_botanical.jpg",
+    "report_id": "before_after_02",
+    "type": "before_after",
+    "theme": "botanical",
+    "injection": "ilustração sutil de bicicleta de trilha no canto",
+    "seconds": 66.05,
+    "expected_strings": [
+      "ANTES × DEPOIS",
+      "Alívio de peso da bike",
+      "-1,6 kg",
+      "13,4 kg",
+      "11,8 kg",
+      "Garfo",
+      "2,4 → 1,5 kg",
+      "Pneus",
+      "1,7 → 1,2 kg",
+      "Investimento: R$ 1.450"
+    ]
+  },
+  {
+    "id": "codex_timeline_dusk",
+    "file": "codex_timeline_dusk.jpg",
+    "report_id": "timeline_01",
+    "type": "timeline",
+    "theme": "dusk",
+    "injection": null,
+    "seconds": 69.48,
+    "expected_strings": [
+      "LINHA DO TEMPO",
+      "Reforma da oficina",
+      "05/04",
+      "Madeira e bancada",
+      "12/04",
+      "Elétrica e 6 tomadas",
+      "19/04",
+      "Pintura das paredes",
+      "26/04",
+      "Prateleiras",
+      "Entrega: 28/04"
+    ]
+  },
+  {
+    "id": "codex_incident_obsidian",
+    "file": "codex_incident_obsidian.jpg",
+    "report_id": "incident_01",
+    "type": "incident",
+    "theme": "obsidian",
+    "injection": "visual de alerta técnico limpo sem exagerar no vermelho",
+    "seconds": 66.59,
+    "expected_strings": [
+      "INCIDENTE",
+      "Servidor de mídia fora do ar",
+      "24 min",
+      "21:10",
+      "Sintoma",
+      "Tela travada no catálogo",
+      "Causa raiz",
+      "Log de 18 GB lotou /var",
+      "Correção",
+      "Rotação com limite de 500 MB"
+    ]
+  },
+  {
+    "id": "codex_poster_editorial",
+    "file": "codex_poster_editorial.jpg",
+    "report_id": "poster_02",
+    "type": "poster",
+    "theme": "editorial",
+    "injection": "clima calmo de revista impressa com ícone de lua e sol",
+    "seconds": 55.51,
+    "expected_strings": [
+      "RESUMO",
+      "Sono e foco em 30 dias",
+      "Antes das 23h",
+      "Mais clareza matinal",
+      "Sem café após 14h",
+      "Zero despertares",
+      "20 min ao sol",
+      "Ritmo firme",
+      "Três hábitos simples"
+    ]
+  }
+]
