@@ -169,6 +169,36 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertEqual(app.textFields.firstMatch.value as? String, "Rascunho")
     }
 
+    func testFourOptionsOpenOnlyTheChosenReview() {
+        launch(["-VetoScreen", "fourActions"])
+        let choice = button("Outra capa")
+        XCTAssertTrue(choice.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(choice.frame.height, 44)
+        choice.tap()
+        XCTAssertTrue(app.navigationBars["Decidir"].waitForExistence(timeout: 3))
+        XCTAssertFalse(button("Serra").exists && button("Serra").isHittable)
+    }
+
+    func testExpandConversationInPlace() {
+        launch(["-VetoScreen", "thread"])
+        button("Ver conversa completa (6)").tap()
+        XCTAssertTrue(app.staticTexts["Já posso revisar?"].waitForExistence(timeout: 3))
+        button("Mostrar só as últimas").tap()
+        XCTAssertFalse(app.staticTexts["Já posso revisar?"].exists)
+    }
+
+    func testReplyKeyboardDismissesWithoutSendingOrLosingText() {
+        launch(["-VetoScreen", "reply"])
+        XCTAssertTrue(app.navigationBars["Decidir"].waitForExistence(timeout: 3))
+        let hide = button("Ocultar teclado")
+        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        app.typeText("Revisar o arquivo")
+        hide.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.navigationBars["Decidir"].exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "Revisar o arquivo")).firstMatch.exists)
+    }
+
     // MARK: Pairing
 
     func testPairingTypedAddressPath() {

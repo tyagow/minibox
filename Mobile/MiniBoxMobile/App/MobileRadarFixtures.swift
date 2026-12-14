@@ -29,6 +29,21 @@ enum MobileRadarFixtures {
             evidence[id] = MobileEvidence(itemID: id, revision: "1", digest: digest, body: content,
                 sourceLabel: source, capturedAt: updated, conversation: conversation)
         }
+        if screen == "fourActions" {
+            add("Estúdio", "Qual capa usar no app de teste?", "Escolha uma das opções.",
+                actions: ["Praia", "Serra", "Campo", "Outra capa"])
+        }
+        if screen == "thread" {
+            let turns = ["Já posso revisar?", "Sim, as fotos estão prontas.", "E as legendas?",
+                         "Também estão prontas.", "Qual é o próximo passo?", "Revise o álbum antes de publicar."]
+            add("Estúdio", "A galeria de teste está pronta.", "As fotos já estão na ordem escolhida.",
+                conversation: turns.enumerated().map { index, text in
+                    let question = index.isMultiple(of: 2)
+                    return .init(id: String(index), role: question ? "question" : "answer",
+                                 author: question ? "Você" : "Sua IA", text: text, timestamp: now)
+                })
+            return (MobileBoard(active: cards, archived: [], activeAgents: 1, serverTime: now, cursor: "preview"), evidence)
+        }
         if screen == "markdown" || screen == "long" {
             add("Codex", "# **Publicar o aplicativo hoje?**", """
                 **Summary:** A revisão terminou. Falta confirmar a publicação.

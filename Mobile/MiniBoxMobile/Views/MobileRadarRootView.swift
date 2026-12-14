@@ -122,6 +122,8 @@ struct MobilePhoneRadarView: View {
             store.prefetchAround(id)
             if showQueue && !focus { opened = id }
         }
+        .sensoryFeedback(.selection, trigger: focus)
+        .sensoryFeedback(.selection, trigger: decisionCard?.id) { _, id in id != nil }
         .onChange(of: cards.map(\.id)) { _, ids in
             if let opened, !ids.contains(opened) { self.opened = nil }
         }
@@ -130,7 +132,8 @@ struct MobilePhoneRadarView: View {
             guard store.fixtureMode else { return }
             switch MobileRadarFixtures.screen {
             case "focus": focus = true
-            case "card", "long": opened = cards.first?.id
+            case "card", "long", "fourActions", "thread": opened = cards.first?.id
+            case "reply": decisionCard = cards.first { $0.actions.contains(where: \.requiresInput) }
             case "chat": chatCard = cards.first
             case "markdown":
                 if let first = cards.first {
@@ -561,6 +564,7 @@ struct MobileDecisionSheetContainer: View {
                 }
                 .padding(MobileObsidian.Spacing.lg)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(MobileDusk())
             .navigationTitle("Decidir")
             .navigationBarTitleDisplayMode(.inline)

@@ -338,6 +338,7 @@ struct MobileQuickChatSheet: View {
                 }
                 .padding(MobileObsidian.Spacing.lg)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(MobileDusk())
             .navigationTitle("Conversa privada")
             .navigationBarTitleDisplayMode(.inline)
@@ -393,13 +394,20 @@ struct MobileQuickChatSheet: View {
 struct MobileConversationHistory: View {
     let cardID: UUID
     var preview = false
+    @State private var expanded = false
     @Environment(MobileRadarStore.self) private var store
 
     var body: some View {
         let lines = store.conversation(for: cardID)
         if !lines.isEmpty {
             LazyVStack(alignment: .leading, spacing: 11) {
-                ForEach(lines.suffix(preview ? 2 : lines.count)) { line in
+                if preview && lines.count > 2 {
+                    Button(expanded ? "Mostrar só as últimas" : "Ver conversa completa (\(lines.count))") {
+                        expanded.toggle()
+                    }
+                    .buttonStyle(DuskButtonStyle(compact: true))
+                }
+                ForEach(lines.suffix(preview && !expanded ? 2 : lines.count)) { line in
                     let answer = line.role == "answer"
                     HStack(alignment: .top, spacing: 9) {
                         Image(systemName: answer ? "sparkles" : line.role == "question" ? "person" : "chevron.left.forwardslash.chevron.right")
@@ -413,9 +421,9 @@ struct MobileConversationHistory: View {
                                     .font(.caption).foregroundStyle(Dusk.muted)
                             }
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                            if preview {
+                            if preview && !expanded {
                                 Text(MobileCardReading.lines(line.text, report: true).first ?? "Ver em Ler tudo")
-                                    .font(.footnote).lineLimit(2)
+                                    .font(.footnote).lineLimit(3)
                                     .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
                             } else {
                                 MobileMarkdown(line.text).font(.subheadline)
@@ -426,7 +434,7 @@ struct MobileConversationHistory: View {
                     }
                     .foregroundStyle(answer ? Dusk.mint : .white)
                     .padding(12)
-                    .duskGlass(radius: 18, tint: answer ? Color(hex: 0x27716A, opacity: 0.41) : Dusk.navy.opacity(0.12))
+                    .duskGlass(radius: 18, tint: answer ? Color(hex: 0x14483F, opacity: 0.62) : Dusk.navy.opacity(0.37))
                 }
             }
         }

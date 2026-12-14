@@ -100,7 +100,15 @@ struct MobileBiometricHoldButton: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { cancel(.backgrounded) }
         }
-        .sensoryFeedback(.success, trigger: armedPulse)
+        .sensoryFeedback(.impact(weight: .medium), trigger: armedPulse)
+        .sensoryFeedback(trigger: outcome) { _, result in
+            switch result {
+            case .receipt(.failed), .refused: .error
+            case .receipt(.unknown): .warning
+            case .receipt: .success
+            case nil: nil
+            }
+        }
         .confirmationDialog(title, isPresented: $showAccessibleConfirm, titleVisibility: .visible) {
             Button("Confirmar com biometria") { Task { await confirm() } }
             Button("Cancelar", role: .cancel) {}
@@ -324,16 +332,21 @@ struct MobileDecisionSheetSection: View {
                 .disabled(index == 0)
                 .accessibilityLabel("Decisão anterior")
                 Spacer(minLength: 0)
-                HStack(spacing: MobileObsidian.Spacing.xs) {
-                    ForEach(Array(sheet.items.enumerated()), id: \.element.id) { position, item in
-                        Button { index = position } label: {
-                            dot(answered: choices[item.id] != nil, current: position == index, high: item.isHighStakes)
-                                .frame(width: 28, height: MobileObsidian.minTouch)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(Array(sheet.items.enumerated()), id: \.element.id) { position, item in
+                            Button { index = position } label: {
+                                dot(answered: choices[item.id] != nil, current: position == index, high: item.isHighStakes)
+                                    .frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Decisão \(position + 1)" + (choices[item.id] != nil ? ", respondida" : ", sem resposta"))
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Decisão \(position + 1)" + (choices[item.id] != nil ? ", respondida" : ", sem resposta"))
                     }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.center)
                 Spacer(minLength: 0)
                 Button { index = min(index + 1, sheet.items.count - 1) } label: {
                     Image(systemName: "chevron.right").frame(width: MobileObsidian.minTouch, height: MobileObsidian.minTouch)
@@ -536,15 +549,25 @@ struct MobileDecisionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
             if actions.contains(where: \.requiresInput) {
-                let prompt = "Sua resposta para \(card.source)"
-                TextField(prompt, text: $inputText, prompt: Text(prompt).foregroundColor(Dusk.secondary), axis: .vertical)
-                    .focused($writing)
-                    .onAppear { writing = true }
-                    .lineLimit(1...4)
-                    .padding(MobileObsidian.Spacing.sm)
-                    .frame(minHeight: MobileObsidian.minTouch)
-                    .duskGlass()
-                    .foregroundStyle(MobileObsidian.ink)
+                HStack(alignment: .bottom, spacing: 0) {
+                    TextField("Resposta", text: $inputText, prompt: Text("Resposta").foregroundColor(Dusk.secondary), axis: .vertical)
+                        .accessibilityLabel("Sua resposta para \(card.source)")
+                        .focused($writing)
+                        .onAppear { writing = true }
+                        .lineLimit(1...4)
+                        .padding(MobileObsidian.Spacing.sm)
+                        .frame(minHeight: MobileObsidian.minTouch)
+                    if writing {
+                        Button { writing = false } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .font(.system(size: 19))
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Ocultar teclado")
+                    }
+                }
+                .duskGlass()
+                .foregroundStyle(MobileObsidian.ink)
             }
             if !store.canDecide {
                 Text(store.decisionUnavailableReason)
@@ -596,19 +619,26 @@ struct MobileReviewButtons: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let layout = compact || type.isAccessibilitySize || card.actions.count > 2
-            ? AnyLayout(VStackLayout(spacing: compact ? 0 : 6)) : AnyLayout(HStackLayout(spacing: 10))
-        layout {
-            if card.decisionSheet != nil || card.visualMock != nil || card.actions.isEmpty || card.actions.count > 2 || card.actions.contains(where: { $0.label.count > 24 }) {
-                Button("Revisar") { review(nil) }
-                    .buttonStyle(DuskButtonStyle(primary: true, compact: compact))
-            } else {
-                ForEach(card.actions) { action in
-                    Button(action.label) { review(action) }
-                        .buttonStyle(DuskButtonStyle(primary: action.role == .primary, compact: compact))
-                        .accessibilityHint("Abre a revisão antes de confirmar")
-                }
-            }
+        let grid = !compact && type < .xxLarge && (3...4).contains(card.actions.count)
+            && card.actions.allSatisfy { $0.label.count <= 12 }
+        if card.decisionSheet != nil || card.visualMock != nil || card.actions.isEmpty
+            || (!grid && card.actions.count > 2) || card.actions.contains(where: { $0.label.count > 24 }) {
+            Button("Revisar") { review(nil) }
+                .buttonStyle(DuskButtonStyle(primary: true, compact: compact))
+        } else if grid {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) { choices }
+        } else if compact || type.isAccessibilitySize {
+            VStack(spacing: compact ? 0 : 6) { choices }
+        } else {
+            HStack(spacing: 10) { choices }
+        }
+    }
+
+    private var choices: some View {
+        ForEach(card.actions) { action in
+            Button(action.label) { review(action) }
+                .buttonStyle(DuskButtonStyle(primary: action.role == .primary, compact: compact))
+                .accessibilityHint("Abre a revisão antes de confirmar")
         }
     }
 }
