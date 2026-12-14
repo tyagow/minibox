@@ -5,6 +5,7 @@ struct TickerInboxResponseEntry: Codable, Sendable {
     let interactionID: String
     let itemID: UUID
     let ownerPrincipalID: String
+    let responder: String?
     let actionID: String
     let actionLabel: String
     let note: String?
@@ -26,6 +27,7 @@ struct TickerInboxResponseEntry: Codable, Sendable {
         ownerPrincipalID = interaction.ownerPrincipalID
         multiTurn = interaction.multiTurn
         responseID = response.id
+        responder = response.responder
         actionID = response.actionID
         actionLabel = response.actionLabel
         note = response.inputText
@@ -54,6 +56,7 @@ struct TickerInboxResponseEntry: Codable, Sendable {
             "selected_option_ids": selectedOptionIDs, "checked_ids": checkedIDs,
             "responded_at": TickerInteractionRuntime.iso8601String(from: respondedAt), "multi_turn": multiTurn
         ]
+        payload["responder"] = responder
         payload["note"] = note
         payload["delivered_via"] = deliveredVia
         payload["delivered_at"] = deliveredAt.map(TickerInteractionRuntime.iso8601String)

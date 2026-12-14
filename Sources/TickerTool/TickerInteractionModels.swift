@@ -1274,6 +1274,9 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var agentReceipt: TickerAgentReceipt?
     public var deliveredToAgentAt: Date?
     public var deliveredVia: String?
+    public var toSessionID: String?
+    public var wakeRequestedAt: Date?
+    public var wakeResult: String?
     public var deliveryError: String?
     public var multiTurn: Bool
     public var requiresEvidence: Bool
@@ -1343,6 +1346,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         case interactionID, status, templateID, provenance, ownerPrincipalID
         case idempotencyKey, payloadHash, expiresAt, viewedAt
         case actions, blocks, input, response, callbackURL, agentReceipt
+        case toSessionID, wakeRequestedAt, wakeResult
         case deliveredToAgentAt, deliveredVia, deliveryError, multiTurn, requiresEvidence, threadMessages, handledReplyRecords
         case decisionSheet
     }
@@ -1397,6 +1401,9 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             decodedReceipt = receipt
         }
         self.agentReceipt = decodedReceipt
+        self.toSessionID = try c.decodeIfPresent(String.self, forKey: .toSessionID)
+        self.wakeRequestedAt = try c.decodeIfPresent(Date.self, forKey: .wakeRequestedAt)
+        self.wakeResult = try c.decodeIfPresent(String.self, forKey: .wakeResult)
         self.deliveredToAgentAt = decodedDeliveredAt
         self.deliveredVia = try c.decodeIfPresent(String.self, forKey: .deliveredVia)
         self.deliveryError = try c.decodeIfPresent(String.self, forKey: .deliveryError)
@@ -1475,7 +1482,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         input: TickerCardInputSpec?,
         callbackURL: String? = nil,
         multiTurn: Bool = false,
-        decisionSheet: TickerParsedDecisionSheet? = nil
+        decisionSheet: TickerParsedDecisionSheet? = nil,
+        toSessionID: String? = nil
     ) -> String {
         struct FingerprintPayload: Encodable {
             let text: String
@@ -1502,6 +1510,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             /// Optional so `false` is omitted from JSON encoding, keeping pre-v3 legacy payload hashes byte-identical.
             let multiTurn: Bool?
             let decisionSheet: TickerParsedDecisionSheet?
+            let toSessionID: String?
         }
         let payload = FingerprintPayload(
             text: text,
@@ -1526,7 +1535,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             input: input,
             callbackURL: callbackURL,
             multiTurn: multiTurn ? true : nil,
-            decisionSheet: decisionSheet
+            decisionSheet: decisionSheet,
+            toSessionID: toSessionID
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -1597,6 +1607,9 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             dict["delivered_to_agent_at"] = TickerInteractionRuntime.iso8601String(from: deliveredToAgentAt)
         }
         if let deliveredVia { dict["delivered_via"] = deliveredVia }
+        if let toSessionID { dict["to_session_id"] = toSessionID }
+        if let wakeRequestedAt { dict["wake_requested_at"] = TickerInteractionRuntime.iso8601String(from: wakeRequestedAt) }
+        if let wakeResult { dict["wake_result"] = wakeResult }
         if let deliveryError { dict["delivery_error"] = deliveryError }
         if multiTurn { dict["multi_turn"] = true }
         if !threadMessages.isEmpty {
@@ -2284,6 +2297,8 @@ public final class TickerResponseBroker {
 
     private var waiters: [String: [UUID: WaiterEntry]] = [:]
     private var sseSubscribers: [UUID: SSESubscriberEntry] = [:]
+    private var inboxWaits: [String: [UUID: Task<Void, Never>]] = [:]
+    private var listenerLeases: [String: Date] = [:]
     private var principalHeartbeats: [String: Date] = [:]
     private var principalSessions: [String: String] = [:]
 
@@ -2293,7 +2308,7 @@ public final class TickerResponseBroker {
     public init() {}
 
     public var activeWaiterCount: Int {
-        waiters.values.reduce(0) { $0 + $1.count }
+        waiters.values.reduce(0) { $0 + $1.count } + inboxWaits.values.reduce(0) { $0 + $1.count }
     }
 
     public var sseSubscriberCount: Int {
@@ -2316,21 +2331,44 @@ public final class TickerResponseBroker {
         return principalHeartbeats[cleanPrincipal]
     }
 
+    public func liveSessions() -> [(principalID: String, lastSeen: Date)] {
+        let cutoff = Date().addingTimeInterval(-90)
+        listenerLeases = listenerLeases.filter { $0.value >= cutoff }
+        return principalHeartbeats.merging(listenerLeases, uniquingKeysWith: max)
+            .filter { $0.value >= cutoff }
+            .map { (principalID: $0.key, lastSeen: $0.value) }
+            .sorted { $0.lastSeen > $1.lastSeen }
+    }
+
+    /// Check and subscribe on the same actor turn so a commit cannot fall between them.
+    func waitForInbox(principalID: String, waitMs: Int, ready: () -> Bool) async {
+        listenerLeases[principalID] = Date()
+        guard !ready() else { return }
+        let id = UUID()
+        let timer = Task<Void, Never> { try? await Task.sleep(for: .milliseconds(waitMs)) }
+        inboxWaits[principalID, default: [:]][id] = timer
+        await withTaskCancellationHandler {
+            await timer.value
+        } onCancel: {
+            timer.cancel()
+        }
+        inboxWaits[principalID]?[id] = nil
+        if inboxWaits[principalID]?.isEmpty == true { inboxWaits[principalID] = nil }
+        if listenerLeases[principalID] != nil { listenerLeases[principalID] = Date() }
+    }
+
+    func notifyInbox(_ principalID: String) {
+        inboxWaits[principalID]?.values.forEach { $0.cancel() }
+    }
+
     public func hasSpecificWaiter(for interactionID: String) -> Bool {
         guard let activeWaiters = waiters[interactionID] else { return false }
         return !activeWaiters.isEmpty
     }
 
-    /// True when the owning agent currently has an active long-poll waiter, live SSE subscriber, or verified webhook callback.
     public func hasLiveListener(for interaction: TickerInteractionState) -> Bool {
-        if hasSpecificWaiter(for: interaction.interactionID) {
-            return true
-        }
-        let owner = interaction.ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if sseSubscribers.values.contains(where: { Self.isAuthorized(principalID: $0.principalID, ownerPrincipalID: owner) }) {
-            return true
-        }
-        return TickerInteractionState.validatedSafeCallbackURL(interaction.callbackURL) != nil
+        hasActiveListeners(for: interaction.interactionID, ownerPrincipalID: interaction.ownerPrincipalID)
+            || TickerInteractionState.validatedSafeCallbackURL(interaction.callbackURL) != nil
     }
 
     /// Revalidates every candidate ID and safely commits `actionID: "ack"` only on open, clean `read_ack` cards.
@@ -2393,6 +2431,7 @@ public final class TickerResponseBroker {
             return true
         }
         let cleanOwner = ownerPrincipalID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let seen = listenerLeases[cleanOwner], Date().timeIntervalSince(seen) < 90 { return true }
         for entry in sseSubscribers.values {
             guard let subscriberPrincipal = entry.principalID else {
                 return true
@@ -2456,10 +2495,11 @@ public final class TickerResponseBroker {
         visualPins: [TickerParsedVisualPin] = [],
         decisionAnswers: [String: TickerDecisionItemAnswer] = [:],
         responder: String = "Tiago",
+        answeringSession: String? = nil,
         store: TickerStore = .shared
     ) -> TickerCommitResult {
         guard let item = store.item(interactionID: interactionID),
-              let interaction = item.interaction else {
+              let interaction = item.interaction, interaction.toSessionID == answeringSession else {
             return .notFound
         }
 
@@ -2512,7 +2552,7 @@ public final class TickerResponseBroker {
             state.viewedAt = state.viewedAt ?? now
             state.response = response
             state.deliveryError = nil
-            // Record human turn in thread history for full multi-turn visibility
+            // Keep the responder visible on both human and session-addressed turns.
             let note = response.inputText ?? ""
             let values = response.selectedChoices.sorted { $0.key < $1.key }.flatMap(\.value)
                 + response.formValues.sorted { $0.key < $1.key }.map(\.value).filter { $0 != note && !$0.isEmpty }
@@ -2524,7 +2564,7 @@ public final class TickerResponseBroker {
             let turnText = ([note] + values + extra).filter { !$0.isEmpty }.joined(separator: " · ")
             state.threadMessages.append(
                 TickerThreadMessage(
-                    id: response.id, role: .human,
+                    id: response.id, role: answeringSession == nil ? .human : .agent,
                     author: responder,
                     text: turnText.isEmpty ? matchedAction.label : turnText,
                     actionLabel: matchedAction.label,
@@ -2561,6 +2601,7 @@ public final class TickerResponseBroker {
         )
         // Check listeners before removing synchronous waiters. The wake itself runs after this commit.
         if let persisted { store.wake.autoWake(persisted, store: store, broker: self) }
+        notifyInbox(interaction.ownerPrincipalID)
         _ = resumeAllWaiters(for: interactionID, outcome: outcome)
 
         let streamEvent = TickerResponseStreamEvent(
@@ -2708,7 +2749,12 @@ public final class TickerResponseBroker {
         public let errorMessage: String?
     }
 
+    public enum ReplyMode: String, Codable, Sendable {
+        case ask, inform, resolve
+    }
+
     private struct ReplyFingerprintPayload: Encodable {
+        let mode: ReplyMode?
         let author: String
         let message: String
         let expectedResponseID: String?
@@ -2721,6 +2767,7 @@ public final class TickerResponseBroker {
     }
 
     private static func computeReplyPayloadHash(
+        mode: ReplyMode?,
         author: String,
         message: String,
         expectedResponseID: String?,
@@ -2732,6 +2779,7 @@ public final class TickerResponseBroker {
         resolve: Bool
     ) -> String {
         let payload = ReplyFingerprintPayload(
+            mode: mode,
             author: author,
             message: message,
             expectedResponseID: expectedResponseID,
@@ -2765,6 +2813,7 @@ public final class TickerResponseBroker {
         expiresInSeconds: Int? = nil,
         idempotencyKey: String? = nil,
         resolve: Bool = false,
+        mode: ReplyMode? = nil,
         store: TickerStore = .shared
     ) -> AgentReplyOutcome {
         guard let item = store.item(interactionID: interactionID),
@@ -2803,7 +2852,11 @@ public final class TickerResponseBroker {
             ? author!.trimmingCharacters(in: .whitespacesAndNewlines)
             : interaction.provenance
         let normalizedExpectedResponseID = expectedResponseID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let received = interaction.response != nil && (interaction.agentReceipt != nil || interaction.deliveredToAgentAt != nil)
+        let effectiveMode = mode ?? (resolve ? .resolve : received ? .inform : .ask)
+        let resolve = effectiveMode == .resolve
         let replyHash = Self.computeReplyPayloadHash(
+            mode: mode,
             author: speaker,
             message: trimmedMessage,
             expectedResponseID: normalizedExpectedResponseID,
@@ -2924,7 +2977,7 @@ public final class TickerResponseBroker {
             )
         }
 
-        if let phase = interaction.agentReceipt?.phase, phase != .received {
+        if effectiveMode != .inform, let phase = interaction.agentReceipt?.phase, phase != .received {
             return AgentReplyOutcome(
                 itemID: item.id,
                 interactionID: interactionID,
@@ -2939,7 +2992,7 @@ public final class TickerResponseBroker {
             )
         }
 
-        if !resolve && interaction.status == .responded && !interaction.multiTurn {
+        if effectiveMode == .ask && interaction.status == .responded && !interaction.multiTurn {
             return AgentReplyOutcome(
                 itemID: item.id,
                 interactionID: interactionID,
@@ -3004,12 +3057,14 @@ public final class TickerResponseBroker {
                     )
                     closedOpenCardWithoutHumanResponse = true
                 }
-            } else {
+            } else if effectiveMode == .ask {
                 state.multiTurn = true
                 state.status = .pending
                 state.response = nil
                 state.deliveredToAgentAt = nil
                 state.deliveredVia = nil
+                state.wakeRequestedAt = nil
+                state.wakeResult = nil
                 state.deliveryError = nil
                 state.agentReceipt = nil
                 itemState.isRead = false
@@ -3061,9 +3116,11 @@ public final class TickerResponseBroker {
         }
 
         do {
-            try TickerResponseInboxStore(board: store).acknowledge(
-                item: item, phase: resolve ? "completed" : "continued", detail: trimmedMessage, date: now
-            )
+            if effectiveMode != .inform {
+                try TickerResponseInboxStore(board: store).acknowledge(
+                    item: item, phase: resolve ? "completed" : "continued", detail: trimmedMessage, date: now
+                )
+            }
         } catch {
             store.updateItemAndInteraction(interactionID: interactionID) { $0 = item; $1 = interaction }
             return AgentReplyOutcome(
@@ -3074,6 +3131,7 @@ public final class TickerResponseBroker {
             )
         }
         if let persistedItem { TickerReader.shared.read(persistedItem) }
+        if effectiveMode == .ask, let recipient = interaction.toSessionID { notifyInbox("local:" + recipient) }
         if closedOpenCardWithoutHumanResponse {
             let cancelOutcome = TickerWaitOutcome(
                 status: .cancelled,
@@ -3466,6 +3524,9 @@ public final class TickerResponseBroker {
     public func closeSSEStreams(forPrincipalID id: String) {
         let needle = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return }
+        notifyInbox(needle)
+        listenerLeases[needle] = nil
+        principalHeartbeats[needle] = nil
         var toClose: [SSESubscriberEntry] = []
         for (subID, entry) in sseSubscribers {
             if entry.principalID == needle {

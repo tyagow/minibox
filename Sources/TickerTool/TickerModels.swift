@@ -1720,7 +1720,7 @@ public final class TickerStore {
     public private(set) var feeds: [TickerFeedSubscription] = []
     public private(set) var lastPersistenceError: String? = nil
     let history: TickerConversationStore
-    let wake = TickerReplyWake()
+    var wake = TickerReplyWake()
     public let storageURL: URL
     public let feedsStorageURL: URL
     @ObservationIgnored
@@ -2106,6 +2106,8 @@ public final class TickerStore {
         state.agentReceipt = nil
         state.deliveredToAgentAt = nil
         state.deliveredVia = nil
+        state.wakeRequestedAt = nil
+        state.wakeResult = nil
         state.deliveryError = nil
         state.expiresAt = nil
         items[index].interaction = state

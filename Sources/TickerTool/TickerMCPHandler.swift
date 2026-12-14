@@ -741,8 +741,9 @@ public final class TickerMCPHandler {
         let args = params?["arguments"] as? [String: Any]
         let supplied = request.headers["x-minibox-session"] ?? args?["session_id"] ?? body?["session_id"]
             ?? args?["agent_id"] ?? body?["agent_id"]
+        let query = Self.parseQueryParameters(from: request.path)
         var localID = "local"
-        if let supplied {
+        if let supplied = supplied ?? query["session_id"] ?? query["agent_id"] {
             guard let token = (supplied as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   token.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil else {
                 return .early(.json(["error": "Invalid local session ID."], statusCode: 400,
@@ -828,6 +829,7 @@ public final class TickerMCPHandler {
             "instructions_endpoint": "/api/v1/instructions",
             "interactions_endpoint": "/api/interactions",
             "inbox_endpoint": "/api/inbox",
+            "inbox_wait_endpoint": "/api/inbox/wait",
             "skill_endpoint": "/api/v1/skill.md",
             "templates_endpoint": "/api/templates",
             "responses_stream_endpoint": "/api/responses/stream",
@@ -855,6 +857,9 @@ public final class TickerMCPHandler {
         cleanPath: String,
         principal: TickerAuthenticatedPrincipal
     ) async -> TickerHTTPResponse {
+        if cleanPath == "/api/inbox/wait", request.method == "GET" {
+            return await waitForInbox(Self.parseQueryParameters(from: request.path), principal: principal, request: request)
+        }
         if let interactionResp = await routeRESTInteractionsAsync(request, cleanPath: cleanPath, principal: principal) {
             return interactionResp
         }
@@ -972,8 +977,68 @@ public final class TickerMCPHandler {
         return nil
     }
 
+    private func answer(_ args: [String: Any], principal: TickerAuthenticatedPrincipal, rpcID: Any) -> TickerHTTPResponse {
+        func failure(_ message: String, _ code: Int, _ status: String) -> TickerHTTPResponse {
+            .json(jsonRPCResult(id: rpcID, result: mcpFailure(message)), statusCode: code, statusText: status)
+        }
+        guard let id = Self.nonEmptyString(args["interaction_id"]), let action = Self.nonEmptyString(args["action_id"]) else {
+            return failure("Supply interaction_id and action_id.", 400, "Bad Request")
+        }
+        guard let item = store.item(interactionID: id), item.streamID == nil,
+              let recipient = item.interaction?.toSessionID, principal.id == "local:" + recipient else {
+            return failure("Only the addressed session can answer.", 403, "Forbidden")
+        }
+        let note = Self.nonEmptyString(args["note"])
+        if item.interaction?.action(id: action)?.requiresInput == true && note == nil {
+            return failure("Supply a note for this action.", 400, "Bad Request")
+        }
+        switch broker.commitResponse(interactionID: id, actionID: action, inputText: note,
+                                     responder: recipient, answeringSession: recipient, store: store) {
+        case .committed(let response), .alreadyResponded(let response):
+            let payload: [String: Any] = ["interaction_id": id, "response_id": response.id.uuidString, "status": "responded"]
+            return .json(jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(payload)))
+        case .persistenceFailed(let reason):
+            return failure(reason, 500, "Internal Server Error")
+        case .invalidAction:
+            return failure("Unknown action_id.", 400, "Bad Request")
+        default:
+            return failure("Question is closed or already answered.", 409, "Conflict")
+        }
+    }
+
+    private func questions(for principal: TickerAuthenticatedPrincipal) -> [[String: Any]] {
+        guard principal.id.hasPrefix("local:") else { return [] }
+        return store.items.compactMap { item in
+            guard item.streamID == nil, let state = item.interaction, state.effectiveStatus.isOpen,
+                  let recipient = state.toSessionID, principal.id == "local:" + recipient else { return nil }
+            var question: [String: Any] = [
+                "interaction_id": state.interactionID, "item_id": item.id.uuidString, "text": item.text,
+                "owner_principal_id": state.ownerPrincipalID, "to_session_id": recipient,
+                "actions": state.actions.map { $0.toDictionary() },
+                "thread_messages": state.threadMessages.map { $0.toDictionary() }
+            ]
+            question["full_content"] = item.fullContent
+            question["details"] = item.details
+            return question
+        }
+    }
+
+    private func waitForInbox(_ args: [String: Any], principal: TickerAuthenticatedPrincipal,
+                              request: TickerHTTPRequest, rpcID: Any? = nil) async -> TickerHTTPResponse {
+        let waitMs = min(55_000, max(1, intValue(args["wait_ms"]) ?? 55_000))
+        let inbox = TickerResponseInboxStore(board: store)
+        await broker.waitForInbox(principalID: principal.id, waitMs: waitMs) {
+            guard let entries = try? inbox.entries(for: principal) else { return true }
+            return entries.contains { $0.deliveredAt == nil && $0.acknowledgedAt == nil } || !questions(for: principal).isEmpty
+        }
+        guard isPrincipalStillActive(principal, request: request) else {
+            return .json(["error": "Unauthorized"], statusCode: 401, statusText: "Unauthorized")
+        }
+        return inboxResponse([:], principal: principal, request: request, rpcID: rpcID, waiting: true)
+    }
+
     private func inboxResponse(_ args: [String: Any], principal: TickerAuthenticatedPrincipal,
-                               request: TickerHTTPRequest, rpcID: Any? = nil) -> TickerHTTPResponse {
+                               request: TickerHTTPRequest, rpcID: Any? = nil, waiting: Bool = false) -> TickerHTTPResponse {
         func failure(_ message: String, code: Int) -> TickerHTTPResponse {
             if let rpcID { return .json(jsonRPCResult(id: rpcID, result: mcpFailure(message))) }
             return .json(["error": message, "next": NSNull(), "guidance": message],
@@ -995,7 +1060,7 @@ public final class TickerMCPHandler {
                 return failure("Unknown or expired since cursor. Retry without since.", code: 400)
             }
         }
-        let matches = candidates.filter { history || $0.acknowledgedAt == nil }
+        let matches = candidates.filter { (history || $0.acknowledgedAt == nil) && (!waiting || $0.deliveredAt == nil) }
         let page = Array(matches.prefix(limit))
         let rows = page.map { entry in
             entry.dictionary(canReply: store.item(interactionID: entry.interactionID)?.interaction?.response?.id == entry.responseID)
@@ -1009,7 +1074,14 @@ public final class TickerMCPHandler {
         }
         if !Self.hasRemoteIngress(request) { result["diagnostics"] = TickerResponseInboxStore.diagnostics(entries) }
         let undelivered = page.filter { $0.deliveredAt == nil }
-        let via = rpcID == nil ? "rest_inbox" : "mcp_inbox"
+        let questions = questions(for: principal)
+        result["questions_for_you"] = questions
+        if waiting { result["timed_out"] = page.isEmpty && questions.isEmpty }
+        if page.isEmpty, let question = questions.first {
+            result["next"] = ["tool": "ticker_answer", "arguments": ["interaction_id": question["interaction_id"]]] as [String: Any]
+            result["guidance"] = "Read questions_for_you and choose an action_id for ticker_answer."
+        }
+        let via = waiting ? "inbox_wait" : rpcID == nil ? "rest_inbox" : "mcp_inbox"
         let hook: @MainActor @Sendable () -> Void = { [broker, store] in
             let now = Date()
             try? inbox.markDelivered(Set(undelivered.map(\.responseID)), via: via, at: now)
@@ -1019,7 +1091,7 @@ public final class TickerMCPHandler {
             }
         }
         if let rpcID {
-            config.recordMCPActivity(toolName: "ticker_inbox", summary: "Read \(page.count) replies", isError: false)
+            config.recordMCPActivity(toolName: waiting ? "ticker_wait" : "ticker_inbox", summary: "Read \(page.count) replies", isError: false)
             result = jsonRPCResult(id: rpcID, result: mcpToolJSONResponse(result))
         }
         return .json(result, onTransportDelivered: undelivered.isEmpty ? nil : hook)
@@ -1283,6 +1355,9 @@ public final class TickerMCPHandler {
         case .immediate(let response):
             return response
         case .toolCall(let rpcID, let toolName, let args):
+            if toolName == "ticker_wait" {
+                return await waitForInbox(args, principal: principal, request: request, rpcID: rpcID)
+            }
             if let nativeOutcome = await executeNativeToolAsync(
                 name: toolName,
                 arguments: args,
@@ -1377,6 +1452,9 @@ public final class TickerMCPHandler {
                 return .immediate(.json(jsonRPCError(id: rpcID, code: -32602, message: "Missing required param: name")))
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
+            if toolName == "ticker_answer" {
+                return .immediate(answer(args, principal: principal, rpcID: rpcID))
+            }
             if toolName == "ticker_inbox" {
                 return .immediate(inboxResponse(args, principal: principal, request: request, rpcID: rpcID))
             }
@@ -1414,6 +1492,7 @@ public final class TickerMCPHandler {
 
     private static let asyncOnlyNativeTools: Set<String> = [
         "ticker_ask",
+        "ticker_wait",
         "ticker_get_response"
     ]
 
@@ -1507,6 +1586,7 @@ public final class TickerMCPHandler {
                     return AsyncNativeToolOutcome(result: [:], unauthorized: true)
                 }
                 var payload = waitPayload(outcome)
+                if outcome.status.isOpen { addListener(to: &payload, principal: principal) }
                 let advisories = postAdvisories(arguments, principal: principal, item: store.item(interactionID: created.interactionID),
                                                 replay: created.idempotentReplay)
                 payload.merge(advisories) { _, new in new }
@@ -2148,10 +2228,20 @@ public final class TickerMCPHandler {
         )) { _, new in new }
     }
 
+    private func addListener(to payload: inout [String: Any], principal: TickerAuthenticatedPrincipal) {
+        guard principal.id.hasPrefix("local:") else { return }
+        var next = payload["next"] as? [String: Any] ?? [:]
+        let url = config.mcpPort == 4789 ? "" : " --url http://127.0.0.1:\(config.mcpPort)"
+        next["listen"] = "scripts/minibox-listen.sh --session-id \(principal.id.dropFirst(6))\(url)"
+        payload["next"] = next
+    }
+
     private func createdPayload(_ created: CreatedInteractionResult, _ arguments: [String: Any], principal: TickerAuthenticatedPrincipal) -> [String: Any] {
         let item = store.item(interactionID: created.interactionID)
         let advisories = postAdvisories(arguments, principal: principal, item: item, replay: created.idempotentReplay)
-        return guided(created.toDictionary().merging(advisories) { _, new in new }, item: item)
+        var result = guided(created.toDictionary().merging(advisories) { _, new in new }, item: item)
+        addListener(to: &result, principal: principal)
+        return result
     }
 
     private func postError(_ error: CardCreationError, _ arguments: [String: Any], _ principal: TickerAuthenticatedPrincipal) -> [String: Any] {
@@ -2165,6 +2255,7 @@ public final class TickerMCPHandler {
     private static func waitingRow(_ entry: TickerInboxResponseEntry) -> [String: Any] {
         ["interaction_id": entry.interactionID, "item_id": entry.itemID.uuidString, "response_id": entry.responseID.uuidString,
          "action_id": entry.actionID, "action_label": entry.actionLabel, "input_text": entry.note as Any? ?? NSNull(),
+         "responder": entry.responder as Any? ?? NSNull(),
          "responded_at": iso8601String(entry.respondedAt)]
     }
 
@@ -2175,7 +2266,7 @@ public final class TickerMCPHandler {
             let pending = entries.filter { $0.acknowledgedAt == nil }
             if !pending.isEmpty {
                 result["pending_human_replies"] = pending.map(Self.waitingRow)
-                result["protocol_warning"] = "You have \(pending.count) unacknowledged human reply(ies) from Tiago. Read ticker_inbox. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'). For need_more_context, answer with ticker_reply. Nothing was approved by that message."
+                result["protocol_warning"] = "You have \(pending.count) unacknowledged replies. Read ticker_inbox. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'). For need_more_context, answer with ticker_reply. Nothing was approved by that message."
             }
         } else {
             result["protocol_warning"] = "Cannot read pending human replies. Check ticker_inbox before continuing."
@@ -2643,6 +2734,14 @@ public final class TickerMCPHandler {
         synthesizeDefaultAskActionsIfEmpty: Bool,
         remoteTailscalePeerIP: String? = nil
     ) -> Result<CreatedInteractionResult, CardCreationError> {
+        let recipient = Self.nonEmptyString(arguments["to_session_id"])
+        if arguments["to_session_id"] != nil {
+            guard let recipient, recipient.wholeMatch(of: /[A-Za-z0-9._-]{1,128}/) != nil,
+                  principal.id.hasPrefix("local:"), principal.id != "local:" + recipient else {
+                return .failure(CardCreationError(message: "Use distinct local session_id and to_session_id.",
+                                                  summary: "Invalid recipient", httpStatusCode: 400, httpStatusText: "Bad Request"))
+            }
+        }
         let origin = TickerReplyOrigin(arguments["origin"])
         if arguments["origin"] != nil && origin == nil {
             return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
@@ -2867,7 +2966,8 @@ public final class TickerMCPHandler {
             input: finalInput,
             callbackURL: validatedCallbackURL,
             multiTurn: multiTurn,
-            decisionSheet: parsedDecisionSheet
+            decisionSheet: parsedDecisionSheet,
+            toSessionID: recipient
         )
 
         let idempotencyKey = Self.nonEmptyString(arguments["idempotency_key"])
@@ -2918,7 +3018,7 @@ public final class TickerMCPHandler {
         }
 
         let expiresAt = Date().addingTimeInterval(TimeInterval(expiresSeconds))
-        let interaction = TickerInteractionState(
+        var interaction = TickerInteractionState(
             status: .pending,
             templateID: compiled.templateID,
             provenance: principal.displayName,
@@ -2934,6 +3034,8 @@ public final class TickerMCPHandler {
             requiresEvidence: TickerProtocolContract.requiresEvidence(arguments, actions: finalActions),
             decisionSheet: parsedDecisionSheet
         )
+
+        interaction.toSessionID = recipient
 
         // Validate explicit evidence and hash the original request before moving any headline overflow.
         let overflow = TickerProtocolContract.headlineOverflow(arguments)
@@ -2965,6 +3067,7 @@ public final class TickerMCPHandler {
             ))
         }
 
+        if let recipient { broker.notifyInbox("local:" + recipient) }
         onIncomingItem?(outcome.item)
 
         let storedInteraction = outcome.item.interaction ?? interaction
@@ -3198,7 +3301,11 @@ public final class TickerMCPHandler {
         let actions: [TickerCardAction]? = json["actions"] != nil ? TickerCardAction.parseArray(from: json["actions"]) : nil
         let input = (json["input"] as? [String: Any]).flatMap(TickerCardInputSpec.parse(from:))
         let expiresIn = intValue(json["expires_in_seconds"])
-        let resolve = (json["resolve"] as? Bool) ?? false
+        let mode = Self.nonEmptyString(json["mode"]).flatMap(TickerResponseBroker.ReplyMode.init(rawValue:))
+        guard json["mode"] == nil || mode != nil else {
+            return .json(["error": "Use mode ask, inform or resolve."], statusCode: 400, statusText: "Bad Request")
+        }
+        let resolve = mode.map { $0 == .resolve } ?? (json["resolve"] as? Bool ?? false)
         let author = Self.nonEmptyString(json["author"]) ?? Self.nonEmptyString(json["source"])
         let updatedFullContent = Self.nonEmptyString(json["full_content"]) ?? Self.nonEmptyString(json["raw_dump"])
         let idempotencyKey = Self.nonEmptyString(json["idempotency_key"])
@@ -3228,6 +3335,7 @@ public final class TickerMCPHandler {
             expiresInSeconds: expiresIn,
             idempotencyKey: idempotencyKey,
             resolve: resolve,
+            mode: mode,
             store: store
         )
         if outcome.notFound {
@@ -3250,7 +3358,7 @@ public final class TickerMCPHandler {
             store.onItemPosted?(refreshedItem, true)
             onIncomingItem?(refreshedItem)
         }
-        return .json(guided([
+        var result = guided([
             "replied": true,
             "interaction_id": interactionID,
             "item_id": outcome.itemID?.uuidString ?? "",
@@ -3258,7 +3366,9 @@ public final class TickerMCPHandler {
             "turn_count": outcome.turnCount,
             "idempotent_replay": outcome.idempotentReplay,
             "resolved": outcome.resolved
-        ], item: store.item(interactionID: interactionID)))
+        ], item: store.item(interactionID: interactionID))
+        addListener(to: &result, principal: principal)
+        return .json(result)
     }
 
     private func handleRESTSaveTemplate(body: Data) -> TickerHTTPResponse {
@@ -3966,6 +4076,10 @@ public final class TickerMCPHandler {
                        "description": "Optional local session. Reuse on every call, including polls and receipts."]
         properties["session_id"] = session
         properties["agent_id"] = session
+        if let name = definition["name"] as? String, ["ticker_post_interactive", "ticker_ask"].contains(name) {
+            properties["to_session_id"] = ["type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$",
+                "description": "Address another local agent session instead of asking the human."]
+        }
         if let name = definition["name"] as? String, ["ticker_post", "ticker_post_interactive", "ticker_ask"].contains(name) {
             properties["origin"] = ["type": "object", "description": TickerProtocolContract.originInstructions,
                 "required": ["app"], "properties": ["app": ["type": "string"], "environment_id": ["type": "string"],
@@ -4152,6 +4266,20 @@ public final class TickerMCPHandler {
             ]
         ],
         [
+            "name": "ticker_answer",
+            "description": TickerProtocolContract.Tool.answer,
+            "inputSchema": ["type": "object", "required": ["interaction_id", "action_id"], "properties": [
+                "interaction_id": ["type": "string"], "action_id": ["type": "string"], "note": ["type": "string"]
+            ]]
+        ],
+        [
+            "name": "ticker_wait",
+            "description": TickerProtocolContract.Tool.wait,
+            "inputSchema": ["type": "object", "properties": [
+                "wait_ms": ["type": "integer", "minimum": 1, "maximum": 55000, "default": 55000]
+            ]]
+        ],
+        [
             "name": "ticker_inbox",
             "description": TickerProtocolContract.Tool.inbox,
             "inputSchema": [
@@ -4212,6 +4340,7 @@ public final class TickerMCPHandler {
                     "input": cardInputSchema,
                     "expires_in_seconds": ["type": "integer", "description": "Optional new expiry in seconds (30–86400, default 1800)."],
                     "idempotency_key": ["type": "string", "description": "Optional retry-safe idempotency key so retrying the same reply does not append a duplicate turn."],
+                    "mode": ["type": "string", "enum": ["ask", "inform", "resolve"]],
                     "resolve": ["type": "boolean", "description": "Set true to close the thread with a completed receipt instead of reopening for another human turn."]
                 ],
                 "required": ["interaction_id", "message"]
@@ -4556,6 +4685,8 @@ public final class TickerMCPHandler {
 
 public extension TickerInstructionPackBuilder {
     static let interactiveToolSummaries: [TickerMCPToolSummary] = [
+        TickerMCPToolSummary(name: "ticker_answer", ownerAppID: "ticker", description: TickerProtocolContract.Tool.answer),
+        TickerMCPToolSummary(name: "ticker_wait", ownerAppID: "ticker", description: TickerProtocolContract.Tool.wait),
         TickerMCPToolSummary(name: "ticker_inbox", ownerAppID: "ticker", description: TickerProtocolContract.Tool.inbox),
         TickerMCPToolSummary(name: "ticker_post_interactive", ownerAppID: "ticker", description: TickerProtocolContract.Tool.interactive),
         TickerMCPToolSummary(name: "ticker_get_response", ownerAppID: "ticker", description: TickerProtocolContract.Tool.poll),
@@ -4745,6 +4876,7 @@ public extension TickerInstructionPackBuilder {
             "protocol": TickerProtocolContract.initializeInstructions,
             "endpoints": [
                 "inbox": "\(baseURL)/api/inbox",
+                "inbox_wait": "\(baseURL)/api/inbox/wait",
                 "capabilities": "\(baseURL)/api/v1/capabilities",
                 "skill": "\(baseURL)/api/v1/skill.md",
                 "protocol_health": "\(baseURL)/api/v1/protocol-health",

@@ -132,18 +132,21 @@ struct DecisionSheetContractTests {
         ) == nil)
     }
 
-    @Test func gen4DeltaAndPublishedExample() throws {
+    @Test func gen5DeltaAndPublishedExample() throws {
         let tracker = MiniBoxProtocolDeltaTracker()
-        #expect(MiniBoxCapabilityRegistry.currentGeneration == 4)
-        for previous in [1, 2, 3] {
+        #expect(MiniBoxCapabilityRegistry.currentGeneration == 5)
+        for previous in [1, 2, 3, 4] {
             let key = "gen-\(previous)"
             let delta = try #require(tracker.consumeUpdate(for: key, clientKnownGeneration: previous))
-            #expect(delta.previousGeneration == previous && delta.protocolGeneration == 4)
-            #expect(delta.newCapabilities.map(\.id) == ["required_context_and_replies"])
+            #expect(delta.previousGeneration == previous && delta.protocolGeneration == 5)
+            #expect(delta.newCapabilities.map(\.id) == ["session_delivery"])
             #expect(tracker.consumeUpdate(for: key, clientKnownGeneration: previous) == nil)
         }
-        #expect(tracker.consumeUpdate(for: "new", clientKnownGeneration: 4) == nil)
+        #expect(tracker.consumeUpdate(for: "new", clientKnownGeneration: 5) == nil)
         let skill = MiniBoxAgentSkillInstaller.canonicalSkillMarkdown()
+        for term in ["scripts/minibox-listen.sh", "ticker_wait", "ticker_answer", "mode=inform", "t3code"] {
+            #expect(skill.contains(term) && TickerProtocolContract.initializeInstructions.contains(term))
+        }
         let block = try #require(skill.components(separatedBy: "```json\n").dropFirst()
             .map { $0.components(separatedBy: "\n```")[0] }.first { $0.contains("decision_sheet") })
         #expect(MiniBoxCapabilityRegistry.all.first { $0.id == "decision_sheet" }?.examplePayload == block)
