@@ -144,7 +144,7 @@ struct TickerRadarRow: View {
             gutter(showsDot: showsDot)
             VStack(alignment: .leading, spacing: metrics.space(5)) {
                 headline(place, isOpen: isOpen)
-                if item.hasPendingInteraction { evidence }
+                if item.hasPendingInteraction || reader.reading(for: item) == nil { evidence }
                 HStack(spacing: metrics.space(8)) {
                     if details.contains(.origin) || place == .filtered || isUnread { origin(place, current, isUnread: isUnread) }
                     Spacer(minLength: 0)
@@ -221,8 +221,9 @@ struct TickerRadarRow: View {
         let reading = reader.reading(for: item)
         if let news = controller.news(item) {
             Text(news).font(metrics.font(13, weight: .medium)).foregroundStyle(TickerTheme.radar).lineLimit(3).lineSpacing(metrics.space(2))
-        } else if let reading, details.contains(.summary) {
-            Text(reading.sentence).font(metrics.font(13, weight: .regular)).foregroundStyle(palette.secondaryText)
+        } else if details.contains(.summary), let sentence = reading?.sentence ?? reader.digest(for: item)?.sentence,
+                  !sentence.isEmpty, sentence != controller.line(item) {
+            Text(sentence).font(metrics.font(13, weight: .regular)).foregroundStyle(palette.secondaryText)
                 .lineLimit(2).lineSpacing(metrics.space(2))
         }
         if let gaps = reading?.missing, !gaps.isEmpty, details.contains(.missing) {
@@ -245,7 +246,6 @@ struct TickerRadarRow: View {
             Text((hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
             if isUnread { Text("· nova").fontWeight(.medium).foregroundStyle(TickerTheme.radar) }
             if place == .filtered, let reason = reader.reading(for: item)?.reason { Text("· " + reason) }
-            else if reader.isReading(item) { Text("· lendo…") }
             else if current.interaction?.response != nil { Text("· " + TickerAILayerEngine.statusLabel(for: current)) }
         }
         .lineLimit(1)

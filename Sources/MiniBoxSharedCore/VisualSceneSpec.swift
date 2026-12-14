@@ -372,17 +372,18 @@ private struct SceneEvidence {
 
     func matrixRows() -> [ExceptionMatrixSpec.Row] {
         var rows: [ExceptionMatrixSpec.Row] = []
-        for table in evidence.tables {
-            for row in table.rows where !row.cells[0].isEmpty {
-                for status in row.cells.dropFirst() {
-                    let key = status.evidenceKey
-                    let exception = key.contains(/\b(blind|unprotected|uncovered|missing|fail|failed|no|sem|cego|cega|desprotegido|nao)\b/)
-                    if exception || key.contains(/\b(ok|protected|covered|pass|yes|sim|protegido|conforme)\b/) {
-                        rows.append(.init(label: row.cells[0], status: status, isException: exception, span: row.span))
-                        break
-                    }
-                }
+        // Only explicit two-column status reports can be represented without losing cells.
+        // "Sem time Apple", "NO" in code and "não" in prose are not failure signals.
+        for table in evidence.tables where table.headers.count == 2 {
+            guard ["status", "estado", "situacao", "cobertura", "coverage"].contains(table.headers[1].evidenceKey) else { continue }
+            var statuses: [ExceptionMatrixSpec.Row] = []
+            for row in table.rows where row.cells.count == 2 && !row.cells[0].isEmpty {
+                let key = row.cells[1].evidenceKey
+                let exception = ["blind", "unprotected", "uncovered", "failed", "fail", "cego", "cega", "desprotegido", "falhou", "critico"].contains(key)
+                guard exception || ["ok", "protected", "covered", "pass", "protegido", "conforme"].contains(key) else { break }
+                statuses.append(.init(label: row.cells[0], status: row.cells[1], isException: exception, span: row.span))
             }
+            if statuses.count == table.rows.count { rows += statuses }
         }
         return rows
     }

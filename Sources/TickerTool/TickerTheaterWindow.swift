@@ -303,6 +303,7 @@ private struct TickerTheaterStageView: View {
                                     item: item,
                                     controller: controller,
                                     palette: palette,
+                                    scrollProxy: proxy,
                                     suppressDecisionSheet: true,
                                     calmAntiSlop: false
                                 )
@@ -337,6 +338,7 @@ private struct TickerTheaterStageView: View {
                                 item: item,
                                 controller: controller,
                                 palette: palette,
+                                scrollProxy: proxy,
                                 suppressDecisionSheet: true,
                                 calmAntiSlop: false
                             )
@@ -463,6 +465,7 @@ private struct TickerTheaterStageView: View {
                             item: item,
                             controller: controller,
                             palette: palette,
+                            scrollProxy: proxy,
                             suppressDetachedLens: .localPrototype,
                             calmAntiSlop: true
                         )

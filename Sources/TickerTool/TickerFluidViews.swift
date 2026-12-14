@@ -405,6 +405,7 @@ struct TickerFluidReadingView: View {
                                 item: item,
                                 controller: controller,
                                 palette: palette,
+                                scrollProxy: proxy,
                                 suppressDetachedLens: detachedLensKind,
                                 calmAntiSlop: true,
                                 onOriginalExpandedChange: onOriginalExpandedChange,
@@ -425,10 +426,8 @@ struct TickerFluidReadingView: View {
                             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16)
                         }
                     }
-                    .task(id: "\(controller.talkSize(item))") {
-                        guard controller.talkSize(item) > 0 else { return }
-                        try? await Task.sleep(for: .milliseconds(80))
-                        guard !Task.isCancelled else { return }
+                    .onChange(of: controller.talkSize(item)) { previous, current in
+                        guard current > previous else { return }
                         proxy.scrollTo(Self.talkEnd, anchor: .bottom)
                     }
                 }

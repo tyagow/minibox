@@ -81,7 +81,9 @@ struct TickerDecisionSafetyTests {
         var interaction = TickerInteractionState(status: .responded, actions: [publish])
         interaction.response = .init(actionID: "yes", actionLabel: "Publicar")
         var item = TickerItem(text: "Publicar agora?", source: "Codex", interaction: interaction)
-        #expect(TickerAILayerEngine.statusLabel(for: item) == "Aguardando a IA")
+        #expect(TickerAILayerEngine.statusLabel(for: item) == "Resposta salva")
+        item.interaction?.deliveredToAgentAt = Date()
+        #expect(TickerAILayerEngine.statusLabel(for: item) == "Resposta entregue")
         item.interaction?.agentReceipt = .init(phase: .failed, declaredByAgent: true)
         #expect(TickerAILayerEngine.statusLabel(for: item) == "Falhou")
     }
