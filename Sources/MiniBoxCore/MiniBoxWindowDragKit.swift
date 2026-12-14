@@ -77,6 +77,7 @@ public final class MiniBoxWindowDrag {
         var isMoving = false
     }
     private var press: Press?
+    private weak var resizeHandle: NSView?
     private var monitor: Any?
 
     func hasPolicy(_ window: NSWindow) -> Bool { policies.object(forKey: window) != nil }
@@ -93,11 +94,25 @@ public final class MiniBoxWindowDrag {
         switch event.type {
         case .leftMouseDown:
             press = nil
+            resizeHandle = nil
+            // A resizable panel otherwise swallows the outer pixels of our larger resize grips.
+            if let panel = event.window as? NSPanel, policies.object(forKey: panel) != nil,
+               let content = panel.contentView,
+               let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
+               hit is MiniBoxResizeHandleHitTarget {
+                resizeHandle = hit
+                hit.mouseDown(with: event)
+                return true
+            }
             guard event.clickCount == 1, let window = event.window, policies.object(forKey: window) != nil,
                   allows(event.locationInWindow, in: window) else { return false }
             press = Press(window: window, event: event, pointer: pointer(), origin: window.frame.origin)
             return false
         case .leftMouseDragged:
+            if let resizeHandle {
+                resizeHandle.mouseDragged(with: event)
+                return true
+            }
             guard var press, let window = press.window else { return false }
             let now = pointer(), x = now.x - press.pointer.x, y = now.y - press.pointer.y
             if !press.isMoving {
@@ -106,7 +121,7 @@ public final class MiniBoxWindowDrag {
                 self.press = press
                 forgetPress(press.event, in: window)
                 policies.object(forKey: window)?.policy.onBegin?()
-                guard window is NSPanel else {
+                guard window is NSPanel && !window.styleMask.contains(.titled) else {
                     // A normal window moves by the system, with its tiling and its spaces.
                     self.press = nil
                     window.performDrag(with: press.event)
@@ -118,6 +133,11 @@ public final class MiniBoxWindowDrag {
             policies.object(forKey: window)?.policy.onMove?(window)
             return true
         default:
+            if let resizeHandle {
+                self.resizeHandle = nil
+                resizeHandle.mouseUp(with: event)
+                return true
+            }
             guard let press else { return false }
             self.press = nil
             guard press.isMoving, let window = press.window else { return false }

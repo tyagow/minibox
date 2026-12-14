@@ -10,6 +10,11 @@ enum AppRegistration {
     static func registerAll(into registry: MiniAppRegistry) {
         MiniBoxCatalog.registerAll(into: registry)
         guard NSApp != nil else { return }
+        connectRadarAndChat(in: registry)
+        MiniBoxContextVault.shared.refresh(workspaces: PrismWorkspaceStore.shared.savedProjects.map(\.path))
+    }
+
+    static func connectRadarAndChat(in registry: MiniAppRegistry) {
         if let ticker = registry.app(withID: "ticker") as? TickerMiniApp,
            let prism = registry.app(withID: "prism") as? PrismMiniApp {
             // Two Radars, the same rules. A command acts on the one that received it.
@@ -25,7 +30,9 @@ enum AppRegistration {
                             hud.returnCommand(text, reason: "O Chat está desligado. Ligue em Ajustes")
                             return
                         }
-                        prism.openQuickChat(initialPrompt: prompt, mode: mode, autoRun: false)
+                        prism.openQuickChat(initialPrompt: prompt, mode: mode)
+                    case .arrangeWindows:
+                        MiniBoxWindowPolicy.shared.arrange()
                     case _ where !hud.canApplyCommand(generation):
                         hud.returnCommand(text, reason: "O item aberto mudou. Confira e envie de novo")
                     case .maximizeHUD:
@@ -48,7 +55,6 @@ enum AppRegistration {
                 registry?.isEnabled("prism") == true ? prism?.contextSnippets ?? [] : []
             }
         }
-        MiniBoxContextVault.shared.refresh(workspaces: PrismWorkspaceStore.shared.savedProjects.map(\.path))
     }
 
     static func switchSplashTier(_ tier: MiniBoxSplashTier) async {

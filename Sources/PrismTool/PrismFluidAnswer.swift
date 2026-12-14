@@ -27,7 +27,7 @@ struct PrismFluidAnswerView: View {
     private let chatAccent = Color(red: 187 / 255, green: 170 / 255, blue: 255 / 255)
 
     var body: some View {
-        let radius = metrics.corner(16)
+        let radius = MiniBoxWindowLayout.cornerRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         VStack(alignment: .leading, spacing: metrics.space(10)) {

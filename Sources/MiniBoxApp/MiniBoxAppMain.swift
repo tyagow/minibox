@@ -62,10 +62,11 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         AppPreferences.registerDefaults()
         applyDockPolicy(showInDock: UserDefaults.standard.bool(forKey: AppPreferences.showInDockKey))
         NSApp.mainMenu = .main(commands: commands)
+        NSApp.windowsMenu = NSApp.mainMenu?.item(withTitle: "Janela")?.submenu
 
         registry.onOpenStandaloneWindow = { [weak self] app in
             guard let view = app.makeMainView() else { return }
-            self?.showWindow(app.id, title: app.name, size: NSSize(width: 900, height: 640), view: view)
+            self?.showWindow(app.id, title: app.name, size: NSSize(width: 904, height: 640), view: view)
         }
         commands.shortcuts.forEach(registry.registerSystemShortcut)
         AppRegistration.registerAll(into: registry)
@@ -162,17 +163,18 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private func showWindow(_ id: String, title: String, size: NSSize, view: AnyView) {
         let window = otherWindows[id] ?? {
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: MiniBoxWindowPolicy.style.subtracting(.fullSizeContentView),
                                   backing: .buffered, defer: false)
             window.title = title
-            window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: size.width * 0.9, height: size.height * 0.85)
             window.center()
-            window.contentView = NSHostingView(rootView: view)
+            let host = NSHostingView(rootView: view)
+            host.sizingOptions = []
+            window.contentView = host
+            MiniBoxWindowPolicy.shared.install(window, key: "minibox.\(id).standalone", minimum: CGSize(width: 640, height: 480))
             MiniBoxWindowDragInstaller.install(on: window)
             return window
         }()
         otherWindows[id] = window
-        window.showHere()
+        MiniBoxWindowPolicy.shared.show(window)
     }
 }

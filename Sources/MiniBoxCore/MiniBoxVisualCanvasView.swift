@@ -1587,23 +1587,13 @@ public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDeleg
         .environment(\.miniboxScale, scale)
         .environment(\.colorScheme, .dark)
 
-        let pointer = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        let screen = MiniBoxWindowPolicy.currentScreen
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = NSSize(
-            width: max(980, (visible.width * 0.90).rounded()),
-            height: max(640, (visible.height * 0.88).rounded())
-        )
-        let origin = NSPoint(
-            x: (visible.midX - size.width / 2).rounded(),
-            y: (visible.midY - size.height / 2).rounded()
-        )
+        let size = NSSize(width: MiniBoxWindowLayout.grid(visible.width * 0.90),
+                          height: MiniBoxWindowLayout.grid(visible.height * 0.88))
 
         if let existing = window {
             existing.title = "Teatro · \(title)"
-            if !existing.styleMask.contains(.fullScreen) {
-                existing.setFrame(NSRect(origin: origin, size: size), display: false)
-            }
             if let host = existing.contentView as? NSHostingView<AnyView> {
                 host.rootView = AnyView(root)
             } else {
@@ -1611,33 +1601,22 @@ public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDeleg
                 host.sizingOptions = []
                 existing.contentView = host
             }
-            existing.showHere()
-            existing.collectionBehavior.insert(.fullScreenPrimary)
+            MiniBoxWindowPolicy.shared.show(existing, on: existing.isVisible ? nil : screen)
             return
         }
 
-        let win = NSWindow(
-            contentRect: NSRect(origin: origin, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
+        let win = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
+                           styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         win.title = "Teatro · \(title)"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.isReleasedWhenClosed = false
-        win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
-        win.minSize = NSSize(width: 900, height: 600)
-        win.collectionBehavior = [.fullScreenPrimary, .moveToActiveSpace]
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))
         host.sizingOptions = []
         win.contentView = host
         MiniBoxWindowDragInstaller.install(on: win)
+        MiniBoxWindowPolicy.shared.install(win, key: "minibox.core.theater", minimum: CGSize(width: 904, height: 600))
         window = win
-        win.showHere()
-        win.collectionBehavior.insert(.fullScreenPrimary)
+        MiniBoxWindowPolicy.shared.show(win, on: screen)
     }
 
     public func close() {

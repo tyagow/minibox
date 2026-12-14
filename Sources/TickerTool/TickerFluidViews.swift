@@ -67,7 +67,7 @@ enum TickerFluidChrome {
     static let headerHeight: CGFloat = 40
     static let horizontalInset: CGFloat = 16
     static let trailingInset: CGFloat = 10
-    static let cornerRadius: CGFloat = 16
+    static let cornerRadius = MiniBoxWindowLayout.cornerRadius
     /// Dark Obsidian glass of the Faixa: `#0F1117` at 94 %.
     static let pillGlass = Color(red: 15 / 255, green: 17 / 255, blue: 23 / 255).opacity(0.94)
 }
@@ -104,7 +104,7 @@ struct TickerFluidStripView: View {
         let answered = lead == nil ? controller.store.items.first { $0.id == controller.answeredID } : nil
         let unread = items.filter { !$0.isRead && controller.reader.placement($0) == .goodToKnow }.count
         let urgent = lead.map { controller.reader.placement($0) == .needsYou || controller.reader.reading(for: $0) == nil } == true
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(TickerFluidChrome.cornerRadius), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: TickerFluidChrome.cornerRadius, style: .continuous)
 
         HStack(spacing: metrics.space(6)) {
             if controller.archiveNoticeCount > 0 {
@@ -170,7 +170,7 @@ struct TickerFluidStripView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .fluidResizeHandles(
-            edges: FluidResizeEdge.horizontalOnly,
+            edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .strip),
             maxSize: CGSize(width: 860, height: 64),
             showCornerGrip: false,
@@ -380,7 +380,7 @@ struct TickerFluidReadingView: View {
     private static let talkEnd = "fluid-talk-end"
 
     var body: some View {
-        let radius = metrics.corner(TickerFluidChrome.cornerRadius)
+        let radius = TickerFluidChrome.cornerRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         VStack(spacing: 0) {
@@ -609,7 +609,7 @@ struct TickerFluidLensView: View {
     private var palette: TickerHUDPalette { .init(accent: accent) }
 
     var body: some View {
-        let radius = metrics.corner(TickerFluidChrome.cornerRadius)
+        let radius = TickerFluidChrome.cornerRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
 
         let isInteractiveStage = payload.kind == .visualMock || payload.kind == .localPrototype

@@ -648,7 +648,7 @@ public final class PrismCardSession {
         let baseSystemInstructions = loadedSystemInstructions
 
         activeTask = Task { @MainActor [weak self] in
-            guard let strongSelf = self else { return }
+            guard !Task.isCancelled, let strongSelf = self else { return }
             MiniBoxCenterController.signal(.started(turnID))
             defer {
                 let failed = Task.isCancelled || strongSelf.turns.last?.error != nil

@@ -6,6 +6,7 @@ struct AppCommands {
     var open: @MainActor (MainPlace?) -> Void = { _ in }
     var toggleWindow: @MainActor () -> Void = {}
     var search: @MainActor () -> Void = {}
+    var arrange: @MainActor () -> Void = { MiniBoxWindowPolicy.shared.arrange() }
     var center: @MainActor () -> Void = {}
     var toggleDot: @MainActor () -> Void = {}
     var checkForUpdates: @MainActor () -> Void = {}

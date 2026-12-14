@@ -144,6 +144,13 @@ struct MainWindowTests {
 
         let summonedBuiltIn = MainWindowController.recovered(benQSpill, screens: screens, preferredScreen: builtIn)
         #expect(builtIn.contains(summonedBuiltIn))
+
+        let minimums = [MainWindowController.minimum, CGSize(width: 560, height: 440)]
+        let frames = MiniBoxWindowLayout.arranged(minimums: minimums, in: ultrawide)
+        #expect(frames.count == 2 && !frames[0].intersects(frames[1]))
+        #expect(frames.allSatisfy { ultrawide.contains($0) })
+        let small = CGRect(x: -800, y: -400, width: 640, height: 480)
+        #expect(MiniBoxWindowLayout.recovered(frames[0], screens: [small], minimum: minimums[0]) == small)
     }
 
     // MARK: Menu
@@ -158,7 +165,8 @@ struct MainWindowTests {
             }
             let entries = MenuEntry.all(registry: registry, commands: commands, update: .idle, version: "v1.2.3", captures: captures)
             let titles = entries.filter { $0.kind == .action }.map(\.title)
-            #expect(titles.count <= 16)
+            #expect(titles.count <= 17)
+            #expect(entries.first { $0.title == "Organizar janelas" }?.symbol == "square.grid.2x2")
             #expect(titles.first == "Chat vazio")
             #expect(titles.contains("Capturar a tela"))
             #expect(titles.contains("Conectar uma IA (copia a instrução)"))
@@ -169,8 +177,9 @@ struct MainWindowTests {
                 let isKnown = registry.apps.contains { $0.menuActions.contains { $0.id == id } }
                 #expect(isKnown, "\(id) left the app, so the menu lost it")
             }
-            let chat = entries.first { $0.title == "Chat vazio" }?.hotkey?.displayString
-            #expect(chat == "⇧⌘E")
+            let chatEntry = try #require(entries.first { $0.title == "Chat vazio" })
+            let chat = try #require(chatEntry.hotkey)
+            #expect(chat.displayString == "⇧⌘E")
 
             registry.setEnabled(false, for: "ticker")
             registry.setEnabled(false, for: "snapshot")
@@ -201,6 +210,37 @@ struct MainWindowTests {
 
     // MARK: Search
 
+    @Test("Sending a question from Radar starts a visible turn instead of opening a draft")
+    func radarCommandSends() async throws {
+        _ = NSApplication.shared
+        let suite = "minibox.test.command.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = MiniAppRegistry(defaults: defaults, registerSystemHotkeys: false)
+        let radar = TickerMiniApp(startServerAutomatically: false)
+        let prism = PrismMiniApp()
+        registry.register(radar)
+        registry.register(prism)
+        AppRegistration.connectRadarAndChat(in: registry)
+        let command = await MiniBoxCapsuleIntentRouter.route(utterance: "Organizar janelas", activePendingItem: nil)
+        #expect(command == .arrangeWindows)
+        let question = "Como se forma um arco-íris?"
+        await radar.mainRadar.routeCommand?(question, nil, 0)
+        let window = try #require(prism.chat.floating)
+        let session = window.session
+        defer {
+            session.cancel()
+            window.host?.close()
+            PrismSessionStore.shared.deleteSession(id: session.sessionID)
+        }
+        #expect(window.isOnScreen)
+        #expect(session.commandText.isEmpty)
+        #expect(!session.isTickerDraft)
+        #expect(session.workspacePath == nil)
+        #expect(session.turns.map(\.prompt) == [question])
+        #expect(session.turns.first?.isRunning == true)
+    }
+
     @Test("The search finds actions without accents, with old words and in English")
     func searchWords() throws {
         try makeRegistry { registry, defaults in
@@ -217,6 +257,10 @@ struct MainWindowTests {
                 #expect(top.contains(id), "\(words) → \(top)")
                 #expect(model.selectedID == model.results.first?.id)
             }
+            model.query = "Organizar janelas"
+            #expect(model.selectedID == "action.arrange")
+            model.query = "🦋"
+            #expect(model.selectedID == "prism.quickchat.ask")
             model.reset()
             let first = model.sections.first
             #expect(first?.title == "Comece por aqui")

@@ -336,7 +336,7 @@ public final class PrismMiniApp: MiniApp {
                 }
             }
             let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmedQuery.count >= 3 {
+            if !trimmedQuery.isEmpty {
                 let preview = trimmedQuery.count > 56
                     ? String(trimmedQuery.prefix(54)).trimmingCharacters(in: .whitespaces) + "…"
                     : trimmedQuery
@@ -349,7 +349,8 @@ public final class PrismMiniApp: MiniApp {
                         symbolName: "bubble.left.and.text.bubble.right.fill",
                         accent: accent,
                         badge: "Rápido",
-                        score: 18
+                        // A question should not reopen an old conversation that contains the same words.
+                        score: trimmedQuery.hasSuffix("?") ? 120 : (trimmedQuery.count < 3 ? 79 : 18)
                     ) { [weak self] in
                         self?.openQuickChat(initialPrompt: trimmedQuery, mode: .fast)
                     }

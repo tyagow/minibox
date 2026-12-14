@@ -49,7 +49,7 @@ final class CommandPaletteModel {
     }
 
     /// What most people start, in this order, before they type.
-    static let firstActions = ["action.prism", "action.snapshot.region", "place.radar", "place.chat", "place.snapshot", "place.settings"]
+    static let firstActions = ["action.prism", "action.snapshot.region", "action.arrange", "place.radar", "place.chat", "place.snapshot", "place.settings"]
 
     var query = "" { didSet { if query != oldValue { refresh() } } }
     var category: MiniBoxSearchCategory? { didSet { if category != oldValue { refresh() } } }
@@ -120,15 +120,11 @@ final class CommandPaletteModel {
     }
 }
 
-private final class CommandPalettePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-}
-
 @MainActor
 final class CommandPaletteController: NSObject, NSWindowDelegate {
-    private static let size = NSSize(width: 620, height: 460)
+    private static let size = NSSize(width: 624, height: 464)
     private let model = CommandPaletteModel()
-    private var panel: CommandPalettePanel?
+    private var panel: NSWindow?
     private var keyMonitor: Any?
 
     func toggle() { if panel?.isVisible == true { dismiss() } else { show() } }
@@ -138,14 +134,13 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         self.panel = panel
         model.isPresented = true
         model.reset()
-        place(panel)
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, self.panel?.isKeyWindow == true else { return event }
                 return self.handle(event) ? nil : event
             }
         }
-        panel.showHere()
+        MiniBoxWindowPolicy.shared.show(panel, on: MiniBoxWindowPolicy.currentScreen)
     }
 
     func dismiss() {
@@ -155,34 +150,27 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
     }
 
-    func windowDidResignKey(_ notification: Notification) { dismiss() }
+    func windowDidResignKey(_ notification: Notification) {
+        if panel?.styleMask.contains(.fullScreen) != true { dismiss() }
+    }
 
-    private func makePanel() -> CommandPalettePanel {
-        let panel = CommandPalettePanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel],
-                                        backing: .buffered, defer: false)
-        panel.level = .floating
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    func windowWillClose(_ notification: Notification) { dismiss() }
+
+    private func makePanel() -> NSWindow {
+        let screen = MiniBoxWindowPolicy.currentScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let scale = max(1, MiniBoxDisplayScale.shared.metrics.text)
+        let size = NSSize(width: MiniBoxWindowLayout.grid(Self.size.width * scale), height: MiniBoxWindowLayout.grid(Self.size.height * scale))
+        let panel = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: screen),
+                             styleMask: MiniBoxWindowPolicy.style.subtracting(.fullSizeContentView), backing: .buffered, defer: false)
+        panel.title = "Buscar em tudo"
         panel.delegate = self
         let host = NSHostingView(rootView: CommandPaletteView(model: model) { [weak self] in self?.run($0) }
             .miniBoxDisplay(showsToast: false))
         host.sizingOptions = []
         panel.contentView = host
         MiniBoxWindowDragInstaller.install(on: panel)
+        MiniBoxWindowPolicy.shared.install(panel, key: "minibox.shell.palette", minimum: CGSize(width: 480, height: 320))
         return panel
-    }
-
-    /// On the screen with the pointer, a little above the middle.
-    private func place(_ panel: NSPanel) {
-        let pointer = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
-        guard let visible = screen?.visibleFrame.insetBy(dx: 12, dy: 12) else { return panel.center() }
-        let scale = max(1, MiniBoxDisplayScale.shared.metrics.text)
-        let size = NSSize(width: min(visible.width, Self.size.width * scale), height: min(visible.height, Self.size.height * scale))
-        panel.setFrame(NSRect(x: (visible.midX - size.width / 2).rounded(), y: (visible.minY + (visible.height - size.height) * 0.68).rounded(),
-                              width: size.width, height: size.height), display: true)
     }
 
     private func run(_ item: MiniBoxSearchResult) {
@@ -211,11 +199,11 @@ struct CommandPaletteView: View {
     private typealias Ink = MiniBoxTheme.Obsidian
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
         VStack(spacing: 0) {
             field
             line
-            if model.isFiltered { categories }
+            if model.isFiltered { ScrollView(.horizontal) { categories }.fixedSize(horizontal: false, vertical: true) }
             if model.results.isEmpty { nothing } else { list }
             line
             footer
@@ -312,7 +300,7 @@ struct CommandPaletteView: View {
     private var footer: some View {
         HStack(spacing: metrics.space(14)) {
             Text("↑↓ escolher")
-            Text("↩ abrir")
+            Text(model.selectedID?.hasPrefix("prism.quickchat.") == true ? "↩ enviar" : "↩ abrir")
             Text("Tab filtrar")
             Spacer(minLength: 0)
             Text(model.isFiltered ? "Esc voltar" : "Esc fechar")

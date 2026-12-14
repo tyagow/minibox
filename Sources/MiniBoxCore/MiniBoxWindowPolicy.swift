@@ -1,0 +1,214 @@
+import AppKit
+
+/// Frames use AppKit desktop coordinates. The origin of a display may be negative on either axis.
+public enum MiniBoxWindowLayout {
+    public static let cornerRadius: CGFloat = 16
+
+    public static func grid(_ value: CGFloat) -> CGFloat { (value / 8).rounded() * 8 }
+
+    public static func centered(_ size: CGSize, in screen: CGRect) -> CGRect {
+        CGRect(x: (screen.midX - size.width / 2).rounded(), y: (screen.midY - size.height / 2).rounded(),
+               width: size.width, height: size.height)
+    }
+
+    public static func recovered(_ frame: CGRect, screens: [CGRect], minimum: CGSize, preferredScreen: CGRect? = nil) -> CGRect {
+        guard let home = preferredScreen ?? screens.max(by: { a, b in
+            let left = a.intersection(frame), right = b.intersection(frame)
+            let l = left.isNull ? 0 : left.width * left.height
+            let r = right.isNull ? 0 : right.width * right.height
+            if l != r { return l < r }
+            return hypot(a.midX - frame.midX, a.midY - frame.midY) > hypot(b.midX - frame.midX, b.midY - frame.midY)
+        }) else { return frame }
+        let size = CGSize(width: min(home.width, max(minimum.width, frame.width)),
+                          height: min(home.height, max(minimum.height, frame.height)))
+        if !home.intersects(frame) { return centered(size, in: home) }
+        return CGRect(x: min(max(frame.minX, home.minX), home.maxX - size.width),
+                      y: min(max(frame.maxY - size.height, home.minY), home.maxY - size.height),
+                      width: size.width, height: size.height)
+    }
+
+    /// Prefer side by side on wide displays, stacked on portrait ones. Cascade only if no grid fits.
+    static func arranged(minimums: [CGSize], in screen: CGRect) -> [CGRect] {
+        guard !minimums.isEmpty else { return [] }
+        let area = screen.insetBy(dx: 8, dy: 8)
+        let count = minimums.count
+        let candidates = (1...count).sorted { a, b in
+            func cost(_ columns: Int) -> CGFloat {
+                let rows = (count + columns - 1) / columns
+                let aspect = area.width * CGFloat(rows) / (area.height * CGFloat(columns))
+                return abs(log(aspect / 1.25)) + CGFloat(rows * columns - count) * 0.25
+            }
+            return cost(a) < cost(b)
+        }
+        for columns in candidates {
+            let rows = (count + columns - 1) / columns
+            var widths = Array(repeating: CGFloat.zero, count: columns)
+            var heights = Array(repeating: CGFloat.zero, count: rows)
+            for (i, size) in minimums.enumerated() {
+                widths[i % columns] = max(widths[i % columns], size.width)
+                heights[i / columns] = max(heights[i / columns], size.height)
+            }
+            let extraWidth = area.width - widths.reduce(0, +) - 8 * CGFloat(columns - 1)
+            let extraHeight = area.height - heights.reduce(0, +) - 8 * CGFloat(rows - 1)
+            guard extraWidth >= 0, extraHeight >= 0 else { continue }
+            let dx = floor(extraWidth / CGFloat(columns)), dy = floor(extraHeight / CGFloat(rows))
+            return minimums.indices.map { i in
+                let col = i % columns, row = i / columns
+                let x = area.minX + widths.prefix(col).reduce(0, +) + CGFloat(col) * (dx + 8)
+                let top = area.maxY - heights.prefix(row).reduce(0, +) - CGFloat(row) * (dy + 8)
+                return CGRect(x: x, y: top - heights[row] - dy, width: widths[col] + dx, height: heights[row] + dy)
+            }
+        }
+        let offset = min(32, floor(min(area.width, area.height) / CGFloat(count * 3)))
+        let inset = offset * CGFloat(count - 1)
+        return minimums.enumerated().map { i, minimum in
+            let shift = offset * CGFloat(i)
+            let frame = CGRect(x: area.minX + shift, y: area.minY + inset - shift,
+                               width: area.width - inset, height: area.height - inset)
+            return recovered(frame, screens: [screen], minimum: minimum)
+        }
+    }
+}
+
+/// Manage only MiniBox surfaces. Sheets, capture canvases, the radial menu and toasts keep their own anchors.
+@MainActor
+public final class MiniBoxWindowPolicy: NSObject {
+    public static let shared = MiniBoxWindowPolicy()
+    public static let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+    public static let panelStyle: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .nonactivatingPanel]
+    public static var currentScreen: NSScreen? {
+        let pointer = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+    }
+
+    private final class Placement {
+        let key: String?
+        var minimum: CGSize
+        let apply: ((CGRect, Bool) -> Void)?
+        init(key: String?, minimum: CGSize, apply: ((CGRect, Bool) -> Void)?) {
+            self.key = key
+            self.minimum = minimum
+            self.apply = apply
+        }
+    }
+
+    private let windows = NSMapTable<NSWindow, Placement>.weakToStrongObjects()
+    private var restoring = false
+    private var displays = displaySet
+
+    public static var displaySet: String {
+        NSScreen.screens.map { screen in
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return "\(number?.uint32Value ?? 0)-\(NSStringFromRect(screen.frame))"
+        }.sorted().joined(separator: "_")
+    }
+
+    private override init() {
+        super.init()
+        let center = NotificationCenter.default
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification] {
+            center.addObserver(self, selector: #selector(remember), name: name, object: nil)
+        }
+        center.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    /// A nil key is for a short-lived surface or one with its own layout owner (e.g. the Radar bar).
+    public func install(_ window: NSWindow, key: String? = nil, minimum: CGSize, apply: ((CGRect, Bool) -> Void)? = nil) {
+        window.hasShadow = true
+        window.isReleasedWhenClosed = false
+        if window.styleMask.contains(.titled) {
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.backgroundColor = NSColor(MiniBoxTheme.Obsidian.card)
+                window.isOpaque = true
+            }
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
+            window.appearance = NSAppearance(named: .darkAqua)
+            if !(window is NSPanel) {
+                window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
+            }
+        }
+        window.collectionBehavior.remove(.fullScreenDisallowsTiling)
+        window.collectionBehavior.insert(.fullScreenAllowsTiling)
+        let placement = Placement(key: key, minimum: minimum, apply: apply)
+        windows.setObject(placement, forKey: window)
+        if apply == nil { restore(window, placement) } else { window.minSize = minimum }
+    }
+
+    public func updateMinimum(_ minimum: CGSize, for window: NSWindow) {
+        windows.object(forKey: window)?.minimum = minimum
+        window.minSize = minimum
+    }
+
+    private func restore(_ window: NSWindow, _ placement: Placement) {
+        guard !window.styleMask.contains(.fullScreen) else { return }
+        let saved = placement.key.flatMap { UserDefaults.standard.string(forKey: "\($0).\(displays)") }.map(NSRectFromString)
+        fit(window, placement, frame: saved ?? window.frame)
+    }
+
+    private func fit(_ window: NSWindow, _ placement: Placement, frame: CGRect, preferred: CGRect? = nil) {
+        let target = MiniBoxWindowLayout.recovered(frame, screens: NSScreen.screens.map(\.visibleFrame),
+                                                  minimum: placement.minimum, preferredScreen: preferred)
+        if let apply = placement.apply {
+            apply(target, preferred != nil)
+            return
+        }
+        window.minSize = CGSize(width: min(placement.minimum.width, target.width), height: min(placement.minimum.height, target.height))
+        if window.frame != target { window.setFrame(target, display: window.isVisible) }
+    }
+
+    /// Only explicit opens call showHere. Its temporary Space behavior must not disable the green button.
+    public func show(_ window: NSWindow, on screen: NSScreen? = nil) {
+        if !window.styleMask.contains(.fullScreen), let placement = windows.object(forKey: window) {
+            fit(window, placement, frame: window.frame, preferred: screen?.visibleFrame)
+        }
+        let behavior = window.collectionBehavior
+        window.showHere()
+        if behavior.contains(.fullScreenPrimary) { window.collectionBehavior = behavior }
+        if !window.styleMask.contains(.fullScreen), let placement = windows.object(forKey: window) {
+            fit(window, placement, frame: window.frame)
+        }
+    }
+
+    @objc private func remember(_ notification: Notification) {
+        guard !restoring, let window = notification.object as? NSWindow,
+              let key = windows.object(forKey: window)?.key, window.isVisible, !window.inLiveResize,
+              !window.styleMask.contains(.fullScreen), !window.isMiniaturized, displays == Self.displaySet else { return }
+        UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: "\(key).\(displays)")
+    }
+
+    @objc private func screensChanged() {
+        restoring = true
+        defer { restoring = false }
+        displays = Self.displaySet
+        for window in windows.keyEnumerator().allObjects.compactMap({ $0 as? NSWindow }) {
+            if let placement = windows.object(forKey: window) { restore(window, placement) }
+        }
+    }
+
+    public func arrange() {
+        guard var area = Self.currentScreen?.visibleFrame else { return }
+        // orderedWindows can omit auxiliary panels. Include every registered visible surface.
+        let visible = NSApp.windows.filter {
+            windows.object(forKey: $0) != nil && $0.isVisible && !$0.isMiniaturized && !$0.styleMask.contains(.fullScreen)
+        }
+        var tiles: [(NSWindow, Placement)] = []
+        for window in visible {
+            guard let placement = windows.object(forKey: window) else { continue }
+            if window.frame.height <= 80 && area.height > window.frame.height + 24 {
+                let bar = CGRect(x: area.midX - window.frame.width / 2, y: area.maxY - window.frame.height - 8,
+                                 width: window.frame.width, height: window.frame.height)
+                fit(window, placement, frame: bar, preferred: area)
+                area.size.height -= bar.height + 8
+            } else {
+                tiles.append((window, placement))
+            }
+        }
+        tiles.sort { $0.1.minimum.width > $1.1.minimum.width }
+        let frames = MiniBoxWindowLayout.arranged(minimums: tiles.map { $0.1.minimum }, in: area)
+        for ((window, placement), frame) in zip(tiles, frames) {
+            fit(window, placement, frame: frame, preferred: area)
+        }
+    }
+}

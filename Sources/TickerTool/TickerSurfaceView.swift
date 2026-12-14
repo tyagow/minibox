@@ -101,10 +101,10 @@ private struct TickerSurfaceContent: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .center : .top)
             .background(MiniBoxGlassAwareFill(solid: palette.canvas))
-            .clipShape(RoundedRectangle(cornerRadius: floating ? (compact ? 23 : 17) : 0, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: floating ? MiniBoxWindowLayout.cornerRadius : 0, style: .continuous))
             .overlay {
                 if floating {
-                    RoundedRectangle(cornerRadius: compact ? 23 : 17, style: .continuous)
+                    RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
                         .strokeBorder(palette.divider, lineWidth: 0.75).allowsHitTesting(false)
                     handles(isBar: compact)
                 }

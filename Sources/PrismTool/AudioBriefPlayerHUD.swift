@@ -34,8 +34,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
     private var generationTask: Task<Void, Never>?
 
     static let playbackOwner = "audiobrief"
-    private static let cardWidth: CGFloat = 380
-    private static let shadowInset: CGFloat = 24
+    private static let cardWidth: CGFloat = 384
 
     public init(
         speechEngine: SpeechEngine,
@@ -357,7 +356,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
             return
         }
 
-        let totalWidth = Self.cardWidth + Self.shadowInset * 2
+        let totalWidth = Self.cardWidth
         let initialHeight = desiredPanelHeight()
         let screen = activeScreen()
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -369,13 +368,11 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
 
         let hudPanel = AudioBriefHUDPanel(
             contentRect: NSRect(origin: origin, size: NSSize(width: totalWidth, height: initialHeight)),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: MiniBoxWindowPolicy.panelStyle,
             backing: .buffered,
             defer: false
         )
-        hudPanel.isOpaque = false
-        hudPanel.backgroundColor = .clear
-        hudPanel.hasShadow = false
+        hudPanel.title = "Narração"
         hudPanel.level = .floating
         hudPanel.hidesOnDeactivate = false
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -388,8 +385,6 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
             state: hudState,
             speechEngine: speechEngine,
             config: config,
-            cardWidth: Self.cardWidth,
-            shadowInset: Self.shadowInset,
             onTogglePlayPause: { [weak self] in self?.togglePlayPause() },
             onRestart: { [weak self] in self?.restartPlayback() },
             onStop: { [weak self] in self?.stopPlayback() },
@@ -403,7 +398,10 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
             onDismiss: { [weak self] in self?.dismiss() }
         )
 
-        hudPanel.contentView = NSHostingView(rootView: rootView)
+        let host = NSHostingView(rootView: rootView)
+        host.sizingOptions = []
+        hudPanel.contentView = host
+        MiniBoxWindowPolicy.shared.install(hudPanel, key: "minibox.prism.audio", minimum: hudPanel.frame.size)
         MiniBoxWindowDragInstaller.install(on: hudPanel)
         hudPanel.alphaValue = 0
         hudPanel.orderFrontRegardless()
@@ -426,12 +424,15 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         case .ready:
             baseCardHeight = hudState.showTranscript ? 362 : 212
         }
-        return baseCardHeight + Self.shadowInset * 2
+        return ceil(baseCardHeight / 8) * 8
     }
 
     private func updatePanelHeight() {
         guard let panel else { return }
-        let targetHeight = desiredPanelHeight()
+        let targetHeight = panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: Self.cardWidth, height: desiredPanelHeight())).height
+        let oldMinimum = panel.minSize.height
+        MiniBoxWindowPolicy.shared.updateMinimum(CGSize(width: Self.cardWidth, height: targetHeight), for: panel)
+        if panel.frame.height > oldMinimum && panel.frame.height >= targetHeight { return }
         var frame = panel.frame
         let delta = targetHeight - frame.height
         guard abs(delta) > 1 else { return }
@@ -439,7 +440,8 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
         // Keep top edge anchored when expanding/collapsing downward
         frame.origin.y -= delta
         frame.size.height = targetHeight
-        panel.setFrame(frame, display: true, animate: true)
+        let fitted = MiniBoxWindowLayout.recovered(frame, screens: NSScreen.screens.map(\.visibleFrame), minimum: panel.minSize)
+        panel.setFrame(fitted, display: true, animate: true)
     }
 
     private func activeScreen() -> NSScreen? {
@@ -467,8 +469,6 @@ private struct AudioBriefPlayerHUDView: View {
     let state: AudioBriefHUDState
     let speechEngine: SpeechEngine
     let config: AudioBriefConfigStore
-    let cardWidth: CGFloat
-    let shadowInset: CGFloat
 
     let onTogglePlayPause: () -> Void
     let onRestart: () -> Void
@@ -532,15 +532,14 @@ private struct AudioBriefPlayerHUDView: View {
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 14)
-        .frame(width: cardWidth)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .miniAppFloatingCard(
-            cornerRadius: MiniBoxTheme.radiusLG,
+            cornerRadius: MiniBoxWindowLayout.cornerRadius,
             showsDragHandle: true,
             darkChrome: true
         )
         .miniBoxWindowDragHandle()
         .preferredColorScheme(.dark)
-        .padding(shadowInset)
     }
 
     // MARK: - Header Row

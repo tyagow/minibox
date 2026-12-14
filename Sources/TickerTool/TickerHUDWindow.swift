@@ -86,7 +86,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         return frameBeforeMaximize != nil
     }
     /// The only geometry that survives a restart.
-    private var savedFrame: NSRect?
+    private var savedFrame: NSRect? { defaults.string(forKey: Self.frameKey).map(NSRectFromString) }
     private let defaults: UserDefaults
     /// The view and its options, kept for this place only.
     var layout: TickerRadarLayout { didSet { if layout != oldValue { layout.save(place, to: defaults) } } }
@@ -112,7 +112,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             keepOpenItemIDs.insert(id)
         }
     }
-    private static let frameKey = "minibox.ticker.surfaceFrame"
+    static var frameKey: String { "minibox.ticker.surfaceFrame.\(MiniBoxWindowPolicy.displaySet)" }
     private static let talkModelKey = "minibox.ticker.talkModelProfile"
 
     /// 1 to 7, in the order of the icons.
@@ -126,7 +126,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     static let minSize = NSSize(width: 360, height: 48)
     static func minimumSize(_ metrics: MiniBoxScaleMetrics) -> NSSize {
-        NSSize(width: ceil(minSize.width * max(1, metrics.text)), height: minSize.height)
+        NSSize(width: ceil(minSize.width * max(1, metrics.text) / 8) * 8, height: minSize.height)
     }
     static let maxSize = NSSize(width: 4000, height: 2400)
 
@@ -152,12 +152,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         super.init()
         fluid = TickerFluidCoordinator(
             controller: self,
-            defaults: defaults,
-            scene: isShared ? .shared : FluidSceneCoordinator()
+            scene: isShared ? .shared : FluidSceneCoordinator(defaults: defaults)
         )
-        if let value = defaults.string(forKey: Self.frameKey) {
-            savedFrame = NSRectFromString(value)
-        }
         if let data = defaults.data(forKey: Self.talkModelKey),
            let decoded = try? JSONDecoder().decode(MiniBoxAIProfile.self, from: data) {
             selectedTalkModel = decoded
@@ -401,7 +397,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         } else {
             let boost = min(1.38, 1 + (max(1, config.displayScale.metrics.text) - 1) * 0.85)
             size = layout.sizes[presentation.rawValue]
-                ?? CGSize(width: (size.width * boost).rounded(), height: (size.height * boost).rounded())
+                ?? CGSize(width: MiniBoxWindowLayout.grid(size.width * boost), height: MiniBoxWindowLayout.grid(size.height * boost))
             size = CGSize(width: min(visible.width - 48, size.width), height: min(visible.height - 48, size.height))
         }
         let resolvedAnchor = anchor
@@ -525,10 +521,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 target = clamped(candidate)
             } else {
                 // Summon Radar onto the monitor where the user just clicked instead of leaving it stranded on another screen.
-                let size = CGSize(
-                    width: min(pointerVisible.width - 48, max(candidate.width, 460)),
-                    height: min(pointerVisible.height - 48, max(candidate.height, 540))
-                )
+                let size = candidate.size
                 let summoned = NSRect(
                     x: (pointerVisible.midX - size.width / 2).rounded(),
                     y: (pointerVisible.maxY - size.height - 24).rounded(),
@@ -557,9 +550,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         }
         store.pruneExpired()
         startExpiryTimer()
-        let panel = TickerHUDPanel(contentRect: safeFrame, styleMask: [.borderless, .nonactivatingPanel],
+        let panel = TickerHUDPanel(contentRect: safeFrame, styleMask: [.borderless, .nonactivatingPanel, .resizable],
                                    backing: .buffered, defer: false)
-        panel.minSize = Self.minimumSize(config.displayScale.metrics)
+        panel.maxSize = Self.maxSize
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
@@ -575,7 +568,30 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             onBegin: { [weak self] in self?.beginGesture() },
             onEnd: { [weak self] window in self?.finishGesture(window.frame) }
         ))
+        MiniBoxWindowPolicy.shared.install(panel, minimum: Self.minimumSize(config.displayScale.metrics)) { [weak self, weak panel] frame, arranging in
+            guard let self, let panel else { return }
+            if arranging {
+                self.beginGesture()
+                self.finishGesture(frame)
+            } else {
+                let resting = self.savedFrame ?? frame
+                self.frameBeforeMaximize = nil
+                if self.frameBeforeTemporaryExpand != nil {
+                    self.frameBeforeTemporaryExpand = self.clamped(resting)
+                    self.temporaryFrame = frame
+                }
+                panel.setFrame(self.clamped(self.temporaryFrame ?? resting), display: true)
+            }
+        }
         panel.orderFrontRegardless()
+    }
+
+    public func windowWillStartLiveResize(_ notification: Notification) {
+        if notification.object as? NSWindow === hudPanel { beginGesture() }
+    }
+
+    public func windowDidEndLiveResize(_ notification: Notification) {
+        if let panel = hudPanel, notification.object as? NSWindow === panel { finishGesture(panel.frame) }
     }
 
     /// Copies one message that teaches any agent on this Mac to ask and report here.
@@ -623,6 +639,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     public func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === quickPostPanel {
+            quickPostPanel = nil
+            return
+        }
         guard let panel = notification.object as? NSWindow, panel === hudPanel else { return }
         // The panel has no close button, so macOS closes it only when MiniBox quits or updates.
         // Keep the user's choice, so the window comes back at the next launch.
@@ -675,7 +695,6 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     public func resetFloatingPosition() {
         defaults.removeObject(forKey: Self.frameKey)
-        savedFrame = nil
         frameBeforeTemporaryExpand = nil
         temporaryFrame = nil
         frameBeforeMaximize = nil
@@ -692,7 +711,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     func updateMinimumSize(_ metrics: MiniBoxScaleMetrics) {
         guard let panel = hudPanel else { return }
-        panel.minSize = Self.minimumSize(metrics)
+        MiniBoxWindowPolicy.shared.updateMinimum(Self.minimumSize(metrics), for: panel)
         if panel.frame.width < panel.minSize.width { panel.setFrame(clamped(panel.frame), display: true) }
     }
 
@@ -791,7 +810,6 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
     private func saveFrame(_ frame: NSRect) {
         guard frameBeforeTemporaryExpand == nil else { return }
-        savedFrame = frame
         defaults.set(NSStringFromRect(frame), forKey: Self.frameKey)
     }
 
@@ -839,7 +857,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             return
         }
 
-        let size = NSSize(width: 468, height: 294)
+        let size = NSSize(width: 512, height: 296)
         let screen = activeScreen() ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin = NSPoint(
@@ -849,13 +867,12 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
         let panel = TickerQuickPostPanel(
             contentRect: NSRect(origin: origin, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: MiniBoxWindowPolicy.panelStyle,
             backing: .buffered,
             defer: false
         )
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.title = "Escrever um aviso no Radar"
+        panel.delegate = self
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -884,7 +901,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             },
             onCancel: { [weak self] in self?.dismissQuickPost() }
         )
-        panel.contentView = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        panel.contentView = host
+        MiniBoxWindowPolicy.shared.install(panel, key: "minibox.ticker.post", minimum: CGSize(width: 496, height: 320))
         MiniBoxWindowDragInstaller.install(on: panel)
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
@@ -1030,7 +1050,7 @@ private struct TickerQuickPostView: View {
     }
 
     var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: MiniBoxTheme.radiusLG, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
@@ -1115,7 +1135,7 @@ private struct TickerQuickPostView: View {
             }
         }
         .padding(16)
-        .frame(width: 468)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .miniBoxWindowDragHandle(headerHeight: 44)
         .background(palette.canvas)
         .clipShape(cardShape)

@@ -77,6 +77,7 @@ struct MenuEntry {
         let hotkey = registry.hotkey(forActionID: MiniAppRegistry.openHubActionID, defaultHotkey: MiniAppRegistry.defaultOpenHubHotkey)
         return [
             MenuEntry(title: "Abrir o Veto", symbol: "macwindow", hotkey: hotkey) { commands.open(nil) },
+            MenuEntry(title: "Organizar janelas", symbol: "square.grid.2x2", perform: commands.arrange),
             MenuEntry(title: "Ajustes…", symbol: MainPlace.settings.symbol, key: ",") { commands.open(.settings) },
             MenuEntry(title: "Versão \(version) · procurar outra", symbol: "arrow.triangle.2.circlepath", perform: commands.checkForUpdates),
             MenuEntry(title: "Sair do MiniBox", symbol: "power", key: "q", perform: commands.quit)
@@ -211,6 +212,10 @@ extension NSMenu {
             ActionMenuItem(place.name, key: place.shortcut.key, modifiers: place.shortcut.modifiers) { commands.open(place) }
         }
         let window = NSMenu(title: "Janela")
+        let arrange = ActionMenuItem("Organizar janelas", perform: commands.arrange)
+        arrange.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
+        window.addItem(arrange)
+        window.addItem(withTitle: "Ampliar", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         window.addItem(withTitle: "Fechar a janela", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         window.addItem(withTitle: "Minimizar", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
 
