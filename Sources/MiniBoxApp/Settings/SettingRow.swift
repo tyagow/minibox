@@ -221,8 +221,8 @@ private struct SettingControlView: View {
         }
         .buttonStyle(SettingsButtonStyle(kind: button.style))
         .disabled(!button.isEnabled)
-        .help(button.help ?? button.title)
-        .accessibilityLabel(button.title.isEmpty ? button.help ?? entry.title : "\(button.title), \(entry.title)")
+        .miniBoxIconLabel(name: button.help ?? (button.title.isEmpty ? entry.title : button.title))
+        .accessibilityValue(entry.title)
     }
 
     private func disclose(_ open: String, _ close: String) -> some View {

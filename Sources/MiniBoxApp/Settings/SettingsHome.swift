@@ -86,7 +86,7 @@ struct SettingsHome: View {
                 Button { navigation.query = "" } label: {
                     Image(systemName: "xmark.circle.fill").frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).foregroundStyle(SettingsLook.muted).help("Limpar a busca")
+                .buttonStyle(.plain).foregroundStyle(SettingsLook.muted).miniBoxIconLabel(name: "Limpar a busca", side: .bottom)
                 .padding(.trailing, -6)
             }
         }
