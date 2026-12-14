@@ -696,7 +696,7 @@ struct TickerReadingView: View {
     /// Keep the sender's headline whenever there is a real body or a decision; use the AI reading for bare updates.
     private var headlineText: String {
         let title = controller.engine.cleanLayer1Title(for: item, followsThread: false)
-        return (item.interaction != nil || !richBody.isEmpty) ? title : (reading?.sentence ?? title)
+        return (item.requestedByUser || item.interaction != nil || !richBody.isEmpty) ? title : (reading?.sentence ?? title)
     }
 
     private var summary: some View {
@@ -743,10 +743,14 @@ struct TickerReadingView: View {
                 }
                 .font(metrics.font(.caption))
             }
-            Text(headline)
-                .font(metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
-                .tracking(-0.4)
-                .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            HStack(alignment: .top) {
+                Text(headline)
+                    .font(metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
+                    .tracking(-0.4)
+                    .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Spacer(minLength: 0)
+                TickerCardSourceTools(controller: controller, item: item)
+            }
             if showQuickDigest, let reading {
                 // Editorial prose, no rule beside it.
                 Text(reading.sentence)
@@ -758,7 +762,7 @@ struct TickerReadingView: View {
             }
             if reader.placement(item) == .filtered {
                 HStack(spacing: metrics.space(8)) {
-                    Text("Filtrada: " + (reading?.reason ?? "rotina"))
+                    Text(reader.filterExplanation(item))
                     Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint)
                 }.font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
             } else if let note, !hasBody {

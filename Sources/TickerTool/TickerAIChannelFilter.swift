@@ -197,7 +197,8 @@ public struct TickerAIChannelFilterState: Equatable, Sendable {
 struct TickerAIChannelTabs: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Binding var filter: TickerAIChannelFilterState
+    let controller: TickerHUDController
+    private var filter: TickerAIChannelFilterState { controller.channelFilter }
     let channels: [TickerAIChannelSummary]
     let palette: TickerHUDPalette
     var compact = false
@@ -215,14 +216,32 @@ struct TickerAIChannelTabs: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: metrics.space(14)) {
-                tab(title: "Todas", count: nil, pending: channels.reduce(0) { $0 + $1.pendingCount },
-                    isSelected: filter.selectedAI == nil, help: "Mostrar todas as IAs") {
-                    filter.selectedAI = nil
+                tab(title: "Todas", count: nil, pending: 0,
+                    isSelected: filter.selectedAI == nil && controller.lens == nil, help: "Mostrar todas as IAs") {
+                    controller.browse()
+                }
+                HStack(spacing: metrics.space(2)) {
+                    ForEach([TickerRadarLens.urgent, .requests, .sources, .reports], id: \.self) { lens in
+                        let selected = controller.lens == lens
+                        MiniBoxBarButton(lens.title, symbol: lens.icon, color: TickerTheme.radar,
+                                         isOn: selected, isIconOnly: !selected) {
+                            controller.browse(lens: selected ? nil : lens)
+                        }
+                    }
                 }
                 ForEach(channels) { channel in
-                    tab(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
-                        isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
-                        filter.selectedAI = filter.selectedAI == channel.id ? nil : channel.id
+                    HStack(spacing: 0) {
+                        tab(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
+                            isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
+                            controller.browse(source: channel.id)
+                        }
+                        TickerSourceButton(reader: controller.reader, name: channel.name)
+                    }
+                }
+                ForEach(controller.reader.savedTopics, id: \.self) { topic in
+                    let selected = controller.lens == .topic(topic)
+                    MiniBoxBarButton(topic.title, symbol: "bookmark.fill", color: TickerTheme.radar, isOn: selected) {
+                        controller.browse(lens: selected ? nil : .topic(topic))
                     }
                 }
             }
@@ -251,7 +270,7 @@ struct TickerAIChannelTabs: View {
         Button(action: action) {
             HStack(spacing: metrics.space(5)) {
                 Group {
-                    if compact {
+                    if compact && count == nil {
                         Image(systemName: count == nil ? "square.grid.2x2" : Self.symbol(for: title))
                     } else {
                         Text(title)
@@ -261,7 +280,7 @@ struct TickerAIChannelTabs: View {
                     .foregroundStyle(isSelected ? palette.primaryText : palette.secondaryText)
                     .lineLimit(1)
                 if let count {
-                    Text("\(pending > 0 ? pending : count)")
+                    Text("\(count)")
                         .font(metrics.font(11, weight: .medium, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(pending > 0 ? TickerTheme.radar : palette.tertiaryText)
@@ -280,7 +299,7 @@ struct TickerAIChannelTabs: View {
         }
         .buttonStyle(.plain)
         .help(help)
-        .accessibilityLabel(pending > 0 ? "\(title), \(pending) esperando você" : title)
+        .accessibilityLabel(help)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

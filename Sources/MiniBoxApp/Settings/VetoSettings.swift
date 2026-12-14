@@ -293,10 +293,11 @@ extension SettingsContext {
         let activeRules = reader.rules
         let learnedCount = activeRules.filter { $0.origin == .learned }.count
         let rulesText: String
-        if activeRules.isEmpty {
+        let count = activeRules.count + reader.sourceRuleCount
+        if count == 0 {
             rulesText = "Nenhuma regra pessoal ainda. Diga no Radar ou escreva uma regra aqui."
         } else {
-            let total = activeRules.count == 1 ? "1 regra ativa" : "\(activeRules.count) regras ativas"
+            let total = count == 1 ? "1 regra ativa" : "\(count) regras ativas"
             let learned = learnedCount == 0 ? "" : learnedCount == 1 ? " (1 aprendida)" : " (\(learnedCount) aprendidas)"
             rulesText = total + learned + ". Nunca esconde perguntas abertas."
         }
@@ -307,8 +308,8 @@ extension SettingsContext {
         )
         let rules = SettingEntry(
             id: "radar-filter-rules", pane: .radar, group: group, title: "Regras do filtro",
-            words: "regra filtro aprender esconder mostrar ruido voz silencio",
-            state: activeRules.isEmpty ? .off(rulesText) : .good(rulesText),
+            words: "regra fonte filtro aprender esconder mostrar ruido voz silencio",
+            state: count == 0 ? .off(rulesText) : .good(rulesText),
             controls: [.disclose(open: "Ver regras", close: "Fechar")]
         ) { [self] in AnyView(FilterRulesEditor(context: self)) }
         return [quality, rules]

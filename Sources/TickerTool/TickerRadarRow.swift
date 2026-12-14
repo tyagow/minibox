@@ -41,7 +41,8 @@ extension TickerHUDController {
     /// A question stays in the sender's words. News is told by the reading.
     func line(_ item: TickerItem) -> String {
         let title = engine.cleanLayer1Title(for: item, followsThread: false)
-        return item.hasPendingInteraction ? title : reader.reading(for: item)?.sentence ?? title
+        if item.hasPendingInteraction || item.requestedByUser || reader.placement(item) == .filtered { return title }
+        return reader.reading(for: item)?.sentence ?? title
     }
 
     /// What the sender answered to the user's last words, while the decision is still open.
@@ -145,12 +146,20 @@ struct TickerRadarRow: View {
             VStack(alignment: .leading, spacing: metrics.space(5)) {
                 headline(place, isOpen: isOpen)
                 if item.hasPendingInteraction { evidence }
+                if place == .filtered {
+                    Text(reader.filterExplanation(item)).font(metrics.font(.caption))
+                        .foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                    Button("Mostrar sempre desta fonte") { reader.setRule(.init(name: item.sourceName, mode: .all)) }
+                        .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(TickerTheme.radar)
+                        .frame(minHeight: metrics.controlHeight(28))
+                }
                 HStack(spacing: metrics.space(8)) {
                     if details.contains(.origin) || place == .filtered || isUnread { origin(place, current, isUnread: isUnread) }
                     Spacer(minLength: 0)
                     if place == .filtered {
                         Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint).font(metrics.font(.caption))
                     } else if !isOpen, details.contains(.answers) { TickerQuickAnswers(controller: controller, item: item, calm: true) }
+                    TickerCardSourceTools(controller: controller, item: item)
                 }
             }
         }
@@ -233,7 +242,7 @@ struct TickerRadarRow: View {
 
     private func origin(_ place: TickerPlacement, _ current: TickerItem, isUnread: Bool) -> some View {
         HStack(spacing: metrics.space(5)) {
-            if controller.layout.view == .list, controller.storyController.storyGroupingEnabled,
+            if controller.layout.view == .list, !controller.browsing, !item.requestedByUser, controller.storyController.storyGroupingEnabled,
                let story = controller.storyController.story(for: item.id), story.events.count > 1 {
                 Text(story.noiseFoldBadge ?? "×\(story.events.count)")
                     .padding(.horizontal, metrics.space(5)).background(palette.line, in: Capsule()).fixedSize()
@@ -244,8 +253,7 @@ struct TickerRadarRow: View {
             if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
             Text((hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
             if isUnread { Text("· nova").fontWeight(.medium).foregroundStyle(TickerTheme.radar) }
-            if place == .filtered, let reason = reader.reading(for: item)?.reason { Text("· " + reason) }
-            else if reader.isReading(item) { Text("· lendo…") }
+            if reader.isReading(item) { Text("· lendo…") }
             else if current.interaction?.response != nil { Text("· " + TickerAILayerEngine.statusLabel(for: current)) }
         }
         .lineLimit(1)

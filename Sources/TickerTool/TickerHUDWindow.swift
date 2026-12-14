@@ -52,15 +52,36 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var showingOutside = false
     /// Per-AI channel plus date, type and status. Empty by default, so the Radar shows what it always showed.
     var channelFilter = TickerAIChannelFilterState()
-    /// `visibleItems` until a channel filter is set; then only what matches it (archived items included when asked).
-    var channelFilteredItems: [TickerItem] {
-        guard channelFilter.isActive else { return visibleItems }
-        return channelFilter.filter(visibleItems, archived: store.archivedItems, now: Date())
+    var lens: TickerRadarLens?
+
+    /// An explicit source or saved view browses the active board even when focus hides it.
+    /// Date, type and status narrow both the badge and the rows, including archive-only searches.
+    private var channelPool: [TickerItem] {
+        var filters = channelFilter
+        filters.selectedAI = nil
+        return filters.filter(store.activeItems, archived: store.archivedItems, now: Date())
     }
-    /// One entry per AI that sent something, waiting channels first.
+
     var channelSummaries: [TickerAIChannelSummary] {
-        channelFilter.channels(from: store.items, archived: store.archivedItems)
+        channelFilter.channels(from: channelPool, archived: [])
     }
+
+    var browsing: Bool { channelFilter.isActive || lens != nil }
+
+    var displayItems: [TickerItem] {
+        if let source = channelFilter.selectedAI { return channelPool.filter { $0.sourceKey == source } }
+        if let lens { return channelPool.filter(lens.matches) }
+        if channelFilter.isActive { return channelPool }
+        return frozenItems ?? visibleItems
+    }
+
+    func browse(source: String? = nil, lens: TickerRadarLens? = nil) {
+        closeDetail()
+        channelFilter.selectedAI = source
+        self.lens = lens
+        layout.view = lens == .sources ? .columns : .list
+    }
+
     private var lastArchiveIDs: Set<UUID> = []
     private var archivedSelection: UUID?
     private(set) var archiveNoticeCount = 0
@@ -192,13 +213,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     /// The order on screen. J and K never stop on a row that is not visible.
-    private var queueOrder: [UUID] {
-        guard presentation == .list else { return queue.map(\.id) }
-        let source = channelFilter.isActive ? channelFilteredItems : (frozenItems ?? visibleItems)
-        let shown = source.filter { reader.placement($0) != .filtered }
-        let rows = groups(by: layout.listGrouping, storyController.rows(shown)).flatMap(\.items)
-        return (rows + (showFiltered ? source.filter { reader.placement($0) == .filtered } : [])).map(\.id)
-    }
+    private var queueOrder: [UUID] { queue.map(\.id) }
 
     func moveSelection(by step: Int) {
         let ids = queueOrder
@@ -264,7 +279,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             self?.archiveNoticeCount = 0
         }
         guard let archivedSelection else { return }
-        let current = visibleItems
+        let current = displayItems
         if place == .floating && presentationMode.isFluid {
             // In Modo Livre, advance only if another waiting or unread card needs attention; otherwise close cleanly.
             let nextAttention = current.first { reader.placement($0) == .needsYou || (!$0.isRead && reader.placement($0) != .filtered) }
@@ -461,7 +476,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     public func present(_ presentation: TickerHUDPresentation, userInitiated: Bool = true) {
         guard userInitiated || !isProtected, place == .floating || presentation != .bar else { return }
         if userInitiated { wokeItself = false }
-        if presentation != .bar { layout.view = presentation }
+        if presentation != .bar {
+            lens = nil
+            if presentation != .list && presentation != .columns { channelFilter.clear() }
+            layout.view = presentation
+        }
         guard place == .floating else { return }
         if isMaximized, presentation != .bar { return }
         let target = frame(for: presentation)

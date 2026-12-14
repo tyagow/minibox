@@ -78,7 +78,19 @@ enum TickerPlacement: Int, Sendable { case needsYou, goodToKnow, filtered }
 /// Reads every incoming item on a private server before the user does. One reading per content, saved on disk.
 @MainActor @Observable
 public final class TickerReader {
-    public static let shared = TickerReader(cacheURL: TickerInteractionRuntime.isRunningTests ? nil : defaultCacheURL)
+    public static let shared = TickerReader(cacheURL: TickerInteractionRuntime.isRunningTests ? nil : defaultCacheURL,
+                                            defaults: TickerInteractionRuntime.isRunningTests ? nil : .standard)
+    @ObservationIgnored private let defaults: UserDefaults?
+    private static let rulesKey = "minibox.ticker.sourceRules"
+    private static let topicsKey = "minibox.ticker.savedTopics"
+    var sourceRules: [String: TickerSourceRule] = [:] {
+        didSet { defaults?.set(try? JSONEncoder().encode(sourceRules), forKey: Self.rulesKey) }
+    }
+    var savedTopics: [TickerSavedTopic] = [] {
+        didSet { defaults?.set(try? JSONEncoder().encode(savedTopics), forKey: Self.topicsKey) }
+    }
+    public var sourceRuleCount: Int { sourceRules.count }
+
     typealias Inference = @Sendable (String, String) async -> String?
 
     private struct Saved: Codable {
@@ -122,7 +134,14 @@ public final class TickerReader {
     }
 
     /// Tests pass their own `infer`. Without it, a test run never reaches a model.
-    init(cacheURL: URL? = nil, retryDelay: Duration = .seconds(20), infer: Inference? = nil) {
+    init(cacheURL: URL? = nil, retryDelay: Duration = .seconds(20), defaults: UserDefaults? = nil, infer: Inference? = nil) {
+        self.defaults = defaults
+        if let data = defaults?.data(forKey: Self.rulesKey) {
+            sourceRules = (try? JSONDecoder().decode([String: TickerSourceRule].self, from: data)) ?? [:]
+        }
+        if let data = defaults?.data(forKey: Self.topicsKey) {
+            savedTopics = (try? JSONDecoder().decode([TickerSavedTopic].self, from: data)) ?? []
+        }
         self.retryDelay = retryDelay
         self.cacheURL = cacheURL
         self.infer = infer ?? TickerReader.localAnswer
@@ -160,10 +179,12 @@ public final class TickerReader {
     func placement(_ item: TickerItem) -> TickerPlacement {
         if item.hasPendingInteraction { return .needsYou }
         // The outcome of the user's own answer is news, whatever the model thinks of the question.
-        if item.interaction?.response != nil || item.isPinned || isRescued(item) { return .goodToKnow }
+        if item.requestedByUser || item.interaction?.response != nil || item.isPinned || isRescued(item) { return .goodToKnow }
+        let allowed = sourceRules.isEmpty ? nil : sourceRules[item.sourceKey]?.allows(item)
+        if allowed == false { return .filtered }
         switch reading(for: item)?.verdict {
         case .needsYou: return item.isRead ? .goodToKnow : .needsYou
-        case .noise: return .filtered
+        case .noise: return allowed == true ? .goodToKnow : .filtered
         case .goodToKnow, nil: return .goodToKnow
         }
     }

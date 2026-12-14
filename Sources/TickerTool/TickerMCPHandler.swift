@@ -3950,7 +3950,7 @@ public final class TickerMCPHandler {
                     ],
                     "message_type": [
                         "type": "string",
-                        "description": "Optional semantic message type (e.g. 'incident', 'approval', 'release', 'metric')."
+                        "description": "Semantic type. For explicit user requests only, use 'report' for reports or 'requested' for other deliverables."
                     ],
                     "type": [
                         "type": "string",
@@ -4571,6 +4571,9 @@ public extension TickerInstructionPackBuilder {
         }
 
         return """
+
+        ### Requested deliveries
+        When the user explicitly asks for delivery in Radar, use `ticker_post` with `message_type: "report"` for a requested report or `message_type: "requested"` for other requests. Include the complete deliverable and mention the request in `full_content`. Both appear in “Pedidos por você” and bypass AI filtering. For unsolicited reports use `category: "report"` instead.
 
         ### 2-Way Interactive Cards
         \(MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL))

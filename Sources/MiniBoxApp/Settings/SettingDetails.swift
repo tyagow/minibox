@@ -260,8 +260,12 @@ struct FilterRulesEditor: View {
     var body: some View {
         let rules = context.reader.rules
         VStack(alignment: .leading, spacing: scale.space(12)) {
+            if context.reader.sourceRuleCount > 0 {
+                DetailTitle(text: "Por fonte")
+                TickerSourceRuleList(reader: context.reader)
+            }
             addBar
-            if rules.isEmpty {
+            if rules.isEmpty && context.reader.sourceRuleCount == 0 {
                 StateLine(state: .off("Você também pode dizer no Radar: “filtrar resumos de rotina” ou “sempre mostrar avisos de publicação”."))
             } else {
                 VStack(alignment: .leading, spacing: scale.space(8)) {
