@@ -15,10 +15,12 @@ public final class ReplayCoordinator {
     private var startup: Task<Void, Error>?
     private var transition: Task<Void, Error>?
     private var maintenance: Task<Void, Never>?
+    private var idleMonitor: Task<Void, Never>?
     private var bootstrapped = false
     private(set) var revision = 0
     private(set) var indexRevision = 0
     private var paused: String?
+    private var activeFPS = 2
 
     private init() {}
 
@@ -96,6 +98,7 @@ public final class ReplayCoordinator {
         if name == NSApplication.willTerminateNotification {
             revision += 1
             maintenance?.cancel()
+            idleMonitor?.cancel()
             recorder?.halt()
             // Termination does not wait for a main-actor Task.
             if settings.wipeOnQuit {
@@ -108,9 +111,14 @@ public final class ReplayCoordinator {
             }
             return
         }
-        let sleep = name == NSWorkspace.willSleepNotification || name == NSWorkspace.screensDidSleepNotification
+        let sleep = name == NSWorkspace.willSleepNotification
+            || name == NSWorkspace.screensDidSleepNotification
         if sleep && settings.wipeOnSleep {
             restart(wipe: true)
+        } else if name == ProcessInfo.thermalStateDidChangeNotification
+                    || name == Notification.Name.NSProcessInfoPowerStateDidChange
+                    || name == ReplayPrivacyGuard.powerSourceDidChangeNotification {
+            reconcilePowerAndIdle()
         } else if name == NSWorkspace.didLaunchApplicationNotification {
             if settings.enabled && privacy.pauseReason != paused {
                 restart()
@@ -129,6 +137,45 @@ public final class ReplayCoordinator {
             }
         } else if settings.enabled && (privacy.pauseReason != paused || name == NSApplication.didChangeScreenParametersNotification) {
             restart()
+        }
+    }
+
+    /// Updates frame rate (2 fps <-> 1 fps) in place on thermal/battery/idle changes,
+    /// or pauses/resumes when crossing a power/idle/lock pause boundary.
+    private func reconcilePowerAndIdle() {
+        guard settings.enabled else { return }
+        let newPause = privacy.pauseReason
+        if newPause != paused {
+            restart()
+            return
+        }
+        guard state == .recording else { return }
+        let desiredFPS = privacy.targetFPS
+        if desiredFPS != activeFPS {
+            activeFPS = desiredFPS
+            let token = revision
+            Task { @MainActor [weak self] in
+                guard let self, self.revision == token else { return }
+                await self.recorder?.updateTargetFrameRate(desiredFPS)
+            }
+        }
+    }
+
+    /// Low-frequency (30s coalesced, 10s leeway) HID idle check, active only when Replay is enabled.
+    private func scheduleIdleMonitorIfNeeded() {
+        idleMonitor?.cancel()
+        idleMonitor = nil
+        guard settings.enabled else { return }
+        idleMonitor = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(30), tolerance: .seconds(10))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, let self, self.settings.enabled else { return }
+                self.reconcilePowerAndIdle()
+            }
         }
     }
 
@@ -162,13 +209,24 @@ public final class ReplayCoordinator {
                 try await startup?.value
                 guard token == revision else { return }
                 if let failure { state = .failed(failure); return }
-                guard settings.enabled else { state = .off; return }
+                guard settings.enabled else {
+                    state = .off
+                    scheduleIdleMonitorIfNeeded()
+                    scheduleMaintenanceIfNeeded()
+                    return
+                }
                 paused = privacy.pauseReason
-                if let paused { state = .paused(paused); return }
+                if let paused {
+                    state = .paused(paused)
+                    scheduleIdleMonitorIfNeeded()
+                    return
+                }
+                let initialFPS = privacy.targetFPS
+                activeFPS = initialFPS
                 let engine = ScreenReplayRecorder()
                 recorder = engine
                 let screens = try await engine.start(store: store, blocked: settings.blockedBundleIDs,
-                                                     retentionMinutes: settings.minutes) { [weak self] error in
+                                                     retentionMinutes: settings.minutes, fps: initialFPS) { [weak self] error in
                     Task { @MainActor in
                         guard let self, self.revision == token else { return }
                         self.restart(failure: error.localizedDescription)
@@ -178,6 +236,7 @@ public final class ReplayCoordinator {
                 displays = screens
                 state = .recording
                 scheduleMaintenanceIfNeeded()
+                scheduleIdleMonitorIfNeeded()
             } catch {
                 guard token == revision else { return }
                 await recorder?.stop()

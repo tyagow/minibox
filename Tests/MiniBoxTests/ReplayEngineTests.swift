@@ -161,6 +161,36 @@ struct ReplayEngineTests {
         #expect(cfg1.minimumFrameInterval == CMTime(value: 1, timescale: 1))
     }
 
+    @Test func powerThermalIdleAndLockPoliciesPreservePrivacyAndSaveEnergy() {
+        // AC + nominal + active -> full 2 fps
+        #expect(ReplayPowerPolicy.evaluate(.init()) == .record(fps: 2))
+        // Battery (> 15%), Low Power Mode, serious thermal, or 2-min idle -> drop to 1 fps
+        #expect(ReplayPowerPolicy.evaluate(.init(isOnBattery: true, batteryPercent: 60)) == .record(fps: 1))
+        #expect(ReplayPowerPolicy.evaluate(.init(isLowPowerMode: true)) == .record(fps: 1))
+        #expect(ReplayPowerPolicy.evaluate(.init(thermalState: .serious)) == .record(fps: 1))
+        #expect(ReplayPowerPolicy.evaluate(.init(userIdleSeconds: 120)) == .record(fps: 1))
+        // Critical thermal, <= 15% battery, or 5-min idle -> pause completely
+        #expect(ReplayPowerPolicy.evaluate(.init(thermalState: .critical)) == .pause(reason: "Temperatura elevada"))
+        #expect(ReplayPowerPolicy.evaluate(.init(isOnBattery: true, batteryPercent: 15)) == .pause(reason: "Bateria baixa"))
+        #expect(ReplayPowerPolicy.evaluate(.init(userIdleSeconds: 300)) == .pause(reason: "Mac inativo"))
+        // Plugged in at 10% battery is charging, so keep recording (full 2 fps)
+        #expect(ReplayPowerPolicy.evaluate(.init(isOnBattery: false, batteryPercent: 10)) == .record(fps: 2))
+
+        // Screen lock & screen saver pause immediately; private apps still take precedence
+        #expect(ReplayPrivacyGuard.evaluatePauseReason(
+            frontmostBundleID: "com.apple.finder", isAsleep: false, isSessionActive: true,
+            blockedBundleIDs: [], isLocked: true
+        ) == "Tela bloqueada")
+        #expect(ReplayPrivacyGuard.evaluatePauseReason(
+            frontmostBundleID: "com.apple.finder", isAsleep: false, isSessionActive: true,
+            blockedBundleIDs: [], isScreenSaverActive: true
+        ) == "Proteção de tela ativa")
+        #expect(ReplayPrivacyGuard.evaluatePauseReason(
+            frontmostBundleID: "com.1password.1password", isAsleep: false, isSessionActive: true,
+            blockedBundleIDs: [], powerDecision: .pause(reason: "Mac inativo")
+        ) == "Aplicativo privado em uso")
+    }
+
     private struct SendableSampleBox: @unchecked Sendable { let sample: CMSampleBuffer }
 
     private static func makeSolid420vBuffer(width: Int, height: Int, luma: UInt8, cb: UInt8, cr: UInt8) throws -> CVPixelBuffer {
