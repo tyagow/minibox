@@ -1274,6 +1274,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var agentReceipt: TickerAgentReceipt?
     public var deliveredToAgentAt: Date?
     public var deliveredVia: String?
+    public var toSessionID: String?
     public var wakeRequestedAt: Date?
     public var wakeResult: String?
     public var deliveryError: String?
@@ -1345,7 +1346,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         case interactionID, status, templateID, provenance, ownerPrincipalID
         case idempotencyKey, payloadHash, expiresAt, viewedAt
         case actions, blocks, input, response, callbackURL, agentReceipt
-        case wakeRequestedAt, wakeResult
+        case toSessionID, wakeRequestedAt, wakeResult
         case deliveredToAgentAt, deliveredVia, deliveryError, multiTurn, requiresEvidence, threadMessages, handledReplyRecords
         case decisionSheet
     }
@@ -1400,6 +1401,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             decodedReceipt = receipt
         }
         self.agentReceipt = decodedReceipt
+        self.toSessionID = try c.decodeIfPresent(String.self, forKey: .toSessionID)
         self.wakeRequestedAt = try c.decodeIfPresent(Date.self, forKey: .wakeRequestedAt)
         self.wakeResult = try c.decodeIfPresent(String.self, forKey: .wakeResult)
         self.deliveredToAgentAt = decodedDeliveredAt
@@ -1480,7 +1482,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         input: TickerCardInputSpec?,
         callbackURL: String? = nil,
         multiTurn: Bool = false,
-        decisionSheet: TickerParsedDecisionSheet? = nil
+        decisionSheet: TickerParsedDecisionSheet? = nil,
+        toSessionID: String? = nil
     ) -> String {
         struct FingerprintPayload: Encodable {
             let text: String
@@ -1507,6 +1510,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             /// Optional so `false` is omitted from JSON encoding, keeping pre-v3 legacy payload hashes byte-identical.
             let multiTurn: Bool?
             let decisionSheet: TickerParsedDecisionSheet?
+            let toSessionID: String?
         }
         let payload = FingerprintPayload(
             text: text,
@@ -1531,7 +1535,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             input: input,
             callbackURL: callbackURL,
             multiTurn: multiTurn ? true : nil,
-            decisionSheet: decisionSheet
+            decisionSheet: decisionSheet,
+            toSessionID: toSessionID
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -1602,6 +1607,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             dict["delivered_to_agent_at"] = TickerInteractionRuntime.iso8601String(from: deliveredToAgentAt)
         }
         if let deliveredVia { dict["delivered_via"] = deliveredVia }
+        if let toSessionID { dict["to_session_id"] = toSessionID }
         if let wakeRequestedAt { dict["wake_requested_at"] = TickerInteractionRuntime.iso8601String(from: wakeRequestedAt) }
         if let wakeResult { dict["wake_result"] = wakeResult }
         if let deliveryError { dict["delivery_error"] = deliveryError }
@@ -2489,10 +2495,11 @@ public final class TickerResponseBroker {
         visualPins: [TickerParsedVisualPin] = [],
         decisionAnswers: [String: TickerDecisionItemAnswer] = [:],
         responder: String = "Tiago",
+        answeringSession: String? = nil,
         store: TickerStore = .shared
     ) -> TickerCommitResult {
         guard let item = store.item(interactionID: interactionID),
-              let interaction = item.interaction else {
+              let interaction = item.interaction, interaction.toSessionID == answeringSession else {
             return .notFound
         }
 
@@ -2545,7 +2552,7 @@ public final class TickerResponseBroker {
             state.viewedAt = state.viewedAt ?? now
             state.response = response
             state.deliveryError = nil
-            // Record human turn in thread history for full multi-turn visibility
+            // Keep the responder visible on both human and session-addressed turns.
             let note = response.inputText ?? ""
             let values = response.selectedChoices.sorted { $0.key < $1.key }.flatMap(\.value)
                 + response.formValues.sorted { $0.key < $1.key }.map(\.value).filter { $0 != note && !$0.isEmpty }
@@ -2557,7 +2564,7 @@ public final class TickerResponseBroker {
             let turnText = ([note] + values + extra).filter { !$0.isEmpty }.joined(separator: " · ")
             state.threadMessages.append(
                 TickerThreadMessage(
-                    id: response.id, role: .human,
+                    id: response.id, role: answeringSession == nil ? .human : .agent,
                     author: responder,
                     text: turnText.isEmpty ? matchedAction.label : turnText,
                     actionLabel: matchedAction.label,
@@ -3124,6 +3131,7 @@ public final class TickerResponseBroker {
             )
         }
         if let persistedItem { TickerReader.shared.read(persistedItem) }
+        if effectiveMode == .ask, let recipient = interaction.toSessionID { notifyInbox("local:" + recipient) }
         if closedOpenCardWithoutHumanResponse {
             let cancelOutcome = TickerWaitOutcome(
                 status: .cancelled,

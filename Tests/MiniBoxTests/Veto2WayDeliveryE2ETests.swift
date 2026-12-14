@@ -163,6 +163,38 @@ struct Veto2WayDeliveryE2ETests {
         #expect(timeout["timed_out"] as? Bool == true)
     }
 
+    @Test func addressedQuestion() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try await f.start()
+        let waiting = Task { @MainActor in
+            let result = try await f.mcp("ticker_wait", ["session_id": "reviewer", "wait_ms": 4000])
+            return (result["questions_for_you"] as? [JSON])?.first?["interaction_id"] as? String
+        }
+        defer { waiting.cancel() }
+        try await f.until { f.broker.activeWaiterCount == 1 }
+        let card = try await f.post(["to_session_id": "reviewer"])
+        let id = try #require(card["interaction_id"] as? String)
+        #expect(try await waiting.value == id)
+        let inbox = try await f.mcp("ticker_inbox", ["session_id": "reviewer"])
+        let question = try #require((inbox["questions_for_you"] as? [JSON])?.first)
+        #expect(question["interaction_id"] as? String == id && question["full_content"] as? String == radarPostContext)
+        let other = try await f.mcp("ticker_inbox", ["session_id": "other"])
+        #expect((other["questions_for_you"] as? [JSON])?.isEmpty == true)
+        var args: JSON = ["interaction_id": id, "action_id": "ok", "note": "Test reviewed", "agent_id": "other"]
+        _ = try await f.mcp("ticker_answer", args, status: 403)
+        #expect(f.board.item(interactionID: id)?.interaction?.response == nil)
+        args["agent_id"] = "reviewer"
+        let answer = try await f.mcp("ticker_answer", args)
+        let responseID = try #require(answer["response_id"] as? String)
+        let result = try await f.mcp("ticker_wait", ["session_id": "asker", "wait_ms": 100])
+        let row = try #require((result["responses"] as? [JSON])?.first)
+        #expect(row["response_id"] as? String == responseID && row["note"] as? String == "Test reviewed")
+        #expect(row["responder"] as? String == "reviewer")
+        #expect(f.board.item(interactionID: id)?.interaction?.threadMessages.last?.role == .agent)
+        try await receive(f, card: card, responseID: responseID)
+    }
+
     @Test func defaultWakeAndEscalation() async throws {
         let f = try Fixture()
         defer { f.cleanup() }
