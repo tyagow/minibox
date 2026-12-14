@@ -62,6 +62,11 @@ struct TheaterDirectorRenderTests {
         var posted = try #require(hud.store.postWithOutcome(
             text: TheaterReportFixture.title, fullContent: TheaterReportFixture.body, source: "Opus driver",
             interaction: interaction)?.item)
+        // The mock's report is 12 minutes old; age the invented one the same way.
+        var fields = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(posted)) as? [String: Any])
+        fields["createdAt"] = Date().addingTimeInterval(-12 * 60).timeIntervalSinceReferenceDate
+        posted = try JSONDecoder().decode(TickerItem.self, from: JSONSerialization.data(withJSONObject: fields))
+        hud.store.restore(posted)
         if answered, let id = posted.interaction?.interactionID {
             // The store opens every new card as pending; record the answer the way the Radar does.
             posted = try #require(hud.store.updateInteraction(interactionID: id) { state in

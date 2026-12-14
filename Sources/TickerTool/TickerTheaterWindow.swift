@@ -136,6 +136,8 @@ struct TickerTheaterStageView: View {
     @State private var questionIndex = 0
     @State private var chosen: [Int: String] = [:]
     @State private var started = false
+    /// The reply box rests as one slim line on the Diretor view; it opens on click, while a draft exists, or when a reply arrives.
+    @State private var composerOpen = false
 
     private static let talkEnd = "theater-talk-end"
 
@@ -209,13 +211,19 @@ struct TickerTheaterStageView: View {
                                             onOpenConversation: hasConversationRail(item) ? { showChatRail = true } : nil)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                TickerDock(
-                    controller: controller,
-                    palette: palette,
-                    item: item,
-                    draft: draft,
-                    progressiveHoverComposer: false
-                )
+                if isComposerSlim(item: item, draft: draft) {
+                    slimComposer(item: item, draft: draft)
+                        .transition(.opacity)
+                } else {
+                    TickerDock(
+                        controller: controller,
+                        palette: palette,
+                        item: item,
+                        draft: draft,
+                        progressiveHoverComposer: false
+                    )
+                    .transition(.opacity)
+                }
             }
             .padding(.horizontal, metrics.space(22))
             .padding(.vertical, metrics.space(12))
@@ -224,6 +232,8 @@ struct TickerTheaterStageView: View {
         }
         .onAppear {
             controller.talkTarget = TickerTheaterConversation.repliesToAgent(item) ? .worker : .localAI
+            // An agent reply waiting for an answer opens the reply box, the same as one arriving live.
+            if TickerTheaterConversation.repliesToAgent(item) { composerOpen = true }
             if !started {
                 started = true
                 depth = startDepth
@@ -234,6 +244,7 @@ struct TickerTheaterStageView: View {
             guard new > old else { return }
             // A reply arrived: show it, and let the reply box answer the agent on a multi-turn card.
             if hasConversationRail(item) { showChatRail = true }
+            withAnimation(MiniBoxTheme.Motion.settle) { composerOpen = true }
             if TickerTheaterConversation.repliesToAgent(item) { controller.talkTarget = .worker }
         }
         .task(id: TickerReader.key(item)) {
@@ -294,6 +305,38 @@ struct TickerTheaterStageView: View {
         .task(id: TickerReader.key(item)) { await controller.reader.direct(item) }
     }
 
+    private func isComposerSlim(item: TickerItem, draft: TickerDecisionSession.Draft) -> Bool {
+        let director = readsReport(item) && depth != .all
+        let busy = !draft.inputText.isEmpty || draft.pendingInputActionID != nil || draft.preparedActionID != nil
+            || draft.isSendingRemote || controller.decisionVoice.state.isListening || controller.sentID == item.id
+        return TheaterComposer.isSlim(isDirector: director, decisionsInDock: !directorScript(for: item).decisions.isEmpty,
+                                      canAnswer: item.isAnswerablePendingInteraction, isOpen: composerOpen, isBusy: busy)
+    }
+
+    /// One line in place of the reply box. A click opens the full box with the cursor in the field.
+    private func slimComposer(item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
+        Button {
+            draft.focusedField = .note
+            withAnimation(MiniBoxTheme.Motion.settle) { composerOpen = true }
+        } label: {
+            HStack(spacing: metrics.space(10)) {
+                Image(systemName: "text.bubble").font(.system(size: metrics.icon(14), weight: .semibold))
+                    .foregroundStyle(palette.tertiaryText)
+                Text(TheaterComposer.prompt(sender: item.source, canReachSender: item.canReachSender))
+                    .font(metrics.font(14)).foregroundStyle(palette.tertiaryText).lineLimit(1)
+                Spacer(minLength: metrics.space(8))
+                Text("Escrever").font(metrics.font(13, weight: .semibold)).foregroundStyle(palette.secondaryText)
+            }
+            .padding(.horizontal, metrics.space(14))
+            .frame(height: metrics.controlHeight(36))
+            .background(Capsule().fill(Color.white.opacity(0.05)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Abrir a caixa de resposta")
+    }
+
     /// Puts words in the reply box addressed to the agent. Sending stays the user's click.
     private func reply(_ text: String, to item: TickerItem, draft: TickerDecisionSession.Draft) {
         draft.inputText = text
@@ -310,9 +353,12 @@ struct TickerTheaterStageView: View {
             Text("Teatro · \(item.source)").lineLimit(1)
                 .font(metrics.font(13, weight: .semibold))
                 .foregroundStyle(palette.secondaryText)
-            Text("· " + TickerRelativeAge.format(item.updatedAt)).lineLimit(1)
-                .font(metrics.font(12, weight: .medium))
-                .foregroundStyle(palette.tertiaryText)
+            // The report's real age, kept current while the window stays open.
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                Text("· " + TheaterAge.format(item.createdAt, now: context.date)).lineLimit(1)
+                    .font(metrics.font(12, weight: .medium))
+                    .foregroundStyle(palette.tertiaryText)
+            }
             Spacer(minLength: 0)
             if readsReport(item) {
                 depthControl
@@ -507,15 +553,17 @@ struct TickerTheaterStageView: View {
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
-    /// Reads the current answer's caption with the voice chosen in Ajustes › Voz, the same voice the Radar reads cards with.
+    /// Reads the current answer's caption. Radar text never goes online: when the voice chosen in
+    /// Ajustes › Voz is an online one (Edge, OpenAI), the Mac's own voice reads instead.
     private func speakButton(for item: TickerItem) -> some View {
+        let route = TheaterSpeechRoute.pick(chosenVoiceIsOnline: MiniBoxVoice.shared.sendsTextOnline(for: "pt-BR"))
         let speaking = MiniBoxVoice.shared.isSpeaking
-        return MiniBoxBarButton(icon: speaking ? "speaker.slash" : "speaker.wave.2", speaking ? "Parar a leitura" : "Ouvir a resposta") {
+        return MiniBoxBarButton(icon: speaking ? "speaker.slash" : "speaker.wave.2", speaking ? "Parar a leitura" : route.help) {
             if speaking { MiniBoxVoice.shared.stop(); return }
             let script = directorScript(for: item)
             let question = script.questions[min(max(0, questionIndex), script.questions.count - 1)]
             let text = question.caption.isEmpty ? question.answer : question.caption
-            Task { _ = await MiniBoxVoice.shared.speak(text: text, language: "pt-BR") }
+            Task { _ = await MiniBoxVoice.shared.speak(text: text, language: "pt-BR", onDeviceOnly: route == .macVoice) }
         }
     }
 
