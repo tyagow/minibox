@@ -237,7 +237,7 @@ struct CommandPaletteView: View {
                 .font(metrics.font(18)).foregroundStyle(Ink.ink).focused($isFocused)
             if !model.query.isEmpty {
                 Button { model.query = ""; focus() } label: { Image(systemName: "xmark.circle.fill").font(metrics.font(15)).foregroundStyle(Ink.faint) }
-                    .buttonStyle(.plain).help("Limpar")
+                    .buttonStyle(.plain).miniBoxIconLabel(name: "Limpar", side: .bottom)
             }
         }
         .padding(.horizontal, metrics.space(18)).frame(height: metrics.controlHeight(56))
