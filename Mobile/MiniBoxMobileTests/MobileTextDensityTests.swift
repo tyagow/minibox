@@ -31,7 +31,6 @@ final class MobileTextDensityTests: XCTestCase {
                         isArchived: false, isRead: false)
     }
 
-    // Green: the curated fixture format keeps working.
     func testLabeledMetricsBecomeTheMetricStrip() {
         let reading = MobileCardReading(card: card(summary: """
             O salvamento automático passou nos testes.
@@ -41,15 +40,15 @@ final class MobileTextDensityTests: XCTestCase {
         XCTAssertEqual(reading.summary, "O salvamento automático passou nos testes.")
     }
 
-    /// Today the whole report (about 900 characters, 15 lines) becomes the row summary under the title.
-    func testListSummaryIsShortForAnAgentReport_vermelhoEsperado() {
+    func testListSummaryIsShortForAnAgentReport() {
         let summary = MobileCardReading(card: card(summary: Self.agentReport)).summary
-        XCTAssertLessThanOrEqual(summary.count, 160, "Row summary has \(summary.count) characters")
+        XCTAssertTrue(summary.contains("212 testes"), "Show the outcome instead of the section title")
+        XCTAssertLessThanOrEqual(summary.count, 140, "Row summary has \(summary.count) characters")
         XCTAssertLessThanOrEqual(summary.split(separator: "\n").count, 2, "Row summary has many lines")
     }
 
     /// `Text(String)` does not parse Markdown, so "##", "**" and backticks are drawn literally.
-    func testSummaryHasNoRawMarkdownSymbols_vermelhoEsperado() {
+    func testSummaryHasNoRawMarkdownSymbols() {
         let summary = MobileCardReading(card: card(summary: Self.agentReport)).summary
         for symbol in ["##", "**", "`", "- "] {
             XCTAssertFalse(summary.contains(symbol), "Raw Markdown \"\(symbol)\" reaches the screen")
