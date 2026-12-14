@@ -661,7 +661,7 @@ struct SurfacePreviewTests {
             heartbeats.append(try #require(store.post(text: "Fila estável", details: "inc_XYZ", fullContent: "entity:Queue.9",
                                                       source: "Queue Watch", channel: "ops")))
         }
-        hud.storyController.update(hud.visibleItems)
+        await hud.storyController.update(hud.visibleItems)
         let story = try #require(hud.storyController.story(for: heartbeats[0].id))
         hud.storyController.markSeen(story)
         let baseline = defaults.dictionary(forKey: seenKey)
@@ -686,7 +686,7 @@ struct SurfacePreviewTests {
         _ = try #require(store.post(text: "Carteira +1,8% no fechamento", source: "Midas", channel: "finance"))
         _ = try #require(store.post(text: "Recuperação 88% hoje", source: "Vita", channel: "health"))
         for item in hud.visibleItems { _ = await reader.waitForReading(item, seconds: 5) }
-        hud.storyController.update(hud.visibleItems)
+        await hud.storyController.update(hud.visibleItems)
         let live = try #require(hud.storyController.story(for: pause.id))
         #expect(live.noiseFoldBadge != nil)
         #expect(hud.storyController.baselineDiff(for: live.id)?.hasMaterialChange == true)

@@ -142,11 +142,12 @@ struct TickerReaderTests {
         let reader = TickerReader(cacheURL: url) { _, _ in await calls.add(); return Self.answer("ruido", "Backup ok") }
         reader.read(item)
         reader.read(item)
-        _ = await reader.waitForReading(item, seconds: 5)
+        await reader.worker?.value
         reader.read(item)
         reader.setRescued(true, item)
         let count = await calls.value
         #expect(count == 1)
+        await reader.cacheWrite?.value
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
         let reloaded = TickerReader(cacheURL: url) { _, _ in nil }

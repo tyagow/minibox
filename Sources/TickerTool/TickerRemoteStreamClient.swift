@@ -1181,7 +1181,7 @@ public final class TickerRemoteStreamManager {
                         continue
                     }
                     if let frame = parser.feedLine(line) {
-                        handleSSEFrame(frame, streamID: streamID)
+                        await handleSSEFrame(frame, streamID: streamID)
                     }
                 }
 
@@ -1223,7 +1223,8 @@ public final class TickerRemoteStreamManager {
         }
         guard (200..<300).contains(http.statusCode) else { return }
 
-        let snapshot = Self.decodeSnapshotPayload(from: data)
+        let snapshot = await Task.detached(priority: .utility) { Self.decodeSnapshotPayload(from: data) }.value
+        try Task.checkCancellation()
         ingestSnapshot(events: snapshot.events, streamID: stream.id)
         if let cursor = snapshot.cursor, !cursor.isEmpty,
            let idx = streams.firstIndex(where: { $0.id == stream.id }),
@@ -1336,7 +1337,7 @@ public final class TickerRemoteStreamManager {
         return nil
     }
 
-    public func handleSSEFrame(_ frame: TickerSSEFrame, streamID: UUID) {
+    public func handleSSEFrame(_ frame: TickerSSEFrame, streamID: UUID) async {
         lastHeartbeatByStream[streamID] = Date()
         let data = Data(frame.data.utf8)
         let eventName = frame.event.lowercased()
@@ -1369,10 +1370,13 @@ public final class TickerRemoteStreamManager {
                 }
             }
         case "snapshot":
-            let events = Self.decodeEventArray(from: data)
+            let events = await Task.detached { Self.decodeEventArray(from: data) }.value
+            guard !Task.isCancelled else { return }
             ingestSnapshot(events: events, streamID: streamID)
         default:
-            if let event = try? JSONDecoder().decode(TickerRemoteEventPayload.self, from: data) {
+            let event = await Task.detached { try? JSONDecoder().decode(TickerRemoteEventPayload.self, from: data) }.value
+            guard !Task.isCancelled else { return }
+            if let event {
                 ingest(event: event, streamID: streamID)
             }
         }

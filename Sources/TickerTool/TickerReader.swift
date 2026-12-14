@@ -81,7 +81,7 @@ public final class TickerReader {
     public static let shared = TickerReader(cacheURL: TickerInteractionRuntime.isRunningTests ? nil : defaultCacheURL)
     typealias Inference = @Sendable (String, String) async -> String?
 
-    private struct Saved: Codable {
+    private struct Saved: Codable, Sendable {
         var readings: [String: MiniBoxReading] = [:]
         var order: [String] = []
         var rescued: Set<String> = []
@@ -105,7 +105,7 @@ public final class TickerReader {
     private var saved = Saved()
     private(set) var pending: Set<String> = []
     private(set) var failed: Set<String> = []
-    private typealias Job = (key: String, prompt: String, isPartial: Bool, isRetry: Bool)
+    private typealias Job = (key: String, item: TickerItem, isRetry: Bool)
     @ObservationIgnored private var queue: [Job] = []
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private(set) var worker: Task<Void, Never>?
@@ -287,8 +287,7 @@ public final class TickerReader {
         let key = Self.key(item)
         guard isLive, saved.readings[key] == nil, pending.insert(key).inserted else { return }
         failed.remove(key)
-        let evidence = Self.evidence(item)
-        enqueue((key, "MENSAGEM:\n" + evidence.text, evidence.isPartial, false))
+        enqueue((key, item, false))
     }
 
     private func enqueue(_ job: Job) {
@@ -304,9 +303,14 @@ public final class TickerReader {
             while !queue.isEmpty {
                 let job = queue.removeLast()
                 let systemPrompt = MiniBoxReading.instructions(with: self.saved.rules)
-                let answer = await TickerLocalInferenceGate.shared.withPermit { await self.infer(systemPrompt, job.prompt) }
+                let evidence = await Task.detached { Self.evidence(job.item) }.value
+                let prompt = "MENSAGEM:\n" + evidence.text
+                let answer = await TickerLocalInferenceGate.shared.withPermit { await self.infer(systemPrompt, prompt) }
+                let reading = await Task.detached {
+                    answer.flatMap { MiniBoxReading.parse($0, source: prompt, isPartial: evidence.isPartial) }
+                }.value
                 pending.remove(job.key)
-                if let answer, let reading = MiniBoxReading.parse(answer, source: job.prompt, isPartial: job.isPartial) {
+                if let reading {
                     store(reading, for: job.key)
                 } else {
                     failed.insert(job.key)
@@ -323,7 +327,7 @@ public final class TickerReader {
             try? await Task.sleep(for: retryDelay)
             guard let self, saved.readings[job.key] == nil, pending.insert(job.key).inserted else { return }
             failed.remove(job.key)
-            enqueue((job.key, job.prompt, job.isPartial, true))
+            enqueue((job.key, job.item, true))
         }
     }
 
@@ -350,15 +354,22 @@ public final class TickerReader {
         save()
     }
 
+    // Cache snapshots may finish after the UI updates. Write in order so an
+    // older reading never overwrites a newer rescue or filter rule.
+    @ObservationIgnored private(set) var cacheWrite: Task<Void, Never>?
     private func save() {
-        guard let cacheURL, let data = try? JSONEncoder().encode(saved) else { return }
-        try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: cacheURL, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
+        guard let cacheURL else { return }
+        cacheWrite = Task.detached(priority: .utility) { [saved, previous = cacheWrite] in
+            await previous?.value
+            guard let data = try? JSONEncoder().encode(saved) else { return }
+            try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: cacheURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
+        }
     }
 
     /// Long messages keep the start and the end, because deadlines and caveats hide in the last lines.
-    static func evidence(_ item: TickerItem) -> (text: String, isPartial: Bool) {
+    nonisolated static func evidence(_ item: TickerItem) -> (text: String, isPartial: Bool) {
         let full = item.observerEvidence
         guard full.utf8.count > maxEvidenceBytes else { return (full, false) }
         let head = MiniBoxContextVault.truncateUTF8(full, maxBytes: maxEvidenceBytes * 2 / 3).value
@@ -393,12 +404,12 @@ public final class TickerReader {
             result = try? await MiniBoxAIRunner.shared.complete(
                 profile: preferred, systemPrompt: system, userPrompt: evidence, temperature: 0.2,
                 enableThinking: false,
-                allowCloudFallback: false, privateFallback: route.local, acceptsSplashModel: accepts
+                allowCloudFallback: false, privateFallback: route.local, acceptsSplashModel: accepts, onPartial: nil
             )
         } else {
             result = try? await MiniBoxAIRunner.shared.complete(
                 profile: route.local, systemPrompt: system, userPrompt: evidence, temperature: 0.2,
-                disableThinking: true, allowFallback: false, allowCloudFallback: false, acceptsSplashModel: accepts
+                disableThinking: true, allowFallback: false, allowCloudFallback: false, acceptsSplashModel: accepts, onPartial: nil
             )
         }
         guard let result else { return nil }

@@ -209,10 +209,14 @@ struct TickerHUDWindowTests {
             hud.open(first)
             let draft = hud.store.decisions.draft(for: first)
             draft.inputText = "Minha resposta"
+            draft.focusedField = .note
+            draft.selection = NSRange(location: 3, length: 2)
             let second = try #require(hud.store.post(text: "Segunda", interaction: .init(actions: [.init(id: "go", label: "Ir")])))
             hud.receiveIncoming(second)
             #expect(hud.state.selectedItemID == first.id && hud.incomingDecision?.id == second.id)
-            #expect(draft.inputText == "Minha resposta")
+            #expect(hud.store.decisions.draft(for: first) === draft)
+            #expect(draft.inputText == "Minha resposta" && draft.focusedField == .note)
+            #expect(draft.selection == NSRange(location: 3, length: 2))
             hud.closeDetail()
             #expect(hud.presentation == .bar && restingFrame(defaults) == bar)
         }

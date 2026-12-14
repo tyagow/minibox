@@ -560,7 +560,8 @@ struct TickerReadingView: View {
         .onChange(of: perspective) { _, lens in applyPerspective(lens) }
         .task(id: TickerReader.key(item)) {
             let stories = controller.storyController
-            stories.update(controller.visibleItems)
+            await stories.update(controller.visibleItems)
+            guard !Task.isCancelled else { return }
             delta = nil
             showUnchanged = false
             proof = nil

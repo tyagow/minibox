@@ -109,7 +109,7 @@ struct TickerSecureStreamTests {
 
     @Test("TickerRemoteStreamManager enforces opt-in channel filtering and live dedupe_key status transitions")
     @MainActor
-    func optInChannelFilteringAndLiveUpsert() throws {
+    func optInChannelFilteringAndLiveUpsert() async throws {
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("minibox-stream-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
@@ -144,7 +144,7 @@ struct TickerSecureStreamTests {
             id: "1",
             data: #"{"dedupe_key":"cve-1","text":"Ignored news","channel":"cve-news","priority":"high","status":"advisory"}"#
         )
-        manager.handleSSEFrame(ignoredFrame, streamID: stream.id)
+        await manager.handleSSEFrame(ignoredFrame, streamID: stream.id)
         #expect(store.items.isEmpty)
 
         // Event on opted-in channel ("waf-attacks") is ingested as DETECTED
@@ -153,7 +153,7 @@ struct TickerSecureStreamTests {
             id: "2",
             data: #"{"dedupe_key":"atk-1","text":"Attack detected","channel":"waf-attacks","priority":"breaking","status":"detected"}"#
         )
-        manager.handleSSEFrame(detectedFrame, streamID: stream.id)
+        await manager.handleSSEFrame(detectedFrame, streamID: stream.id)
         #expect(store.items.count == 1)
         #expect(store.items[0].incidentStatus == .detected)
 
@@ -163,7 +163,7 @@ struct TickerSecureStreamTests {
             id: "3",
             data: #"{"dedupe_key":"atk-1","text":"Attack blocked","channel":"waf-attacks","priority":"high","status":"blocked"}"#
         )
-        manager.handleSSEFrame(blockedFrame, streamID: stream.id)
+        await manager.handleSSEFrame(blockedFrame, streamID: stream.id)
         #expect(store.items.count == 1)
         #expect(store.items[0].incidentStatus == .blocked)
         #expect(store.items[0].text == "Attack blocked")
@@ -174,7 +174,7 @@ struct TickerSecureStreamTests {
             id: "4",
             data: #"{"dedupe_key":"atk-2","text":"Needs decision","channel":"waf-attacks","priority":"breaking","status":"mitigating","pinned":true}"#
         )
-        manager.handleSSEFrame(pinnedFrame, streamID: stream.id)
+        await manager.handleSSEFrame(pinnedFrame, streamID: stream.id)
         #expect(store.items.first(where: { $0.text == "Needs decision" })?.isPinned == true)
 
         let unpinnedFrame = TickerSSEFrame(
@@ -182,7 +182,7 @@ struct TickerSecureStreamTests {
             id: "5",
             data: #"{"dedupe_key":"atk-2","text":"Approved and blocked","channel":"waf-attacks","priority":"high","status":"blocked","pinned":false}"#
         )
-        manager.handleSSEFrame(unpinnedFrame, streamID: stream.id)
+        await manager.handleSSEFrame(unpinnedFrame, streamID: stream.id)
         #expect(store.items.first(where: { $0.text == "Approved and blocked" })?.isPinned == false)
     }
 
@@ -313,7 +313,7 @@ struct TickerSecureStreamTests {
           }
         }
         """
-        manager.handleSSEFrame(TickerSSEFrame(event: "item", id: "100", data: frameJSON), streamID: stream.id)
+        await manager.handleSSEFrame(TickerSSEFrame(event: "item", id: "100", data: frameJSON), streamID: stream.id)
 
         let item = try #require(store.items.first)
         #expect(item.isAnswerablePendingInteraction == true)
@@ -367,7 +367,7 @@ struct TickerSecureStreamTests {
             id: "101",
             data: #"{"dedupe_key":"inc_2","text":"[NEEDS DECISION] case 2","channel":"containment","priority":"high","status":"mitigating","pinned":true,"interaction":{"interaction_id":"ad-case:inc_2","status":"pending","actions":[{"id":"approve","label":"Aprovar","style":"primary"}]}}"#
         )
-        manager.handleSSEFrame(secondFrame, streamID: stream.id)
+        await manager.handleSSEFrame(secondFrame, streamID: stream.id)
         let second = try #require(store.items.first(where: { $0.text.contains("case 2") }))
         #expect(second.isAnswerablePendingInteraction == true)
 
@@ -376,7 +376,7 @@ struct TickerSecureStreamTests {
             id: "102",
             data: #"{"dedupe_key":"inc_2","text":"[CONTAINED] case 2","channel":"containment","priority":"high","status":"blocked","pinned":false}"#
         )
-        manager.handleSSEFrame(resolvedFrame, streamID: stream.id)
+        await manager.handleSSEFrame(resolvedFrame, streamID: stream.id)
         let resolved = try #require(store.items.first(where: { $0.text.contains("[CONTAINED] case 2") }))
         #expect(resolved.isAnswerablePendingInteraction == false)
     }

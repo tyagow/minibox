@@ -502,7 +502,8 @@ public final class TickerFeedPoller {
                 return
             }
 
-            let parsed = TickerFeedXMLParser.parse(data: data)
+            let parsed = await Task.detached(priority: .utility) { TickerFeedXMLParser.parse(data: data) }.value
+            guard !Task.isCancelled else { return }
             let selected = Array(parsed.prefix(feed.maxItems))
             let ttlMinutes = max(feed.refreshMinutes * 4, 180)
 

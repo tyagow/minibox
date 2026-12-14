@@ -552,7 +552,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         let safeFrame = clamped(frame)
         if let panel = hudPanel {
             move(panel, to: safeFrame, animate: animate)
-            panel.orderFrontRegardless()
+            panel.orderFront(nil)
             return
         }
         store.pruneExpired()
@@ -575,7 +575,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             onBegin: { [weak self] in self?.beginGesture() },
             onEnd: { [weak self] window in self?.finishGesture(window.frame) }
         ))
-        panel.orderFrontRegardless()
+        panel.orderFront(nil)
     }
 
     /// Copies one message that teaches any agent on this Mac to ask and report here.
@@ -927,7 +927,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
 
 
 private final class TickerHUDPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    // Ordering a nonactivating panel must never borrow another app's keyboard.
+    // Only a click inside this Radar can begin a keyboard session.
+    private let allowsKeyboard = !TickerInteractionRuntime.isRunningTests
+    override var canBecomeKey: Bool {
+        guard allowsKeyboard else { return false }
+        return isKeyWindow || (NSApp.currentEvent?.window === self && NSApp.currentEvent?.type == .leftMouseDown)
+    }
     override var canBecomeMain: Bool { false }
 
     private var triageController: TickerHUDController? {

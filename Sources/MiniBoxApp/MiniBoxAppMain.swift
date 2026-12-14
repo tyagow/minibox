@@ -69,6 +69,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         }
         commands.shortcuts.forEach(registry.registerSystemShortcut)
         AppRegistration.registerAll(into: registry)
+        (registry.app(withID: "ticker") as? TickerMiniApp)?.startServices()
         if UserDefaults.standard.bool(forKey: TickerMobileOperatorServer.enabledKey) {
             let port = UserDefaults.standard.object(forKey: TickerMobileOperatorServer.portKey) as? Int ?? 4790
             TickerMobileOperatorServer.shared.start(port: port)
@@ -98,7 +99,10 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         AppSearch.register(registry: registry, navigation: navigation, commands: commands)
         settingsNavigation.registerSearch { [weak self] in self?.main.show(.settings) }
 
-        statusMenu.onCount = { [weak self] in self?.center.badge = $0 }
+        statusMenu.onStatus = { [weak self] count, problem in
+            self?.center.badge = count
+            self?.center.warning = problem
+        }
         statusMenu.start()
         Task { await MiniBoxSplashTierState.shared.refresh() }
         MiniBoxUpdater.shared.onStateDidChange = { [weak self] in self?.statusMenu.refreshIcon() }
@@ -110,6 +114,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        (registry.app(withID: "ticker") as? TickerMiniApp)?.mcpServer.stop()
         TickerMobileOperatorServer.shared.stop()
     }
 

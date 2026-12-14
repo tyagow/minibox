@@ -337,23 +337,15 @@ public final class TickerUrgencyStore {
 
     public func playSound(_ choice: TickerSoundChoice) {
         guard choice != .none else { return }
-        guard !Self.isRunningTests && NSApp != nil else { return }
-        NSSound(named: NSSound.Name(choice.rawValue))?.play()
+        guard !TickerInteractionRuntime.isRunningTests && NSApp != nil else { return }
+        DispatchQueue.global(qos: .utility).async {
+            NSSound(named: NSSound.Name(choice.rawValue))?.play()
+        }
     }
 
     private func saveRules() {
         if let data = try? JSONEncoder().encode(rules) {
             defaults.set(data, forKey: Self.rulesKey)
         }
-    }
-
-    private nonisolated static var isRunningTests: Bool {
-        let env = ProcessInfo.processInfo.environment
-        let procName = ProcessInfo.processInfo.processName.lowercased()
-        return env["XCTestConfigurationFilePath"] != nil
-            || env["XCTestBundlePath"] != nil
-            || procName.contains("xctest")
-            || procName.contains("testing-helper")
-            || procName.hasSuffix("packagetests")
     }
 }

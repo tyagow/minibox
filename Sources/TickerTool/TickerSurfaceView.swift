@@ -23,6 +23,10 @@ enum TickerRadarChrome {
     static let glassStripHeight: CGFloat = 44
     static let hairline: CGFloat = 1
 
+    @MainActor static func backButton(_ controller: TickerHUDController) -> MiniBoxBarButton {
+        MiniBoxBarButton(icon: "chevron.backward", "Voltar à lista", tooltipAlignment: .bottomLeading, action: controller.closeDetail)
+    }
+
     static func compactStatus(_ count: Int) -> String {
         count == 0 ? "✓" : count == 1 ? "1 precisa" : "\(count) precisam"
     }
@@ -115,7 +119,7 @@ private struct TickerSurfaceContent: View {
             }
         }
         .onChange(of: controller.visibleItems, initial: true) { _, items in
-            controller.storyController.update(items)
+            Task { await controller.storyController.update(items) }
             controller.handsFree.reconcileFaixaSlots(items: items, reader: controller.reader)
         }
         .background(TickerHostWindowBinder(box: host))
@@ -233,7 +237,7 @@ private struct TickerSurfaceContent: View {
     private func floatingHeader(isCard: Bool, count: Int, compact: Bool) -> some View {
         HStack(spacing: compact ? 2 : metrics.space(4)) {
             if controller.showingOutside || isCard {
-                MiniBoxBarButton(icon: "chevron.backward", "Voltar à lista", tooltipAlignment: .bottomLeading, action: controller.closeDetail)
+                TickerRadarChrome.backButton(controller)
             }
             if !isCard && !compact {
                 Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(TickerTheme.radar)

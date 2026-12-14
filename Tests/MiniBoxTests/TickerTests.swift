@@ -3,10 +3,19 @@ import Carbon.HIToolbox
 import Foundation
 import MiniBoxCore
 import Testing
-import TickerTool
+@testable import TickerTool
 
 @Suite("Ticker HUD & MCP Board Tests")
 struct TickerTests {
+    @Test("A listener retries indefinitely at eight seconds and resets after recovery")
+    func listenerBackoff() {
+        var backoff = TickerListenerBackoff()
+        let delays = (0..<7).map { _ in backoff.nextDelay() }
+        #expect(delays == [500, 1000, 2000, 4000, 8000, 8000, 8000].map { Duration.milliseconds($0) })
+        backoff.reset()
+        let first = backoff.nextDelay()
+        #expect(first == .milliseconds(500))
+    }
 
     @Test("TickerMiniApp satisfies MiniBox contract invariants and metadata")
     @MainActor
@@ -21,9 +30,11 @@ struct TickerTests {
 
         let app = TickerMiniApp(
             store: TickerStore(storageURL: tempURL),
-            config: TickerConfigStore(defaults: defaults),
-            startServerAutomatically: false
+            config: TickerConfigStore(defaults: defaults)
         )
+        #expect(app.mcpServer.status == .stopped && !app.hudController.isVisible)
+        app.restartServer()
+        #expect(app.mcpServer.status == .stopped)
         let violations = MiniAppContractValidator.validate([app])
         #expect(violations.isEmpty, "Violations: \(violations)")
 
