@@ -21,12 +21,13 @@ private struct MiniBoxPopoverHeightKey: PreferenceKey {
 public struct MiniBoxPopoverShell<Content: View>: View {
     @Environment(\.miniboxScale) private var metrics
     private let size: MiniBoxPopoverSize
-    private let fill: AnyShapeStyle
+    private let fill: AnyShapeStyle?
     private let content: Content
     @State private var measuredHeight: CGFloat = 0
     @State private var screenSize: CGSize?
 
-    public init(size: MiniBoxPopoverSize, fill: AnyShapeStyle = AnyShapeStyle(MiniBoxTheme.VetoGlass.popover),
+    /// Leave `fill` out: the popover glass follows the app-wide transparency (`MiniBoxGlassBackdrop`).
+    public init(size: MiniBoxPopoverSize, fill: AnyShapeStyle? = nil,
                 @ViewBuilder content: () -> Content) {
         self.fill = fill
         self.size = size
@@ -65,7 +66,7 @@ public struct MiniBoxPopoverShell<Content: View>: View {
         .font(metrics.font(.body))
         .foregroundStyle(.primary)
         .buttonStyle(.automatic)
-        .background(fill)
+        .background { if let fill { Rectangle().fill(fill) } else { MiniBoxGlassBackdrop(.popover) } }
         .environment(\.miniboxIsGlassShell, true)
         .preferredColorScheme(.dark)
     }
@@ -77,7 +78,7 @@ public extension View {
     func miniBoxPopoverGlass() -> some View {
         foregroundStyle(MiniBoxTheme.VetoGlass.primary)
             .environment(\.miniboxIsGlassShell, true)
-            .background(MiniBoxTheme.VetoGlass.popover)
+            .background { MiniBoxGlassBackdrop(.popover) }
             .environment(\.colorScheme, .dark)
     }
 }

@@ -44,9 +44,6 @@ final class ChatWindowState {
     var isPinned = UserDefaults.standard.bool(forKey: PrismCardSession.windowPinDefaultsKey) {
         didSet { UserDefaults.standard.set(isPinned, forKey: PrismCardSession.windowPinDefaultsKey) }
     }
-    var isTranslucent = UserDefaults.standard.object(forKey: PrismCardSession.glassModeDefaultsKey) as? Bool ?? true {
-        didSet { UserDefaults.standard.set(isTranslucent, forKey: PrismCardSession.glassModeDefaultsKey) }
-    }
 
     var showModelSwitcherPopover = false
     @ObservationIgnored var handleModelKey: ((UInt16) -> Bool)?

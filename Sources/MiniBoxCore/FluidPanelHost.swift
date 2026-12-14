@@ -46,9 +46,7 @@ public final class FluidPanel: NSPanel, NSWindowDelegate {
         panel.delegate = panel
         panel.focusPolicy = focusPolicy
         panel.becomesKeyOnlyIfNeeded = (focusPolicy == .keyOnDemand)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
+        MiniBoxWindowShellHost.prepare(panel)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none

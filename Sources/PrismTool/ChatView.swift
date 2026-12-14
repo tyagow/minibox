@@ -263,7 +263,7 @@ struct ChatView: View {
         .preferredColorScheme(.dark)
         // The floating Chat wears the one window glass. Its own layout stays the floating one: only the views
         // inside see the glass environment. Inside the main window the main window's glass is already behind it.
-        .miniBoxWindowShell(.system, opaque: !window.isTranslucent, isOn: !isMain)
+        .miniBoxWindowShell(.system, isOn: !isMain)
     }
 
     private func modelSwitcher(in size: CGSize) -> some View {

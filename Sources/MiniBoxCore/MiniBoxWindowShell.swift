@@ -13,17 +13,21 @@ public extension MiniBoxTheme {
         public static let secondarySRGB = SRGB(r: 0.90, g: 0.92, b: 0.98)
         public static let secondary = secondarySRGB.color
         public static let tertiary = MiniBoxTheaterGlass.stageMuted.color
-        public static let filtered = SRGB(r: 0.76, g: 0.82, b: 0.88).color
+        public static let filteredSRGB = SRGB(r: 0.76, g: 0.82, b: 0.88)
+        public static let filtered = filteredSRGB.color
         /// Warm accents of the Radar bar and lens buttons, and the mint of numbers that move.
         public static let amber = SRGB(r: 1, g: 0.82, b: 0.55).color
         public static let orange = SRGB(r: 1, g: 0.76, b: 0.49).color
         public static let edge = SRGB(r: 1, g: 0.62, b: 0.28).color
         public static let metric = GlassShell.send
 
-        // The window pane over a blur: three navy stops, top to bottom.
-        public static let paneTop = SRGB(r: 0.165, g: 0.225, b: 0.418).color.opacity(0.88)
-        public static let paneMiddle = SRGB(r: 0.153, g: 0.156, b: 0.32).color.opacity(0.825)
-        public static let paneBottom = SRGB(r: 0.086, g: 0.142, b: 0.235).color.opacity(0.79)
+        // The window pane over a blur: three navy stops, top to bottom. The numbers feed the contrast tests of each style.
+        public static let paneStops: [(color: SRGB, opacity: Double)] = [
+            (SRGB(r: 0.165, g: 0.225, b: 0.418), 0.88), (SRGB(r: 0.153, g: 0.156, b: 0.32), 0.825), (SRGB(r: 0.086, g: 0.142, b: 0.235), 0.79),
+        ]
+        public static let paneTop = paneStops[0].color.color.opacity(paneStops[0].opacity)
+        public static let paneMiddle = paneStops[1].color.color.opacity(paneStops[1].opacity)
+        public static let paneBottom = paneStops[2].color.color.opacity(paneStops[2].opacity)
         public static var pane: LinearGradient {
             LinearGradient(colors: [paneTop, paneMiddle, paneBottom], startPoint: .top, endPoint: .bottom)
         }
@@ -37,8 +41,9 @@ public extension MiniBoxTheme {
         }
 
         // Popovers: nearly opaque so nothing behind them tints the text.
-        public static let popoverLight = SRGB(r: 0.16, g: 0.21, b: 0.32).color.opacity(0.98)
-        public static let popoverShade = SRGB(r: 0.09, g: 0.13, b: 0.21).color.opacity(0.98)
+        public static let popoverStops: [SRGB] = [SRGB(r: 0.16, g: 0.21, b: 0.32), SRGB(r: 0.09, g: 0.13, b: 0.21)]
+        public static let popoverLight = popoverStops[0].color.opacity(0.98)
+        public static let popoverShade = popoverStops[1].color.opacity(0.98)
         public static var popover: LinearGradient {
             LinearGradient(colors: [popoverLight, popoverShade], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
@@ -81,20 +86,15 @@ public extension EnvironmentValues {
 
 /// The glass of every window outside the main window: the Radar's navy pane over a blur of the desktop,
 /// a lit top rim, `GlassShell.windowRadius` corners, and the glass environment so the views inside draw glass cards.
-/// With Reduce Transparency the pane is the opaque Radar stage.
+/// How much desktop shows is the app-wide `MiniBoxAppearance` (Vidro, Fosco, Sólido), drawn by `MiniBoxGlassBackdrop`.
 public struct MiniBoxWindowShell: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.miniboxShellNativeBlur) private var nativeBlur
     @Environment(\.displayScale) private var displayScale
     let corners: MiniBoxWindowShellCorners
-    let isOpaque: Bool
     let isOn: Bool
 
-    /// `opaque` is the user's own "Fundo transparente" switched off. `isOn: false` passes the content through,
-    /// for a view that is also shown inside the main window.
-    public init(corners: MiniBoxWindowShellCorners = .rounded, opaque: Bool = false, isOn: Bool = true) {
+    /// `isOn: false` passes the content through, for a view that is also shown inside the main window.
+    public init(corners: MiniBoxWindowShellCorners = .rounded, isOn: Bool = true) {
         self.corners = corners
-        self.isOpaque = opaque
         self.isOn = isOn
     }
 
@@ -109,7 +109,7 @@ public struct MiniBoxWindowShell: ViewModifier {
         return content
             .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
             .environment(\.miniboxIsGlassShell, true)
-            .background { backdrop.clipShape(shape) }
+            .background { MiniBoxGlassBackdrop(.window).clipShape(shape) }
             .clipShape(shape)
             .overlay {
                 if corners == .rounded {
@@ -120,22 +120,12 @@ public struct MiniBoxWindowShell: ViewModifier {
             .environment(\.colorScheme, .dark)
     }
 
-    @ViewBuilder private var backdrop: some View {
-        if opaque || isOpaque {
-            MiniBoxTheaterGlass.stage
-        } else {
-            ZStack {
-                if nativeBlur { VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow) }
-                MiniBoxTheme.VetoGlass.pane
-            }
-        }
-    }
 }
 
 public extension View {
     /// The one window glass. Apply it to the root view of every NSWindow, NSPanel, FluidPanel and desk card.
-    func miniBoxWindowShell(_ corners: MiniBoxWindowShellCorners = .rounded, opaque: Bool = false, isOn: Bool = true) -> some View {
-        modifier(MiniBoxWindowShell(corners: corners, opaque: opaque, isOn: isOn))
+    func miniBoxWindowShell(_ corners: MiniBoxWindowShellCorners = .rounded, isOn: Bool = true) -> some View {
+        modifier(MiniBoxWindowShell(corners: corners, isOn: isOn))
     }
 }
 

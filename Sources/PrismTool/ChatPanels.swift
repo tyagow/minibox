@@ -443,9 +443,11 @@ struct PrismShortcutsHelperPopover: View {
                     ChatIconButton("textformat.size.smaller", "Texto menor", shortcut: "⌘−") { resize(-0.1) }
                     ChatIconButton("textformat.size.larger", "Texto maior", shortcut: "⌘+") { resize(0.1) }
                 }
-                if window.place == .floating {
-                    Toggle("Fundo transparente", isOn: $window.isTranslucent).toggleStyle(.switch).controlSize(.small)
-                        .font(metrics.font(12, weight: .medium)).foregroundStyle(.white.opacity(0.88))
+                HStack(spacing: metrics.space(8)) {
+                    // The app-wide transparency: the same choice as Ajustes › Estilo e tema, for every window.
+                    Text("Transparência").font(metrics.font(12, weight: .medium)).foregroundStyle(.white.opacity(0.88))
+                    Spacer(minLength: 6)
+                    MiniBoxTransparencyPicker()
                 }
             }
             Divider()

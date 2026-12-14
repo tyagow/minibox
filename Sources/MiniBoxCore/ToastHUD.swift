@@ -170,13 +170,7 @@ struct ToastHUDView: View {
         .padding(.leading, 12)
         .padding(.trailing, actionTitle != nil ? 10 : 18)
         .padding(.vertical, 9)
-        .background(
-            ZStack {
-                VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-                MiniBoxTheme.VetoGlass.popover
-            }
-            .clipShape(Capsule(style: .continuous))
-        )
+        .background { MiniBoxGlassBackdrop(.popover).clipShape(Capsule(style: .continuous)) }
         .overlay(
             Capsule(style: .continuous)
                 .strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.8).opacity(0.55)
