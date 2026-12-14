@@ -13,6 +13,8 @@ struct ChatView: View {
 
     @Environment(\.miniboxScale) var metrics
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    /// True inside the main window's glass shell: the composer becomes one translucent glass capsule.
+    @Environment(\.miniboxIsGlassShell) var isGlassShell
     let chat: ChatCoordinator
     @Bindable var window: ChatWindowState
     /// Takes the conversation to the other window. Nil when there is no other window.

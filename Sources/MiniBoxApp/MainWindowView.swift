@@ -88,10 +88,17 @@ enum MainGlassPalette {
     static let quiet = quietSRGB.color
     /// Smoke over the native blur: low enough that the desktop glows through (Mock A), high enough for R18.
     static let veilOpacity = MiniBoxTheme.GlassShell.tintOpacity
-    static let pillFill = Color.white.opacity(0.15)
+    static let pillFill = Color.white.opacity(0.13)
     static let hover = Color.white.opacity(0.06)
     static let hairline = MiniBoxTheme.GlassShell.hairline
-    static let groupFill = Color.white.opacity(0.045)
+    /// The places capsule: a little lighter glass than the window, lit on its top edge.
+    static let groupFillOpacity = 0.07
+    static let groupFill = Color.white.opacity(groupFillOpacity)
+
+    /// The rim of the places capsule: light on top, nearly gone at the bottom.
+    static var groupRim: LinearGradient {
+        LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)
+    }
 
     /// The light on the top edge of glass, brightest in the middle.
     static var specularRim: LinearGradient { MiniBoxTheme.GlassShell.specularRim }
@@ -183,8 +190,8 @@ struct MainGlassBar: View {
         .padding(.trailing, metrics.space(12))
         .frame(height: MainGlassPalette.barHeight(metrics))
         .frame(maxWidth: .infinity)
+        // No band and no line under it: the bar is the same sheet of glass as the page below (Mock A).
         .background(TrafficLightAnchor(height: MainGlassPalette.barHeight(metrics)))
-        .overlay(alignment: .bottom) { Rectangle().fill(MainGlassPalette.hairline).frame(height: 1) }
         .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80), value: navigation.place)
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.72), value: update)
@@ -204,9 +211,9 @@ struct MainGlassBar: View {
                 }
             }
         }
-        .padding(3)
+        .padding(2)
         .background(MainGlassPalette.groupFill, in: Capsule())
-        .overlay(Capsule().strokeBorder(MainGlassPalette.hairline, lineWidth: 0.75))
+        .overlay(Capsule().strokeBorder(MainGlassPalette.groupRim, lineWidth: 0.75))
     }
 }
 
@@ -238,12 +245,12 @@ private struct GlassPlacePill: View {
         Button(action: action) {
             HStack(spacing: metrics.space(6)) {
                 Text(place.name)
-                    .font(metrics.font(12.5, weight: isOn ? .semibold : .medium)).lineLimit(1)
+                    .font(metrics.font(12, weight: isOn ? .semibold : .regular)).lineLimit(1)
                     .foregroundStyle(isOn ? MiniBoxTheme.Obsidian.ink : isHovering ? MiniBoxTheme.Obsidian.muted : MainGlassPalette.quiet)
                 if count > 0 { badge.transition(.scale.combined(with: .opacity)) }
             }
-            .padding(.horizontal, metrics.space(12))
-            .frame(minHeight: metrics.controlHeight(28))
+            .padding(.horizontal, metrics.space(11))
+            .frame(minHeight: metrics.controlHeight(26))
             .background { background }
             .contentShape(Capsule())
         }
@@ -271,7 +278,7 @@ private struct GlassPlacePill: View {
         if isOn {
             Capsule().fill(MainGlassPalette.pillFill)
                 .overlay(Capsule().strokeBorder(MainGlassPalette.pillRim, lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                .shadow(color: .black.opacity(0.22), radius: 4, y: 1)
                 .matchedGeometryEffect(id: "place", in: glide)
         } else if isHovering {
             Capsule().fill(MainGlassPalette.hover)

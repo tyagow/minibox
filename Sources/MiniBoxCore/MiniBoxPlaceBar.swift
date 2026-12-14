@@ -86,6 +86,7 @@ public struct MiniBoxBarButton: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.miniboxBarIsTight) private var isTight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     @State private var isHovering = false
     @State private var bounces = 0
     let title: String
@@ -127,7 +128,8 @@ public struct MiniBoxBarButton: View {
     private var ink: Color {
         if isPrimary { return MiniBoxTheme.Obsidian.darkInk }
         if isOn { return color }
-        if isGhost { return isHovering ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted }
+        // On the glass shell idle tools rest one step quieter, so a strip of many icons stays calm.
+        if isGhost { return isHovering ? MiniBoxTheme.Obsidian.ink : Self.ghostInk(isGlass: isGlass).color }
         return MiniBoxTheme.Obsidian.ink
     }
     private var fill: Color {
@@ -136,7 +138,12 @@ public struct MiniBoxBarButton: View {
         if isGhost { return isHovering ? MiniBoxTheme.Obsidian.hover : .clear }
         return .white.opacity(isHovering ? 0.11 : 0.07)
     }
-    private var iconSize: CGFloat { metrics.icon(showsTitle ? 13 : 15) }
+    private var iconSize: CGFloat { metrics.icon(showsTitle ? 13 : isGlass ? 14 : 15) }
+
+    /// The color of an idle icon-only tool: faint on the glass shell, muted alone. Both pass 4.5:1 on their floor.
+    nonisolated static func ghostInk(isGlass: Bool) -> MiniBoxTheme.SRGB {
+        isGlass ? MiniBoxTheme.Obsidian.RGB.faint : MiniBoxTheme.Obsidian.RGB.muted
+    }
     private var iconWeight: Font.Weight { showsTitle ? .semibold : .medium }
 
     public var body: some View {

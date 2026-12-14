@@ -21,8 +21,10 @@ enum ChatStyle {
     static let column = MiniBoxGlassAwareFill(solid: panel, glass: MiniBoxTheme.GlassShell.column)
     static let columnLine = MiniBoxGlassAwareFill(solid: Color.white.opacity(0.07), glass: MiniBoxTheme.GlassShell.columnLine)
     /// The composer: a solid elevated card alone, a floating capsule of lighter glass on the main window.
-    static let elevated = MiniBoxGlassAwareFill(solid: elevatedSRGB.color, glass: Color.white.opacity(0.075))
+    static let elevated = MiniBoxGlassAwareFill(solid: elevatedSRGB.color, glass: MiniBoxTheme.GlassShell.composer)
     static let raised = raisedSRGB.color
+    /// A raised control inside the composer: solid alone, a lighter glass pill on the main window's glass.
+    static let raisedOnGlass = MiniBoxGlassAwareFill(solid: raisedSRGB.color, glass: MiniBoxTheme.GlassShell.selected)
     static let control = Color(red: 0.102, green: 0.118, blue: 0.157)
     static let hairline = Color.white.opacity(0.07)
     static let hover = Color.white.opacity(0.05)
@@ -137,7 +139,7 @@ struct ChatGhostActionBar: View {
                 .frame(width: side, height: side)
                 .background {
                     if item.isOn {
-                        shape.fill(ChatStyle.raised)
+                        shape.fill(ChatStyle.raisedOnGlass)
                             .overlay(
                                 shape.strokeBorder(
                                     item.calmWhenOn ? ChatStyle.hairline : item.color.opacity(0.28),
@@ -206,7 +208,7 @@ struct ComposerModelPillButton: View {
             .foregroundStyle(MiniBoxTheme.Obsidian.ink)
             .padding(.horizontal, metrics.space(10))
             .frame(minHeight: metrics.controlHeight(26))
-            .background(ChatStyle.raised, in: Capsule())
+            .background(ChatStyle.raisedOnGlass, in: Capsule())
             .overlay {
                 if isHovering {
                     Capsule().fill(ChatStyle.hover)

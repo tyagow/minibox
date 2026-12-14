@@ -9,6 +9,7 @@ import SwiftUI
 struct TickerDock: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlass
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     let item: TickerItem
@@ -376,11 +377,15 @@ struct TickerDock: View {
     private var field: some View {
         let listening = voice.state.isListening
         let isWorker = effectiveTarget == .worker
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
-        let border: Color = listening ? MiniBoxTheme.vermilion
+        // On the glass shell the field is one translucent capsule; alone it stays a calm inset box.
+        let shape = RoundedRectangle(cornerRadius: isGlass ? metrics.controlHeight(MiniBoxTheme.GlassShell.composerRadius) : metrics.corner(12),
+                                     style: .continuous)
+        let accent: Color? = listening ? MiniBoxTheme.vermilion
             : draft.pendingInputActionID != nil ? MiniBoxTheme.signalAmber
             : focused == .note ? (isWorker ? TickerTheme.radar.opacity(0.75) : .mint.opacity(0.6))
-            : palette.line
+            : nil
+        let border: AnyShapeStyle = accent.map { AnyShapeStyle($0) }
+            ?? (isGlass ? AnyShapeStyle(MiniBoxTheme.GlassShell.composerRim) : AnyShapeStyle(palette.line))
         return HStack(alignment: .center, spacing: metrics.space(6)) {
             TextField("", text: listening ? .constant(voice.liveTranscript) : $draft.inputText, axis: .vertical)
                 .textFieldStyle(.plain).font(metrics.font(14)).lineLimit(1...5)
@@ -412,9 +417,9 @@ struct TickerDock: View {
                 action: submit
             ).disabled(text.isEmpty && !listening)
         }
-        .padding(.leading, metrics.space(12)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
-        .background(palette.canvas.opacity(0.55), in: shape)
-        .overlay(shape.strokeBorder(border, lineWidth: 1))
+        .padding(.leading, metrics.space(isGlass ? 16 : 12)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
+        .background(isGlass ? MiniBoxTheme.GlassShell.composer : palette.canvas.opacity(0.55), in: shape)
+        .overlay(shape.strokeBorder(border, lineWidth: isGlass && accent == nil ? 0.75 : 1))
         .contentShape(shape).onTapGesture { focused = .note }
     }
 
@@ -447,7 +452,7 @@ struct TickerDock: View {
             .symbolRenderingMode(.monochrome)
             .padding(.horizontal, metrics.space(8))
             .frame(minHeight: metrics.controlHeight(24))
-            .background(selected ? palette.raised : .clear, in: Capsule())
+            .background(!selected ? .clear : isGlass ? MiniBoxTheme.GlassShell.selected : palette.raised, in: Capsule())
             .overlay(alignment: .bottom) {
                 if selected { Capsule().fill(color).frame(height: 1.5).padding(.horizontal, metrics.space(8)) }
             }
