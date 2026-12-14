@@ -55,7 +55,7 @@ final class ScreenReplayRecorder {
         for (stream, pipeline) in streams {
             try? await stream.stopCapture()
             try? stream.removeStreamOutput(pipeline, type: .screen)
-            try? await pipeline.seal()
+            try? await pipeline.seal(releaseEncoder: true)
         }
         streams.removeAll()
     }
