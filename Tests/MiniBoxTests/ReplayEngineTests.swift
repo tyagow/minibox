@@ -191,6 +191,137 @@ struct ReplayEngineTests {
         ) == "Aplicativo privado em uso")
     }
 
+    @Test func keyframeIndexAcceleratesScrubAndPurgesOnEvictAndClear() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minibox-replay-kfidx-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = ReplayRingBufferStore(baseURL: root, retentionMinutes: 5)
+        let display = ReplayDisplay(id: "disp-kf", displayID: 3, name: "Wide", width: 1440, height: 608)
+        let folder = try await store.prepare(display.id)
+        let pipeline = ReplayDisplayPipeline(
+            display: display,
+            folder: folder,
+            store: store,
+            generation: 0,
+            segmentDuration: 30,
+            scheduleWallClockRotation: false,
+            failed: { error in Issue.record("Unexpected error: \(error)") }
+        )
+
+        let base = Date().addingTimeInterval(-30)
+        let pb0 = try Self.makeSolid420vBuffer(width: 1440, height: 608, luma: 60, cb: 200, cr: 110)
+        let pb1 = try Self.makeSolid420vBuffer(width: 1440, height: 608, luma: 195, cb: 90, cr: 185)
+        for (sec, pb) in [(0.0, pb0), (1.0, pb1), (2.0, pb0)] {
+            let sample = try Self.makeSample(pb, pts: CMTime(seconds: sec, preferredTimescale: 600), status: .complete)
+            let box = SendableSampleBox(sample: sample)
+            let date = base.addingTimeInterval(sec)
+            await withCheckedContinuation { cont in
+                pipeline.queue.async {
+                    pipeline.processSampleBuffer(box.sample, of: .screen, now: date)
+                    cont.resume()
+                }
+            }
+        }
+        try await pipeline.seal(now: base.addingTimeInterval(5.0), releaseEncoder: true)
+
+        let segments = await store.segments()
+        let seg = try #require(segments.first)
+        // Indexed immediately on publish and directly decodable via hardware VTDecompressionSession
+        let indexedKF = try #require(ReplayKeyframeIndex.shared.nearestKeyframe(for: seg.url, atOffset: 2.3))
+        let directImage = try #require(ReplayHardwareKeyframeDecoder.shared.decodeScrubImage(keyframe: indexedKF, maxDimension: 960))
+        #expect(max(directImage.width, directImage.height) <= 960)
+
+        // Cold reader decodes scrub frame capped <= 960px via hardware keyframe index
+        let reader = ReplayFrameReader()
+        let tSeg = ReplayTimelineSegment(displayID: 3, url: seg.url, start: seg.start, end: seg.end)
+        let decoded = try #require(await reader.loadLatestFrame(at: seg.start.addingTimeInterval(2.3), in: [tSeg], quality: .scrub))
+        #expect(max(decoded.image.width, decoded.image.height) <= 960)
+        #expect(decoded.quality == .scrub)
+
+        // Clear immediately purges the keyframe index so deleted recordings never linger in RAM
+        try await store.clear()
+        #expect(ReplayKeyframeIndex.shared.nearestKeyframe(for: seg.url, atOffset: 0.0) == nil)
+        #expect(ReplayKeyframeIndex.shared.bytesIndexed(under: root) == 0)
+    }
+
+    @Test func keyframeIndexPurgesOnEvictScreenLockAndTurnOff() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minibox-replay-kf-privacy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            ReplayKeyframeIndex.shared.removeAll(under: root)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let store = ReplayRingBufferStore(baseURL: root, retentionMinutes: 5)
+        let display = ReplayDisplay(id: "disp-priv", displayID: 4, name: "Main", width: 640, height: 360)
+        let folder = try await store.prepare(display.id)
+        let pb0 = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: 55, cb: 205, cr: 105)
+        let pb1 = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: 190, cb: 85, cr: 190)
+
+        func recordSegment(startingAt start: Date, end: Date) async throws -> ReplaySegment {
+            let pipeline = ReplayDisplayPipeline(
+                display: display,
+                folder: folder,
+                store: store,
+                generation: await store.generation,
+                segmentDuration: 30,
+                scheduleWallClockRotation: false,
+                failed: { error in Issue.record("Unexpected error: \(error)") }
+            )
+            let sample = try Self.makeSample(pb0, pts: CMTime(seconds: 0, preferredTimescale: 600), status: .complete)
+            let sample2 = try Self.makeSample(pb1, pts: CMTime(seconds: 1, preferredTimescale: 600), status: .complete)
+            let box0 = SendableSampleBox(sample: sample)
+            let box1 = SendableSampleBox(sample: sample2)
+            await withCheckedContinuation { cont in
+                pipeline.queue.async {
+                    pipeline.processSampleBuffer(box0.sample, of: .screen, now: start)
+                    pipeline.processSampleBuffer(box1.sample, of: .screen, now: start.addingTimeInterval(1))
+                    cont.resume()
+                }
+            }
+            try await pipeline.seal(now: end, releaseEncoder: true)
+            let all = await store.segments()
+            return try #require(all.last)
+        }
+
+        let now = Date()
+        // 1. Evict purges only the expired segment from keyframe index, keeping newer segment indexed.
+        let oldSeg = try await recordSegment(startingAt: now.addingTimeInterval(-120), end: now.addingTimeInterval(-90))
+        let freshSeg = try await recordSegment(startingAt: now.addingTimeInterval(-20), end: now.addingTimeInterval(-5))
+        #expect(ReplayKeyframeIndex.shared.nearestKeyframe(for: oldSeg.url, atOffset: 0) != nil)
+        #expect(ReplayKeyframeIndex.shared.nearestKeyframe(for: freshSeg.url, atOffset: 0) != nil)
+        try await store.evict(retentionMinutes: 1, now: now)
+        #expect(ReplayKeyframeIndex.shared.nearestKeyframe(for: oldSeg.url, atOffset: 0) == nil)
+        #expect(ReplayKeyframeIndex.shared.nearestKeyframe(for: freshSeg.url, atOffset: 0) != nil)
+
+        // 2. Screen lock pause immediately clears the in-memory keyframe index.
+        let coordinator = await MainActor.run { ReplayCoordinator(isolatedStore: store, initialSettings: ReplaySettings(enabled: true)) }
+        #expect(ReplayKeyframeIndex.shared.bytesIndexed(under: root) > 0)
+        await coordinator.receiveNotificationForTesting(Notification(name: ReplayPrivacyGuard.screenLockedNotification))
+        let lockState = await MainActor.run { coordinator.state }
+        #expect(lockState == .paused("Tela bloqueada"))
+        #expect(ReplayKeyframeIndex.shared.nearestKeyframe(for: freshSeg.url, atOffset: 0) == nil)
+        #expect(ReplayKeyframeIndex.shared.bytesIndexed(under: root) == 0)
+
+        // Unlock and record a new segment, confirming index repopulates.
+        await coordinator.receiveNotificationForTesting(Notification(name: ReplayPrivacyGuard.screenUnlockedNotification))
+        let postUnlockSeg = try await recordSegment(startingAt: now.addingTimeInterval(-4), end: now)
+        #expect(ReplayKeyframeIndex.shared.nearestKeyframe(for: postUnlockSeg.url, atOffset: 0) != nil)
+        #expect(ReplayKeyframeIndex.shared.bytesIndexed(under: root) > 0)
+
+        // 3. Turning Replay off immediately clears the in-memory keyframe index.
+        var disabled = ReplaySettings(enabled: false)
+        disabled.minutes = 5
+        await coordinator.applySettingsForTesting(disabled)
+        let offState = await MainActor.run { coordinator.state }
+        #expect(offState == .off)
+        #expect(ReplayKeyframeIndex.shared.nearestKeyframe(for: postUnlockSeg.url, atOffset: 0) == nil)
+        #expect(ReplayKeyframeIndex.shared.bytesIndexed(under: root) == 0)
+    }
+
     private struct SendableSampleBox: @unchecked Sendable { let sample: CMSampleBuffer }
 
     private static func makeSolid420vBuffer(width: Int, height: Int, luma: UInt8, cb: UInt8, cr: UInt8) throws -> CVPixelBuffer {

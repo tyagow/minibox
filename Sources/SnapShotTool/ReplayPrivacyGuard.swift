@@ -224,7 +224,7 @@ final class ReplayPrivacyGuard: NSObject {
         }
     }
 
-    @objc private func receive(_ notification: Notification) {
+    @objc func receive(_ notification: Notification) {
         if notification.name == NSWorkspace.didLaunchApplicationNotification,
            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
            app.activationPolicy == .prohibited {
