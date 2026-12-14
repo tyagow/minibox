@@ -69,7 +69,7 @@ final class TickerReplyWake {
                 await self.forward(item, responseID: response.id, store: store)
             }
             // A lease or a transport write can fail to produce a delivery. Check the exact turn again.
-            try await Task.sleep(until: deadline, clock: .continuous)
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             guard let self, let store, !self.defaults.bool(forKey: key) else { return }
             await self.forward(item, responseID: response.id, store: store)
         }
