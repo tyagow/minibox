@@ -178,6 +178,8 @@ struct TickerRadarRow: View {
     var hidesSource = false
     enum Layout: Equatable { case standard, compact, list(wide: Bool), front, wing, chip }
     var layout: Layout = .standard
+    /// Only the glass extends behind the front card. Positive on the right, negative on the left.
+    var wingOverlap: CGFloat = 0
     var readingSpace: Namespace.ID?
     @State private var showingTools = false
     @State private var isHovered = false
@@ -456,8 +458,8 @@ extension TickerRadarRow {
                     .padding(.top, facts.isEmpty ? 0 : metrics.space(28))
             }
         }
-        .padding(.leading, front ? 38 : metrics.space(wing ? 38 : 26))
-        .padding(.trailing, front ? 34 : metrics.space(wing ? 38 : 32))
+        .padding(.leading, front ? 38 : metrics.space(wing ? 16 : 26) + max(0, wingOverlap))
+        .padding(.trailing, front ? 34 : metrics.space(wing ? 16 : 32) + max(0, -wingOverlap))
         .padding(.vertical, front ? 32 : metrics.space(wing ? 26 : 12))
         .frame(minHeight: front ? 432 : wing ? 366 : metrics.space(100))
         .background {
@@ -495,7 +497,7 @@ extension TickerRadarRow {
 
     private var glassHeadline: some View {
         let line = controller.line(item)
-        let size: CGFloat = front ? 32 : wing ? 22 : layout == .chip ? 16 : decision ? 21 : 16
+        let size: CGFloat = front ? 32 : wing ? 19 : layout == .chip ? 16 : decision ? 21 : 16
         let dot = metrics.icon(front ? 15 : 8)
         let baseline = dot / 2 + size * metrics.text * 0.34
         return HStack(alignment: .firstTextBaseline, spacing: metrics.space(front ? 14 : 10)) {
@@ -505,7 +507,7 @@ extension TickerRadarRow {
                 .opacity(!current.isRead || controller.incomingDecisionID == item.id ? 1 : 0)
             Text(line.isEmpty ? item.text : line)
                 .font(metrics.font(size, weight: decision ? .bold : .semibold, design: controller.config.fontStyle.fontDesign))
-                .lineLimit(wing ? 3 : front || layout == .chip ? 2 : nil)
+                .lineLimit(front || wing || layout == .chip ? 2 : nil)
                 .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -518,7 +520,7 @@ extension TickerRadarRow {
         Group {
             if let sentence, !sentence.isEmpty, sentence != controller.line(item), news != nil || details.contains(.summary) {
                 Text(sentence).font(metrics.font(front ? 21 : wing ? 16 : 15))
-                    .foregroundStyle(RadarGlass.secondary).lineLimit(front || wing ? 3 : nil).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(RadarGlass.secondary).lineLimit(wing ? 4 : front ? 3 : nil).fixedSize(horizontal: false, vertical: true)
             }
             if details.contains(.missing), let gaps = reading?.missing, !gaps.isEmpty {
                 Text("Falta: " + gaps.joined(separator: " · ")).foregroundStyle(RadarGlass.orange)

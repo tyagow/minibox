@@ -41,7 +41,7 @@ struct TickerFocusDeck: View {
         GeometryReader { proxy in
             let compact = proxy.size.height < max(640, 520 * metrics.text)
             let inset: CGFloat = compact ? 8 : 28
-            let margin: CGFloat = proxy.size.width < 800 ? 20 : 42
+            let margin: CGFloat = proxy.size.width < 1200 ? 20 : 32
             let width = max(1, proxy.size.width - 2 * margin)
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? 8 : 16) {
@@ -129,9 +129,10 @@ struct TickerFocusDeck: View {
         let scale = MiniBoxScaleMetrics(text: max(min(metrics.text, 1), metrics.text * typeFactor),
                                         density: compact ? .compact : metrics.density)
         let frontWidth = narrow ? max(1, width - (order.items.count > 1 ? 64 : 0))
-            : min(width * 0.64, max(520 * scale.text, width * 0.50))
-        let wingWidth = (width - frontWidth) / 2 + 18
-        let wingScale: CGFloat = !narrow && wingWidth < 240 ? 0.78 : 0.86
+            : min(width * 0.60, max(520 * scale.text, width * 0.50))
+        let exposed = (width - frontWidth) / 2
+        let wingWidth = narrow ? exposed + 18 : max(exposed + 18, frontWidth * 0.625)
+        let wingScale: CGFloat = !narrow && exposed < 240 ? 0.78 : 0.86
         let layers = order.layers
         return ZStack {
             ForEach(layers) { item in
@@ -146,7 +147,8 @@ struct TickerFocusDeck: View {
                             .overlay(rim.strokeBorder(RadarGlass.hairline, lineWidth: 1))
                             .frame(height: 366)
                     } else {
-                        TickerRadarRow(controller: controller, palette: palette, item: item, layout: front ? .front : .wing)
+                        TickerRadarRow(controller: controller, palette: palette, item: item, layout: front ? .front : .wing,
+                                       wingOverlap: side * (wingWidth - exposed) / size)
                             .environment(\.miniboxScale, scale)
                             .disabled(!front).allowsHitTesting(front).accessibilityHidden(!front)
                     }
