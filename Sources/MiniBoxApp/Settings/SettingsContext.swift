@@ -14,6 +14,9 @@ final class SettingsContext {
     let center: MiniBoxCenterController
     let defaults: UserDefaults
     let jobs: AIJobs
+    var mcpServers: [MiniBoxMCPClient.Server]
+    var mcpTools: [MiniBoxMCPClient.Server: [MiniBoxMCPClient.Tool]] = [:]
+    var mcpBusy: MiniBoxMCPClient.Server?
     let agents: AgentConnections
     let permissions: SystemPermissions
     let radar: TickerMiniApp?
@@ -52,6 +55,7 @@ final class SettingsContext {
         self.registry = registry
         self.center = center
         self.defaults = defaults
+        mcpServers = MiniBoxMCPClient.Server.saved(defaults)
         radar = registry.app(withID: "ticker") as? TickerMiniApp
         chat = registry.app(withID: "prism") as? PrismMiniApp
         self.jobs = jobs ?? AIJobs()

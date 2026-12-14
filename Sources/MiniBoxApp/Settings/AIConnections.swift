@@ -129,6 +129,30 @@ struct AIProviderCard: View {
     }
 }
 
+extension SettingsContext {
+    private static let toolCountsKey = "minibox.ai.mcpToolCounts"
+    fileprivate var toolCounts: [String: Int] { defaults.dictionary(forKey: Self.toolCountsKey) as? [String: Int] ?? [:] }
+
+    /// Both entry points use the same browser login. Never contact a server just to display settings.
+    func connect(_ server: MiniBoxMCPClient.Server) async throws {
+        guard mcpBusy == nil else { return }
+        mcpBusy = server
+        defer { mcpBusy = nil }
+        let list = try await MiniBoxMCPClient(server).tools()
+        mcpTools[server] = list
+        if !mcpServers.contains(server) { mcpServers.append(server) }
+        saveServers()
+    }
+
+    func saveServers() {
+        var counts = toolCounts.filter { mcpServers.contains(.init($0.key)) }
+        for (server, list) in mcpTools { counts[server.address] = list.count }
+        defaults.set(counts, forKey: Self.toolCountsKey)
+        defaults.set(mcpServers.map(\.address), forKey: MiniBoxMCPClient.Server.defaultsKey)
+        touch()
+    }
+}
+
 struct MCPSettings: View {
     typealias Server = MiniBoxMCPClient.Server
     let context: SettingsContext
@@ -136,13 +160,14 @@ struct MCPSettings: View {
     @State private var address = ""
     @State private var adding = false
     @State private var addError = ""
-    @State private var servers: [Server] = []
-    @State private var tools: [Server: [MiniBoxMCPClient.Tool]] = [:]
+    private var servers: [Server] { context.mcpServers }
+    @State private var expanded: Set<Server> = []
     @State private var notices: [Server: String] = [:]
-    @State private var busy: Server?
+    private var busy: Server? { context.mcpBusy }
     @State private var selected = ""
     @State private var instruction = ""
     @State private var arguments = ""
+    @State private var output = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: scale.space(16)) {
@@ -150,7 +175,7 @@ struct MCPSettings: View {
                 connection(server)
                 Divider()
             }
-            Button(adding ? "Cancelar" : "Adicionar MCP") { adding.toggle() }
+            Button(adding ? "Cancelar" : "Adicionar servidor") { adding.toggle() }
             if adding {
                 Text("Use um endereço HTTP ou um comando de confiança com argumentos separados por espaços. Não inclua senhas.")
                     .foregroundStyle(SettingsLook.muted)
@@ -160,7 +185,6 @@ struct MCPSettings: View {
             }
         }
         .padding(scale.space(16)).font(scale.font(.body)).buttonStyle(SettingsButtonStyle(kind: .normal))
-        .onAppear { servers = Server.saved(context.defaults) }
     }
 
     @ViewBuilder private func connection(_ server: Server) -> some View {
@@ -171,27 +195,51 @@ struct MCPSettings: View {
             Spacer()
             if saved {
                 Button("Remover") {
-                    servers.removeAll { $0 == server }
-                    tools[server] = nil
+                    context.mcpServers.removeAll { $0 == server }
+                    context.mcpTools[server] = nil
+                    expanded.remove(server)
                     notices[server] = nil
-                    save()
+                    context.saveServers()
                 }.buttonStyle(SettingsButtonStyle(kind: .quiet))
             }
             Button(saved ? "Testar" : "Conectar") { test(server) }
                 .buttonStyle(SettingsButtonStyle(kind: saved ? .normal : .go))
         }.disabled(busy != nil)
-        if server == .higgsfield {
-            Text("O npx baixa o mcp-remote e abre o login no navegador. Gerar imagens usa créditos do Higgsfield.")
+        if server == .higgsfield && !saved {
+            Text("O npx baixa o conector e abre o navegador para você entrar. As imagens usam créditos do Higgsfield.")
                 .foregroundStyle(SettingsLook.muted)
         }
         if let note = notices[server] { Text(note).textSelection(.enabled).foregroundStyle(SettingsLook.muted) }
-        if let list = tools[server] {
+        if saved {
+            let list = context.mcpTools[server]
+            let count = list?.count ?? context.toolCounts[server.address]
+            Text(count.map { "Conectado · \($0) ferramentas" } ?? "Conexão salva")
+                .foregroundStyle(SettingsLook.good)
+            DisclosureGroup(count.map { "Ver ferramentas (\($0))" } ?? "Ver ferramentas", isExpanded: Binding(
+                get: { expanded.contains(server) },
+                set: { open in
+                    if open {
+                        expanded.insert(server)
+                        if list == nil { test(server) }
+                    } else {
+                        expanded.remove(server)
+                    }
+                }
+            )) {
+                if let list { runner(server, list) }
+            }
+        }
+    }
+
+    private func runner(_ server: Server, _ list: [MiniBoxMCPClient.Tool]) -> some View {
+        VStack(alignment: .leading, spacing: scale.space(6)) {
             ForEach(list) { tool in
                 let key = server.id + "/" + tool.id
                 Button(tool.id) {
                     selected = selected == key ? "" : key
                     arguments = ""
                     instruction = ""
+                    output = ""
                 }.disabled(busy != nil)
                 if selected == key {
                     Text(tool.description).foregroundStyle(SettingsLook.muted)
@@ -199,20 +247,21 @@ struct MCPSettings: View {
                     if !arguments.isEmpty { Text(arguments).textSelection(.enabled) }
                     Button(arguments.isEmpty ? "Preparar com " + AIJobs.name(context.jobs.profile(.talk)) : "Executar ferramenta") {
                         Task {
-                            busy = server
-                            defer { busy = nil }
+                            context.mcpBusy = server
+                            defer { context.mcpBusy = nil }
                             do {
                                 if arguments.isEmpty {
                                     arguments = try await MiniBoxMCPClient.arguments(for: tool, instruction: instruction, profile: context.jobs.profile(.talk))
                                 } else {
                                     let result = try await MiniBoxMCPClient(server).call(tool, arguments: arguments)
-                                    notices[server] = String(decoding: result.prefix(2000), as: UTF8.self)
+                                    output = String(decoding: result.prefix(2000), as: UTF8.self)
                                     arguments = ""
                                 }
-                            } catch { notices[server] = error.localizedDescription }
+                            } catch { output = error.localizedDescription }
                         }
                     }.disabled(busy != nil || instruction.isEmpty)
-                    .onChange(of: instruction) { arguments = "" }
+                    .onChange(of: instruction) { arguments = ""; output = "" }
+                    if !output.isEmpty { Text(output).textSelection(.enabled).foregroundStyle(SettingsLook.muted) }
                 }
             }
         }
@@ -220,26 +269,19 @@ struct MCPSettings: View {
 
     private func test(_ server: Server) {
         addError = ""
-        busy = server
         notices[server] = "Conectando…"
         Task {
-            defer { busy = nil }
             do {
-                let list = try await MiniBoxMCPClient(server).tools()
-                tools[server] = list
-                notices[server] = "Conectado · \(list.count) ferramentas"
-                if !servers.contains(server) { servers.append(server); save() }
+                try await context.connect(server)
+                notices[server] = nil
                 if server != .higgsfield { adding = false; address = "" }
             } catch {
-                if server == .higgsfield { notices[server] = error.localizedDescription }
-                else if !servers.contains(server) { addError = "Não foi possível adicionar o servidor. " + error.localizedDescription }
-                else { notices[server] = error.localizedDescription }
+                if server != .higgsfield && !servers.contains(server) {
+                    addError = "Não foi possível adicionar o servidor. " + error.localizedDescription
+                } else {
+                    notices[server] = error.localizedDescription
+                }
             }
         }
-    }
-
-    private func save() {
-        context.defaults.set(servers.map(\.address), forKey: Server.defaultsKey)
-        context.touch()
     }
 }
