@@ -563,7 +563,7 @@ private struct DirectorBars: View {
             .strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
         .onAppear {
             // The "now" bar starts at the old value and settles where it is today.
-            if reduceMotion { grown = true } else { withAnimation(.spring(response: 0.6, dampingFraction: 0.9).delay(0.4)) { grown = true } }
+            if reduceMotion { grown = true } else { withAnimation(MiniBoxTheme.Motion.settle.delay(0.4)) { grown = true } }
         }
     }
 
@@ -885,8 +885,13 @@ struct TickerTheaterDecisionDock: View {
         .padding(.horizontal, metrics.space(20))
         .padding(.vertical, metrics.space(12))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
-            .fill(LinearGradient(colors: [coral.opacity(0.14), MiniBoxTheaterGlass.band], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        // A solid band first, then the coral tint: at Vidro the desktop never shows behind "Precisa de você".
+        .background {
+            let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
+            shape.fill(MiniBoxTheaterGlass.band)
+                .overlay(shape.fill(LinearGradient(colors: [coral.opacity(TheaterDockTint.coral), .clear],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing)))
+        }
         .overlay(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous)
             .strokeBorder(coral.opacity(0.55), lineWidth: 1))
         .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: chosen)
@@ -959,4 +964,9 @@ private struct DecisionOption: View {
         .fixedSize()
         .accessibilityAddTraits(picked ? .isSelected : [])
     }
+}
+
+/// How much coral tints the decision dock, over its solid band. The contrast tests read it.
+enum TheaterDockTint {
+    static let coral = 0.14
 }

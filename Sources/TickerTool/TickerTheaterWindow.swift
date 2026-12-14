@@ -55,7 +55,8 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         let win = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: visible),
                            styleMask: MiniBoxWindowPolicy.style, backing: .buffered, defer: false)
         win.title = "Teatro · \(item.source)"
-        win.backgroundColor = NSColor(MiniBoxTheaterGlass.stageMiddle.color)
+        // Clear, so the window glass of the stage view follows Ajustes › Estilo e tema live.
+        MiniBoxWindowShellHost.prepare(win)
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))
         host.sizingOptions = []
@@ -167,7 +168,8 @@ struct TickerTheaterStageView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(MiniBoxTheaterGlass.stage)
+        // The one window glass: Vidro, Fosco or Sólido, as chosen in Ajustes › Estilo e tema.
+        .miniBoxWindowShell(.system)
         .onExitCommand(perform: onClose)
     }
 

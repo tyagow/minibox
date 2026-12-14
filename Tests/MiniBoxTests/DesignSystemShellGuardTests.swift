@@ -18,8 +18,6 @@ struct DesignSystemShellGuardTests {
         "Sources/MiniBoxApp/MainWindow.swift": "The main window is the reference glass the shell copies (MainWindowView paints it).",
         "Sources/MiniBoxCore/MiniBoxTooltip.swift": "A tooltip is a small label panel with its own owner and tests (MiniBoxTooltipTests).",
         "Sources/SnapShotTool/CaptureOverlayWindow.swift": "The capture overlay covers the whole screen and must stay see-through, not glass.",
-        "Sources/TickerTool/TickerTheaterWindow.swift": "Theater is owned by another lane; it shows the opaque Theater stage on purpose.",
-        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": "The visual canvas window is the Theater stage (MiniBoxTheaterGlass).",
         "Sources/MiniBoxCore/MiniBoxCenterWindow.swift": "The Center is a round dot and bloom, not a rectangle; its colors are tokens (MiniBoxCenter.swift).",
     ]
 
@@ -85,16 +83,12 @@ struct DesignSystemShellGuardTests {
         "Sources/MiniBoxApp/MainWindow.swift": "The main window is clear; MainGlassBackdrop reads MiniBoxAppearance.",
         "Sources/SnapShotTool/CaptureOverlayWindow.swift": "The capture overlay covers the screen; it is not a glass surface.",
         "Sources/MiniBoxCore/MiniBoxTooltip.swift": "The tooltip label panel, 97% solid at every step (MiniBoxTooltipTests).",
-        "Sources/TickerTool/TickerTheaterWindow.swift": "Theater (another lane): the opaque reading stage at every step.",
-        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": "The Theater stage window: opaque at every step.",
     ]
 
     /// Files that may paint the window, popover or stage colors directly, and why.
     static let paintFiles: [String: String] = [
         "Sources/MiniBoxCore/MiniBoxAppearance.swift": "MiniBoxGlassBackdrop lays the veil and the fill for the chosen level.",
         "Sources/MiniBoxApp/MainWindowView.swift": "MainGlassBackdrop lays the stage veil for the chosen level.",
-        "Sources/TickerTool/TickerTheaterWindow.swift": "Theater (another lane): the opaque reading stage at every step.",
-        "Sources/MiniBoxCore/MiniBoxVisualCanvasView.swift": "Where the Theater stage is defined and drawn: opaque at every step.",
     ]
 
     static let materialPattern = #"VisualEffectBlur\(|NSVisualEffectView\(\)"#

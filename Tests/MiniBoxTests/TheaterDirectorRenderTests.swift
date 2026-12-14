@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+@testable import MiniBoxApp
 @testable import MiniBoxCore
 @testable import TickerTool
 
@@ -123,6 +124,60 @@ struct TheaterDirectorRenderTests {
                let built = NSImage(data: png) {
                 try Self.sideBySide(mockImage, built, size: shot.size).write(to: folder.appendingPathComponent("mock-vs-" + shot.name + ".png"))
             }
+        }
+    }
+
+    /// Theater A over an invented desktop at one transparency step. Offscreen windows cannot sample the desktop,
+    /// so a blurred copy of the invented one stands for the system blur while some desktop can show.
+    static func themed(_ stage: some View, step: MiniBoxTransparency, desktop: some View) -> some View {
+        ZStack {
+            desktop
+            if MiniBoxAppearanceMath.usesBlur(step.level) { desktop.blur(radius: 18) }
+            stage
+        }
+        .environment(\.miniboxShellNativeBlur, false)
+        .environment(\.miniboxAppearanceLevel, step.level)
+    }
+
+    /// How much of a magenta desktop reaches the eye, averaged over a grid of points.
+    static func magenta(in png: Data) throws -> Double {
+        let rep = try #require(NSBitmapImageRep(data: png))
+        var total = 0.0, count = 0.0
+        for y in stride(from: 10, to: rep.pixelsHigh - 10, by: rep.pixelsHigh / 24) {
+            for x in stride(from: 10, to: rep.pixelsWide - 10, by: rep.pixelsWide / 24) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                total += max(0, min(c.redComponent, c.blueComponent) - c.greenComponent)
+                count += 1
+            }
+        }
+        return total / max(count, 1)
+    }
+
+    @Test func theTheaterWindowFollowsTheTransparencyStep() async throws {
+        let rig = try await rig(ai: false)
+        defer { rig.cleanup() }
+        var shown: [Double] = []
+        for step in MiniBoxTransparency.allCases {
+            let stage = TickerTheaterStageView(itemID: rig.item.id, controller: rig.hud, onToggleNativeFullScreen: {}, onClose: {})
+            let scene = Self.themed(stage, step: step, desktop: Color(red: 1, green: 0, blue: 1))
+            shown.append(try Self.magenta(in: try await Self.render(scene, size: NSSize(width: 1000, height: 700))))
+        }
+        #expect(shown[0] > shown[1] + 0.01 && shown[1] > shown[2], "Vidro, Fosco, Sólido: \(shown)")
+        #expect(shown[2] < 0.01, "Sólido still shows the desktop: \(shown)")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MINIBOX_THEATER_THEME_DIR"] != nil))
+    func themePictures() async throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MINIBOX_THEATER_THEME_DIR"]))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for step in MiniBoxTransparency.allCases {
+            let rig = try await rig(ai: true)
+            defer { rig.cleanup() }
+            let stage = TickerTheaterStageView(itemID: rig.item.id, controller: rig.hud, onToggleNativeFullScreen: {}, onClose: {},
+                                               startDepth: .gist, startQuestion: 1)
+            let png = try await Self.render(Self.themed(stage, step: step, desktop: StyleSampleDesktop()),
+                                            size: NSSize(width: 1440, height: 900))
+            try png.write(to: folder.appendingPathComponent("theater-A-\(step.rawValue).png"))
         }
     }
 

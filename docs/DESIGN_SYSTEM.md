@@ -198,7 +198,7 @@ Every surface outside the main window looks like the Radar glass (mocks A and D)
 - **Inside the main window** the shell is off (`isOn: false`): the main window already paints the glass behind the place.
 - `MiniBoxWindowPolicy.install` gives a titled window the same top stage color, so the system title bar matches the pane.
 - Exceptions, each with its reason, are listed in `DesignSystemShellGuardTests.windowExceptions`: the main window itself, the tooltip,
-  the full-screen capture overlay, Theater and its canvas, and the round Center dot.
+  the full-screen capture overlay, and the round Center dot. Theater and its canvas window wear the shell like every window.
 
 ### 6.5 Estilo e tema: one transparency for every window
 
@@ -223,8 +223,10 @@ Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema
   step, on the pane, the popover and the main-window card. `MiniBoxAppearanceTests` checks each step.
 - **Quick switch.** The glass bar's style button cycles Vidro → Fosco → Sólido; ⌘K has “Trocar estilo: Vidro / Fosco / Sólido”;
   the Chat's shortcuts popover has the same three-button picker (`MiniBoxTransparencyPicker`).
-- **Exceptions.** Theater and its canvas stay opaque (they already look like Sólido) because the Theater lane owns that code; the
-  one-line change there is to draw `MiniBoxGlassBackdrop(.window)` instead of `MiniBoxTheaterGlass.stage`. The tooltip stays 97% solid.
+- **Theater** (the Radar's Teatro and the Chat's canvas Teatro) wears `.miniBoxWindowShell(.system)` and follows the step live.
+  Its cards and bands sit on that glass; the decision dock lays a solid band before its coral tint, so "Precisa de você" keeps
+  4.5:1 over a white desktop at Vidro (`TheaterThemeTests`).
+- **Exceptions.** The tooltip stays 97% solid.
 
 ---
 
