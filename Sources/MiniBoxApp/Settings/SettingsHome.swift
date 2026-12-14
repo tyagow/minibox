@@ -172,6 +172,10 @@ struct SettingsHome: View {
                 .padding(.bottom, 48)
             }
             .id(isSearch ? "search" : navigation.pane.rawValue)
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("minibox.imageStudio.openSettings"))) { _ in
+                navigation.open(.ai, entry: SettingEntry.imageStudioID)
+                scroll(reader)
+            }
             .onChange(of: navigation.target) { scroll(reader) }
             .onChange(of: navigation.pane) { scroll(reader) }
             .onAppear { scroll(reader) }
@@ -183,7 +187,7 @@ struct SettingsHome: View {
         guard let target = navigation.target else { return }
         // The rows of a new pane exist only on the next pass.
         Task { @MainActor in
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) { reader.scrollTo(target, anchor: .center) }
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) { reader.scrollTo(target, anchor: target == SettingEntry.imageStudioID ? .top : .center) }
         }
     }
 
@@ -275,7 +279,11 @@ private struct SettingGroupView: View {
                     if entry.id != group.entries.first?.id {
                         Rectangle().fill(SettingsLook.line).frame(height: 1).padding(.leading, scale.space(16))
                     }
-                    SettingRow(entry: entry, navigation: navigation).id(entry.id)
+                    if entry.id == SettingEntry.imageStudioID {
+                        ImageStudioSettingsView(context: context).id(entry.id)
+                    } else {
+                        SettingRow(entry: entry, navigation: navigation).id(entry.id)
+                    }
                 }
             }
             .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 10))

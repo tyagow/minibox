@@ -15,7 +15,7 @@ extension SettingsContext {
             words: "modelo ia splash l1 l2 triagem leitor resumo radar ticker local particular", state: readerState,
             controls: [.timing(seconds: jobs.remote.flatMap { seconds($0) }), .caption("Automático")])
         return [reader] + AIJob.allCases.map { entry($0, who) } + [backupEntry(who)] + computerEntries
-            + MiniBoxAIKeyProvider.allCases.map(accountEntry)
+            + [.imageStudio] + MiniBoxAIKeyProvider.allCases.map(accountEntry)
     }
 
     private var readerState: SettingState {
