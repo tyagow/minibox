@@ -75,6 +75,9 @@ public final class ReplayCoordinator {
         self.settings = initialSettings
         self.isIsolatedForTesting = true
         self.bootstrapped = true
+        // A Mac in use, on power, with an ordinary app in front: the real idle time or front app never decides a test.
+        self.privacy.frontmostApp = { "com.apple.finder" }
+        self.privacy.systemContext = { ReplayPowerPolicy.Context() }
         if initialSettings.enabled {
             if userPaused { state = .paused("Gravação pausada") }
             else { startSynthetic(pipelines()) }

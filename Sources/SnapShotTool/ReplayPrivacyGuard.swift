@@ -153,10 +153,15 @@ final class ReplayPrivacyGuard: NSObject {
     private var powerSourceRunLoopSource: CFRunLoopSource?
     var changed: (Notification.Name) -> Void = { _ in }
 
-    private var frontmost: String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+    /// The app in front and the power/idle state of the Mac. Real readings by default; an isolated
+    /// coordinator replaces both, so a test never depends on how long the person left the Mac alone.
+    var frontmostApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+    var systemContext: () -> ReplayPowerPolicy.Context = ReplayPowerPolicy.sampleSystemContext
+
+    private var frontmost: String? { frontmostApp() }
 
     var powerDecision: ReplayPowerPolicy.Decision {
-        ReplayPowerPolicy.evaluate(ReplayPowerPolicy.sampleSystemContext())
+        ReplayPowerPolicy.evaluate(systemContext())
     }
 
     var targetFPS: Int {

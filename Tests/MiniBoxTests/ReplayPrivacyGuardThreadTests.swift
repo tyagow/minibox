@@ -26,4 +26,17 @@ struct ReplayPrivacyGuardThreadTests {
         privacy.receive(Notification(name: ReplayPrivacyGuard.screenLockedNotification))
         #expect(seen == [ReplayPrivacyGuard.screenLockedNotification])
     }
+
+    @Test("The pause reason reads the injected idle time and front app, not the real Mac")
+    func injectedReadingsDecideThePause() {
+        let privacy = ReplayPrivacyGuard()
+        privacy.frontmostApp = { "com.apple.finder" }
+        privacy.systemContext = { ReplayPowerPolicy.Context(userIdleSeconds: 0) }
+        #expect(privacy.pauseReason == nil)
+        privacy.systemContext = { ReplayPowerPolicy.Context(userIdleSeconds: ReplayPowerPolicy.pauseIdleSeconds + 1) }
+        #expect(privacy.pauseReason != nil)
+        privacy.systemContext = { ReplayPowerPolicy.Context() }
+        privacy.frontmostApp = { "com.1password.1password" }
+        #expect(privacy.pauseReason == "Aplicativo privado em uso")
+    }
 }
