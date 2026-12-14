@@ -1,0 +1,214 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import MiniBoxApp
+@testable import MiniBoxCore
+@testable import PrismTool
+@testable import SnapShotTool
+@testable import TickerTool
+
+/// Draws every surface that opens outside the main window, with invented content only, at its natural size over an
+/// invented desktop: `MINIBOX_SWEEP_DIR=/tmp/x ./scripts/test.sh --filter StyleSweepPreview`. docs/DESIGN_SYSTEM.md §6.4.
+@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["MINIBOX_SWEEP_DIR"] != nil))
+struct StyleSweepPreviewTests {
+    /// Window-hosted drawing: ImageRenderer leaves scroll content blank.
+    static func write(_ view: some View, _ size: NSSize, _ name: String) async throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MINIBOX_SWEEP_DIR"]))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let margin: CGFloat = 28
+        let canvas = NSSize(width: size.width + margin * 2, height: size.height + margin * 2)
+        let scene = ZStack {
+            SweepDesktop()
+            view.frame(width: size.width, height: size.height)
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
+        }
+        .frame(width: canvas.width, height: canvas.height)
+        .environment(\.colorScheme, .dark)
+        .sweepPreviewEnvironment()
+        let host = NSHostingView(rootView: scene)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: canvas), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        for _ in 0..<5 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try #require(rep.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(name + ".png"))
+        window.contentView = nil
+        window.close()
+    }
+
+    private nonisolated static func answer(_ verdict: String, _ sentence: String, _ reason: String,
+                                           missing: [String] = [], facts: [(String, String)] = []) -> String {
+        let list = facts.map { #"{"nome":"\#($0.0)","valor":"\#($0.1)"}"# }.joined(separator: ",")
+        let gaps = missing.map { "\"\($0)\"" }.joined(separator: ",")
+        return #"{"veredito":"\#(verdict)","frase":"\#(sentence)","motivo":"\#(reason)","falta":[\#(gaps)],"fatos":[\#(list)],"trecho":""}"#
+    }
+
+    /// An invented picture: a dusk gradient with a sun, for the Estúdio and the pinned capture.
+    static func picture(width: Int = 960, height: Int = 600) -> NSImage {
+        let image = NSImage(size: NSSize(width: width, height: height))
+        image.lockFocus()
+        NSGradient(colors: [NSColor(srgbRed: 0.98, green: 0.62, blue: 0.40, alpha: 1), NSColor(srgbRed: 0.30, green: 0.22, blue: 0.45, alpha: 1),
+                            NSColor(srgbRed: 0.08, green: 0.10, blue: 0.22, alpha: 1)])?.draw(in: NSRect(x: 0, y: 0, width: width, height: height), angle: -90)
+        NSColor(srgbRed: 1, green: 0.85, blue: 0.55, alpha: 0.9).setFill()
+        NSBezierPath(ovalIn: NSRect(x: width / 2 - 70, y: height / 3, width: 140, height: 140)).fill()
+        NSColor(srgbRed: 0.05, green: 0.07, blue: 0.14, alpha: 1).setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: width, height: height / 4)).fill()
+        image.unlockFocus()
+        return image
+    }
+
+    private func radar(_ defaults: UserDefaults, _ url: URL) async throws -> (TickerHUDController, TickerItem) {
+        let reader = TickerReader { _, prompt in
+            prompt.contains("Publicar")
+                ? Self.answer("precisa", "O salvamento automático passou nos testes e já protege os rascunhos de 38 pessoas.", "espera você",
+                              facts: [("Testes", "212/212"), ("Reversão", "1 clique"), ("Pessoas", "38")])
+                : Self.answer("saber", "O gasto com IA subiu 40% esta semana.", "gasto mudou")
+        }
+        let hud = TickerHUDController(store: TickerStore(storageURL: url), config: .init(defaults: defaults),
+                                      urgency: .init(defaults: defaults), defaults: defaults, reader: reader)
+        hud.config.displayScale.set(readingScale: 1.25, density: .balanced, persist: false)
+        let store = hud.store
+        store.post(text: "Relatório semanal de gasto", fullContent: "gasto subiu 40%", source: "Gemini")
+        let item = try #require(store.post(text: "Publicar a versão 2.4 agora?", fullContent: """
+        A correção resolve a perda de rascunhos relatada por 38 usuários.
+        | Etapa | Resultado |
+        | --- | --- |
+        | Canário 10% | sem erros |
+        | Banco | sem mudança |
+        Para desfazer: 1 clique no painel.
+        """, source: "Claude Code", interaction: .init(actions: [.init(id: "yes", label: "Publicar", style: .primary), .init(id: "no", label: "Esperar")])))
+        for each in store.activeItems { _ = await reader.waitForReading(each, seconds: 5) }
+        return (hud, item)
+    }
+
+    @Test func surfaces() async throws {
+        let suite = "minibox.test.sweep.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        }
+        let (hud, item) = try await radar(defaults, url)
+        let metrics = hud.config.displayScale.metrics
+        let palette = TickerHUDPalette(accent: TickerTheme.radar)
+        func card(_ title: String, _ content: some View) -> some View {
+            DesktopCardSheet(title: title, content: content, restored: true, close: {}, fit: { _ in }, resize: { _ in })
+                .environment(\.miniboxScale, metrics)
+        }
+
+        // 1–3. "Destacar na mesa" from the Radar, the Chat and the Estúdio, and the Radar's conversations card.
+        try await Self.write(card("Radar · Claude Code", TickerDesktopReading(item: item, controller: hud, palette: palette)),
+                             NSSize(width: 640, height: 640), "01-radar-destacar-na-mesa")
+        let markdown = """
+        Use **hospedagem estática**. É grátis e não cai.
+
+        | Critério | Opção A | Opção B |
+        | --- | --- | --- |
+        | Preço por mês | R$ 0 | R$ 25 |
+        | Tempo para publicar | 1 min | 5 min |
+
+        - Troque para a B só se precisar de banco de dados.
+        """
+        let turn = PrismConversationTurn(prompt: "Onde hospedar o site?", markdown: markdown, isRunning: false, tier: .quickSummary)
+        try await Self.write(card("Onde hospedar o site?", PrismRichMarkdownView(segments: turn.segments, isRunning: false)),
+                             NSSize(width: 620, height: 420), "02-chat-destacar-resposta-na-mesa")
+        try await Self.write(card("Versão 2 · Estúdio", Image(nsImage: Self.picture()).resizable().scaledToFit()
+                                    .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))),
+                             NSSize(width: 620, height: 470), "03-estudio-destacar-na-mesa")
+        try await Self.write(card("Radar · Conversas", TickerAgentSpace(controller: hud, agent: nil)),
+                             NSSize(width: 640, height: 560), "04-radar-conversas-na-mesa")
+
+        // 5–8. The floating Radar, its bar, the quick note and the Radar options popover.
+        try await Self.write(TickerSurfaceView(controller: hud).environment(\.miniboxScale, metrics),
+                             NSSize(width: 520, height: 600), "05-radar-flutuante")
+        try await Self.write(TickerSurfaceView(controller: hud).environment(\.miniboxScale, metrics),
+                             NSSize(width: 860, height: 56), "06-radar-barra")
+        try await Self.write(TickerQuickPostView(config: hud.config, onPost: { _, _, _, _, _, _ in }, onCancel: {})
+                                .environment(\.miniboxScale, metrics), NSSize(width: 512, height: 296), "07-radar-aviso-rapido")
+        try await Self.write(TickerRadarOptions(controller: hud).environment(\.miniboxScale, metrics),
+                             NSSize(width: 440, height: 600), "08-radar-opcoes-popover")
+
+        // 9–11. Modo Livre: the Faixa, the reading and the Chat answer.
+        hud.open(item)
+        try await Self.write(TickerFluidStripView(controller: hud).environment(\.miniboxScale, metrics),
+                             NSSize(width: 560, height: 56), "09-modo-livre-faixa")
+        try await Self.write(TickerFluidReadingView(controller: hud, itemID: item.id, detachedLensKind: nil, canDetachLens: false,
+                                                    onToggleLens: {}, onClose: {}).environment(\.miniboxScale, metrics),
+                             NSSize(width: 560, height: 600), "10-modo-livre-leitura")
+        hud.closeDetail()
+        try await Self.write(PrismFluidAnswerView(title: "Diferença de performance",
+                                                  preview: "A segunda abordagem reduz a latência em 32% porque não realoca o buffer da janela a cada quadro.",
+                                                  modelLabel: "147 tok/s", onOpenConversation: {}, onDismiss: {})
+                                .environment(\.miniboxScale, metrics), NSSize(width: 420, height: 230), "11-modo-livre-resposta-do-chat")
+
+        // 12. The floating Chat window.
+        let chat = ChatCoordinator()
+        chat.speak = { _, _, _ in }
+        let session = ChatCoordinator.blank()
+        session.setExplicitTitle("Onde hospedar o site")
+        session.turns = [turn]
+        let window = chat.openFloating(with: session)
+        try await Self.write(ChatView(chat: chat, window: window, onMove: {}).environment(\.miniboxScale, metrics),
+                             NSSize(width: 820, height: 600), "12-chat-janela-flutuante")
+        chat.closeFloating()
+
+        // 13. Search everything (⌘K).
+        let model = CommandPaletteModel()
+        model.reset()
+        try await Self.write(CommandPaletteView(model: model) { _ in }.environment(\.miniboxScale, metrics),
+                             NSSize(width: 620 * 1.25, height: 460 * 1.25), "13-buscar-em-tudo")
+
+        // 14. The pinned capture.
+        let cg = try #require(Self.picture(width: 640, height: 400).cgImage(forProposedRect: nil, context: nil, hints: nil))
+        try await Self.write(PinnedImageView(image: cg, onSave: {}, onClose: {}), NSSize(width: 480, height: 340), "14-snapshot-captura-fixada")
+
+        // 15. The toast.
+        try await Self.write(ToastHUDView(title: "Está no Radar", subtitle: "Publicar a versão 2.4", symbolName: "dot.radiowaves.left.and.right",
+                                          accent: TickerTheme.radar, actionTitle: "Desfazer", onAction: {}).fixedSize(),
+                             NSSize(width: 340, height: 64), "15-aviso-toast")
+
+        // 16. The Audio Brief player.
+        let brief = AudioBriefHUDState()
+        brief.input = AudioBriefInput(text: "O gasto com IA subiu 40% esta semana.", sourceAppName: "Notas", captureMethod: "Seleção")
+        brief.phase = .condensing(status: "Resumindo o texto")
+        let player = AudioBriefPlayerHUDView(state: brief, speechEngine: SpeechEngine(), config: AudioBriefConfigStore(defaults: defaults),
+                                             onTogglePlayPause: {}, onRestart: {}, onStop: {}, onCycleSpeed: {}, onSelectLanguageMode: { _ in },
+                                             onToggleTranscript: {}, onCopyScript: {}, onCopyAudio: {}, onSpeakFallback: {}, onRetry: {}, onDismiss: {})
+        try await Self.write(player, NSSize(width: 384, height: 210), "16-resumo-em-audio")
+
+        // 17. A popover shell with invented rows.
+        let popover = MiniBoxPopoverShell(size: .standard) {
+            Text("Contexto").font(metrics.font(.headline))
+            ForEach(["Projeto do site", "Notas da reunião", "Plano da mudança"], id: \.self) { Label($0, systemImage: "doc.text") }
+        }.environment(\.miniboxScale, metrics)
+        try await Self.write(popover, NSSize(width: 440, height: 200), "17-popover-padrao")
+
+        // 18. The SnapShot capture toolbar.
+        let toolbar = CaptureToolbarState()
+        toolbar.activeTool = .pen
+        try await Self.write(FloatingToolbarView(state: toolbar, compact: false).fixedSize(), NSSize(width: 900, height: 120), "18-snapshot-barra-de-captura")
+    }
+}
+
+/// An invented desktop, so translucent glass shows what it sits on. Never the real wallpaper.
+private struct SweepDesktop: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.03, green: 0.10, blue: 0.20), Color(red: 0.23, green: 0.265, blue: 0.385),
+                                    Color(red: 0.42, green: 0.30, blue: 0.34)], startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [Color(red: 1, green: 0.62, blue: 0.42).opacity(0.45), .clear], center: UnitPoint(x: 0.82, y: 0.7),
+                           startRadius: 0, endRadius: 420)
+        }
+    }
+}
+
+private extension View {
+    /// Offscreen windows cannot sample the desktop: the shell draws its pane over the invented one instead.
+    func sweepPreviewEnvironment() -> some View { environment(\.miniboxShellNativeBlur, false) }
+}
