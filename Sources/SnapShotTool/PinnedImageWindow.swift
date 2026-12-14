@@ -36,6 +36,7 @@ public final class PinnedImageManager {
             defer: false
         )
         panel.title = "Captura fixada"
+        MiniBoxWindowShellHost.prepare(panel)
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -93,7 +94,7 @@ private final class PinnedPanel: NSPanel {
     }
 }
 
-private struct PinnedImageView: View {
+struct PinnedImageView: View {
     // Only the displayed image scales. All actions consume the original pixels.
     let image: CGImage
     let onSave: () -> Void
@@ -127,7 +128,8 @@ private struct PinnedImageView: View {
             Divider()
             Button("Fechar", action: onClose)
         }
-        .sheet(item: $draft) { SnapShotTickerPreview(draft: $0) }
+        .miniBoxWindowShell(.system)
+        .sheet(item: $draft) { SnapShotTickerPreview(draft: $0).miniBoxPopoverGlass() }
     }
 
     @ViewBuilder private var actions: some View {

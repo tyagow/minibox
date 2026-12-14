@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The captures of the user: take one, find one, use one.
 struct SnapShotPage: View {
-    static let color = Color(red: 0.45, green: 0.80, blue: 0.91)
+    static let color = MiniBoxTheme.PlaceAccent.snapshot.color
 
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -219,7 +219,7 @@ struct SnapShotPage: View {
     }
 
     private func tools(_ item: SavedScreenshot, size: CGFloat) -> some View {
-        let violet = Color(red: 0.73, green: 0.67, blue: 1), coral = Color(red: 1, green: 0.54, blue: 0.39)
+        let violet = MiniBoxTheme.PlaceAccent.chat.color, coral = MiniBoxTheme.PlaceAccent.radar.color
         return MiniBoxToolDock(groups: [[
             .init(id: "copy", symbol: "doc.on.doc", title: "Copiar", hint: "⌘C", color: Self.color) { SnapShotActions.copy(item, from: storage) },
             .init(id: "chat", symbol: "bubble.left", title: "Perguntar ao Chat", color: violet) { SnapShotActions.askChat(item, storage) },

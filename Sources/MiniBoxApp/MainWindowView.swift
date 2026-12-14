@@ -84,9 +84,9 @@ enum MainPlaceViews {
 /// The colors of the glass shell. Darkroom is the OLED black of Replay; the badges keep dark ink.
 enum MainGlassPalette {
     static let darkroomSRGB = MiniBoxTheme.SRGB(r: 5 / 255, g: 5 / 255, b: 7 / 255)
-    static let darkInkSRGB = MiniBoxTheme.SRGB(r: 7 / 255, g: 16 / 255, b: 19 / 255)
-    static let badgeCoralSRGB = MiniBoxTheme.SRGB(r: 1.0, g: 0.54, b: 0.39)
-    static let badgeAmberSRGB = MiniBoxTheme.SRGB(r: 0.95, g: 0.64, b: 0.14)
+    static let darkInkSRGB = MiniBoxTheme.Obsidian.RGB.darkInk
+    static let badgeCoralSRGB = MiniBoxTheme.PlaceAccent.radar
+    static let badgeAmberSRGB = MiniBoxTheme.signalAmberSRGB
     /// The inactive places on the shaded capsule.
     static let quietSRGB = MiniBoxTheme.SRGB(r: 0.84, g: 0.88, b: 0.94)
 

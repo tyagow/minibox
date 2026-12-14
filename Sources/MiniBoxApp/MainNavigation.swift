@@ -56,8 +56,8 @@ enum MainPlace: String, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .radar: TickerTheme.radar
-        case .chat, .studio: Color(red: 0.73, green: 0.67, blue: 1)
-        case .snapshot, .replay: Color(red: 0.45, green: 0.80, blue: 0.91)
+        case .chat, .studio: MiniBoxTheme.PlaceAccent.chat.color
+        case .snapshot, .replay: MiniBoxTheme.PlaceAccent.snapshot.color
         case .settings: MiniBoxTheme.Obsidian.ink
         }
     }

@@ -44,9 +44,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .radar: Color(red: 1, green: 0.54, blue: 0.39)
-        case .chat: Color(red: 0.73, green: 0.67, blue: 1)
-        case .snapshot: Color(red: 0.45, green: 0.80, blue: 0.91)
+        case .radar: MiniBoxTheme.PlaceAccent.radar.color
+        case .chat: MiniBoxTheme.PlaceAccent.chat.color
+        case .snapshot: MiniBoxTheme.PlaceAccent.snapshot.color
         default: SettingsLook.muted
         }
     }
