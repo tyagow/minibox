@@ -166,3 +166,27 @@ extension ReplayMissingSegmentTests {
         #expect(await store.segmentCount == 1)
     }
 }
+
+// MARK: - A display folder removed behind Replay's back is recreated
+
+extension ReplayMissingSegmentTests {
+    @Test func removedDisplayFolderIsRecreatedForTheNextSegment() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("minibox.test.replay.\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplayRingBufferStore(baseURL: root)
+        let display = ReplayDisplay(id: "screen-1", displayID: 1, name: "Tela 1", width: 320, height: 180)
+        let folder = try await store.prepare(display.id)
+        let failures = FailureLog()
+        let pipeline = ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: 0,
+            segmentDuration: 30, scheduleWallClockRotation: false, failed: { failures.record($0) })
+        let base = Date().addingTimeInterval(-20)
+        try FileManager.default.removeItem(at: root) // e.g. a cache cleaner emptied ~/Library/Caches
+
+        try await Self.feed(pipeline, luma: 60, pts: .zero, now: base)
+        try await Self.feed(pipeline, luma: 160, pts: CMTime(value: 1, timescale: 2), now: base.addingTimeInterval(0.5))
+        try await pipeline.seal(now: base.addingTimeInterval(1))
+        #expect(failures.all.isEmpty, "\(failures.all)")
+        #expect(await store.segmentCount == 1)
+        #expect(try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int == 0o700)
+    }
+}

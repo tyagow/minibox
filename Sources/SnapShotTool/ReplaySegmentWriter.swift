@@ -43,6 +43,7 @@ final class ReplaySegmentWriter: @unchecked Sendable {
         self.start = start
         self.lastFrameDate = start
         self.url = folder.appendingPathComponent("\(UUID()).partial.mov")
+        try Self.ensureFolder(folder)
         let assetWriter = try AVAssetWriter(outputURL: url, fileType: .mov)
         assetWriter.shouldOptimizeForNetworkUse = false
         assetWriter.movieFragmentInterval = .invalid
@@ -52,6 +53,18 @@ final class ReplaySegmentWriter: @unchecked Sendable {
         assetWriter.add(videoInput)
         self.writer = assetWriter
         self.input = videoInput
+    }
+
+    /// The cache can be emptied behind Replay's back (a cleaner app, another process). One `mkdir`
+    /// per 30 s segment recreates the private folder instead of failing every later segment.
+    private static func ensureFolder(_ folder: URL) throws {
+        let rc = folder.withUnsafeFileSystemRepresentation { ptr -> Int32 in
+            guard let ptr else { return -1 }
+            return Darwin.mkdir(ptr, 0o700)
+        }
+        if rc == 0 || errno == EEXIST { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
     }
 
     deinit {
