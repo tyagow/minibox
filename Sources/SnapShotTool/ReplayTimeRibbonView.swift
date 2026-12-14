@@ -7,7 +7,8 @@ import SwiftUI
 // MARK: - Direction D Cinema Darkroom Palette
 
 private enum CinemaDarkroomPalette {
-    static let ribbonGlass = Color(red: 0.055, green: 0.095, blue: 0.16).opacity(0.58)
+    /// The deep-navy card of the main window glass (`GlassShell.card`), so Replay's bars read like every other place.
+    static let ribbonGlass = MiniBoxTheme.GlassShell.card
     static let controlSurface = Color.white.opacity(0.09)
     static let activeSegmentSurface = Color.white.opacity(0.15)
     /// Warm white playhead core (`#FFFDF6`).
@@ -338,6 +339,7 @@ public struct ReplayCompactTimeRibbonView: View {
 public struct ReplayScrubberStageView: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var isGlassShell
 
     @Bindable public var viewModel: ReplayScrubberViewModel
     private let retentionMinutes: Int?
@@ -377,13 +379,9 @@ public struct ReplayScrubberStageView: View {
         .padding(.horizontal, metrics.space(20))
         .padding(.vertical, metrics.space(14))
         .background {
-            // The host shares the Studio's opaque dark backdrop. Tint it here
-            // so the translucent controls stay legible in either host.
-            LinearGradient(colors: [
-                Color(red: 0.15, green: 0.25, blue: 0.40),
-                Color(red: 0.38, green: 0.35, blue: 0.47),
-                Color(red: 0.09, green: 0.16, blue: 0.23)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing)
+            // Inside the main window its glass is already behind the stage (and follows Estilo e tema).
+            // Anywhere else the stage wears the same window glass.
+            if !isGlassShell { MiniBoxGlassBackdrop(.window, blurs: false) }
         }
         .preferredColorScheme(.dark)
     }
@@ -444,10 +442,10 @@ public struct ReplayScrubberStageView: View {
     }
 
     private var glassPanel: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
+        RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous)
             .fill(CinemaDarkroomPalette.ribbonGlass)
-            .overlay(MiniBoxTheme.GlassShell.sheen.clipShape(RoundedRectangle(cornerRadius: 18)))
-            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 1))
+            .overlay(MiniBoxTheme.GlassShell.sheen.clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel)))
+            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel).strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 1))
     }
 
     private var recordingStatus: some View {
@@ -490,7 +488,7 @@ public struct ReplayScrubberStageView: View {
                 if let display, let image = viewModel.isRecording ? viewModel.liveImages[display.id] : viewModel.image(for: display.id) {
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
                         .frame(width: metrics.space(54), height: metrics.space(34))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
                 } else {
                     Image(systemName: symbol).font(metrics.font(16, weight: .medium))
                         .frame(width: display == nil ? nil : metrics.space(54))
@@ -503,8 +501,8 @@ public struct ReplayScrubberStageView: View {
             }
             .padding(.horizontal, metrics.space(9))
             .frame(minHeight: metrics.space(48))
-            .background(.white.opacity(selected ? 0.18 : 0.035), in: RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(selected ? SnapShotPage.color : .white.opacity(0.1)))
+            .background(.white.opacity(selected ? 0.18 : 0.035), in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card).strokeBorder(selected ? SnapShotPage.color : .white.opacity(0.1)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -534,7 +532,7 @@ public struct ReplayScrubberStageView: View {
         if !viewModel.isReplayEnabled {
             replayDisabledEmptyState
         } else if viewModel.followsCursor && viewModel.pointer == nil {
-            Label("Sem posição do cursor neste instante", systemImage: "cursorarrow")
+            Label("Sem posição do cursor neste instante", systemImage: "cursorarrow").modifier(StateCard(panel: glassPanel))
         } else if viewModel.isAtPrivacyGap {
             privacyGapCurtain
         } else if viewModel.showsAll && viewModel.displays.count > 1 {
@@ -547,7 +545,7 @@ public struct ReplayScrubberStageView: View {
         } else if viewModel.isLive {
             waitingForFramesEmptyState
         } else {
-            Label("Sem quadro neste instante", systemImage: "film")
+            Label("Sem quadro neste instante", systemImage: "film").modifier(StateCard(panel: glassPanel))
         }
     }
 
@@ -624,6 +622,7 @@ public struct ReplayScrubberStageView: View {
                 .frame(maxWidth: 420)
         }
         .padding(metrics.space(28))
+        .background(glassPanel)
     }
 
     private var replayDisabledEmptyState: some View {
@@ -674,6 +673,7 @@ public struct ReplayScrubberStageView: View {
             .padding(.top, metrics.space(4))
         }
         .padding(metrics.space(28))
+        .background(glassPanel)
     }
 
     private var waitingForFramesEmptyState: some View {
@@ -693,6 +693,7 @@ public struct ReplayScrubberStageView: View {
                 .frame(maxWidth: 380)
         }
         .padding(metrics.space(24))
+        .background(glassPanel)
     }
 
     private var loadingFrameState: some View {
@@ -704,6 +705,7 @@ public struct ReplayScrubberStageView: View {
                 .font(metrics.font(12, weight: .medium))
                 .foregroundStyle(MiniBoxTheme.Obsidian.muted)
         }
+        .modifier(StateCard(panel: glassPanel))
     }
 
     // MARK: - Playback and frame actions
@@ -746,11 +748,11 @@ public struct ReplayScrubberStageView: View {
                     .foregroundStyle(canNavigate ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint)
                     .frame(width: metrics.space(34), height: metrics.space(32))
                     .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
                             .fill(CinemaDarkroomPalette.activeSegmentSurface)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                     )
             }
@@ -811,11 +813,11 @@ public struct ReplayScrubberStageView: View {
                 .foregroundStyle(enabled ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint)
                 .frame(width: metrics.space(30), height: metrics.space(32))
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
                         .fill(CinemaDarkroomPalette.controlSurface)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
                         .strokeBorder(CinemaDarkroomPalette.hairline, lineWidth: 1)
                 )
         }
@@ -900,6 +902,18 @@ public struct ReplayScrubberStageView: View {
 }
 
 /// Transform the fitted image, so the camera never reveals a margin at screen edges.
+/// A short Replay state on the same glass card as the bars, so its words stay legible at every Estilo e tema step.
+private struct StateCard<Panel: View>: ViewModifier {
+    let panel: Panel
+    @Environment(\.miniboxScale) private var metrics
+
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, metrics.space(18)).padding(.vertical, metrics.space(14))
+            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+            .background(panel)
+    }
+}
+
 private struct ReplayCamera: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: CGImage
@@ -938,8 +952,8 @@ private struct ReplayCamera: View {
             .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.9), value: zoom)
         }
         .aspectRatio(ratio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(MiniBoxTheme.GlassShell.cardRim))
+        .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel).strokeBorder(MiniBoxTheme.GlassShell.cardRim))
     }
 
     private func offset(_ value: CGFloat, factor: CGFloat) -> CGFloat {
