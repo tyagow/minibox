@@ -27,6 +27,18 @@ final class ChatWindowState {
     var filter = PrismSessionFilter.all
     /// The row that the arrow keys chose.
     var highlighted: UUID?
+    /// True while "buscar nas conversas" hangs over the window.
+    var isSearchOpen = false
+    /// The turn that a search result opened. The conversation scrolls to it and marks it for a moment.
+    var focusTurn: ChatTurnFocus?
+    @ObservationIgnored private var searchStorage: ChatSearchModel?
+    /// One search per window, so a second open keeps the files it already read.
+    var search: ChatSearchModel {
+        if let searchStorage { return searchStorage }
+        let model = ChatSearchModel()
+        searchStorage = model
+        return model
+    }
     var isArtifactWide = false
 
     var isPinned = UserDefaults.standard.bool(forKey: PrismCardSession.windowPinDefaultsKey) {
@@ -50,6 +62,12 @@ final class ChatWindowState {
         self.session = session
         showsList = place == .main && UserDefaults.standard.object(forKey: Self.listKey) as? Bool ?? true
     }
+}
+
+/// A turn to bring into view. The token changes on every jump, also to the same turn.
+struct ChatTurnFocus: Equatable {
+    let turn: UUID
+    let token = UUID()
 }
 
 /// Owns every live conversation. The main window and the floating window show the same object, so one conversation
@@ -142,6 +160,7 @@ final class ChatCoordinator {
         leader = window.place
         window.isDrawerOpen = false
         window.highlighted = nil
+        window.focusTurn = nil
         if window.session !== session { window.session = session }
         sweep()
     }

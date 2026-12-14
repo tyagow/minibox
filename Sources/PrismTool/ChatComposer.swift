@@ -369,8 +369,23 @@ extension ChatView {
             if code == 53 { window.showModelSwitcherPopover = false; return true }
             return modifiers.isEmpty && window.handleModelKey?(code) == true
         }
+        if window.isSearchOpen { return handleSearchKey(code, modifiers) }
         if isSearchFocused, handleListKey(code, modifiers) { return true }
         return modifiers.isEmpty && handleChatKey(code)
+    }
+
+    /// While the search is open the arrows choose a result, Return opens it and Escape closes the panel.
+    private func handleSearchKey(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard modifiers.isEmpty else { return false }
+        let search = window.search
+        switch code {
+        case 125: search.move(1)
+        case 126: search.move(-1)
+        case 36, 76: if let target = search.selected { openSearchResult(target) }
+        case 53: closeSearch()
+        default: return false
+        }
+        return true
     }
 
     private func handleListKey(_ code: UInt16, _ modifiers: NSEvent.ModifierFlags) -> Bool {

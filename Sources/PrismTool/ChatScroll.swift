@@ -25,6 +25,8 @@ struct PrismStickyScroll<Content: View>: View {
     let anchor: String
     let turn: PrismConversationTurn?
     var count = 1
+    /// A turn to bring to the top, after a search opened it.
+    var focus: ChatTurnFocus?
     @ViewBuilder let content: Content
     @Environment(\.miniboxScale) private var metrics
     @AppStorage(PrismCardSession.autoScrollDefaultsKey) private var autoScrollOnFinish = true
@@ -41,6 +43,15 @@ struct PrismStickyScroll<Content: View>: View {
                 .background {
                     PrismScrollBottomTracker(turn: turn, count: count, enabled: autoScrollOnFinish, jump: jump,
                                              away: $away) { proxy.scrollTo(anchor, anchor: .bottom) }
+                }
+            }
+            .task(id: focus?.token) {
+                // Wait for the new conversation's first layout, then go to the turn the search found.
+                guard let focus else { return }
+                for delay in [120, 260] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(focus.turn, anchor: .top)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
