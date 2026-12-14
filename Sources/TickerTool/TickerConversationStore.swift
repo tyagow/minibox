@@ -300,6 +300,22 @@ final class TickerConversationStore {
                     params + [terms.joined(separator: " OR ")])
     }
 
+    struct Agent: Identifiable {
+        let id: String
+        let name: String
+    }
+
+    var agents: [Agent] {
+        _ = revision
+        guard let values = try? db?.sql("SELECT agent,author,max(seq) FROM events WHERE kind='post' GROUP BY agent ORDER BY max(seq) DESC") else { return [] }
+        return values.map { Agent(id: $0[0], name: String($0[1].split(separator: "·").first ?? "").trimmingCharacters(in: .whitespaces)) }
+    }
+
+    func title(_ card: String) -> String? {
+        let title = try? db?.sql("SELECT substr(body,1,180) FROM events WHERE card=? AND kind='post' ORDER BY seq DESC LIMIT 1", [card])
+        return title?.first?.first?.components(separatedBy: "\n").first
+    }
+
     func context(for agent: String, question: String) -> String {
         let matches = search(question, agent: agent, limit: 12)
         let recent = search("", agent: agent, limit: 18)

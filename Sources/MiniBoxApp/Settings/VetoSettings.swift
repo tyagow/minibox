@@ -285,6 +285,12 @@ extension SettingsContext {
                 if sound != .none { urgency.playSound(sound) }
             })])
         ]
+        if let store {
+            entries.append(.init(id: "radar-history", pane: .radar, group: "Conversas", title: "Histórico local",
+                                 words: "histórico busca memória prazo armazenamento tamanho",
+                                 state: .plain("Escolha quanto tempo e espaço reservar para as conversas antigas."),
+                                 controls: [.disclose(open: "Limites", close: "Fechar")]) { AnyView(TickerHistoryLimits(store: store)) })
+        }
         entries += filterEntries
         entries += channels.map(channelEntry)
         entries += feedEntries

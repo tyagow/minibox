@@ -371,6 +371,7 @@ private struct TickerSurfaceContent: View {
 
     @ViewBuilder private var listTools: some View {
         HStack(spacing: 2) {
+            if selected == nil { TickerHistoryButton(controller: controller) }
             if selected == nil, !items.isEmpty { whisperButton(for: nil) }
             if !items.isEmpty || !state.pinnedFilters.isEmpty { connectButton }
             pendingButton
@@ -455,6 +456,7 @@ private struct TickerSurfaceContent: View {
                     TickerCardActionFlowLayout(spacing: 3) {
                         pendingButton
                         storyButton
+                        if selected == nil { TickerHistoryButton(controller: controller) }
                         if selected == nil, !items.isEmpty { whisperButton(for: nil) }
                         notices
                     }

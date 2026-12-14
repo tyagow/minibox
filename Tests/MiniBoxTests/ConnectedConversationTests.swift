@@ -42,6 +42,11 @@ struct ConnectedConversationTests {
         #expect(history.search("copia", agent: "other/norte").isEmpty)
         #expect(history.context(for: item.conversationAgent, question: "etapas").contains("Primeiro confirme"))
         #expect(history.search("Conferida").first?.card == item.id.uuidString)
+        await fresh.askAboutAgent(item.conversationAgent, question: "O que decidi?") { _, prompt in
+            #expect(prompt.contains("Conferida") && prompt.contains("Primeiro confirme"))
+            return "Você confirmou que já tinha uma cópia."
+        }
+        #expect(history.timeline("space/" + item.conversationAgent).map(\.kind) == [.question, .answer])
     }
 
     @Test func wakeDoesNotClaimDelivery() async throws {
