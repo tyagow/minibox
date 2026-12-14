@@ -40,7 +40,9 @@ struct MainWindowView<SettingsPage: View>: View {
         }
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: place)
         .background {
-            if place == .studio || place == .replay { MainGlassPalette.darkroom }
+            // The Estúdio paints its dusk sky behind the bar too, so the window is one surface.
+            if place == .studio { ImageStudioBackdrop() }
+            else if place == .replay { MainGlassPalette.darkroom }
             else { MainGlassBackdrop() }
         }
         .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous))
@@ -79,7 +81,7 @@ enum MainPlaceViews {
     }
 }
 
-/// The colors of the glass shell. Darkroom is the OLED black of the Studio; the badges keep dark ink.
+/// The colors of the glass shell. Darkroom is the OLED black of Replay; the badges keep dark ink.
 enum MainGlassPalette {
     static let darkroomSRGB = MiniBoxTheme.SRGB(r: 5 / 255, g: 5 / 255, b: 7 / 255)
     static let darkInkSRGB = MiniBoxTheme.SRGB(r: 7 / 255, g: 16 / 255, b: 19 / 255)
