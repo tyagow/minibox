@@ -127,14 +127,6 @@ struct MobilePairingView: View {
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .duskGlass(radius: 24, tint: .clear)
             .padding(.horizontal, 18)
-            VStack(spacing: 4) {
-                Text("Código no Mac").font(.body).foregroundStyle(Dusk.secondary)
-                #if DEBUG
-                if store.fixtureMode { digits("482913") } else { digits("••••••") }
-                #else
-                digits("••••••")
-                #endif
-            }
         }
         Button("Digitar endereço Tailscale") { step = .manual }
             .buttonStyle(DuskButtonStyle())
@@ -149,7 +141,7 @@ struct MobilePairingView: View {
             .font(.system(size: 36, weight: .medium, design: .monospaced))
             .tracking(2)
             .foregroundStyle(Dusk.mint)
-            .accessibilityLabel(code.contains("•") ? "Aguardando leitura do QR" : "Código \(code.map(String.init).joined(separator: " "))")
+            .accessibilityLabel("Código \(code.map(String.init).joined(separator: " "))")
     }
 
     private var manualForm: some View {
@@ -157,7 +149,8 @@ struct MobilePairingView: View {
             Text("Endereço do Mac")
                 .font(.headline)
                 .foregroundStyle(MobileObsidian.ink)
-            TextField("https://seu-mac.tailnet.ts.net:8443", text: $manualOrigin)
+            TextField("https://seu-mac.tailnet.ts.net:8443", text: $manualOrigin,
+                      prompt: Text("https://seu-mac.tailnet.ts.net:8443").foregroundColor(Dusk.secondary))
                 .textContentType(.URL)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
@@ -166,10 +159,11 @@ struct MobilePairingView: View {
                 .frame(minHeight: MobileObsidian.minTouch)
                 .duskGlass()
                 .foregroundStyle(MobileObsidian.ink)
-            Text("Código de pareamento (abaixo do QR no Mac)")
+            Text("Chave de pareamento abaixo do QR")
                 .font(.headline)
                 .foregroundStyle(MobileObsidian.ink)
-            TextField("abcd efgh ijkl …", text: $manualCode)
+            TextField("abcd efgh ijkl …", text: $manualCode,
+                      prompt: Text("abcd efgh ijkl …").foregroundColor(Dusk.secondary))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(.body.monospaced())

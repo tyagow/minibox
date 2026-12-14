@@ -96,6 +96,7 @@ extension View {
 }
 
 struct DuskButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     var primary = false
     var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -104,13 +105,13 @@ struct DuskButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(compact ? .caption.weight(.semibold) : .headline)
-            .foregroundStyle(primary ? Dusk.navy : .white)
+            .foregroundStyle(enabled && primary ? Dusk.navy : .white)
             .multilineTextAlignment(.center)
             .padding(.horizontal, compact ? 5 : 12)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: compact ? 32 : 46)
             .background {
-                if primary {
+                if enabled && primary {
                     Capsule().fill(Dusk.pearl)
                 } else {
                     Capsule().fill(.ultraThinMaterial).opacity(0.32)
@@ -123,7 +124,7 @@ struct DuskButtonStyle: ButtonStyle {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.84 : 1)
+            .opacity(!enabled ? 0.54 : configuration.isPressed ? 0.84 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

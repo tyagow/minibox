@@ -124,7 +124,7 @@ struct MobileBiometricHoldButton: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(MobileActionButtonStyle(role, fillWidth: true))
+        .buttonStyle(DuskButtonStyle(primary: role == .primaryMint || role == .primary))
         .disabled(!isEnabled || busy)
         .accessibilityHint(requiresHold ? "Abre uma confirmação separada e depois pede a biometria" : "Pede a biometria e envia uma vez")
     }
@@ -382,9 +382,9 @@ struct MobileDecisionSheetSection: View {
             } else if action == nil {
                 Text("O Mac não liberou envio para este card.").font(.footnote).foregroundStyle(MobileObsidian.muted)
             } else if !store.canDecide {
-                Text(store.biometry.canSign ? "Aguardando conexão atualizada com o Mac." : MobileBiometryStatus.readOnlyMessage)
+                Text(store.decisionUnavailableReason)
                     .font(.footnote)
-                    .foregroundStyle(MobileObsidian.muted)
+                    .foregroundStyle(Dusk.secondary)
             }
             MobileBiometricHoldButton(
                 title: "Enviar \(sheet.items.count) respostas",
@@ -477,7 +477,7 @@ struct MobileDecisionItemCard: View {
                     .focused($noteFocused)
                     .padding(MobileObsidian.Spacing.sm)
                     .frame(minHeight: MobileObsidian.minTouch)
-                    .mobileInsetSurface()
+                    .duskGlass()
                     .foregroundStyle(MobileObsidian.ink)
                     .onChange(of: note) { _, text in choice = .change(note: text) }
                     .submitLabel(.done)
@@ -525,6 +525,7 @@ struct MobileDecisionItemCard: View {
 
 /// Actions for a non-sheet card: every action comes from the Hub snapshot, never invented here.
 struct MobileDecisionPanel: View {
+    @FocusState private var writing: Bool
     var choice: MobileRadarAction? = nil
     private var actions: [MobileRadarAction] { card.actions.filter { choice == nil || $0 == choice } }
     let card: MobileRadarCard
@@ -535,17 +536,20 @@ struct MobileDecisionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
             if actions.contains(where: \.requiresInput) {
-                TextField("Sua resposta", text: $inputText, axis: .vertical)
+                let prompt = "Sua resposta para \(card.source)"
+                TextField(prompt, text: $inputText, prompt: Text(prompt).foregroundColor(Dusk.secondary), axis: .vertical)
+                    .focused($writing)
+                    .onAppear { writing = true }
                     .lineLimit(1...4)
                     .padding(MobileObsidian.Spacing.sm)
                     .frame(minHeight: MobileObsidian.minTouch)
-                    .mobileInsetSurface()
+                    .duskGlass()
                     .foregroundStyle(MobileObsidian.ink)
             }
             if !store.canDecide {
-                Text(store.biometry.canSign ? "Aguardando conexão atualizada com o Mac." : MobileBiometryStatus.readOnlyMessage)
+                Text(store.decisionUnavailableReason)
                     .font(.footnote)
-                    .foregroundStyle(MobileObsidian.muted)
+                    .foregroundStyle(Dusk.secondary)
             }
             ForEach(actions) { action in
                 let needsText = action.requiresInput && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -606,5 +610,14 @@ struct MobileReviewButtons: View {
                 }
             }
         }
+    }
+}
+
+private extension MobileRadarStore {
+    var decisionUnavailableReason: String {
+        if case .offline = connection { return "Sem conexão com o Mac. Só leitura." }
+        if !writesEnabled { return "Aguardando atualização do Mac. Só leitura." }
+        if !biometry.canSign { return MobileBiometryStatus.readOnlyMessage }
+        return "Este iPhone não tem permissão para responder."
     }
 }

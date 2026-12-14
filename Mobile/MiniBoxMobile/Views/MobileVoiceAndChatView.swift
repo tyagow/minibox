@@ -35,11 +35,11 @@ final class MobileVoiceController {
     func start(stopping brief: MobileAudioBriefPlayer?) async {
         brief?.stop()   // stop synthesis before recording
         guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-            state = .unavailable("Reconhecimento de voz no aparelho indisponível em português. Use os botões de lente.")
+            state = .unavailable("Ditado em português indisponível. Confira Ajustes › Geral › Teclado.")
             return
         }
         guard await Self.authorize() else {
-            state = .unavailable("Sem permissão de microfone ou fala. Libere em Ajustes ou use os botões.")
+            state = .unavailable("Libere o microfone e o reconhecimento de fala nos Ajustes.")
             return
         }
         do {
@@ -81,6 +81,10 @@ final class MobileVoiceController {
         stopEngine()
         state = .idle
         return transcript
+    }
+
+    func dismissError() {
+        if case .unavailable = state { state = .idle }
     }
 
     func cancel() {
@@ -277,7 +281,8 @@ struct MobileQuickChatSheet: View {
                             .font(.subheadline).foregroundStyle(Dusk.secondary)
                         Button("Abrir Ajustes") { settings = true }.buttonStyle(DuskButtonStyle(primary: true))
                     } else {
-                        TextField("Perguntar à minha IA", text: $question, axis: .vertical)
+                        TextField("Perguntar à minha IA", text: $question,
+                                  prompt: Text("Perguntar à minha IA").foregroundColor(Dusk.secondary), axis: .vertical)
                             .lineLimit(1...5)
                             .focused($focused)
                             .padding(MobileObsidian.Spacing.sm)
@@ -325,7 +330,7 @@ struct MobileQuickChatSheet: View {
                         }
                         .padding(MobileObsidian.Spacing.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .mobileCardSurface()
+                        .duskGlass()
                         Text("A resposta é só leitura. Nada é enviado ao agente nem aprovado por aqui.")
                             .font(.footnote)
                             .foregroundStyle(MobileObsidian.muted)
@@ -343,7 +348,7 @@ struct MobileQuickChatSheet: View {
         .tint(.white)
         .sheet(isPresented: $settings) { MobileSettingsSheet() }
         .presentationDetents([.large])
-        .presentationBackground(MobileObsidian.canvas)
+        .presentationBackground { MobileDusk() }
         .onAppear {
             question = initialQuestion
             focused = store.hasInference && initialQuestion.isEmpty
@@ -409,7 +414,7 @@ struct MobileConversationHistory: View {
                             }
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             if preview {
-                                Text(MobileCardReading.lines(line.text).first ?? "Ver em Ler tudo")
+                                Text(MobileCardReading.lines(line.text, report: true).first ?? "Ver em Ler tudo")
                                     .font(.footnote).lineLimit(2)
                                     .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
                             } else {
@@ -442,7 +447,16 @@ struct MobileComposer: View {
     var body: some View {
         VStack(spacing: 4) {
             if case .unavailable(let reason) = voice.state {
-                Text(reason).font(.footnote).foregroundStyle(Dusk.gold)
+                Text(reason).font(.footnote).foregroundStyle(.white)
+                    .padding(12).duskGlass().frame(maxWidth: .infinity, alignment: .trailing)
+                    .task(id: reason) {
+                        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                        voice.dismissError()
+                    }
+            }
+            if compact, let card, editing || !draft.isEmpty || listening {
+                Text("Sobre \(MobileCardReading(card: card).headline)")
+                    .font(.footnote).foregroundStyle(Dusk.secondary).lineLimit(1)
             }
             HStack(spacing: 0) {
                 Button { target = card } label: {
