@@ -121,7 +121,7 @@ struct LibraryContext {
 @MainActor
 struct ImageStudioLibraryPersistenceTests {
     @Test("Every version is written at creation and comes back after a restart with its family")
-    func persistAndReload() throws {
+    func persistAndReload() async throws {
         let ctx = LibraryContext()
         defer { ctx.tearDown() }
         let library = ctx.library()
@@ -134,11 +134,13 @@ struct ImageStudioLibraryPersistenceTests {
         let v1 = state.appendVersion(imageData: LibraryFixtures.png(hue: 0.3), prompt: "Céu ao anoitecer", model: model, parentID: original.id)
         let v2 = state.appendVersion(imageData: LibraryFixtures.png(hue: 0.5), prompt: "Mais dourado", model: model, parentID: v1.id)
 
-        // Indexed at once: three items, three images, three sidecars, three thumbnails.
+        // Indexed at once: three items, three images, three sidecars. Thumbnails follow off the main thread.
         #expect(library.items.count == 3)
         #expect(ctx.files().filter { $0.hasSuffix(".png") }.count == 3)
         #expect(ctx.files(library.metaFolder).filter { $0.hasSuffix(".json") }.count == 3)
+        await library.waitForThumbnails()
         #expect(ctx.files(library.thumbnailFolder).filter { $0.hasSuffix(".jpg") }.count == 3)
+        #expect(library.thumbnails.cached(v2.id) != nil)
 
         // "Restart": a new library and a new state on the same folder.
         let reopened = ctx.library()
@@ -300,7 +302,7 @@ struct ImageStudioLibraryPersistenceTests {
     }
 
     @Test("Delete moves to the Trash and leaves the canvas; Desfazer brings the file, the sidecar and the canvas back")
-    func deleteTrashUndo() throws {
+    func deleteTrashUndo() async throws {
         let ctx = LibraryContext()
         defer { ctx.tearDown() }
         let library = ctx.library()
@@ -332,6 +334,12 @@ struct ImageStudioLibraryPersistenceTests {
         let afterUndo = ctx.library()
         afterUndo.reloadNow()
         #expect(afterUndo.item(v1.id) != nil)
+
+        // A picture deleted before its thumbnail is made leaves no thumbnail file behind.
+        let quick = try library.add(imageData: LibraryFixtures.png(hue: 0.9), label: "Original", model: "x", origin: .imported)
+        _ = library.delete([quick.id])
+        await library.waitForThumbnails()
+        #expect(!FileManager.default.fileExists(atPath: library.thumbnailURL(quick.id).path))
 
         // Deleting the last picture empties the canvas.
         state.delete([root.id, v1.id])

@@ -176,6 +176,7 @@ public final class ImageStudioLibrary {
     @ObservationIgnored private let trash: @Sendable (URL) throws -> URL?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var removedIDs: Set<UUID> = []
+    @ObservationIgnored private var pendingThumbnails: [UUID: Task<Void, Never>] = [:]
 
     public nonisolated var metaFolder: URL { root.appendingPathComponent(".estudio", isDirectory: true) }
     public nonisolated var thumbnailFolder: URL { metaFolder.appendingPathComponent("miniaturas", isDirectory: true) }
@@ -283,12 +284,7 @@ public final class ImageStudioLibrary {
                                           provider: provider, ratio: ratio, parentID: parentID, lineageID: lineageID, createdAt: createdAt,
                                           favorite: favorite, origin: origin, pixelWidth: Int(size.width), pixelHeight: Int(size.height),
                                           sha256: Self.sha256(imageData))
-        if let thumb = ImageStudioThumbnailCache.makeThumbnail(data: imageData) {
-            thumbnails.store(thumb, id: id)
-            if let jpeg = ImageStudioImageOps.encode(thumb, as: .jpeg, quality: 0.82) {
-                try? Self.atomicWrite(jpeg, to: thumbnailURL(id))
-            }
-        }
+        makeThumbnail(id: id, imageData: imageData)
         do {
             try Self.writeSidecar(item, meta: metaFolder)
         } catch {
@@ -297,6 +293,35 @@ public final class ImageStudioLibrary {
         removedIDs.remove(id)
         items = Self.sorted(items + [item])
         return item
+    }
+
+    /// The thumbnail needs a full decode of the picture, so it is made off the main thread: a 4K result never stalls the window.
+    /// The picture and its sidecar are already on disk, so the library survives a restart even before the thumbnail exists.
+    private func makeThumbnail(id: UUID, imageData: Data) {
+        let url = thumbnailURL(id)
+        let task = Task.detached(priority: .utility) { () -> ImageStudioThumbnailCache.Box? in
+            guard let thumb = ImageStudioThumbnailCache.makeThumbnail(data: imageData) else { return nil }
+            if let jpeg = ImageStudioImageOps.encode(thumb, as: .jpeg, quality: 0.82) {
+                try? Self.atomicWrite(jpeg, to: url)
+            }
+            return ImageStudioThumbnailCache.Box(thumb)
+        }
+        pendingThumbnails[id] = Task { [weak self] in
+            let box = await task.value
+            guard let self else { return }
+            self.pendingThumbnails[id] = nil
+            if self.items.contains(where: { $0.id == id }) {
+                if let box { self.thumbnails.store(box.image, id: id) }
+            } else {
+                // Deleted while the thumbnail was being made: leave no orphan behind.
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    /// Waits until every thumbnail started so far is made. Tests and previews use it.
+    public func waitForThumbnails() async {
+        while let next = pendingThumbnails.values.first { await next.value }
     }
 
     /// Brings image files into the library. A picture already there comes back as it is.
