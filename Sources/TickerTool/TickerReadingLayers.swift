@@ -9,6 +9,7 @@ struct TickerReadingLayers: View {
     let controller: TickerHUDController
     let proxy: ScrollViewProxy?
     let desktop: Bool
+    @State private var roomy = false
     @State private var cursor: Int?
     @State private var expanded: Int?
     @State private var full = false
@@ -28,7 +29,7 @@ struct TickerReadingLayers: View {
     private var motion: Animation? { reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(8)) {
+        VStack(alignment: .leading, spacing: metrics.space(roomy ? 16 : 8)) {
             ViewThatFits(in: .horizontal) {
                 modes(labels: true)
                 modes(labels: false)
@@ -63,6 +64,9 @@ struct TickerReadingLayers: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.plain)
+        .onGeometryChange(for: Bool.self) { geometry in
+            (geometry.bounds(of: .scrollView)?.height ?? 0) >= 680
+        } action: { tall in roomy = tall }
         .background(TickerHostWindowBinder(box: host).frame(width: 0, height: 0))
         .onAppear {
             reader.visit(item, chapter: mode == .guided ? position : nil)
@@ -100,7 +104,7 @@ struct TickerReadingLayers: View {
                     HStack(spacing: 6) {
                         Image(systemName: choice.icon).font(metrics.font(14, weight: .medium))
                         if labels || (selected && !compact) {
-                            Text(choice.title).font(metrics.font(12, weight: .semibold))
+                            Text(choice.title).font(metrics.font(item.hasPendingInteraction ? 12 : 13, weight: .semibold))
                         }
                     }
                     .foregroundStyle(selected ? RadarGlass.metric : RadarGlass.secondary)
@@ -179,26 +183,23 @@ struct TickerReadingLayers: View {
 
     private func section(_ title: String, note: String = "") -> some View {
         HStack {
-            Text(title).font(metrics.font(16, weight: .semibold))
+            Text(title).font(metrics.font(17, weight: .semibold))
             Spacer(minLength: 4)
             Text(note).font(metrics.font(12, weight: .medium)).foregroundStyle(RadarGlass.tertiary)
         }
     }
 
     private var summary: some View {
-        let points = guide.points
-        let lines = (points.map(\.line) + index.essentials).reduce(into: [Int]()) { result, line in
-            if !result.contains(line), result.count < index.essentials.count { result.append(line) }
-        }
-        let status = reader.preparing.contains(key) ? "Lendo em privado…" : points.isEmpty ? "Da mensagem" : "Sua IA · com fontes"
+        let points = index.points(guide.points)
+        let status = reader.preparing.contains(key) ? "Lendo em privado…" : guide.points.isEmpty ? "Da mensagem" : "Sua IA · com fontes"
         return VStack(alignment: .leading, spacing: 0) {
             let facts = index.extract.metrics
             if !facts.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 18) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("O essencial").font(metrics.font(16, weight: .semibold))
-                            Text(status).font(metrics.font(11)).foregroundStyle(RadarGlass.tertiary)
+                            Text("O essencial").font(metrics.font(17, weight: .semibold))
+                            Text(status).font(metrics.font(12)).foregroundStyle(RadarGlass.tertiary)
                                 .frame(minWidth: 98 * metrics.text, alignment: .leading)
                         }.fixedSize()
                         Rectangle().fill(RadarGlass.hairline).frame(width: 1, height: 28)
@@ -210,8 +211,9 @@ struct TickerReadingLayers: View {
                     }
                 }.padding(.bottom, 4)
             } else { section("O essencial", note: status) }
-            ForEach(Array(lines.enumerated()), id: \.offset) { offset, line in
-                let text = points.first { $0.line == line }?.text ?? index.excerpt(line)
+            ForEach(points, id: \.line) { point in
+                let line = point.line
+                let text = point.text
                 Button { reveal(line) } label: {
                     HStack(alignment: .center, spacing: 10) {
                         Image(systemName: line == index.risk ? "exclamationmark.triangle" : "text.quote")
@@ -223,37 +225,48 @@ struct TickerReadingLayers: View {
                             .contentTransition(.opacity).animation(motion, value: text)
                         Image(systemName: "arrow.down.right").font(metrics.font(11)).foregroundStyle(RadarGlass.tertiary)
                     }
-                    .font(metrics.font(14, weight: .medium))
-                    .frame(minHeight: max(30, 32 * metrics.text))
+                    .font(metrics.font(15, weight: .medium))
+                    .frame(minHeight: max(roomy ? 42 : 31, 30 * metrics.text))
                     .padding(.horizontal, 8)
                     .background(.white.opacity(proof == line || hover == line ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 12))
                     .contentShape(Rectangle())
                 }
                 .onHover { hover = $0 ? line : nil }
                 .accessibilityHint("Ver origem, linha \(line + 1)")
+                if let chapter = index.chapter(at: line), chapter.technical, expanded != chapter.id, proof == nil {
+                    if index.chapters.count == 1 {
+                        impact(index.explanation(chapter, ai: guide.summaries[chapter.id]).why)
+                            .padding(.vertical, 8)
+                    }
+                    TickerReadingPassage(markdown: index.sample(chapter, focus: line, limit: roomy ? 5 : 3))
+                        .padding(.vertical, 6)
+                }
             }
             section("Capítulos", note: "\(progress.seen.count) de \(index.chapters.count) vistos")
-                .padding(.vertical, 4)
+                .padding(.vertical, roomy ? 12 : 4)
+            let table = index.chapters.first { $0.kind == "tabela" }
             ForEach(index.chapters) { chapter in
-                chapterRow(chapter).id("chapter-\(chapter.id)")
+                chapterRow(chapter, summary: index.preview(chapter, ai: guide.summaries[chapter.id], excluding: points)).id("chapter-\(chapter.id)")
                 if let proof, chapter.lines.contains(proof) {
                     passage(proof, chapter: chapter)
                         .id("proof-\(proof)")
                         .onAppear { withAnimation(motion) { proxy?.scrollTo("proof-\(proof)") } }
                 } else if expanded == chapter.id { contents(chapter) }
+                else if roomy, metrics.text <= 1.1, chapter.id == table?.id, expanded == nil, proof == nil {
+                    TickerReadingPassage(markdown: index.sample(chapter, focus: guide.summaries[chapter.id]?.line, limit: 1))
+                        .padding(.vertical, 4)
+                }
             }
         }
     }
 
     private func explanation(_ chapter: TickerReadingIndex.Chapter) -> String {
-        if let point = guide.summaries[chapter.id] { return TickerReadingIndex.plain(point.text) }
-        return chapter.highlights.first.map(index.excerpt) ?? chapter.title
+        index.preview(chapter, ai: guide.summaries[chapter.id])
     }
 
-    private func chapterRow(_ chapter: TickerReadingIndex.Chapter) -> some View {
+    private func chapterRow(_ chapter: TickerReadingIndex.Chapter, summary: String) -> some View {
         let seen = progress.seen.contains(chapter.fingerprint)
         let selected = position == chapter.id
-        let summary = explanation(chapter)
         return Button { toggle(chapter.id) } label: {
             HStack(spacing: 10) {
                 Group {
@@ -263,24 +276,24 @@ struct TickerReadingLayers: View {
                 .font(metrics.font(12, weight: .semibold, design: .monospaced))
                 .frame(width: 24)
                 .foregroundStyle(seen ? RadarGlass.metric : selected ? RadarGlass.amber : RadarGlass.tertiary)
-                Text(chapter.title).font(metrics.font(13, weight: .semibold))
+                Text(chapter.title).font(metrics.font(14, weight: .semibold))
                     .lineLimit(1).layoutPriority(1)
                 if progress.changed.contains(chapter.fingerprint) {
                     Text("Novo").foregroundStyle(RadarGlass.amber)
                 }
-                Text(summary).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
-                    .lineLimit(1).contentTransition(.opacity).animation(motion, value: summary)
+                Text(summary).font(metrics.font(14)).foregroundStyle(RadarGlass.secondary)
+                    .lineLimit(roomy && metrics.text <= 1.1 ? 2 : 1).contentTransition(.opacity).animation(motion, value: summary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(chapter.hint).foregroundStyle(RadarGlass.tertiary).fixedSize()
                 Image(systemName: "chevron.right").rotationEffect(.degrees(expanded == chapter.id ? 90 : 0))
             }
-            .font(metrics.font(11.5, weight: .medium))
-            .frame(minHeight: max(30, metrics.controlHeight(28)))
+            .font(metrics.font(12, weight: .medium))
+            .frame(minHeight: max(roomy && metrics.text <= 1.1 ? 38 : 30, metrics.controlHeight(27)))
             .padding(.horizontal, 8)
             .background(.white.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
         }
-        .miniBoxTooltip("\(summary)  ·  Enter para abrir  ·  J e K para navegar", side: .bottom)
+        .miniBoxTooltip("\(summary.isEmpty ? chapter.title : summary)  ·  Enter para abrir  ·  J e K para navegar", side: .bottom)
     }
 
     @ViewBuilder private func contents(_ chapter: TickerReadingIndex.Chapter) -> some View {
@@ -292,11 +305,24 @@ struct TickerReadingLayers: View {
         }
     }
 
+    private func impact(_ reason: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Por que importa", systemImage: "lightbulb")
+                .font(metrics.font(15, weight: .semibold)).foregroundStyle(RadarGlass.amber)
+            Text(reason).font(metrics.font(15)).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(roomy ? 16 : 12).background(RadarGlass.amber.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
     private var guided: some View {
         let chapter = index.chapters[position]
         let count = index.chapters.count
-        let summary = explanation(chapter)
-        return VStack(alignment: .leading, spacing: metrics.space(14)) {
+        let point = guide.summaries[position]
+        let summary = index.explanation(chapter, ai: point)
+        let sample = index.sample(chapter, focus: point?.line, limit: roomy ? 3 : 2)
+        return VStack(alignment: .leading, spacing: metrics.space(roomy ? 20 : 12)) {
             HStack(spacing: 12) {
                 stepButton(-1)
                 Text("\(position + 1) de \(count)").monospacedDigit().font(metrics.font(14, weight: .semibold))
@@ -308,14 +334,44 @@ struct TickerReadingLayers: View {
                 }
                 stepButton(1)
             }
-            Text(chapter.title).font(metrics.font(19, weight: .semibold))
-            Text(summary).font(metrics.font(16)).lineLimit(3, reservesSpace: true)
-                .contentTransition(.opacity).animation(motion, value: summary)
-            Button { toggle(chapter.id) } label: {
-                Label(expanded == position ? "Fechar trecho" : "Ver trecho", systemImage: "text.quote")
-                    .font(metrics.font(14, weight: .medium)).foregroundStyle(RadarGlass.metric).frame(minHeight: 32)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(chapter.title).font(metrics.font(22, weight: .semibold))
+                Text(summary.body).font(metrics.font(15)).lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity).animation(motion, value: summary.body)
             }
-            if expanded == position { contents(chapter) }
+            impact(summary.why)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Na mensagem").font(metrics.font(15, weight: .semibold))
+                    Spacer()
+                    Button { toggle(chapter.id) } label: {
+                        Label(expanded == position ? "Recolher" : "Ver capítulo", systemImage: "text.quote")
+                            .font(metrics.font(14, weight: .medium)).foregroundStyle(RadarGlass.metric).frame(minHeight: 32)
+                    }
+                }
+                if expanded == position { contents(chapter) }
+                else if !sample.isEmpty { TickerReadingPassage(markdown: sample) }
+                else if let line = point?.line ?? chapter.highlights.first {
+                    Text(index.excerpt(line)).font(metrics.font(15)).foregroundStyle(RadarGlass.secondary)
+                        .lineLimit(3).textSelection(.enabled)
+                }
+            }
+            if position + 1 < count {
+                let next = index.chapters[position + 1]
+                Button { move(1) } label: {
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("A seguir · \(next.title)").font(metrics.font(15, weight: .semibold)).foregroundStyle(RadarGlass.metric)
+                            Text(explanation(next)).font(metrics.font(15)).lineLimit(2).foregroundStyle(RadarGlass.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.right")
+                    }
+                    .padding(roomy ? 16 : 12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .miniBoxTooltip("Avançar · → ou espaço", side: .bottom)
+            }
         }
     }
 
@@ -334,7 +390,7 @@ struct TickerReadingLayers: View {
         section("O que cada opção muda", note: path.isFromSender ? "Da mensagem" : "Sua IA")
         if let risk = index.risk {
             Button { reveal(risk) } label: {
-                Label(index.excerpt(risk), systemImage: "exclamationmark.triangle")
+                Label(index.sentence(risk), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(RadarGlass.amber).font(metrics.font(14)).frame(minHeight: 32)
             }
         }
@@ -342,17 +398,17 @@ struct TickerReadingLayers: View {
             TickerDiagram(source: path.source, accent: RadarGlass.amber)
         } else {
             let diagram = MiniBoxDiagram(mermaid: path.source)
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: roomy ? 16 : 10) {
                 ForEach(item.interaction?.actions ?? []) { action in
                     let effect = consequence(action.label, diagram: diagram)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(action.label).font(metrics.font(15, weight: .semibold)).foregroundStyle(RadarGlass.metric)
-                        Text(effect).font(metrics.font(14)).foregroundStyle(RadarGlass.secondary)
+                        Text(action.label).font(metrics.font(17, weight: .semibold)).foregroundStyle(RadarGlass.metric)
+                        Text(effect).font(metrics.font(15)).foregroundStyle(RadarGlass.secondary)
                             .lineLimit(2, reservesSpace: true)
                             .contentTransition(.opacity).animation(motion, value: effect)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .padding(.horizontal, 16).padding(.vertical, roomy ? 16 : 9)
                     .background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 14))
                 }
             }
@@ -382,12 +438,16 @@ struct TickerReadingLayers: View {
         section("Pergunte à sua IA", note: "Só nesta mensagem")
         if desktop { TickerPrivateQuestion(controller: controller, item: item) }
         if let words = guide.lastQuestion {
-            Text(words).font(metrics.font(15, weight: .semibold))
+            Text(words).font(metrics.font(18, weight: .semibold))
             if let answer = guide.answers[words], let source = index.chapter(at: answer.line) {
-                Text(TickerReadingIndex.plain(answer.text)).font(metrics.font(15)).textSelection(.enabled)
+                Text(TickerReadingIndex.plain(answer.text)).font(metrics.font(17)).lineSpacing(4).textSelection(.enabled)
                 Button { reveal(answer.line) } label: {
                     Label("\(source.title) · linha \(answer.line + 1)", systemImage: "text.quote")
                         .font(metrics.font(13, weight: .semibold)).foregroundStyle(RadarGlass.metric).frame(minHeight: 32)
+                }
+                if proof == nil {
+                    TickerReadingPassage(markdown: index.passage(answer.line, in: source))
+                        .padding(12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 14))
                 }
             } else if reader.asking.contains(key) {
                 Text("Procurando o trecho…").foregroundStyle(RadarGlass.tertiary)
@@ -404,6 +464,23 @@ struct TickerReadingLayers: View {
             }
         }
         .disabled(reader.asking.contains(key))
+        if roomy, index.chapters.count > 1, proof == nil {
+            let answer = guide.lastQuestion.flatMap { guide.answers[$0] }
+            let related = index.points(guide.points).filter { $0.line != answer?.line }
+            if !related.isEmpty {
+                section("Na mesma mensagem")
+                ForEach(related, id: \.line) { point in
+                    Button { reveal(point.line) } label: {
+                        HStack {
+                            Text(point.text).font(metrics.font(15)).multilineTextAlignment(.leading).lineLimit(2)
+                            Spacer()
+                            Image(systemName: "text.quote").foregroundStyle(RadarGlass.metric)
+                        }
+                        .padding(12).background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+        }
     }
 
     private func passage(_ line: Int, chapter: TickerReadingIndex.Chapter) -> some View {
@@ -483,7 +560,7 @@ struct TickerReadingPassage: View {
         let blocks = MiniBoxMarkdownParser.parse(markdown)
         if blocks.count == 1, case let .code(_, code) = blocks.first {
             Text(verbatim: code)
-                .font(metrics.font(.mono)).foregroundStyle(RadarGlass.secondary)
+                .font(metrics.font(13, design: .monospaced)).foregroundStyle(RadarGlass.secondary)
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled).padding(12)

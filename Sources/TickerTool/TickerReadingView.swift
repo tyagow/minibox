@@ -822,8 +822,8 @@ struct TickerReadingView: View {
                 let index = reader.index(item)
                 let lead = index.extract.sentence
                 let text = digest.sentence == headline || digest.sentence.isEmpty ? lead : digest.sentence
-                if !lead.isEmpty, lead != headline, index.chapters.first?.compactCode == nil {
-                    Text(text).font(metrics.font(15)).foregroundStyle(RadarGlass.secondary)
+                if !lead.isEmpty, lead != headline, index.chapters.first?.technical != true {
+                    Text(text).font(metrics.font(18)).foregroundStyle(RadarGlass.secondary)
                         .lineLimit(2, reservesSpace: true).minimumScaleFactor(0.93).contentTransition(.opacity)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: text)
                 }
