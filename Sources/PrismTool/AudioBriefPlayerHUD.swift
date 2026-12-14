@@ -818,11 +818,12 @@ private struct AudioBriefPlayerHUDView: View {
                 }
             }
 
-            if let fallbackNotice = speechEngine.lastFallbackNotice {
-                Text(fallbackNotice)
+            if let failure = speechEngine.lastError {
+                Text(failure)
                     .font(.system(size: 9.5))
-                    .foregroundStyle(AudioBriefTheme.accent.opacity(0.85))
-                    .lineLimit(1)
+                    .foregroundStyle(MiniBoxTheme.actionToken(for: .warning).foregroundColor)
+                    .lineLimit(2)
+                    .help(failure)
             }
         }
     }

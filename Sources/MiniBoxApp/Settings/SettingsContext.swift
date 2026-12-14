@@ -31,6 +31,8 @@ final class SettingsContext {
     let undo = SettingsUndo()
     /// Shows the Chat. The window that hosts the settings sets it.
     @ObservationIgnored var openChat: @MainActor () -> Void = {}
+    /// True when the natural voice (Edge) can run on this Mac. Tests and previews give their own answer.
+    @ObservationIgnored var edgeVoiceProbe: @MainActor () -> Bool = { NeuralVoiceSynthesizer.discoverEdgeTTS() != nil }
     /// Values in `UserDefaults` are not observable. Each change counts one more, and the screen reads this number.
     private(set) var revision = 0
     /// Key checks and other short work, by entry.

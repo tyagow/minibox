@@ -11,7 +11,7 @@ import TickerTool
 extension SettingsContext {
     var entries: [SettingEntry] {
         _ = revision
-        return aiEntries + agentEntries + radarEntries + chatEntries + captureEntries + shortcutEntries + permissionEntries
+        return aiEntries + agentEntries + radarEntries + chatEntries + voiceEntries + captureEntries + shortcutEntries + permissionEntries
             + displayEntries + advancedEntries
     }
 
@@ -352,10 +352,11 @@ extension SettingsContext {
         case .radar:
             if problems > 0 { return .problem("O servidor da equipe espera você") }
             return .plain(urgency.dndEnabled ? "Em silêncio" : ticker.autoShowOnIncoming ? "Chama só quando precisa" : "Só o número no ícone")
-        case .chat:
-            if problems > 0 { return .problem("Falta a chave da voz") }
+        case .chat: return .plain("Leitura e memória")
+        case .voice:
+            if problems > 0 { return .problem(voice.voiceProvider == .openAI ? "Falta a chave da voz" : "A voz não lê agora") }
             let speed = ["normal", "rápida", "muito rápida"][[.normal, .brisk, .fast].firstIndex(of: voice.speedPreset) ?? 0]
-            let name = voice.voiceProvider == .macOSNative ? "do Mac" : voice.voiceProvider == .openAI ? "OpenAI"
+            let name = voice.voiceProvider == .macOSNative ? "do Mac (robótica)" : voice.voiceProvider == .openAI ? "OpenAI"
                 : AudioBriefVoiceCatalog.edgePTBR.first { $0.id == voice.edgeVoicePTBR }.map { Self.firstName($0.name) } ?? "natural"
             return .plain("Voz \(name), \(speed)")
         case .snapshot: return .plain("Salva em \(captures.folderURL.lastPathComponent)")

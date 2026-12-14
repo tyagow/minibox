@@ -254,22 +254,23 @@ struct TickerHandsFreeIntegrationTests {
         #expect(player.phase == .completed(itemID: item.id.uuidString))
     }
 
-    @Test func silentTestGuardSuppressesRealAVSpeechSynthesizerInTests() throws {
+    @Test func silentTestGuardKeepsTheSharedVoiceQuietInTests() throws {
         #expect(TickerAudioBriefWhisperPlayer.shouldSuppressRealAudio == true)
 
-        let systemEngine = SystemWhisperSpeechEngine()
-        let player = TickerAudioBriefWhisperPlayer(engine: systemEngine)
+        let voice = MiniBoxVoice()
+        let engine = SharedVoiceWhisperSpeechEngine(voice: voice)
+        let player = TickerAudioBriefWhisperPlayer(engine: engine)
         let item = makeItem(source: "CI", text: "Suite verde: 42 testes passaram em 3,2s")
 
         let script = try #require(player.toggleWhisper(for: item))
         #expect(script.wordCount <= 22)
         #expect(script.estimatedDurationSeconds <= 6.0)
-        #expect(systemEngine.didInvokeSynthesizer == false)
-        #expect(systemEngine.suppressedSpeakCount == 1)
-        #expect(systemEngine.lastSuppressedText == script.text)
+        #expect(engine.didReachSharedVoice == false)
+        #expect(engine.suppressedSpeakCount == 1)
+        #expect(engine.lastSuppressedText == script.text)
 
         player.cancelImmediately()
-        #expect(systemEngine.didInvokeSynthesizer == false)
+        #expect(engine.didReachSharedVoice == false)
         #expect(player.isSpeaking == false)
     }
 

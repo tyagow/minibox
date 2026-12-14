@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MiniBoxCore
 import Observation
 
 public enum SpeechPlaybackState: String, Equatable, Sendable {
@@ -50,7 +51,12 @@ public final class SpeechEngine {
     public private(set) var activeVoiceQuality: String = ""
     public private(set) var activeProvider: AudioBriefVoiceProvider = .edgeNeural
     public private(set) var activeCharacterRange: NSRange? = nil
-    public private(set) var lastFallbackNotice: String? = nil
+    /// Why the last request read nothing. Never replaced by another voice: the user sees this instead.
+    public private(set) var lastError: String? = nil
+    /// Neural synthesis attempts, retries included (tests read it).
+    public private(set) var neuralAttemptCount = 0
+    /// Times the macOS voice spoke. It speaks only when the user chose it.
+    public private(set) var macVoiceUseCount = 0
     public private(set) var lastAudioFileURL: URL? = nil
     /// Explicit surface/session owner tag for the active playback request (e.g. `"audiobrief"` vs `"prism.stage.<uuid>"`).
     public private(set) var activeOwnerID: String? = nil
@@ -66,9 +72,13 @@ public final class SpeechEngine {
     private var progressTimer: Timer?
     private var synthesisTask: Task<Void, Never>?
 
-    /// Cache the last synthesized neural MP3 so Restart is instant (0ms).
-    private var cachedAudioKey: String?
-    private var cachedAudioData: Data?
+    /// The last synthesized neural MP3s, so Restart and a second reading of the same card are instant.
+    private var audioCache: [(key: String, data: Data)] = []
+    private static let audioCacheLimit = 8
+    private let synthesizeNeural: NeuralSynthesis
+    private let retryDelay: Duration
+    /// Who waits for the end of the current request (the shared `MiniBoxVoice`).
+    private var pendingCompletion: (generation: UInt64, done: @MainActor (MiniBoxVoiceOutcome) -> Void)?
 
     private var activeVoiceID: String = ""
     private var activeOpenAIModel: String = AudioBriefConfigStore.defaultOpenAIModel
@@ -85,7 +95,41 @@ public final class SpeechEngine {
         "Trinoids", "Whisper", "Wobble", "Zarvox"
     ]
 
-    public init() {
+    public struct NeuralRequest: Sendable {
+        public let provider: AudioBriefVoiceProvider
+        public let text: String
+        public let voiceID: String
+        public let openAIModel: String
+        public let openAIAPIKey: String
+    }
+
+    public typealias NeuralSynthesis = @Sendable (NeuralRequest) async throws -> Data
+
+    public static let liveNeuralSynthesis: NeuralSynthesis = { request in
+        switch request.provider {
+        case .openAI:
+            return try await NeuralVoiceSynthesizer.shared.synthesizeOpenAI(
+                text: request.text, voiceID: request.voiceID, model: request.openAIModel, apiKey: request.openAIAPIKey)
+        case .edgeNeural, .macOSNative:
+            return try await NeuralVoiceSynthesizer.shared.synthesizeEdgeNeural(text: request.text, voiceID: request.voiceID)
+        }
+    }
+
+    /// True under XCTest / Swift Testing or `MINIBOX_QUIET_TESTS=1`: nothing reaches the speakers.
+    public static var isSilencedForTests: Bool {
+        let env = ProcessInfo.processInfo.environment
+        let name = ProcessInfo.processInfo.processName
+        return env["XCTestConfigurationFilePath"] != nil
+            || env["SWIFT_TESTING_ENABLED"] != nil
+            || env["MINIBOX_QUIET_TESTS"] == "1"
+            || name.localizedCaseInsensitiveContains("xctest")
+            || name.localizedCaseInsensitiveContains("testing-helper")
+            || name.localizedCaseInsensitiveContains("PackageTests")
+    }
+
+    public init(synthesize: NeuralSynthesis? = nil, retryDelay: Duration = .milliseconds(450)) {
+        synthesizeNeural = synthesize ?? Self.liveNeuralSynthesis
+        self.retryDelay = retryDelay
         synthesizer.delegate = delegateBridge
         delegateBridge.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in
@@ -106,7 +150,8 @@ public final class SpeechEngine {
         language: String,
         config: AudioBriefConfigStore,
         ownerID: String? = nil,
-        onSaved: (@MainActor (URL) -> Void)? = nil
+        onSaved: (@MainActor (URL) -> Void)? = nil,
+        completion: (@MainActor (MiniBoxVoiceOutcome) -> Void)? = nil
     ) {
         let provider = config.voiceProvider
         let voiceID = config.resolvedVoiceID(for: language, provider: provider)
@@ -119,27 +164,13 @@ public final class SpeechEngine {
             openAIModel: config.openAIModel,
             openAIAPIKey: config.effectiveOpenAIAPIKey(),
             ownerID: ownerID,
-            onSaved: onSaved
+            onSaved: onSaved,
+            completion: completion
         )
     }
 
-    /// Backwards-compatible macOS-native speak entrypoint.
-    public func speak(
-        text: String,
-        language: String,
-        rate: Float? = nil,
-        preferredVoiceIdentifier: String? = nil
-    ) {
-        speak(
-            text: text,
-            language: language,
-            provider: .macOSNative,
-            voiceID: preferredVoiceIdentifier ?? "",
-            rate: rate ?? self.rate
-        )
-    }
-
-    /// Speaks text through the selected provider, falling back gracefully to macOS native TTS if a neural engine fails.
+    /// Speaks text through the selected provider. When a neural voice fails it retries once, then reports the failure
+    /// in `lastError` and `completion`. It never reads with the macOS voice unless `provider` is `.macOSNative`.
     public func speak(
         text: String,
         language: String,
@@ -149,11 +180,13 @@ public final class SpeechEngine {
         openAIModel: String = AudioBriefConfigStore.defaultOpenAIModel,
         openAIAPIKey: String? = nil,
         ownerID: String? = nil,
-        onSaved: (@MainActor (URL) -> Void)? = nil
+        onSaved: (@MainActor (URL) -> Void)? = nil,
+        completion: (@MainActor (MiniBoxVoiceOutcome) -> Void)? = nil
     ) {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else {
             stop()
+            completion?(.finished)
             return
         }
 
@@ -162,10 +195,12 @@ public final class SpeechEngine {
         }
 
         cancelActivePlaybackOnly()
+        finishPending(.cancelled)
 
         generation &+= 1
         let activeGen = generation
         activeOwnerID = ownerID
+        if let completion { pendingCompletion = (activeGen, completion) }
 
         currentText = cleaned
         currentLanguage = language
@@ -176,7 +211,7 @@ public final class SpeechEngine {
         activeTotalUTF16Length = max(1, (cleaned as NSString).length)
         progress = 0.0
         activeCharacterRange = nil
-        lastFallbackNotice = nil
+        lastError = nil
 
         switch provider {
         case .macOSNative:
@@ -188,56 +223,96 @@ public final class SpeechEngine {
             activeVoiceQuality = provider.shortBadge
 
             let cacheKey = "\(provider.rawValue)|\(openAIModel)|\(voiceID)|\(cleaned)"
-            if cachedAudioKey == cacheKey, let data = cachedAudioData {
+            if let data = audioCache.first(where: { $0.key == cacheKey })?.data {
                 playMP3Data(data, generation: activeGen)
                 return
             }
 
-            state = .synthesizing
-            synthesisTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    let mp3Data: Data
-                    switch provider {
-                    case .edgeNeural:
-                        mp3Data = try await NeuralVoiceSynthesizer.shared.synthesizeEdgeNeural(
-                            text: cleaned,
-                            voiceID: voiceID
-                        )
-                    case .openAI:
-                        mp3Data = try await NeuralVoiceSynthesizer.shared.synthesizeOpenAI(
-                            text: cleaned,
-                            voiceID: voiceID,
-                            model: openAIModel,
-                            apiKey: openAIAPIKey ?? ""
-                        )
-                    case .macOSNative:
-                        return
-                    }
+            let key = openAIAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if provider == .openAI, key.isEmpty {
+                fail("Falta a chave da OpenAI. Nada foi lido. Cole a chave ou escolha a voz natural em Ajustes › Voz.", generation: activeGen)
+                return
+            }
 
-                    guard !Task.isCancelled, self.generation == activeGen else { return }
-                    self.cachedAudioKey = cacheKey
-                    self.cachedAudioData = mp3Data
-                    if let savedURL = AudioBriefStorage.saveAudioData(mp3Data, languageCode: language, ext: "mp3") {
-                        self.lastAudioFileURL = savedURL
-                        if let onSaved {
-                            onSaved(savedURL)
-                        } else if ownerID == nil {
-                            self.onAudioFileSaved?(savedURL)
-                        }
+            state = .synthesizing
+            let request = NeuralRequest(provider: provider, text: cleaned, voiceID: voiceID, openAIModel: openAIModel, openAIAPIKey: key)
+            let synthesize = synthesizeNeural, retryDelay = retryDelay
+            synthesisTask = Task { @MainActor [weak self] in
+                var failure: Error?
+                var audio: Data?
+                for attempt in 0..<2 {
+                    if attempt > 0 {
+                        do { try await Task.sleep(for: retryDelay) } catch { return }
                     }
-                    self.playMP3Data(mp3Data, generation: activeGen)
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard !Task.isCancelled, self.generation == activeGen else { return }
-                    // Graceful offline/error fallback to best macOS voice so audio still plays
-                    self.lastFallbackNotice = "\(provider.displayName) unavailable — using macOS voice"
-                    self.activeProvider = .macOSNative
-                    self.speakWithMacOSNative(text: cleaned, language: language, preferredIdentifier: nil, generation: activeGen)
+                    guard let self, !Task.isCancelled, self.generation == activeGen else { return }
+                    self.neuralAttemptCount += 1
+                    do {
+                        audio = try await synthesize(request)
+                        break
+                    } catch is CancellationError {
+                        return
+                    } catch NeuralVoiceError.cancelled {
+                        return
+                    } catch {
+                        failure = error
+                    }
                 }
+                guard let self, !Task.isCancelled, self.generation == activeGen else { return }
+                guard let mp3Data = audio else {
+                    let reason = Self.plainReason(failure)
+                    self.fail("A voz \(friendlyName) (\(provider.shortBadge)) não respondeu: \(reason). Nada foi lido com outra voz. Tente de novo ou troque em Ajustes › Voz.", generation: activeGen)
+                    return
+                }
+                self.remember(mp3Data, for: cacheKey)
+                if let savedURL = AudioBriefStorage.saveAudioData(mp3Data, languageCode: language, ext: "mp3") {
+                    self.lastAudioFileURL = savedURL
+                    if let onSaved {
+                        onSaved(savedURL)
+                    } else if ownerID == nil {
+                        self.onAudioFileSaved?(savedURL)
+                    }
+                }
+                self.playMP3Data(mp3Data, generation: activeGen)
             }
         }
+    }
+
+    /// The reason of a neural failure, in plain Portuguese.
+    nonisolated static func plainReason(_ error: Error?) -> String {
+        switch error as? NeuralVoiceError {
+        case .edgeTTSUnavailable: return "o programa edge-tts não está neste Mac (instale com brew install uv)"
+        case .missingOpenAIAPIKey: return "falta a chave da OpenAI"
+        case .emptyAudio: return "o áudio veio vazio"
+        case .synthesisFailed(let detail): return "erro \(detail)"
+        case .cancelled: return "a leitura foi cancelada"
+        case .none: return error.map { $0.localizedDescription } ?? "sem resposta"
+        }
+    }
+
+    private func remember(_ data: Data, for key: String) {
+        audioCache.removeAll { $0.key == key }
+        audioCache.append((key, data))
+        if audioCache.count > Self.audioCacheLimit { audioCache.removeFirst(audioCache.count - Self.audioCacheLimit) }
+    }
+
+    /// Ends the request with a visible reason. Nothing is read with another voice.
+    private func fail(_ message: String, generation failedGen: UInt64) {
+        guard failedGen == generation else { return }
+        let priorOwner = activeOwnerID
+        lastError = message
+        state = .idle
+        progress = 0.0
+        activeCharacterRange = nil
+        activeOwnerID = nil
+        finishPending(.failed(message))
+        onPlaybackDidIdle?(priorOwner)
+    }
+
+    private func finishPending(_ outcome: MiniBoxVoiceOutcome, generation finishedGen: UInt64? = nil) {
+        guard let pending = pendingCompletion else { return }
+        if let finishedGen, pending.generation != finishedGen { return }
+        pendingCompletion = nil
+        pending.done(outcome)
     }
 
     public func togglePlayPause() {
@@ -317,6 +392,7 @@ public final class SpeechEngine {
         generation &+= 1
         activeOwnerID = nil
         cancelActivePlaybackOnly()
+        finishPending(.cancelled)
         state = .idle
         progress = 0.0
         activeCharacterRange = nil
@@ -402,6 +478,7 @@ public final class SpeechEngine {
 
     private func playMP3Data(_ data: Data, generation activeGen: UInt64) {
         guard generation == activeGen else { return }
+        lastError = nil
         do {
             let player = try AVAudioPlayer(data: data)
             audioPlayerDelegate.register(player: player, generation: activeGen)
@@ -411,17 +488,19 @@ public final class SpeechEngine {
             player.prepareToPlay()
             audioPlayer = player
             progress = 0.0
-            if player.play() {
+            if Self.isSilencedForTests {
+                // Tests never reach the speakers: the request ends at once.
+                audioPlayerDelegate.unregister(player: player)
+                handleAudioPlayerFinished(generation: activeGen)
+            } else if player.play() {
                 state = .speaking
                 startProgressTimer()
             } else {
                 audioPlayerDelegate.unregister(player: player)
-                lastFallbackNotice = "Audio player could not start — using macOS voice"
-                speakWithMacOSNative(text: currentText, language: currentLanguage, preferredIdentifier: nil, generation: activeGen)
+                fail("O som do Mac não começou a tocar. Nada foi lido com outra voz. Tente de novo.", generation: activeGen)
             }
         } catch {
-            lastFallbackNotice = "Could not decode neural audio — using macOS voice"
-            speakWithMacOSNative(text: currentText, language: currentLanguage, preferredIdentifier: nil, generation: activeGen)
+            fail("O áudio da voz \(activeVoiceName) veio corrompido. Nada foi lido com outra voz. Tente de novo.", generation: activeGen)
         }
     }
 
@@ -437,6 +516,7 @@ public final class SpeechEngine {
         )
         activeVoiceName = voice?.name ?? "System Voice"
         activeVoiceQuality = voice.map(Self.qualityLabel(for:)) ?? "macOS"
+        macVoiceUseCount += 1
 
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
@@ -447,12 +527,7 @@ public final class SpeechEngine {
         utterance.postUtteranceDelay = 0.05
 
         state = .speaking
-        let env = ProcessInfo.processInfo.environment
-        let isRunningTests = env["XCTestConfigurationFilePath"] != nil
-            || env["SWIFT_TESTING_ENABLED"] != nil
-            || ProcessInfo.processInfo.processName.localizedCaseInsensitiveContains("xctest")
-            || ProcessInfo.processInfo.processName.localizedCaseInsensitiveContains("testing-helper")
-        if !isRunningTests {
+        if !Self.isSilencedForTests {
             synthesizer.speak(utterance)
         }
     }
@@ -483,6 +558,7 @@ public final class SpeechEngine {
         progress = 1.0
         state = .idle
         activeOwnerID = nil
+        finishPending(.finished, generation: eventGen)
         onPlaybackDidIdle?(priorOwner)
     }
 
@@ -619,12 +695,14 @@ public final class SpeechEngine {
             activeCharacterRange = nil
             state = .idle
             activeOwnerID = nil
+            finishPending(.finished, generation: event.generation)
             onPlaybackDidIdle?(priorOwner)
         case .cancelled:
             let priorOwner = activeOwnerID
             activeCharacterRange = nil
             state = .idle
             activeOwnerID = nil
+            finishPending(.cancelled, generation: event.generation)
             onPlaybackDidIdle?(priorOwner)
         }
     }

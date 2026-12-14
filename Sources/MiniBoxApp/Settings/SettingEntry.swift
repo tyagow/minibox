@@ -2,12 +2,12 @@ import Foundation
 import MiniBoxCore
 import SwiftUI
 
-/// The nine places of Settings, in the order of the list.
+/// The ten places of Settings, in the order of the list.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case ai, agents, radar, chat
+    case ai, agents, radar, chat, voice
     case snapshot, shortcuts, permissions, display, advanced
 
-    static let veto: [Self] = [.ai, .agents, .radar, .chat]
+    static let veto: [Self] = [.ai, .agents, .radar, .chat, .voice]
     static let miniBox: [Self] = [.snapshot, .shortcuts, .permissions, .display, .advanced]
 
     var id: String { rawValue }
@@ -17,7 +17,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .ai: "IA"
         case .agents: "Agentes"
         case .radar: "Radar"
-        case .chat: "Chat e voz"
+        case .chat: "Chat"
+        case .voice: "Voz"
         case .snapshot: "SnapShot"
         case .shortcuts: "Atalhos"
         case .permissions: "Permissões"
@@ -32,6 +33,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .agents: "link"
         case .radar: "dot.radiowaves.left.and.right"
         case .chat: "bubble.left.fill"
+        case .voice: "waveform"
         case .snapshot: "camera.viewfinder"
         case .shortcuts: "keyboard"
         case .permissions: "hand.raised"
