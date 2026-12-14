@@ -154,6 +154,25 @@ struct TickerHUDWindowTests {
         }
     }
 
+    @Test func focusKeysOnlyOpenThePreviewAndLeaveCommandsAlone() throws {
+        try isolated { hud, defaults in
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            main.present(.focus)
+            let deck = TickerFocusDeck(controller: main, palette: .init(accent: TickerTheme.radar), items: [])
+            #expect(deck.handlePreviewKey(.return) == .ignored)
+            let item = try #require(hud.store.post(text: "Publicar?", interaction: .init(actions: [.init(id: "yes", label: "Sim")])))
+            main.focusPreviewID = item.id
+            main.openCommand()
+            #expect(deck.handlePreviewKey(.return) == .ignored)
+            #expect(deck.handlePreviewKey(.escape) == .ignored)
+            main.closeCommand()
+            #expect(deck.handlePreviewKey(.escape) == .handled)
+            #expect(main.focusPreviewID == nil && main.state.selectedItemID == nil)
+            #expect(deck.handlePreviewKey(.return) == .handled)
+            #expect(main.state.selectedItemID == item.id && hud.store.pendingActionItems.first?.id == item.id)
+        }
+    }
+
     @Test func restingGlassRowHasNoToolIcons() throws {
         try isolated { hud, _ in
             let item = try #require(hud.store.post(text: "Informe"))

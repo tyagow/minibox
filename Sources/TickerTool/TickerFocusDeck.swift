@@ -72,6 +72,25 @@ struct TickerFocusDeck: View {
         .onChange(of: controller.commandOpen, initial: true) { _, open in navigating = !open }
         .onKeyPress(.leftArrow) { move(order, by: 1) }
         .onKeyPress(.rightArrow) { move(order, by: -1) }
+        .onKeyPress(keys: [.return, .escape], phases: .down) { press in
+            guard navigating, press.modifiers.isEmpty else { return .ignored }
+            return handlePreviewKey(press.key)
+        }
+    }
+
+    // Return opens the reading. Only an explicit choice inside the card may send a reply.
+    func handlePreviewKey(_ key: KeyEquivalent) -> KeyPress.Result {
+        guard !controller.commandOpen, controller.state.selectedItemID == nil else { return .ignored }
+        switch key {
+        case .return:
+            guard let item = controller.focusOrder.item(at: 0) else { return .ignored }
+            controller.open(item)
+        case .escape:
+            guard controller.focusPreviewID != nil else { return .ignored }
+            controller.focusPreviewID = nil
+        default: return .ignored
+        }
+        return .handled
     }
 
     private func move(_ order: TickerFocusOrder, by step: Int) -> KeyPress.Result {

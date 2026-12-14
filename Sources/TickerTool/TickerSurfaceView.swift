@@ -904,6 +904,7 @@ private struct TickerSurfaceContent: View {
             if inShell {
                 HStack(spacing: metrics.space(4)) {
                     TickerRadarChrome.backButton(controller)
+                        .keyboardShortcut(deck && !controller.hasUnsavedUserDraft ? .cancelAction : nil)
                     Spacer()
                     HStack(spacing: 5) { cardTools }
                         .padding(.horizontal, 7).padding(.vertical, 2)
