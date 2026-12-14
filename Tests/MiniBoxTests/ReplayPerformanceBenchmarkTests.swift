@@ -473,12 +473,14 @@ struct ReplayPerformanceBenchmarkTests {
             let diskBytesPerMin: Double
             let logicalWriteBytesPerMin: Double
             let wakeupsPerSimSec: Double
+            let keyframeIndexKB: Double
         }
 
         let trials = 3
         let totalFrames = Double(ticksPerDisplay * prepared.count) // 720
         var mainRuns: [MainRunMetrics] = []
         var lastSegments: [ReplaySegment] = []
+        var lastStore: ReplayRingBufferStore?
 
         for trial in 0..<trials {
             let mainStoreRoot = tempRoot.appendingPathComponent("main-120s-\(trial)")
@@ -541,7 +543,9 @@ struct ReplayPerformanceBenchmarkTests {
             let postMainCpuUs = ReplayBenchProbes.threadCpuUs(mainThreadPort)
             let tSnap = telemetry.snapshot()
             lastSegments = await store.segments()
+            lastStore = store
             let totalDiskBytes = await store.bytesOnDisk
+            let indexBytes = ReplayKeyframeIndex.shared.bytesIndexed(under: mainStoreRoot)
             let sortedEnc = tSnap.encodeLatenciesNs.sorted()
 
             mainRuns.append(MainRunMetrics(
@@ -567,9 +571,11 @@ struct ReplayPerformanceBenchmarkTests {
                 allocKBPerFrame: Double(allocBytes) / 1024.0 / totalFrames,
                 diskBytesPerMin: Double(totalDiskBytes) / (Double(durationSeconds) / 60.0),
                 logicalWriteBytesPerMin: Double(postSnap.logicalWritesBytes &- preSnap.logicalWritesBytes) / (Double(durationSeconds) / 60.0),
-                wakeupsPerSimSec: Double(postSnap.totalWakeups &- preSnap.totalWakeups) / Double(durationSeconds)
+                wakeupsPerSimSec: Double(postSnap.totalWakeups &- preSnap.totalWakeups) / Double(durationSeconds),
+                keyframeIndexKB: Double(indexBytes) / 1024.0
             ))
             if trial < trials - 1 {
+                try? await store.clear()
                 try? FileManager.default.removeItem(at: mainStoreRoot)
             }
         }
@@ -594,6 +600,7 @@ struct ReplayPerformanceBenchmarkTests {
         let diskBytesPerMin = Self.medianDouble(mainRuns.map(\.diskBytesPerMin))
         let logicalWriteBytesPerMin = Self.medianDouble(mainRuns.map(\.logicalWriteBytesPerMin))
         let wakeupsPerSimSec = Self.medianDouble(mainRuns.map(\.wakeupsPerSimSec))
+        let keyframeIndexKB = Self.medianDouble(mainRuns.map(\.keyframeIndexKB))
         let repRun = mainRuns[trials / 2]
 
         // =========================================================================
@@ -648,6 +655,7 @@ struct ReplayPerformanceBenchmarkTests {
             activeDiskList.append(Double(await activeStore.bytesOnDisk) / 0.5)
             activeEncP50List.append(Self.percentile(activeEncSorted, 0.50) / 1_000_000.0)
             activeEncP95List.append(Self.percentile(activeEncSorted, 0.95) / 1_000_000.0)
+            try? await activeStore.clear()
             try? FileManager.default.removeItem(at: activeRoot)
         }
         let activeCpuUsPerFrame = Self.medianDouble(activeCpuList)
@@ -693,6 +701,7 @@ struct ReplayPerformanceBenchmarkTests {
             let postPaced = ReplayBenchProbes.snapshotProcess()
             let pacedWallSec = max(0.1, Double(postPaced.uptimeNs &- prePaced.uptimeNs) / 1_000_000_000.0)
             pacedWakeupsList.append(Double(postPaced.totalWakeups &- prePaced.totalWakeups) / pacedWallSec)
+            try? await pacedStore.clear()
             try? FileManager.default.removeItem(at: pacedRoot)
         }
         let pacedWakeupsPerSec = Self.medianDouble(pacedWakeupsList)
@@ -787,6 +796,11 @@ struct ReplayPerformanceBenchmarkTests {
         let sweepP50Ms = Self.medianDouble(sweepP50List)
         let sweepP95Ms = Self.medianDouble(sweepP95List)
 
+        // Clean up the last trial's store & in-memory keyframe index now that scrub benchmarks finished.
+        if let lastStore {
+            try? await lastStore.clear()
+        }
+
         // =========================================================================
         // 5. PRINT STRUCTURED BENCHMARK REPORT (3x MEDIAN)
         // =========================================================================
@@ -805,6 +819,7 @@ struct ReplayPerformanceBenchmarkTests {
         Encode latency p50/p95: \(Self.fmt(encodeP50Ms, 2)) ms / \(Self.fmt(encodeP95Ms, 2)) ms (under load)
         RSS steady / peak:      \(Self.fmt(steadyRssMB, 1)) MB / \(Self.fmt(peakRssMB, 1)) MB
         Footprint pre/std/peak: \(Self.fmt(baselineFootprintMB, 1)) MB / \(Self.fmt(steadyFootprintMB, 1)) MB / \(Self.fmt(peakFootprintMB, 1)) MB (delta peak: +\(Self.fmt(max(0, peakFootprintMB - baselineFootprintMB), 1)) MB)
+        Keyframe index RAM:     \(Self.fmt(keyframeIndexKB, 1)) KB (\(Self.fmt(keyframeIndexKB / 1024.0, 2)) MB)
         Allocations / frame:    \(Self.fmt(allocsPerFrame, 1)) allocs (\(Self.fmt(allocKBPerFrame, 1)) KB/frame)
         Disk bytes / minute:    \(Self.fmt(diskBytesPerMin / 1024.0, 1)) KB/min (\(Self.fmt(diskBytesPerMin / (1024.0 * 1024.0), 2)) MB/min) | logical writes: \(Self.fmt(logicalWriteBytesPerMin / 1024.0, 1)) KB/min
         Wakeups / second:       \(Self.fmt(wakeupsPerSimSec, 2)) /sim-s  |  \(Self.fmt(pacedWakeupsPerSec, 2)) /real-s (3s paced, under load)

@@ -137,6 +137,7 @@ actor ReplayRingBufferStore {
     }
 
     func publish(tempURL: URL, displayID: String, start: Date, end: Date, generation: Int,
+                 keyframes: [ReplayIndexedKeyframe] = [],
                  telemetry: ReplayPipelineTelemetry? = nil) throws {
         let cpuStart = telemetry != nil ? ReplayPipelineTelemetry.threadCpuNowNs() : 0
         defer {
@@ -154,6 +155,9 @@ actor ReplayRingBufferStore {
         try Self.chmodFast(tempURL, mode: 0o600)
         let size = Self.fileSizeFast(tempURL) ?? 0
         try Self.renameFast(from: tempURL, to: url, fallback: files)
+        if !keyframes.isEmpty {
+            ReplayKeyframeIndex.shared.store(keyframes: keyframes, for: url)
+        }
         insert(.init(id: id, displayID: displayID, url: url, start: start, end: end, bytes: size))
         try evict(retentionMinutes: minutes)
     }
@@ -166,6 +170,7 @@ actor ReplayRingBufferStore {
         var evictedAny = false
 
         while ringHead < ring.count, let oldest = ring[ringHead], oldest.end <= cutoff {
+            ReplayKeyframeIndex.shared.remove(url: oldest.url)
             try Self.unlinkFast(oldest.url)
             ring[ringHead] = nil
             ringHead += 1
@@ -190,6 +195,7 @@ actor ReplayRingBufferStore {
     func clear() throws {
         generation += 1
         preparedDisplays.removeAll()
+        ReplayKeyframeIndex.shared.removeAll(under: baseURL)
         if files.fileExists(atPath: baseURL.path) { try files.removeItem(at: baseURL) }
         indexRevision += 1
         ring.removeAll()

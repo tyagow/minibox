@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import CoreMedia
 import Darwin
 import VideoToolbox
 import os
@@ -30,6 +31,7 @@ final class ReplaySegmentWriter: @unchecked Sendable {
     private var lastFrameDate: Date
     private var frameCount = 0
     private var writeFailed: Error?
+    private(set) var keyframes: [ReplayIndexedKeyframe] = []
 
     var hasFrames: Bool { frameCount > 0 }
     var effectiveEnd: Date { lastFrameDate }
@@ -90,11 +92,40 @@ final class ReplaySegmentWriter: @unchecked Sendable {
             writeFailed = err
             throw err
         }
+        if let firstPTS, Self.isSyncSample(sample) {
+            let rawOffset = (pts - firstPTS).seconds
+            let offset = rawOffset.isFinite ? max(0, rawOffset) : 0
+            // Keep keyframe index compact: always index t=0 and keyframes spaced >= 3s apart.
+            if keyframes.isEmpty || (offset - keyframes[keyframes.count - 1].offsetSeconds) >= 3.0 {
+                let sampleBytes = CMSampleBufferGetTotalSampleSize(sample)
+                keyframes.append(ReplayIndexedKeyframe(
+                    offsetSeconds: offset,
+                    sample: sample,
+                    byteSize: sampleBytes
+                ))
+            }
+        }
         if pts > lastPTS { lastPTS = pts }
         frameCount += 1
         if let telemetry {
             telemetry.recordWrite(cpuNs: ReplayPipelineTelemetry.threadCpuNowNs() &- writeCpuStart)
         }
+    }
+
+    private nonisolated(unsafe) static let notSyncKeyCF: CFString = kCMSampleAttachmentKey_NotSync
+
+    private static func isSyncSample(_ sample: CMSampleBuffer) -> Bool {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false),
+              CFArrayGetCount(attachments) > 0,
+              let rawDict = CFArrayGetValueAtIndex(attachments, 0) else {
+            return true
+        }
+        let dict = Unmanaged<CFDictionary>.fromOpaque(rawDict).takeUnretainedValue()
+        guard let rawNotSync = CFDictionaryGetValue(dict, Unmanaged.passUnretained(notSyncKeyCF).toOpaque()) else {
+            return true
+        }
+        let cfBool = Unmanaged<CFBoolean>.fromOpaque(rawNotSync).takeUnretainedValue()
+        return !CFBooleanGetValue(cfBool)
     }
 
     func finish(end: Date, telemetry: ReplayPipelineTelemetry? = nil) async throws {

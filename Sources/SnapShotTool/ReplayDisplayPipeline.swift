@@ -334,7 +334,8 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
                 try await pending?.value
                 try await current.finish(end: end, telemetry: telemetry)
                 try await store.publish(tempURL: current.url, displayID: display.id, start: current.start,
-                                        end: end, generation: generation, telemetry: telemetry)
+                                        end: end, generation: generation, keyframes: current.keyframes,
+                                        telemetry: telemetry)
             } catch {
                 try? FileManager.default.removeItem(at: current.url)
                 failed(error)
