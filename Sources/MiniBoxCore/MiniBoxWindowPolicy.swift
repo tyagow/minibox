@@ -138,7 +138,8 @@ public final class MiniBoxWindowPolicy: NSObject {
     }
 
     private func settle(_ window: NSWindow) {
-        guard !restoring, window.isVisible, !window.inLiveResize, !window.styleMask.contains(.fullScreen),
+        // A window entirely off every monitor has no screen; opening it recovers it. Only half-off windows slide back.
+        guard !restoring, window.isVisible, window.screen != nil, !window.inLiveResize, !window.styleMask.contains(.fullScreen),
               !window.isMiniaturized, NSEvent.pressedMouseButtons == 0,
               let placement = windows.object(forKey: window), placement.apply == nil,
               !Self.isWhole(window.frame, on: NSScreen.screens.map(\.visibleFrame)) else { return }
