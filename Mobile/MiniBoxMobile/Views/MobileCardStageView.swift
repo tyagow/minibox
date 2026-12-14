@@ -24,7 +24,7 @@ struct MobileCardStageView: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
+        VStack(alignment: .leading, spacing: layout == .phone ? 8 : 17) {
             if layout == .phone {
                 let reading = MobileCardReading(card: card, evidence: store.evidence[card.id])
                 phoneHeader(reading)
@@ -61,7 +61,7 @@ struct MobileCardStageView: View {
             if let mock = card.visualMock {
                 MobileVisualMockDeckView(card: card, mock: mock)
             }
-            MobileConversationHistory(cardID: card.id)
+            MobileConversationHistory(cardID: card.id, preview: layout == .phone)
             if let receipt = store.receipts[card.id] ?? card.receiptPhase {
                 MobileReceiptTrack(phase: receipt)
             }
@@ -74,16 +74,27 @@ struct MobileCardStageView: View {
 
     private func phoneHeader(_ reading: MobileCardReading) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            MobileSourceLine(card: card)
-            Text(card.title).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 6) {
+                MobileSourceLine(card: card)
+                Spacer(minLength: 0)
+                Button {
+                    onProof(MobileProofFocus(cardID: card.id, spans: []))
+                } label: {
+                    Text("Ler tudo").font(.footnote.weight(.semibold)).foregroundStyle(Dusk.mint)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .fixedSize()
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            Text(reading.headline).lineLimit(2).minimumScaleFactor(0.68).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
             if !reading.summary.isEmpty {
                 HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: "sparkles").foregroundStyle(Dusk.amber)
-                    Text(reading.summary).font(.subheadline).foregroundStyle(Dusk.secondary)
+                    Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(Dusk.amber)
+                    Text(reading.summary).lineLimit(3).font(.subheadline).foregroundStyle(Dusk.secondary)
                 }
             }
             if let warning = reading.warning {
-                Text(warning).foregroundStyle(Dusk.gold).font(.subheadline.bold())
+                Text(warning).lineLimit(2).foregroundStyle(Dusk.gold).font(.subheadline.bold())
             }
             if !reading.metrics.isEmpty {
                 MobileMetricStrip(facts: reading.metrics).padding(.vertical, 4)
@@ -103,11 +114,11 @@ struct MobileCardStageView: View {
                                                          : AnyLayout(HStackLayout(spacing: 8))
                     layout {
                         HStack(spacing: 7) {
-                            Image(systemName: row.symbol).foregroundStyle(Dusk.muted).frame(width: 18)
+                            Image(systemName: row.symbol).font(.system(size: 15)).foregroundStyle(Dusk.muted).frame(width: 18)
                             Text(row.label).font(.footnote.weight(.semibold))
                         }
                         .frame(width: type.isAccessibilitySize ? nil : 122, alignment: .leading)
-                        Text(row.value).font(.caption).foregroundStyle(Dusk.secondary)
+                        Text(row.value).lineLimit(3).font(.caption).foregroundStyle(Dusk.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, 10)
@@ -265,7 +276,26 @@ struct MobileProofSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let evidence = store.evidence[card.id] {
+                if spans.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            let evidence = store.evidence[card.id]
+                            MobileSourceLine(card: card)
+                            let body = evidence?.body ?? card.summary ?? card.title
+                            if body != card.title {
+                                MobileMarkdown(card.title).font(.title2.bold())
+                            }
+                            MobileMarkdown(body)
+                            if evidence == nil {
+                                Text("O texto completo ainda não chegou do Mac.").foregroundStyle(Dusk.muted)
+                            }
+                            MobileConversationHistory(cardID: card.id)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(20)
+                    }
+                    .background(MobileDusk())
+                } else if let evidence = store.evidence[card.id] {
                     content(evidence)
                 } else {
                     ContentUnavailableView("Prova indisponível offline",
@@ -274,7 +304,7 @@ struct MobileProofSheet: View {
                 }
             }
             .background(MobileObsidian.canvas)
-            .navigationTitle("Prova")
+            .navigationTitle(spans.isEmpty ? "Texto completo" : "Prova")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -282,7 +312,8 @@ struct MobileProofSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .tint(.white)
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(MobileObsidian.canvas)
     }

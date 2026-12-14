@@ -380,10 +380,10 @@ public enum MobileAudioBrief {
 // MARK: - Status line
 
 public enum MobileStatusLine {
-    /// "1 decisão · 6 ativos". Unknown activity says "sem sinal" (plan §1, Z0).
+    /// The Mac can omit the active agent count even on a healthy connection.
     public static func text(pendingDecisions: Int, activeAgents: Int?) -> String {
         let decisions = pendingDecisions == 1 ? "1 decisão" : "\(pendingDecisions) decisões"
-        guard let activeAgents else { return "\(decisions) · sem sinal" }
+        guard let activeAgents else { return decisions }
         let agents = activeAgents == 1 ? "1 ativo" : "\(activeAgents) ativos"
         return "\(decisions) · \(agents)"
     }
@@ -392,7 +392,7 @@ public enum MobileStatusLine {
     public static func age(from date: Date, now: Date) -> String {
         let seconds = max(0, now.timeIntervalSince(date))
         switch seconds {
-        case ..<45: return "agora"
+        case ..<60: return "agora"
         case ..<3_600: return "\(Int(seconds / 60)) min"
         case ..<86_400: return "\(Int(seconds / 3_600)) h"
         default: return "\(Int(seconds / 86_400)) d"

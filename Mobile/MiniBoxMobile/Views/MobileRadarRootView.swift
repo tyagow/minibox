@@ -20,7 +20,7 @@ struct MobileRadarRootView: View {
                 MobilePhoneRadarView(brief: brief)
             }
         }
-        .overlay(alignment: .top) { MobileBanner() }
+        .safeAreaInset(edge: .top) { MobileBanner() }
         .onChange(of: store.selectedID) { _, _ in brief.stop() }
     }
 }
@@ -91,15 +91,12 @@ struct MobilePhoneRadarView: View {
             } else {
                 VStack(spacing: 6) {
                     if focus {
-                        HStack {
-                            Text("Veto").font(.headline)
-                            Spacer()
-                            modePicker
-                        }
                         if let card = store.selectedCard {
                             focusControls(card, cards)
                             detail(card).id(card.id)
                         } else {
+                            modePicker
+                            MobileConnectionNotice()
                             MobileEmptyRadar()
                         }
                     } else {
@@ -113,6 +110,7 @@ struct MobilePhoneRadarView: View {
             }
         }
         .foregroundStyle(.white)
+        .tint(.white)
         .padding(.bottom, 5)
         .background(MobileDusk())
         .buttonStyle(.plain)
@@ -130,7 +128,13 @@ struct MobilePhoneRadarView: View {
             guard store.fixtureMode else { return }
             switch MobileRadarFixtures.screen {
             case "focus": focus = true
-            case "card": opened = cards.first?.id
+            case "card", "long": opened = cards.first?.id
+            case "chat": chatCard = cards.first
+            case "markdown":
+                if let first = cards.first {
+                    opened = first.id
+                    proof = MobileProofFocus(cardID: first.id, spans: [])
+                }
             default: break
             }
         }
@@ -143,6 +147,7 @@ struct MobilePhoneRadarView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 heading
+                MobileConnectionNotice()
                 if searching {
                     TextField("Buscar no Radar", text: $query)
                         .padding(12).duskGlass()
@@ -172,7 +177,7 @@ struct MobilePhoneRadarView: View {
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { store.requestRefresh() }
+        .refreshable { if store.connection == .live { store.requestRefresh() } else { store.activate() } }
     }
 
     private var heading: some View {
@@ -186,17 +191,18 @@ struct MobilePhoneRadarView: View {
                         Text("V").font(.title3.weight(.medium)).frame(width: 30, height: 30).duskGlass(radius: 10)
                         Text("Veto").font(.headline)
                     }
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Veto, fila e ajustes")
                 Spacer()
-                if store.connection != .live { MobileFreshnessPill() }
+                if store.connection == .live { MobileFreshnessPill() }
                 Button {
                     withAnimation(animation) { focus = false; searching.toggle(); query = "" }
                 } label: {
                     circleIcon(searching ? "xmark" : "magnifyingglass")
                 }.accessibilityLabel(searching ? "Fechar busca" : "Buscar")
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             HStack(spacing: 8) {
                 Text("Radar").font(.title.bold())
                 badge(store.pendingDecisionCount())
@@ -214,18 +220,20 @@ struct MobilePhoneRadarView: View {
                     Text(value ? "Foco" : "Lista")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(focus == value ? Dusk.navy : .white)
-                        .frame(minWidth: 80, minHeight: 25)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 80, minHeight: 38)
                         .background {
                             if focus == value {
                                 Capsule().fill(Dusk.pearl)
                                     .matchedGeometryEffect(id: "mode", in: geometry, properties: reduceMotion ? [] : .frame)
                             }
                         }
-                        .contentShape(Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }.accessibilityAddTraits(focus == value ? .isSelected : [])
             }
         }
-        .padding(3).duskGlass(radius: 24, tint: .white.opacity(0.07))
+        .padding(.horizontal, 3).duskGlass(radius: 24, tint: .white.opacity(0.07))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private func badge(_ count: Int) -> some View {
@@ -242,12 +250,13 @@ struct MobilePhoneRadarView: View {
                 withAnimation(animation) { expanded.wrappedValue.toggle() }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "chevron.right").font(.footnote.bold())
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold))
                         .rotationEffect(.degrees(shown ? 90 : 0)).frame(width: 14)
                     Text(title).font(.headline)
                     if let count { badge(count) }
                 }
-                .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 .contentShape(Rectangle())
             }
             .disabled(!query.isEmpty)
@@ -281,14 +290,19 @@ struct MobilePhoneRadarView: View {
     }
 
     private func detail(_ card: MobileRadarCard) -> some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 10) {
             ScrollView {
+                MobileConnectionNotice().padding(.horizontal, 15)
+                if focus, store.connection == .live {
+                    MobileFreshnessPill().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18)
+                }
                 MobileCardStageView(card: card, layout: .phone, onProof: { proof = $0 })
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
             if card.isAnswerable(at: .now), card.visualMock == nil, card.decisionSheet != nil || !card.actions.isEmpty {
-                MobileReviewButtons(card: card) { review(card, $0) }.padding(.horizontal, 12)
+                MobileReviewButtons(card: card) { review(card, $0) }
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2).padding(.horizontal, 12)
             }
             MobileComposer(card: card, brief: brief)
                 .padding(.horizontal, 9).padding(.bottom, 14)
@@ -298,31 +312,37 @@ struct MobilePhoneRadarView: View {
     }
 
     private func navigation(_ card: MobileRadarCard) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 5) {
             Button {
                 withAnimation(animation) { opened = nil }
                 brief.stop()
             } label: {
                 Label("Veto", systemImage: "chevron.left").font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44).padding(.horizontal, 6)
+                    .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6).contentShape(Rectangle())
             }
             Spacer()
-            if store.connection != .live { MobileFreshnessPill() }
+            if store.connection == .live { MobileFreshnessPill() }
             tools(card)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private func focusControls(_ card: MobileRadarCard, _ cards: [MobileRadarCard]) -> some View {
         let index = cards.firstIndex(of: card) ?? 0
-        return HStack {
+        return HStack(spacing: 3) {
+            Button { withAnimation(animation) { focus = false } } label: {
+                circleIcon("list.bullet")
+            }.accessibilityLabel("Voltar à lista")
+            Spacer(minLength: 0)
             Button { store.selectedID = cards[index - 1].id } label: { circleIcon("chevron.left") }
                 .disabled(index == 0).accessibilityLabel("Anterior")
-            Text("\(index + 1) de \(cards.count)").font(.subheadline)
+            Text("\(index + 1) de \(cards.count)").font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
             Button { store.selectedID = cards[index + 1].id } label: { circleIcon("chevron.right") }
                 .disabled(index + 1 >= cards.count).accessibilityLabel("Próxima")
-            Spacer()
+            Spacer(minLength: 0)
             tools(card)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private func tools(_ card: MobileRadarCard) -> some View {
@@ -343,7 +363,9 @@ struct MobilePhoneRadarView: View {
     }
 
     private func circleIcon(_ name: String) -> some View {
-        Image(systemName: name).font(.body.weight(.medium)).frame(width: 34, height: 34).duskGlass()
+        Image(systemName: name).font(.system(size: 17, weight: .semibold))
+            .frame(width: 36, height: 36).duskGlass()
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 }
 
@@ -351,20 +373,50 @@ struct MobileFreshnessPill: View {
     @Environment(MobileRadarStore.self) private var store
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            let age = store.lastAppliedAt.map { MobileStatusLine.age(from: $0, now: context.date) } ?? "sem leitura"
-            switch store.connection {
-            case .live:
-                MobilePill("Ao vivo · \(age)", systemImage: "dot.radiowaves.left.and.right", role: .positive)
-            case .reconnecting:
-                MobilePill("Reconectando", systemImage: "arrow.triangle.2.circlepath", role: .warning)
-            case .offline:
-                MobilePill("Offline · \(age)", systemImage: "wifi.slash", role: .warning)
-            case .unauthorized, .unpaired:
-                MobilePill("Sem acesso", systemImage: "lock", role: .destructive)
+        HStack(spacing: 6) {
+            Circle().fill(store.connection == .live ? Dusk.mint : Dusk.gold).frame(width: 6, height: 6)
+            Text(store.connection.label).font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(Dusk.navy.opacity(0.6), in: Capsule())
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct MobileConnectionNotice: View {
+    @Environment(MobileRadarStore.self) private var store
+
+    var body: some View {
+        if store.connection != .live {
+            VStack(alignment: .leading, spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    HStack { MobileFreshnessPill(); Spacer(); age }
+                    VStack(alignment: .leading, spacing: 6) { MobileFreshnessPill(); age }
+                }
+                if case .offline(let error) = store.connection {
+                    Text(error.connectionHint).font(.subheadline).foregroundStyle(Dusk.secondary)
+                    Button("Tentar de novo") { store.activate() }
+                        .buttonStyle(DuskButtonStyle(compact: true))
+                        .frame(minHeight: 44)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .duskGlass()
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        }
+    }
+
+    @ViewBuilder private var age: some View {
+        if let date = store.lastAppliedAt ?? (store.board.cursor.isEmpty ? nil : store.board.serverTime) {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                let value = MobileStatusLine.age(from: date, now: context.date)
+                Text(value == "agora" ? "Atualizado agora" : "Atualizado há \(value)")
+                    .font(.caption).foregroundStyle(Dusk.muted)
             }
         }
-        .accessibilityLabel("Conexão")
     }
 }
 
@@ -426,17 +478,18 @@ struct MobileEmptyRadar: View {
     @Environment(MobileRadarStore.self) private var store
 
     var body: some View {
-        ContentUnavailableView {
-            Label("Nada precisa de você agora", systemImage: "checkmark.circle")
-        } description: {
-            Text(store.connection == .live ? "O Radar avisa quando algo mudar."
-                                           : "Sem conexão com o Mac. Mostrando a última leitura salva.")
-        } actions: {
-            Button("Atualizar") { store.requestRefresh() }
-                .buttonStyle(MobileActionButtonStyle(.secondary))
+        if store.connection == .live {
+            ContentUnavailableView {
+                Label("Nada precisa de você agora", systemImage: "checkmark.circle")
+            } description: {
+                Text("O Radar avisa quando algo mudar.")
+            } actions: {
+                Button("Atualizar") { store.requestRefresh() }
+                    .buttonStyle(DuskButtonStyle())
+            }
+        } else {
+            Spacer()
         }
-        .foregroundStyle(MobileObsidian.ink)
-        .frame(maxHeight: .infinity)
     }
 }
 
@@ -451,7 +504,7 @@ struct MobileDecisionSheetContainer: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-                    Text(card.title).font(.headline).foregroundStyle(MobileObsidian.ink)
+                    Text(MobileCardReading(card: card).headline).lineLimit(2).font(.headline).foregroundStyle(MobileObsidian.ink)
                     Text(card.source).font(.subheadline).foregroundStyle(MobileObsidian.muted)
                     if let sheet = card.decisionSheet {
                         MobileDecisionSheetSection(card: card, sheet: sheet)
@@ -668,7 +721,7 @@ struct MobileQueueList: View {
         }
         .scrollContentBackground(.hidden)
         .background(MobileObsidian.canvas)
-        .refreshable { store.requestRefresh() }
+        .refreshable { if store.connection == .live { store.requestRefresh() } else { store.activate() } }
     }
 
     private func row(_ card: MobileRadarCard) -> some View {
@@ -681,7 +734,7 @@ struct MobileQueueList: View {
                 Spacer()
                 Text(MobileStatusLine.age(from: card.updatedAt, now: .now)).font(.caption).foregroundStyle(MobileObsidian.muted)
             }
-            Text(card.title).font(.subheadline).foregroundStyle(MobileObsidian.ink).lineLimit(2)
+            Text(MobileCardReading(card: card).headline).font(.subheadline).foregroundStyle(MobileObsidian.ink).lineLimit(2)
         }
         .frame(minHeight: MobileObsidian.minTouch)
         .listRowBackground(MobileObsidian.card)

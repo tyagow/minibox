@@ -122,8 +122,7 @@ struct MobileVoiceButton: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(pressing ? MobileObsidian.obsidianInk : MobileObsidian.ink)
                 .frame(maxWidth: .infinity, minHeight: MobileObsidian.minTouch)
-                .background(pressing ? MobileObsidian.ActionRole.primaryMint.surface : MobileObsidian.ActionRole.secondary.surface,
-                            in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.sm, style: .continuous))
+                .duskGlass(tint: pressing ? Dusk.mint : Dusk.navy.opacity(0.48))
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { _ in
@@ -254,6 +253,8 @@ struct MobileQuickChatSheet: View {
     @Environment(MobileRadarStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
+    @State private var settings = false
+    @Environment(\.dynamicTypeSize) private var type
     @State private var answer = ""
     @State private var status: String?
     @State private var streaming: Task<Void, Never>?
@@ -263,41 +264,45 @@ struct MobileQuickChatSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-                    Text("Sobre: \(card.title)")
+                    Text(MobileCardReading(card: card).headline)
                         .font(.subheadline)
-                        .foregroundStyle(MobileObsidian.muted)
-                        .lineLimit(2)
+                        .foregroundStyle(.white)
+                        .lineLimit(2).minimumScaleFactor(0.75)
                     MobileConversationHistory(cardID: card.id)
                     if !store.hasInference {
-                        Label("Pareie sua IA do M5 Max em Ajustes para perguntar. Nenhuma IA na nuvem é usada.",
-                              systemImage: "cpu")
-                            .font(.subheadline)
-                            .foregroundStyle(MobileObsidian.amber)
-                    }
-                    TextField("Perguntar à minha IA", text: $question, axis: .vertical)
-                        .lineLimit(1...5)
-                        .focused($focused)
-                        .padding(MobileObsidian.Spacing.sm)
-                        .frame(minHeight: MobileObsidian.minTouch)
-                        .mobileInsetSurface()
-                        .foregroundStyle(MobileObsidian.ink)
-                        .submitLabel(.send)
-                        .onSubmit(ask)
-                    HStack(spacing: MobileObsidian.Spacing.sm) {
-                        Button(action: ask) {
-                            Label(streaming == nil ? "Perguntar" : "Parar", systemImage: streaming == nil ? "paperplane" : "stop.fill")
-                                .frame(maxWidth: .infinity)
+                        if !question.isEmpty {
+                            Text(question).font(.body).foregroundStyle(.white).textSelection(.enabled)
                         }
-                        .buttonStyle(MobileActionButtonStyle(.primaryMint, fillWidth: true))
-                        .disabled(!store.hasInference || (question.trimmingCharacters(in: .whitespaces).isEmpty && streaming == nil))
-                        Button {
-                            Task { status = await store.semanticLens(instruction: question, for: card.id) ?? "Lente aplicada e verificada." }
-                        } label: {
-                            Label("Virar lente", systemImage: "eye")
-                                .frame(maxWidth: .infinity)
+                        Text("Conecte sua IA nos Ajustes para conversar em privado.")
+                            .font(.subheadline).foregroundStyle(Dusk.secondary)
+                        Button("Abrir Ajustes") { settings = true }.buttonStyle(DuskButtonStyle(primary: true))
+                    } else {
+                        TextField("Perguntar à minha IA", text: $question, axis: .vertical)
+                            .lineLimit(1...5)
+                            .focused($focused)
+                            .padding(MobileObsidian.Spacing.sm)
+                            .frame(minHeight: MobileObsidian.minTouch)
+                            .duskGlass()
+                            .foregroundStyle(MobileObsidian.ink)
+                            .submitLabel(.send)
+                            .onSubmit(ask)
+                        let layout = type >= .xxLarge ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+                        layout {
+                            Button(action: ask) {
+                                Label(streaming == nil ? "Perguntar" : "Parar", systemImage: streaming == nil ? "paperplane" : "stop.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(DuskButtonStyle(primary: true))
+                            .disabled(question.trimmingCharacters(in: .whitespaces).isEmpty && streaming == nil)
+                            Button {
+                                Task { status = await store.semanticLens(instruction: question, for: card.id) ?? "Lente aplicada e verificada." }
+                            } label: {
+                                Label("Mudar lente", systemImage: "eye")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(DuskButtonStyle())
+                            .disabled(question.isEmpty || streaming != nil)
                         }
-                        .buttonStyle(MobileActionButtonStyle(.secondary, fillWidth: true))
-                        .disabled(!store.hasInference || question.isEmpty || streaming != nil)
                     }
                     MobileVoiceButton(pinMode: false, brief: nil) { intent in
                         switch intent {
@@ -313,7 +318,7 @@ struct MobileQuickChatSheet: View {
                     if !answer.isEmpty {
                         VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
                             MobilePill("Inferido · sua IA", systemImage: "cpu", role: .warning)
-                            Text(answer)
+                            MobileMarkdown(answer)
                                 .font(.body)
                                 .foregroundStyle(MobileObsidian.ink)
                                 .textSelection(.enabled)
@@ -328,18 +333,20 @@ struct MobileQuickChatSheet: View {
                 }
                 .padding(MobileObsidian.Spacing.lg)
             }
-            .background(MobileObsidian.canvas)
-            .navigationTitle("Perguntar")
+            .background(MobileDusk())
+            .navigationTitle("Conversa privada")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Fechar") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
+        .tint(.white)
+        .sheet(isPresented: $settings) { MobileSettingsSheet() }
+        .presentationDetents([.large])
         .presentationBackground(MobileObsidian.canvas)
         .onAppear {
             question = initialQuestion
-            focused = initialQuestion.isEmpty
+            focused = store.hasInference && initialQuestion.isEmpty
         }
         .task(id: card.revision) { await store.loadEvidence(for: card) }
         .onDisappear { streaming?.cancel() }
@@ -380,17 +387,18 @@ struct MobileQuickChatSheet: View {
 
 struct MobileConversationHistory: View {
     let cardID: UUID
+    var preview = false
     @Environment(MobileRadarStore.self) private var store
 
     var body: some View {
         let lines = store.conversation(for: cardID)
         if !lines.isEmpty {
             LazyVStack(alignment: .leading, spacing: 11) {
-                ForEach(lines) { line in
+                ForEach(lines.suffix(preview ? 2 : lines.count)) { line in
                     let answer = line.role == "answer"
                     HStack(alignment: .top, spacing: 9) {
                         Image(systemName: answer ? "sparkles" : line.role == "question" ? "person" : "chevron.left.forwardslash.chevron.right")
-                            .font(.subheadline)
+                            .font(.system(size: 14, weight: .semibold))
                             .frame(width: 29, height: 29)
                             .background(.white.opacity(0.065), in: Circle())
                         VStack(alignment: .leading, spacing: 3) {
@@ -399,8 +407,15 @@ struct MobileConversationHistory: View {
                                 Text(MobileStatusLine.age(from: line.timestamp, now: .now))
                                     .font(.caption).foregroundStyle(Dusk.muted)
                             }
-                            Text(line.text).font(.footnote).textSelection(.enabled)
-                                .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            if preview {
+                                Text(MobileCardReading.lines(line.text).first ?? "Ver em Ler tudo")
+                                    .font(.footnote).lineLimit(2)
+                                    .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                            } else {
+                                MobileMarkdown(line.text).font(.subheadline)
+                                    .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -429,11 +444,11 @@ struct MobileComposer: View {
             if case .unavailable(let reason) = voice.state {
                 Text(reason).font(.footnote).foregroundStyle(Dusk.gold)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 Button { target = card } label: {
-                    Image(systemName: "terminal").frame(width: 29, height: 38)
+                    Image(systemName: "terminal").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("Abrir conversa privada")
-                let prompt = compact ? "Pergunte ou responda…" : "Pergunta ou comando…"
+                let prompt = "Pergunte à sua IA…"
                 TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(Dusk.muted))
                     .font(.subheadline).focused($editing).submitLabel(.continue)
                     .onSubmit { target = card }
@@ -449,7 +464,7 @@ struct MobileComposer: View {
                     }
                 } label: {
                     Image(systemName: listening ? "stop.fill" : "mic")
-                        .frame(width: 30, height: 38)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                         .foregroundStyle(listening ? Dusk.amber : Dusk.muted)
                 }.accessibilityLabel(listening ? "Terminar ditado" : "Ditar pergunta")
                 if !compact || !draft.isEmpty {
@@ -457,10 +472,13 @@ struct MobileComposer: View {
                         Image(systemName: "arrow.up").font(.headline)
                             .frame(width: 30, height: 30).foregroundStyle(Dusk.navy)
                             .background(Dusk.mint, in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel("Continuar na conversa privada")
                 }
             }
-            .padding(.leading, 10).padding(.trailing, 9).padding(.vertical, 4)
+            .font(.system(size: 17, weight: .semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.horizontal, 3).padding(.vertical, 2)
             .duskGlass(radius: 24, tint: .white.opacity(0.035))
             .disabled(card == nil)
         }
