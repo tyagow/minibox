@@ -1142,6 +1142,7 @@ struct ChatImageStudioView: View {
     @State private var isDropTargeted = false
     @State private var resizeWidthText = ""
     @FocusState private var promptFocused: Bool
+    @Environment(\.imageStudioHidesDrawerContent) private var hidesDrawerContent
     @FocusState private var renameFocused: Bool
 
     var body: some View {
@@ -1178,7 +1179,8 @@ struct ChatImageStudioView: View {
                     .frame(width: canvas.width, height: canvas.height)
                     .clipped()
                 if drawerWidth > 0, let drawer {
-                    drawerPanel(drawer).frame(width: drawerWidth).transition(.move(edge: .trailing).combined(with: .opacity))
+                    drawerPanel(drawer).frame(width: drawerWidth).studioRegion("drawer")
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -1290,10 +1292,12 @@ struct ChatImageStudioView: View {
             }
             statusPills(layout, hasImage: version != nil)
             header(layout)
+                .studioRegion("header")
                 .frame(width: layout.header.width, height: layout.header.height)
                 .offset(x: layout.header.minX, y: layout.header.minY)
             if let rail = layout.rail {
                 toolRail(height: rail.height)
+                    .studioRegion("rail")
                     .frame(width: rail.width, height: rail.height, alignment: .top)
                     .offset(x: rail.minX, y: rail.minY)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -1313,6 +1317,7 @@ struct ChatImageStudioView: View {
                     .transition(.opacity)
             } else {
                 composer(width: layout.composer.width)
+                    .studioRegion("composer")
                     .frame(width: layout.composer.width, height: layout.composer.height)
                     .offset(x: layout.composer.minX, y: layout.composer.minY)
             }
@@ -1999,8 +2004,13 @@ struct ChatImageStudioView: View {
             }
             .padding(.horizontal, 14).frame(height: 48)
             Rectangle().fill(StudioDusk.hairline).frame(height: 1)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                if hidesDrawerContent { Color.clear } else { content }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Whatever the conversation asks for, it stays inside its column: never over the rail or past the window.
+        .clipShape(RoundedRectangle(cornerRadius: StudioDusk.panelRadius, style: .continuous))
         .studioPanel()
         .padding(12)
     }
@@ -2021,5 +2031,36 @@ private struct GeneratingVeil: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: StudioDusk.cardRadius + 2, style: .continuous))
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Regions, for layout checks
+
+/// Where the Estúdio's parts sit on screen, by name ("rail", "header", "composer", "drawer"). Tests read it to prove
+/// that nothing is drawn over the tools.
+struct ImageStudioRegionsKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+extension View {
+    func studioRegion(_ name: String) -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(key: ImageStudioRegionsKey.self, value: [name: proxy.frame(in: .global)])
+        })
+    }
+}
+
+private struct ImageStudioHidesDrawerContentKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Draws the chat drawer empty: a test compares it with the real drawer to find anything the chat paints outside it.
+    var imageStudioHidesDrawerContent: Bool {
+        get { self[ImageStudioHidesDrawerContentKey.self] }
+        set { self[ImageStudioHidesDrawerContentKey.self] = newValue }
     }
 }

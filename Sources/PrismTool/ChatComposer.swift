@@ -40,7 +40,7 @@ extension ChatView {
         if session.isEphemeral, session.turns.isEmpty { return "Pergunte. Nada desta conversa fica salvo neste Mac." }
         guard session.chatMode == .fast else { return session.chatMode.promise }
         if let folder = session.workspaceDisplayName { return "Pergunte sobre \(folder)…" }
-        return !session.hasSource ? PrismChatMode.fast.promise : "Pergunte sobre o texto…"
+        return !session.hasSource ? PrismChatMode.fast.promise : (session.ingested.hasImage ? "Pergunte sobre a imagem…" : "Pergunte sobre o texto…")
     }
 
     @ViewBuilder
