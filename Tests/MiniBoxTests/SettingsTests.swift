@@ -326,16 +326,38 @@ struct SettingsTests {
         #expect(desk.navigation.entries.first { $0.id == "agents-receive" }?.isProblem == true)
     }
 
-    @Test("Another computer gets its own password, and the server asks for one from then on")
+    @Test("A single short code enrolls a scoped Mac and its credential is revocable")
     func pairs() async throws {
         let desk = SettingsDesk(run: { _, _ in #"{"Self":{"DNSName":"mac-da-sala.exemplo.ts.net."}}"# }), context = desk.context
         let host = try #require(await context.agents.privateNetworkName())
-        #expect(host == "mac-da-sala.exemplo.ts.net")
-        context.pair("Notebook", seesEverything: false, host: host)
-        #expect(context.computers.principals.map(\.name) == ["Notebook"] && context.ticker.requireAuthToken)
-        let id = try #require(context.computers.principals.first?.id)
-        try desk.press("Desligar", in: "computer-\(id)")
-        #expect(context.computers.principals.isEmpty)
+        let store = try #require(context.store)
+        let handler = TickerMCPHandler(store: store, config: context.ticker, principalStore: context.computers)
+        let machines = context.computers
+        let initialAuth = context.ticker.requireAuthToken
+        machines.beginPairing(name: "Notebook", host: host)
+        let offer = try #require(machines.pairing)
+        #expect(!offer.setup.contains(offer.code) && offer.setup.contains(":14789/mcp"))
+        let headers = ["Host": "\(host):14789", "X-Forwarded-Proto": "https"]
+        let body = try JSONEncoder().encode(["code": offer.code])
+        let request = TickerHTTPRequest(method: "POST", path: "/api/v1/pair/mac", headers: headers, body: body)
+        #expect(handler.handle(.init(method: "POST", path: request.path, body: body)).statusCode == 403)
+        let result = handler.handle(request)
+        #expect(result.statusCode == 200)
+        #expect(handler.handle(request).statusCode == 403)
+        let data = try JSONDecoder().decode([String:String].self, from: result.body)
+        let token = try #require(data["token"])
+        #expect(machines.authenticate(bearerToken: token)?.scope == .tickerOnly)
+        #expect(context.ticker.requireAuthToken == initialAuth && machines.principals.first?.lastUsedAt != nil)
+        let id = try #require(machines.principals.first?.id)
+        let auth = headers.merging(["Authorization": "Bearer " + token]) { _, new in new }
+        let instructions = handler.handle(.init(method: "GET", path: "/api/v1/instructions", headers: auth))
+        let text = String(decoding: instructions.body, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/")
+        #expect(text.contains(offer.base + "/mcp") && !text.contains(token))
+        try desk.press("Revogar", in: "computer-\(id)")
+        #expect(machines.authenticate(bearerToken: token) == nil)
+        machines.beginPairing(name: "Expirado", host: host, now: Date().addingTimeInterval(-301))
+        let expired = try #require(machines.pairing)
+        #expect(machines.redeem(code: expired.code, host: host) == nil)
     }
 
     // MARK: Radar, shortcuts and center

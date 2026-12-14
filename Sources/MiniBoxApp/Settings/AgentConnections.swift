@@ -154,12 +154,6 @@ final class AgentConnections {
         return nil
     }
 
-    /// The text the user pastes on the other computer. It has the password of that computer and nothing else does.
-    func pairingGuide(host: String, password: String) -> String {
-        "MINIBOX_TOKEN=\(password)\n\n"
-            + MiniBoxAgentSkillInstaller.remoteTailscalePairingGuide(tailscaleHost: host, serverPort: config.mcpPort)
-    }
-
     nonisolated static let runProgram: Run = { program, arguments in
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let folders = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]

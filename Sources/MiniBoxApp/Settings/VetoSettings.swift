@@ -241,17 +241,17 @@ extension SettingsContext {
     private var computerAccessEntries: [SettingEntry] {
         let group = "Outros computadores"
         let list = computers.principals
-        let state = list.isEmpty ? "Nenhum. As IAs deste Mac continuam funcionando." : "Cada um tem a própria senha. Desligar corta na hora."
+        let state = list.isEmpty ? "Nenhum. As IAs deste Mac continuam funcionando." : "Cada Mac tem acesso próprio. Revogar corta o acesso na hora."
         let pair = SettingEntry(
             id: "agents-pair", pane: .agents, group: group, title: "Computadores com permissão",
             words: "token senha tailscale remoto principal notebook vps parear conectar outro", state: notes["agents-pair"] ?? .plain(state),
-            controls: [.disclose(open: "Conectar outro", close: "Cancelar")]) { [self] in AnyView(PairingForm(context: self)) }
+            controls: [.disclose(open: "Conectar outro Mac", close: "Fechar")]) { [self] in AnyView(PairingForm(context: self)) }
         return [pair] + list.map { computer in
             let used = computer.lastUsedAt.map { "Falou \($0.formatted(.relative(presentation: .named).locale(.ptBR)))" } ?? "Ainda não falou"
             let reach = computer.scope == .fullSuite ? "Radar, Chat e capturas" : "só Radar"
             return .init(id: "computer-\(computer.id)", pane: .agents, group: group, title: computer.name,
                          words: "computador token senha remoto desligar", state: .init(kind: computer.lastUsedAt == nil ? .off : .good, text: "\(used) · \(reach)"),
-                         controls: [.button("Desligar", style: .quiet, help: "A senha dele para de valer agora") { [self] in
+                         controls: [.button("Revogar", style: .quiet, help: "O acesso dele termina agora") { [self] in
                 computers.revokePrincipal(id: computer.id)
                 note("agents-pair", .plain("\(computer.name) não entra mais."))
                 return nil

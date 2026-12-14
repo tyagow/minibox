@@ -524,8 +524,12 @@ public final class TickerMCPHandler {
         let baseURL = resolvedBaseURL(for: request)
         let extraTools = principal.scope.allowsBridgedTools ? MiniBoxMCPRegistry.shared.tools : []
         let requiresAuth = config.requireAuthToken || config.allowExternalBind || Self.hasRemoteIngress(request)
+        var instructions = config.agentInstructions
+        if let remote = principalStore.tailnetURL {
+            instructions.customNotes += "\nAnother Mac must use \(remote)/mcp with its own Keychain bearer. Pair in Ajustes → Agentes → Conectar outro Mac. Never use 127.0.0.1 on another Mac."
+        }
         return TickerInstructionPackSnapshot(
-            instructions: config.agentInstructions,
+            instructions: instructions,
             mcpEndpointURL: "\(baseURL)/mcp",
             restEndpointURL: "\(baseURL)/api/items",
             instructionsEndpointURL: "\(baseURL)/api/v1/instructions",
@@ -645,6 +649,21 @@ public final class TickerMCPHandler {
         }
 
         let cleanPath = Self.cleanPath(from: request.path)
+
+        // The only unauthenticated write is an in-memory challenge exchange through Tailscale Serve.
+        if cleanPath == "/api/v1/pair/mac" {
+            let headers = ["Cache-Control": "no-store"]
+            guard request.method == "POST", request.path == cleanPath, request.isLoopback,
+                  request.headers["origin"] == nil, request.headers["cookie"] == nil,
+                  request.headers["x-forwarded-proto"]?.lowercased() == "https",
+                  let authority = request.headers["x-forwarded-host"] ?? request.headers["host"],
+                  let host = Self.parseHostHeader(authority), Self.isTailscaleHostHeader(host),
+                  request.body.count <= 256, let code = request.json?["code"] as? String,
+                  let token = principalStore.redeem(code: code, host: host) else {
+                return .early(.json(["error": "Pairing unavailable"], statusCode: 403, statusText: "Forbidden", extraHeaders: headers))
+            }
+            return .early(.json(["token": token], extraHeaders: headers))
+        }
 
         // 3. Public health check (does not expose board contents or secrets)
         if request.method == "GET" && (cleanPath == "/health" || cleanPath == "/") {
@@ -1542,7 +1561,11 @@ public final class TickerMCPHandler {
             let snapshot = makeInstructionSnapshot(for: request, principal: principal)
             let templates = templateStore.allTemplates
             if format == "skill" || format == "skill.md" {
-                response = mcpToolResponse(text: MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL), isError: false)
+                var guide = MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL)
+                if let remote = principalStore.tailnetURL {
+                    guide += "\n\(TickerProtocolContract.originInstructions)\nOther Macs use \(remote)/mcp with their own Keychain bearer."
+                }
+                response = mcpToolResponse(text: guide, isError: false)
                 activitySummary = "Served minibox-2way skill"
             } else if format == "markdown" || format == "md" || format == "text" {
                 let md = TickerInstructionPackBuilder.enrichedClaudeMarkdownSnippet(

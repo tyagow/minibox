@@ -187,14 +187,6 @@ final class SettingsContext {
         }
     }
 
-    /// Makes the password of one computer and copies the steps for it.
-    func pair(_ name: String, seesEverything: Bool, host: String) {
-        let (record, password) = computers.createPrincipal(name: name, scope: seesEverything ? .fullSuite : .tickerOnly)
-        if !ticker.requireAuthToken { changeServer { $0.requireAuthToken = true } }
-        copy(agents.pairingGuide(host: host, password: password), "agents-pair",
-             "Passo a passo de \(record.name) copiado. Cole no outro computador.")
-    }
-
     // MARK: Reset
 
     /// Keys, captures, conversations, agents and texts the user wrote stay as they are.
