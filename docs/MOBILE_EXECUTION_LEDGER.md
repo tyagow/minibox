@@ -12,7 +12,17 @@
 | **M1** | **Gemini 4 Neon** | `t3/mobile-m1-shared-core` (`6f76583`) — Pure cross-platform `MiniBoxSharedCore` SwiftPM library (`.macOS(.v14)` + `.iOS(.v17)`), shared `IndexedSourceDocument`, `VisualSceneSpec`, `VisualSceneCompiler`, `MiniBoxDiagram*`, `MiniBoxDisplayScale`, canonical `MiniBoxMobileProtocol` wire DTOs, `CryptoKit` P-256 signature helper & `MobileSSELineParser`. | **DONE & INTEGRATED (`6f76583`)** |
 | **M2** | **GPT-6.3 Astra** | `t3/mobile-m2-mac-operator-hub` (`c9f31e9` + `1897af1`) — Dedicated default-off loopback Operator HTTP/SSE Server (`127.0.0.1:4790`), `TickerMobilePairingStore` (90s single-use QR secret, SHA-256 token digests, P-256 keys, instant revoke), serialized Mac-vs-iPhone race-safe decision authority (`challenge` + `respond` + `operation_id`), Gen 3 `decision_sheet` + `decision_answers`, bidirectional archive, allowlisted asset proxy, and **Settings → Mobile** QR UI. | **DONE & INTEGRATED (`1897af1`)** |
 | **M3** | **Claude Opus 5.5** | `t3/mobile-m3-ios-app` (`a30ffc1`) — Complete native SwiftUI iPhone & iPadOS app (`Mobile/MiniBoxMobile/`, 28 files, 7,260 lines), `Mobile/project.yml` (XcodeGen), Keychain + Secure Enclave Face ID signing, QR scanner, Z0/Z1/Z2 paged Radar + iPad 65/35 Teatro, **Decision Sheet (`Uma por vez` + `Lista`)**, 850ms hold-to-confirm bar, A/B/C/D Mock Deck with 72pt 2× loupe, pt-BR Voice-to-Lens + 6s AudioBrief, direct M5 Max Quick Chat, and Dynamic Island Live Activity (`Mobile/MiniBoxMobileWidgets/`). | **DONE & INTEGRATED (`a30ffc1`)** |
-| **M4** | **Integration & Wire Alignment** | Unified branch `feat/minibox-mobile-v1` — M1 ↔ M2 ↔ M3 byte-identical wire alignment (snake_case envelopes, DER SPKI P-256 public key export, `minibox.mobile.pairing.code` 6-digit formula, `MobileCanonicalCrypto.buildChallengeBytes` & `MobileSSELineParser` verified directly against compiled `MiniBoxSharedCore`) → rebase onto `main` after PR #17 → full verification + PR #18. | **IN PROGRESS** |
+| **M4** | **Integration & Wire Alignment** | Unified branch `feat/minibox-mobile-v1` — M1 ↔ M2 ↔ M3 byte-identical wire alignment (snake_case envelopes, DER SPKI P-256 public key export, `minibox.mobile.pairing.code` 6-digit formula, `MobileCanonicalCrypto.buildChallengeBytes` & `MobileSSELineParser` verified directly against compiled `MiniBoxSharedCore`) → rebase onto `main` after PR #17 → full verification + PR #18. | **MERGED in [#18](https://github.com/tyagow/minibox/pull/18) (`2ad6214`)** |
+
+### First iPhone build pending
+
+Ready for the first build. The app and widget have **never been compiled for iOS**. XcodeGen 2.49.1
+generated the project, both plists and the shared scheme. The Mac suite covers the shared core and
+Hub, including rejection of signed mock pins on external streams. These checks do not verify the iOS SDK.
+
+Follow the [device setup](../Mobile/README.md#first-iphone-build), then run `Mobile/scripts/build-ios.sh`
+from the repository root. Confirm launch, QR pairing, a signed local decision and Live Activity on the
+phone before marking device verification complete. APNs stays disabled.
 
 ---
 

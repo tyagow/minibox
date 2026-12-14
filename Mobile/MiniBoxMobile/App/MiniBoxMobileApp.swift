@@ -152,7 +152,7 @@ enum MobileBackgroundRefresh {
     @MainActor
     static func boundedRefresh() async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
-            group.addTask { @MainActor in await MobileAppServices.store.backgroundRefresh() }
+            group.addTask { await MobileAppServices.store.backgroundRefresh() }
             group.addTask {
                 try? await Task.sleep(for: budget)
                 return false

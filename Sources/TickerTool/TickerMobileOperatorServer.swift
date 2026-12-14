@@ -261,7 +261,7 @@ public final class TickerMobileOperatorServer {
                                          "title": mock.title as Any,
                                          "variants": variants, "viewport_width": mock.viewport.width,
                                          "viewport_height": mock.viewport.height, "default_variant_id": mock.defaultVariantID,
-                                         "allow_pins": mock.allowPins] as JSON
+                                         "allow_pins": item.streamID == nil && mock.allowPins] as JSON
             }
         }
         return result
@@ -520,6 +520,8 @@ public final class TickerMobileOperatorServer {
         else { return try finish(id, op, code: 422) }
 
         if item.streamID != nil {
+            // External streams have no negotiated support for structured pin reviews.
+            guard pins.isEmpty else { return try finish(id, op, code: 422) }
             // TickerDock consults this very same draft before it starts a send.
             let draft = store.decisions.draft(for: item)
             guard !draft.isSendingRemote, !draft.isSuperseded else { return try finish(id, op, code: 409) }
@@ -527,7 +529,7 @@ public final class TickerMobileOperatorServer {
             draft.isSendingRemote = true
             defer { draft.isSendingRemote = false }
             let result = await TickerRemoteStreamManager.shared.respond(to: item, actionID: action.id,
-                inputText: resolvedInput, selectedVariantID: answer.selected_variant_id, visualPins: pins,
+                inputText: resolvedInput, selectedVariantID: answer.selected_variant_id,
                 decisionAnswers: structuredDecisionAnswers)
             switch result {
             case .success(let receipt):
