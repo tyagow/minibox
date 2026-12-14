@@ -129,6 +129,28 @@ struct CenterTests {
         #expect(layout.action(at: between, now: 3) == 3)
     }
 
+    @Test("A pulse settles without losing the badge, and only successful jobs flash")
+    func dotSignals() async throws {
+        let center = MiniBoxCenterController(defaults: Self.defaults()) { [] }
+        let model = center.model
+        center.badge = 2
+        #expect(model.flash == .attention)
+        for _ in 0..<100 where model.flash != nil { try await Task.sleep(for: .milliseconds(10)) }
+        center.badge = 1
+        #expect(model.flash == nil && center.badge == 1)
+
+        let first = UUID(), second = UUID()
+        model.signal(.started(first))
+        model.signal(.started(second))
+        model.signal(.cancelled(first))
+        model.signal(.finished(first))
+        #expect(model.working && model.flash == nil)
+        model.signal(.finished(second))
+        #expect(!model.working && model.flash == .success && center.badge == 1)
+        center.badge = 0
+        #expect(model.badge == 0)
+    }
+
     @Test("A hidden action leaves the center and the choice is kept")
     func hiddenActionIsKept() {
         let defaults = Self.defaults()
