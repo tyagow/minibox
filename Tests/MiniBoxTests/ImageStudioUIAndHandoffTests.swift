@@ -76,7 +76,7 @@ private struct StudioContext {
         defaults = UserDefaults(suiteName: suiteName)!
         store = MiniBoxImageProviderStore(defaults: defaults, secretStorage: InMemoryMiniBoxImageSecretStorage(),
                                           environmentProvider: { env })
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.estudio.\(UUID().uuidString)", isDirectory: true)
+        let root = TestScratchFolder.make("estudio")
         library = ImageStudioLibrary(root: root) { url in
             try FileManager.default.removeItem(at: url)
             return nil
@@ -367,7 +367,7 @@ struct ImageStudioVersionTests {
         let ctx = StudioContext()
         defer { ctx.tearDown() }
         let state = ctx.state()
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.studio.\(UUID().uuidString)")
+        let folder = TestScratchFolder.make("studio")
         defer { try? FileManager.default.removeItem(at: folder) }
         state.saveFolder = folder
         state.load(imageData: StudioFixtures.png(), sourceLabel: "SnapShot")

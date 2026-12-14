@@ -67,7 +67,7 @@ struct ImageStudioPreviewTests {
     static let now = Date(timeIntervalSince1970: 1_797_260_400) // a fixed Monday afternoon
 
     static func setup(_ defaults: UserDefaults, store: MiniBoxImageProviderStore) -> Setup {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.preview.estudio.\(UUID().uuidString)", isDirectory: true)
+        let root = TestScratchFolder.make("preview.estudio")
         let library = ImageStudioLibrary(root: root) { url in try FileManager.default.removeItem(at: url); return nil }
         library.reloadNow()
         return Setup(state: ChatImageStudioState(store: store, defaults: defaults, library: library), library: library, root: root)

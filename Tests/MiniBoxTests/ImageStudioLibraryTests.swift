@@ -81,7 +81,7 @@ struct LibraryContext {
     let store: MiniBoxImageProviderStore
 
     init() {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.estudio.\(UUID().uuidString)", isDirectory: true)
+        let base = TestScratchFolder.make("estudio")
         root = base.appendingPathComponent("Estudio", isDirectory: true)
         trash = base.appendingPathComponent("Lixo", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -460,7 +460,8 @@ struct ImageStudioOpenFamilyTests {
         let before = Date()
         let task = try #require(state.open(clicked))
         let callTime = Date().timeIntervalSince(before)
-        #expect(callTime < 0.1, "open returns before any file is read (took \(callTime) s)")
+        // Not a speed test: 40 reads of 60 ms on this actor would take 2.4 s. A loaded Mac may take a few tenths for the call itself.
+        #expect(callTime < 1.5, "open returns before any file is read (took \(callTime) s)")
         #expect(state.versions.isEmpty && disk.counts.all == 0, "nothing was read during the call")
 
         // The main actor keeps running other work while the disk is busy.
