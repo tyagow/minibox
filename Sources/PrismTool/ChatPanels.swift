@@ -165,6 +165,7 @@ struct PrismSystemContextPopover: View {
                 customInstructions = activeContext.instructions
             }
         }
+        .miniBoxPopoverGlass()
         .preferredColorScheme(.dark)
     }
 
@@ -375,6 +376,7 @@ struct PrismItemMemoryPopover: View {
                 summaryDraft = newValue
             }
         }
+        .miniBoxPopoverGlass()
         .preferredColorScheme(.dark)
     }
 

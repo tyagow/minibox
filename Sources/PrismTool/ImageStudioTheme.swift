@@ -25,7 +25,7 @@ enum StudioDusk {
     static let inkSRGB = MiniBoxTheme.SRGB(r: 1, g: 1, b: 1)
     static let mutedSRGB = MiniBoxTheme.SRGB(r: 0.88, g: 0.90, b: 0.97)
     static let faintSRGB = MiniBoxTheme.SRGB(r: 0.76, g: 0.80, b: 0.90)
-    static let accentSRGB = MiniBoxTheme.SRGB(r: 0.733, g: 0.667, b: 1)          // Chat violet, #BBAAFF
+    static let accentSRGB = MiniBoxTheme.PlaceAccent.chat                       // Chat violet, #BBAAFF
     static let pearlSRGB = MiniBoxTheme.SRGB(r: 0.95, g: 0.96, b: 0.99)
     static let pearlInkSRGB = MiniBoxTheme.SRGB(r: 0.047, g: 0.063, b: 0.137)
     static let starSRGB = MiniBoxTheme.SRGB(r: 1, g: 0.80, b: 0.38)

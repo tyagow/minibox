@@ -373,6 +373,7 @@ public final class AudioBriefPlayerHUDController: NSObject, NSWindowDelegate {
             defer: false
         )
         hudPanel.title = "Narração"
+        MiniBoxWindowShellHost.prepare(hudPanel)
         hudPanel.level = .floating
         hudPanel.hidesOnDeactivate = false
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -465,7 +466,7 @@ private final class AudioBriefHUDPanel: NSPanel {
 
 // MARK: - Floating HUD SwiftUI View
 
-private struct AudioBriefPlayerHUDView: View {
+struct AudioBriefPlayerHUDView: View {
     let state: AudioBriefHUDState
     let speechEngine: SpeechEngine
     let config: AudioBriefConfigStore
@@ -647,13 +648,13 @@ private struct AudioBriefPlayerHUDView: View {
             }
 
             HStack {
-                Text("Resting your eyes — playback starts automatically.")
+                Text("Pode descansar os olhos. O áudio começa sozinho.")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.white.opacity(0.5))
 
                 Spacer()
 
-                Button("Read Direct") {
+                Button("Ler agora") {
                     onSpeakFallback()
                 }
                 .buttonStyle(.plain)

@@ -20,16 +20,12 @@ struct PrismFluidAnswerView: View {
     @State private var appeared = false
     @State private var copied = false
 
-    private let surface = Color(red: 19 / 255, green: 22 / 255, blue: 30 / 255)
-    private let primaryText = Color(red: 237 / 255, green: 241 / 255, blue: 247 / 255)
-    private let secondaryText = Color(red: 182 / 255, green: 190 / 255, blue: 203 / 255)
-    private let tertiaryText = Color(red: 154 / 255, green: 163 / 255, blue: 178 / 255)
-    private let chatAccent = Color(red: 187 / 255, green: 170 / 255, blue: 255 / 255)
+    private let primaryText = MiniBoxTheme.VetoGlass.primary
+    private let secondaryText = MiniBoxTheme.VetoGlass.secondary
+    private let tertiaryText = MiniBoxTheme.VetoGlass.tertiary
+    private let chatAccent = MiniBoxTheme.PlaceAccent.chat.color
 
     var body: some View {
-        let radius = MiniBoxWindowLayout.cornerRadius
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             HStack(spacing: metrics.space(8)) {
                 Circle()
@@ -77,7 +73,7 @@ struct PrismFluidAnswerView: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    .foregroundStyle(Color(red: 11 / 255, green: 13 / 255, blue: 18 / 255))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.darkInk)
                     .padding(.horizontal, metrics.space(10))
                     .frame(height: metrics.controlHeight(30))
                     .background(chatAccent, in: Capsule())
@@ -95,7 +91,7 @@ struct PrismFluidAnswerView: View {
                         .foregroundStyle(copied ? MiniBoxTheme.signalGreen : secondaryText)
                         .padding(.horizontal, metrics.space(9))
                         .frame(height: metrics.controlHeight(30))
-                        .background(Color.white.opacity(0.07), in: Capsule())
+                        .background(MiniBoxTheme.VetoGlass.smoke, in: Capsule())
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 0)
@@ -110,9 +106,7 @@ struct PrismFluidAnswerView: View {
         }
         .padding(metrics.space(15))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(surface, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.22 : 0.12), lineWidth: 1).allowsHitTesting(false))
+        .miniBoxWindowShell()
         .fluidResizeHandles(
             edges: FluidResizeEdge.allEdgesAndCorners,
             minSize: FluidSpatialLayout.minSize(for: .answer),
@@ -128,11 +122,11 @@ struct PrismFluidAnswerView: View {
             if reduceMotion {
                 appeared = true
             } else {
-                withAnimation(.easeOut(duration: 0.16)) { appeared = true }
+                withAnimation(MiniBoxTheme.Motion.fade) { appeared = true }
             }
         }
         .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.1)) { isHovered = hovering }
+            withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.hover) { isHovered = hovering }
             onHoverChange?(hovering)
         }
         .environment(\.colorScheme, .dark)
