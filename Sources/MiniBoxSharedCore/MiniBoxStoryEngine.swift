@@ -773,7 +773,18 @@ public struct MiniBoxStoryEngine: Sendable {
 
         // Phase 2: Materialize preliminary stories and compute deterministic IDs
         let allClusters = focusedClusters + digestClusters
-        let preliminaryIDs = allClusters.map { Self.deterministicStoryID(for: $0) }
+        var preliminaryIDs = allClusters.map { Self.deterministicStoryID(for: $0) }
+        // Resolve conflicting identities before cross-linking. Keep ordinary story keys unchanged.
+        for (base, indices) in Dictionary(grouping: allClusters.indices, by: { preliminaryIDs[$0] }) where indices.count > 1 {
+            for index in indices {
+                let cluster = allClusters[index]
+                let uniqueAnchors = cluster.items.flatMap(\.strongAnchors).filter { anchor in
+                    !indices.contains { $0 != index && allClusters[$0].strongJoinKeys.contains(anchor.joinKey) }
+                }
+                let suffix = Self.selectPrimaryAnchor(from: uniqueAnchors)?.joinKey ?? "event:\(cluster.items[0].event.id)"
+                preliminaryIDs[index] = "split:\(base.utf8.count):\(base):\(suffix)"
+            }
+        }
 
         // Phase 3: Compute many-to-many cross-links (shared secondary anchors like WebACL across distinct incidents,
         // plus multi-situation digests linked to every referenced story without merging histories).

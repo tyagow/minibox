@@ -175,10 +175,7 @@ public final class SystemWhisperSpeechEngine: WhisperSpeechEngine {
 
     public func stopImmediately() {
         generation &+= 1
-        guard !suppressRealAudioProvider(), let synth = synthesizer else { return }
-        if synth.isSpeaking || synth.isPaused {
-            synth.stopSpeaking(at: .immediate)
-        }
+        synthesizer?.stopSpeaking(at: .immediate)
     }
 
     private func ensureSynthesizer() -> AVSpeechSynthesizer {

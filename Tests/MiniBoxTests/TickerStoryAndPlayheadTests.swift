@@ -42,6 +42,28 @@ struct TickerStoryAndPlayheadTests {
         #expect(reopened.baselineDiff(for: story.id)?.hasMaterialChange == false)
     }
 
+    @Test func viewingAPendingDecisionDoesNotAdvanceItsContentRevision() throws {
+        let suite = "minibox.test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var item = TickerItem(text: "inc_alpha org/app#1", details: "Approve?",
+                              interaction: .init(actions: [.init(id: "yes", label: "Sim")]))
+        let controller = TickerStoryController(defaults: defaults)
+        controller.update([item])
+        let original = try #require(controller.story(for: item.id))
+        controller.markSeen(original)
+
+        item.updatedAt.addTimeInterval(60)
+        item.isRead = true
+        let reopened = TickerStoryController(defaults: defaults)
+        reopened.update([item])
+        #expect(reopened.story(for: item.id)?.currentRevision == original.currentRevision)
+        #expect(reopened.baselineDiff(for: original.id)?.hasMaterialChange == false)
+        item.fullContent = "New evidence."
+        reopened.update([item])
+        #expect(reopened.baselineDiff(for: original.id)?.addedLines.contains("New evidence.") == true)
+    }
+
     @Test func literalSentencesAndHover() async throws {
         let raw = "🟢 Serviço normal. Fila vazia!\n| --- | --- |\nVersão 1.2.3 estável.\nFila vazia!"
         let segments = SentencePlayheadExtractor.extract(title: "Título", summary: "Inferência", details: nil, fullContent: raw)

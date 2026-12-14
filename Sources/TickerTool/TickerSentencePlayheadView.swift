@@ -60,54 +60,90 @@ final class SentenceProofHover {
 struct TickerSentencePlayheadView: View {
     @Environment(\.miniboxScale) private var metrics
     @State private var selected = 0
+    @State private var hovered: Int?
+    @State private var cursorPushed = false
     @State private var hover = SentenceProofHover()
     @FocusState private var focused: Bool
     let segments: [SentencePlayheadSegment]
     let highlightedProof: SentenceProofAnchor?
-    let onHoverProof: (SentenceProofAnchor?) -> Void
+    var onHoverProof: ((SentenceProofAnchor?) -> Void)? = nil
+
+    private func preview(_ index: Int?) {
+        hovered = index
+        if let onHoverProof { hover.move(to: index.map { segments[$0].proof }, emit: onHoverProof) }
+    }
+
+    private func setCursor(_ active: Bool) {
+        guard active != cursorPushed else { return }
+        cursorPushed = active
+        if active { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+    }
 
     var body: some View {
+        if !segments.isEmpty { playhead }
+    }
+
+    private var playhead: some View {
         let count = segments.count
-        VStack(alignment: .leading, spacing: metrics.space(4)) {
+        let displayed = min(hovered ?? selected, count - 1)
+        let highlighted = hovered != nil || highlightedProof == segments[displayed].proof
+        return VStack(alignment: .leading, spacing: metrics.space(4)) {
             HStack {
-                Text("\(selected + 1) / \(count)").monospacedDigit().fixedSize()
+                Text("\(displayed + 1) / \(count)").monospacedDigit().fixedSize()
                 GeometryReader { proxy in
-                    let step = proxy.size.width / CGFloat(count)
+                    let step = min(proxy.size.width / CGFloat(count), metrics.space(18))
+                    let width = min(metrics.space(6), step * 0.6)
                     let index: (CGFloat) -> Int = { x in min(count - 1, max(0, Int(x / max(0.01, step)))) }
                     Canvas { context, size in
                         for i in segments.indices {
-                            let height: CGFloat = i == selected ? 16 : 7
-                            let rect = CGRect(x: (CGFloat(i) + 0.5) * step - min(3, step * 0.3),
-                                              y: (size.height - height) / 2, width: min(6, step * 0.6), height: height)
-                            context.fill(Path(roundedRect: rect, cornerRadius: 3),
-                                         with: .color(i == selected ? TickerTheme.radar : MiniBoxTheme.Obsidian.muted))
+                            let height = metrics.space(i == displayed ? 16 : 7)
+                            let rect = CGRect(x: (CGFloat(i) + 0.5) * step - width / 2,
+                                              y: (size.height - height) / 2, width: width, height: height)
+                            context.fill(Path(roundedRect: rect, cornerRadius: width / 2),
+                                         with: .color(i == displayed ? TickerTheme.radar : MiniBoxTheme.Obsidian.muted))
                         }
                     }
+                    .frame(width: step * CGFloat(count), alignment: .leading)
                     .contentShape(Rectangle())
+                    .help("Arraste ou use ← → para ler frase a frase")
+                    .onHover { setCursor($0) }
                     .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                         focused = true
                         selected = index(value.location.x)
+                        if hovered != nil { preview(selected) }
                     })
                     .onContinuousHover { phase in
                         switch phase {
-                        case .active(let point): hover.move(to: segments[index(point.x)].proof, emit: onHoverProof)
-                        case .ended: hover.move(to: nil, emit: onHoverProof)
+                        case .active(let point): preview(index(point.x))
+                        case .ended: preview(nil)
                         }
                     }
                 }
                 .frame(height: metrics.controlHeight(28))
                 .focusable().focused($focused)
-                .onKeyPress(.leftArrow) { selected = max(0, selected - 1); return .handled }
-                .onKeyPress(.rightArrow) { selected = min(count - 1, selected + 1); return .handled }
-                .accessibilityLabel("Frase \(selected + 1) de \(count)")
+                .onKeyPress(.leftArrow) { selected = max(0, displayed - 1); preview(nil); return .handled }
+                .onKeyPress(.rightArrow) { selected = min(count - 1, displayed + 1); preview(nil); return .handled }
+                .accessibilityLabel("Frase \(displayed + 1) de \(count)")
             }
-            Text(verbatim: highlightedProof?.quote ?? segments[selected].sentence)
+            Text(verbatim: segments[displayed].sentence)
                 .textSelection(.enabled)
-                .padding(metrics.space(6))
-                .background(highlightedProof == nil ? Color.clear : TickerTheme.radar.opacity(0.15),
-                            in: RoundedRectangle(cornerRadius: metrics.corner(7)))
+                .padding(.vertical, metrics.space(6))
+                .background {
+                    if highlighted {
+                        RoundedRectangle(cornerRadius: metrics.corner(7))
+                            .fill(TickerTheme.radar.opacity(0.15))
+                            .padding(.horizontal, -metrics.space(6))
+                    }
+                }
         }
         .font(metrics.font(.callout))
-        .onDisappear { hover.move(to: nil, emit: onHoverProof) }
+        .onChange(of: segments) { _, _ in
+            selected = 0
+            preview(nil)
+        }
+        .onDisappear {
+            preview(nil)
+            setCursor(false)
+        }
     }
 }

@@ -712,10 +712,16 @@ struct CanvasPillButton: View {
         self.action = action
     }
 
+    private static func isNeutral(_ accent: Color) -> Bool {
+        (NSColor(accent).usingColorSpace(.sRGB)?.saturationComponent ?? 0) < 0.2
+    }
+
     private var colors: (fg: Color, bg: Color, border: Color, width: CGFloat) {
         switch style {
         case .lens(let isOn, let accent):
-            // Active lens: soft accent-tinted fill + dot. Inactive: inset fill. Neither draws a stroke.
+            if isOn, Self.isNeutral(accent) {
+                return (MiniBoxTheme.Obsidian.ink, MiniBoxTheme.Obsidian.raised, .clear, 0)
+            }
             return isOn ? (P.ink.color, accent.opacity(isHovering ? 0.26 : 0.2), .clear, 0)
                 : (P.ink.color, isHovering ? P.raised.color : P.inset.color, .clear, 0)
         case .action(let role):
@@ -730,7 +736,8 @@ struct CanvasPillButton: View {
         Button(action: action) {
             HStack(spacing: metrics.space(5)) {
                 if case .lens(true, let accent) = style {
-                    Circle().fill(accent).frame(width: metrics.space(6), height: metrics.space(6))
+                    Circle().fill(Self.isNeutral(accent) ? MiniBoxTheme.Obsidian.ink : accent)
+                        .frame(width: metrics.space(6), height: metrics.space(6))
                 }
                 Image(systemName: symbol).font(metrics.font(.caption).weight(.semibold))
                 if !iconOnly {
