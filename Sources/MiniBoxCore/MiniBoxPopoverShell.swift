@@ -26,7 +26,7 @@ public struct MiniBoxPopoverShell<Content: View>: View {
     @State private var measuredHeight: CGFloat = 0
     @State private var screenSize: CGSize?
 
-    public init(size: MiniBoxPopoverSize, fill: AnyShapeStyle = AnyShapeStyle(MiniBoxTheme.hudFill),
+    public init(size: MiniBoxPopoverSize, fill: AnyShapeStyle = AnyShapeStyle(MiniBoxTheme.VetoGlass.popover),
                 @ViewBuilder content: () -> Content) {
         self.fill = fill
         self.size = size
@@ -66,7 +66,19 @@ public struct MiniBoxPopoverShell<Content: View>: View {
         .foregroundStyle(.primary)
         .buttonStyle(.automatic)
         .background(fill)
+        .environment(\.miniboxIsGlassShell, true)
         .preferredColorScheme(.dark)
+    }
+}
+
+public extension View {
+    /// The one popover glass for a popover that does not use `MiniBoxPopoverShell`: the Radar popover fill,
+    /// pearl ink and glass cards inside (docs/DESIGN_SYSTEM.md §6.4).
+    func miniBoxPopoverGlass() -> some View {
+        foregroundStyle(MiniBoxTheme.VetoGlass.primary)
+            .environment(\.miniboxIsGlassShell, true)
+            .background(MiniBoxTheme.VetoGlass.popover)
+            .environment(\.colorScheme, .dark)
     }
 }
 

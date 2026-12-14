@@ -1072,7 +1072,7 @@ extension ImageStudioVersion {
         guard let image = NSImage(data: imageData) else { return }
         MiniBoxDesktopCard.show(id: id, key: "minibox.prism.imageFrame", title: label + " · " + modelDisplayName, scale: scale) {
             Image(nsImage: image).resizable().scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
         }
     }
 }

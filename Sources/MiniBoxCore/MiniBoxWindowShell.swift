@@ -56,6 +56,11 @@ public extension MiniBoxTheme {
     }
 }
 
+public extension MiniBoxTheme.SRGB {
+    /// The same color for AppKit text and attributed strings.
+    var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
+}
+
 /// How the shell meets the window around it.
 public enum MiniBoxWindowShellCorners: Sendable {
     /// A borderless panel or desk card: the shell draws the rounded glass, its rim and its clip.
@@ -82,14 +87,26 @@ public struct MiniBoxWindowShell: ViewModifier {
     @Environment(\.miniboxShellNativeBlur) private var nativeBlur
     @Environment(\.displayScale) private var displayScale
     let corners: MiniBoxWindowShellCorners
+    let isOpaque: Bool
+    let isOn: Bool
 
-    public init(corners: MiniBoxWindowShellCorners = .rounded) { self.corners = corners }
+    /// `opaque` is the user's own "Fundo transparente" switched off. `isOn: false` passes the content through,
+    /// for a view that is also shown inside the main window.
+    public init(corners: MiniBoxWindowShellCorners = .rounded, opaque: Bool = false, isOn: Bool = true) {
+        self.corners = corners
+        self.isOpaque = opaque
+        self.isOn = isOn
+    }
 
     public static var radius: CGFloat { MiniBoxTheme.GlassShell.windowRadius }
 
-    public func body(content: Content) -> some View {
+    @ViewBuilder public func body(content: Content) -> some View {
+        if isOn { glass(content) } else { content }
+    }
+
+    private func glass(_ content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: corners == .rounded ? Self.radius : 0, style: .continuous)
-        content
+        return content
             .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
             .environment(\.miniboxIsGlassShell, true)
             .background { backdrop.clipShape(shape) }
@@ -104,7 +121,7 @@ public struct MiniBoxWindowShell: ViewModifier {
     }
 
     @ViewBuilder private var backdrop: some View {
-        if opaque {
+        if opaque || isOpaque {
             MiniBoxTheaterGlass.stage
         } else {
             ZStack {
@@ -117,8 +134,8 @@ public struct MiniBoxWindowShell: ViewModifier {
 
 public extension View {
     /// The one window glass. Apply it to the root view of every NSWindow, NSPanel, FluidPanel and desk card.
-    func miniBoxWindowShell(_ corners: MiniBoxWindowShellCorners = .rounded) -> some View {
-        modifier(MiniBoxWindowShell(corners: corners))
+    func miniBoxWindowShell(_ corners: MiniBoxWindowShellCorners = .rounded, opaque: Bool = false, isOn: Bool = true) -> some View {
+        modifier(MiniBoxWindowShell(corners: corners, opaque: opaque, isOn: isOn))
     }
 }
 
@@ -128,9 +145,15 @@ public enum MiniBoxWindowShellHost {
     /// Clears the window so the shell's rounded glass is its only surface. Titled windows get the dark appearance
     /// so their title bar matches the pane.
     public static func prepare(_ window: NSWindow) {
-        window.isOpaque = false
-        window.backgroundColor = .clear
         window.hasShadow = true
         window.appearance = NSAppearance(named: .darkAqua)
+        if window.styleMask.contains(.titled) && !window.styleMask.contains(.fullSizeContentView) {
+            // The system title bar sits above the content and shows the window's own color: the top stage stop.
+            window.isOpaque = true
+            window.backgroundColor = NSColor(MiniBoxTheaterGlass.stageTop.color)
+        } else {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+        }
     }
 }

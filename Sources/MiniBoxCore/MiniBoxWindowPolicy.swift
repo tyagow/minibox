@@ -156,7 +156,8 @@ public final class MiniBoxWindowPolicy: NSObject {
         window.isReleasedWhenClosed = false
         if window.styleMask.contains(.titled) {
             if !window.styleMask.contains(.fullSizeContentView) {
-                window.backgroundColor = NSColor(MiniBoxTheme.Obsidian.card)
+                // The system title bar shows this color; it is the top stop of the window glass (MiniBoxWindowShell).
+                window.backgroundColor = NSColor(MiniBoxTheaterGlass.stageTop.color)
                 window.isOpaque = true
             }
             window.titleVisibility = .hidden

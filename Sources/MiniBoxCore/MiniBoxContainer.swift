@@ -777,8 +777,8 @@ public struct MiniAppFloatingCardStyle: ViewModifier {
                     state: .active
                 )
                 if darkChrome {
-                    // Opaque enough that colors behind the panel never tint it.
-                    MiniBoxTheme.Obsidian.glass.opacity(0.94)
+                    // The one window glass (docs/DESIGN_SYSTEM.md §6.4): the Radar's navy pane.
+                    MiniBoxTheme.VetoGlass.pane
                 } else {
                     (colorScheme == .dark ? Color.black.opacity(0.28) : Color.white.opacity(0.45))
                 }
@@ -787,8 +787,8 @@ public struct MiniAppFloatingCardStyle: ViewModifier {
         )
         .overlay {
             if darkChrome {
-                shape.strokeBorder(MiniBoxTheme.Obsidian.rimGradient, lineWidth: 1 / max(displayScale, 1))
-                    .allowsHitTesting(false)
+                shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 1 / max(displayScale, 1))
+                    .opacity(0.55).allowsHitTesting(false)
             } else {
                 shape
                     .strokeBorder(

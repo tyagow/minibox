@@ -73,9 +73,7 @@ public final class ToastHUD {
             backing: .buffered,
             defer: false
         )
-        hudPanel.isOpaque = false
-        hudPanel.backgroundColor = .clear
-        hudPanel.hasShadow = true
+        MiniBoxWindowShellHost.prepare(hudPanel)
         hudPanel.hidesOnDeactivate = false
         hudPanel.level = .statusBar
         hudPanel.ignoresMouseEvents = !hasAction
@@ -112,7 +110,7 @@ public final class ToastHUD {
     }
 }
 
-private struct ToastHUDView: View {
+struct ToastHUDView: View {
     let title: String
     let subtitle: String?
     let symbolName: String
@@ -175,13 +173,14 @@ private struct ToastHUDView: View {
         .background(
             ZStack {
                 VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-                MiniBoxTheme.hudFill.opacity(0.74)
+                MiniBoxTheme.VetoGlass.popover
             }
             .clipShape(Capsule(style: .continuous))
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                .strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.8).opacity(0.55)
         )
+        .environment(\.colorScheme, .dark)
     }
 }
