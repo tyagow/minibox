@@ -456,7 +456,8 @@ private struct TickerSurfaceContent: View {
             .frame(height: metrics.controlHeight(merged ? TickerRadarChrome.glassStripHeight : TickerRadarChrome.lensRowHeight))
             .modifier(StripDragHandle(isOn: merged))
             if let hint = controller.hint, selected == nil { hintLine(hint) }
-            Rectangle().fill(merged ? MiniBoxTheme.GlassShell.hairline : palette.line).frame(height: 1)
+            // Inside the glass shell the strip floats on the same glass as the page: no line under it (Mock A).
+            Rectangle().fill(merged ? Color.clear : palette.line).frame(height: TickerRadarChrome.hairline)
         }
     }
 
@@ -470,8 +471,10 @@ private struct TickerSurfaceContent: View {
     }
 
     /// Calm segmented tabs. The selected view sits on a raised `#191D26` pill with ink text, never a tinted box.
+    /// Inside the glass shell the tabs are a capsule of lighter glass, like the places pill above them.
     private func viewTabs(_ views: [TickerHUDPresentation], showsNames: Bool, tight: Bool) -> some View {
-        let pill = RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+        let pill = RoundedRectangle(cornerRadius: isGlass ? 100 : metrics.corner(8), style: .continuous)
+        let group = RoundedRectangle(cornerRadius: isGlass ? 100 : metrics.corner(10), style: .continuous)
         return HStack(spacing: metrics.space(2)) {
             ForEach(Array(views.enumerated()), id: \.element) { index, item in
                 let isOn = item == view
@@ -491,9 +494,9 @@ private struct TickerSurfaceContent: View {
                     .frame(minWidth: tight ? 28 : metrics.controlHeight(28), minHeight: metrics.controlHeight(28))
                     .background {
                         if isOn {
-                            pill.fill(palette.raised)
-                                .overlay(pill.strokeBorder(LinearGradient(colors: [palette.specular, .clear], startPoint: .top, endPoint: .center),
-                                                           lineWidth: 0.75))
+                            pill.fill(MiniBoxGlassAwareFill(solid: palette.raised, glass: MiniBoxTheme.GlassShell.selected))
+                                .overlay(pill.strokeBorder(LinearGradient(colors: [isGlass ? .white.opacity(0.2) : palette.specular, .clear],
+                                                                          startPoint: .top, endPoint: .center), lineWidth: 0.75))
                                 .matchedGeometryEffect(id: "view", in: glide)
                         }
                     }
@@ -504,7 +507,8 @@ private struct TickerSurfaceContent: View {
             }
         }
         .padding(metrics.space(2))
-        .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+        .background(Color.white.opacity(isGlass ? MiniBoxTheme.GlassShell.cardOpacity : 0.03), in: group)
+        .overlay { if isGlass { group.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75) } }
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: view)
         .fixedSize()
     }
@@ -735,12 +739,14 @@ private struct TickerSurfaceContent: View {
                     }
                 }
             }
+            // Alone the dock is an elevated band with a lit top edge. On the glass shell it floats on the page,
+            // with no band and no divider: the field itself is the glass capsule (Mock A).
             TickerDock(controller: controller, palette: palette, item: item, draft: draft)
                 .frame(maxWidth: 760, alignment: .leading)
                 .padding(.horizontal, inset).padding(.vertical, metrics.space(12))
                 .frame(maxWidth: .infinity)
-                .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: Color.white.opacity(0.04)))
-                .overlay(alignment: .top) { Rectangle().fill(palette.specular).frame(height: 1) }
+                .background(MiniBoxGlassAwareFill(solid: palette.elevated))
+                .overlay(alignment: .top) { if !isGlass { Rectangle().fill(palette.specular).frame(height: 1) } }
                 .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
         }
     }

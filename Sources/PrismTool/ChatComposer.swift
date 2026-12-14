@@ -139,7 +139,7 @@ extension ChatView {
                     "arrow.up",
                     "Enviar (Return)",
                     foreground: hasText ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint.opacity(0.55),
-                    fill: hasText ? session.chatMode.color : ChatStyle.raised,
+                    fill: hasText ? session.chatMode.color : isGlassShell ? MiniBoxTheme.GlassShell.selected : ChatStyle.raised,
                     border: hasText ? .clear : ChatStyle.hairline,
                     action: submitCommand
                 )
@@ -152,7 +152,8 @@ extension ChatView {
     var commandBar: some View {
         let listening = voiceController.state.isListening
         let hasText = !session.commandText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(16), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: isGlassShell ? metrics.controlHeight(MiniBoxTheme.GlassShell.composerRadius) + 2
+                                                                : metrics.corner(16), style: .continuous)
         let groups = composerActionGroups
 
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
@@ -213,6 +214,9 @@ extension ChatView {
                         session.chatMode == .fast ? Color.white.opacity(0.16) : session.chatMode.color.opacity(0.42),
                         lineWidth: 1
                     )
+                } else if isGlassShell {
+                    // Mock A: a light rim on the top edge of the glass capsule, fading toward the bottom.
+                    shape.strokeBorder(MiniBoxTheme.GlassShell.composerRim, lineWidth: 0.75)
                 } else {
                     shape.strokeBorder(
                         LinearGradient(

@@ -163,7 +163,7 @@ struct TickerRadarRow: View {
         }
         .background {
             if isOpen {
-                shape.fill(palette.raised)
+                shape.fill(MiniBoxGlassAwareFill(solid: palette.raised, glass: MiniBoxTheme.GlassShell.selected))
                     .overlay(shape.strokeBorder(LinearGradient(colors: [palette.specular, .clear], startPoint: .top, endPoint: .center),
                                                 lineWidth: 0.75))
             } else {

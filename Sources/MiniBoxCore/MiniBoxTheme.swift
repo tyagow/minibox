@@ -561,6 +561,18 @@ public extension MiniBoxTheme {
         /// The 0.75 pt edge of the window.
         public static let outerBorder = Color.white.opacity(0.14)
 
+        /// The one field of a page (Radar reply, Chat composer): a translucent capsule of white glass (Mock A),
+        /// with no band and no divider behind it.
+        public static let composerOpacity = 0.09
+        public static let composer = Color.white.opacity(composerOpacity)
+        /// Corner of the composer before the scale: half of a one-line field, so one line reads as a capsule.
+        public static let composerRadius: CGFloat = 20
+
+        /// The rim of the composer: a light top edge that fades out toward the bottom.
+        public static var composerRim: LinearGradient {
+            LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
+        }
+
         /// The rim of a card: lit from the top, nearly gone at the bottom.
         public static var cardRim: LinearGradient {
             LinearGradient(colors: [.white.opacity(0.12), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom)
@@ -571,9 +583,12 @@ public extension MiniBoxTheme {
             LinearGradient(colors: [.white.opacity(0.02), .white.opacity(0.24), .white.opacity(0.02)], startPoint: .leading, endPoint: .trailing)
         }
 
+        /// The white of the light at the very top of the glass, under the bar (Mock A reads lighter on top).
+        public static let sheenTopOpacity = 0.06
+
         /// The faint light that falls on the top of the glass.
         public static var sheen: LinearGradient {
-            LinearGradient(stops: [.init(color: .white.opacity(0.045), location: 0), .init(color: .clear, location: 0.28)],
+            LinearGradient(stops: [.init(color: .white.opacity(sheenTopOpacity), location: 0), .init(color: .clear, location: 0.28)],
                            startPoint: .top, endPoint: .bottom)
         }
 
