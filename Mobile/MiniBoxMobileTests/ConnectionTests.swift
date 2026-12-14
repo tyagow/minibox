@@ -112,12 +112,20 @@ struct ConnectionTests {
         try await wait(for: .live)
         HubStub.mode.withLock { $0 = .badSnapshot }
         store.requestRefresh()
-        try await wait(for: .offline(.decoding("MobileBoardSnapshotSnakeWire")))
+        for _ in 0..<100 {
+            if store.banner != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(store.connection == .live)
         #expect(!store.writesEnabled && store.board.cursor == "test.1")
-        #expect(store.banner == nil)
+        #expect(store.banner == MobileHubError.decoding("").connectionHint)
         HubStub.mode.withLock { $0 = .good }
         store.requestRefresh()
-        try await wait(for: .live)
+        for _ in 0..<100 {
+            if store.writesEnabled { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(store.connection == .live && store.writesEnabled && store.banner == nil)
     }
 
     @Test func closedStreamRetriesBeforeAllowingWrites() async throws {

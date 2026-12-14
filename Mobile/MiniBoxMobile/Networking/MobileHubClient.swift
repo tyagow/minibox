@@ -79,9 +79,9 @@ public enum MobileHubError: Error, Equatable, Sendable {
         case .forbidden: "Confira o acesso ao Radar nos ajustes do Mac."
         case .invalidEndpoint, .redirectRefused, .originMismatch:
             "Confira o endereço seguro do Mac no Tailscale."
-        case .decoding: "O quadro veio incompleto. Confira a versão do MiniBox."
+        case .decoding: "Não consegui ler o quadro. Confira a versão do MiniBox."
         case .rateLimited: "Aguarde um instante antes de tentar de novo."
-        case .server: "O MiniBox não conseguiu atualizar o Radar."
+        case .server, .http: "O MiniBox não conseguiu atualizar o Radar."
         case .unauthorized: message
         default: "Confira se o Mac está acordado e o MiniBox está aberto."
         }

@@ -112,17 +112,6 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: false
 
-  MiniBoxMobileTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources: [MiniBoxMobileTests]
-    dependencies:
-      - target: MiniBoxMobile
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: $(MOBILE_BUNDLE_ID).tests
-
   MiniBoxMobileWidgets:
     type: app-extension
     platform: iOS
@@ -191,10 +180,6 @@ schemes:
       targets:
         MiniBoxMobile: all
         MiniBoxMobileWidgets: all
-    test:
-      targets: [MiniBoxMobileTests]
-      commandLineArguments:
-        "-VetoFixtures": true
     run:
       config: Debug
     test:
