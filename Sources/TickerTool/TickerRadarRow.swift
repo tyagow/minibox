@@ -189,6 +189,8 @@ struct TickerRadarRow: View {
     static let gutterWidth: CGFloat = 14
     static let unreadDot: CGFloat = 6
     static let cornerRadius: CGFloat = 12
+    /// The space between two rows of the list, so cards never touch.
+    static let rowGap: CGFloat = 8
 
     var body: some View {
         if layout == .standard && !filtered { standardRow } else { glassRow }
@@ -414,6 +416,7 @@ extension TickerRadarRow {
             .accessibilityHidden(!showsTools)
         }
         .focusable(!wing)
+        .focusEffectDisabled()
         .onKeyPress(.return) { controller.open(item); return .handled }
         .onKeyPress(.space) { showingTools.toggle(); return .handled }
         .onKeyPress(.escape) {
@@ -487,7 +490,7 @@ extension TickerRadarRow {
             }
         }
         .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: highlighted ? 1 : 0.5))
-        .padding(.bottom, front || wing ? 0 : 6)
+        .padding(.bottom, front || wing ? 0 : metrics.space(Self.rowGap))
     }
 
     private var glassHeadline: some View {
@@ -556,12 +559,26 @@ extension TickerRadarRow {
     }
 
     @ViewBuilder private var singleMetric: some View {
-        if let fact = facts.first {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(fact.value).font(metrics.font(20, weight: .bold)).foregroundStyle(RadarGlass.metric)
-                Text(fact.name).font(metrics.font(15)).foregroundStyle(RadarGlass.secondary)
-            }.lineLimit(1)
+        if let fact = facts.first(where: { Self.isMeaningfulMetric($0.value, title: controller.line(item)) }) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(fact.value).font(metrics.font(17, weight: .semibold)).monospacedDigit().foregroundStyle(RadarGlass.metric)
+                Text(fact.name).font(metrics.font(13)).foregroundStyle(RadarGlass.secondary)
+            }.lineLimit(1).fixedSize()
         }
+    }
+
+    /// A number worth a glance: not an id or hash (letters mixed with digits), not a number the title already says.
+    nonisolated static func isMeaningfulMetric(_ value: String, title: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = trimmed.filter(\.isNumber).count
+        guard digits > 0, trimmed.count <= 12 else { return false }
+        let letters = trimmed.filter(\.isLetter).count
+        if letters > 2, !trimmed.contains(" ") { return false }
+        if trimmed.allSatisfy(\.isNumber) {
+            let words = title.split { !$0.isNumber }
+            if words.contains(Substring(trimmed)) { return false }
+        }
+        return true
     }
 
     private func rescue() { reader.setRescued(true, item) }
@@ -592,22 +609,35 @@ extension TickerRadarRow {
         }
         .padding(.horizontal, metrics.space(18))
         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(46), alignment: .leading)
-        .background(RadarGlass.row, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(alignment: .bottom) { Rectangle().fill(RadarGlass.hairline).frame(height: 0.5).padding(.horizontal, 16) }
+        .background(RadarGlass.row.opacity(0.7), in: RoundedRectangle(cornerRadius: metrics.corner(14), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: metrics.corner(14), style: .continuous)
+            .strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.5))
+        .padding(.bottom, metrics.space(Self.rowGap))
         .help(reason)
     }
 
+    /// A plain row: the title on top, where it came from under it, and at most one number that means something.
     private var brief: some View {
-        HStack(spacing: metrics.space(20)) {
-            glassHeadline
+        let selected = controller.state.selectedItemID == item.id
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(14), style: .continuous)
+        return HStack(alignment: .center, spacing: metrics.space(16)) {
+            VStack(alignment: .leading, spacing: metrics.space(4)) {
+                glassHeadline
+                metadata.padding(.leading, metrics.space(18))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if layout == .list(wide: true) { singleMetric }
-            metadata.frame(minWidth: layout == .list(wide: true) ? metrics.space(188) : nil, alignment: .trailing)
         }
-        .padding(.horizontal, metrics.space(24))
-        .padding(.vertical, metrics.space(8))
-        .frame(minHeight: metrics.controlHeight(46))
-        .background(RadarGlass.row, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(alignment: .bottom) { Rectangle().fill(RadarGlass.hairline).frame(height: 0.5).padding(.horizontal, 16) }
+        .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(20))
+        .padding(.vertical, metrics.space(12))
+        .frame(minHeight: metrics.controlHeight(56))
+        .background(RadarGlass.row, in: shape)
+        .background(Color.white.opacity(selected ? 0.10 : isHovered ? 0.05 : 0), in: shape)
+        .overlay {
+            if selected { shape.strokeBorder(RadarGlass.hairline, lineWidth: 1) }
+            else { shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.5) }
+        }
+        .padding(.bottom, metrics.space(Self.rowGap))
     }
 
     private var chip: some View {
