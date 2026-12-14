@@ -115,7 +115,7 @@ struct SettingsTests {
     }
 
     @Test("Old names find the new place, with and without accents", arguments: [
-        ("splash", "ai-local"), ("mcp porta", "server-port"), ("hud", "radar-appear"), ("token", "server-password"), ("harness", "ai-command"),
+        ("cli claude", "ai-cli-claude"), ("mcp higgsfield", "ai-mcp"), ("splash", "ai-local"), ("mcp porta", "server-port"), ("hud", "radar-appear"), ("token", "server-password"), ("harness", "ai-command"),
         ("rss", "radar-follow"), ("PERMISSAO microfone", "permission-microphone"), ("permissões", "permission-screen"), ("memoria", "chat-memory"),
         ("nao perturbe", "radar-quiet"), ("changelog", "version"), ("fallback", "ai-backup"), ("tailscale", "agents-pair"), ("bolinha", "center-dot")
     ])

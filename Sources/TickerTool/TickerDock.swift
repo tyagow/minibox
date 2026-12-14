@@ -476,7 +476,7 @@ struct TickerDock: View {
         let ownServer = MiniBoxPrivateEndpoint.preferredFlashProfile()
         let splashTiers = MiniBoxSplashTier.allCases.filter { MiniBoxSplashTierState.shared.installedTiers.contains($0) }
         let cloudBackends: [MiniBoxAIBackend] = [.grok, .anthropic, .gemini, .openAI, .openRouter]
-        let cliBackends: [MiniBoxAIBackend] = [.codexCLI, .claudeCLI, .antigravityCLI, .piCLI]
+        let cliBackends = MiniBoxCLI.allCases.map(\.backend)
 
         return Menu {
             Button {
@@ -535,7 +535,7 @@ struct TickerDock: View {
                             }
                         }
                     } else {
-                        Button("\(backend.shortName) — configurar chave…") {
+                        Button("\(backend.shortName) — conectar…") {
                             controller.onOpenAISettings?()
                         }
                     }

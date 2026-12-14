@@ -301,6 +301,10 @@ public final class MiniBoxModelCatalog {
                 MiniBoxModelOption(id: "claude-opus-5-5-medium", displayName: "Claude Opus 5.5 (Medium)", badge: "CLI"),
                 MiniBoxModelOption(id: "claude-sonnet-5-5-medium", displayName: "Claude Sonnet 5.5 (Medium)", badge: "CLI")
             ]
+        case .geminiCLI:
+            return [MiniBoxModelOption(id: "auto", displayName: "Automático")] + curatedModels(for: .gemini)
+        case .cursorCLI:
+            return [MiniBoxModelOption(id: "auto", displayName: "Automático")]
         case .piCLI:
             return [
                 MiniBoxModelOption(id: "default", displayName: "Pi Default", badge: "CLI"),
@@ -419,7 +423,7 @@ public final class MiniBoxModelCatalog {
             try validateHTTP(resp, provider: backend.shortName)
             return parseOpenAICompatibleModels(data: data, badge: backend.isLocal ? "Local" : "Live")
 
-        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI:
+        case .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .geminiCLI, .cursorCLI, .customCLI:
             return []
         }
     }

@@ -115,6 +115,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var toolbarHostView: FirstMouseHostingView<FloatingToolbarView>?
     let studioRailState = SnapshotStudioRailState()
     private var studioHostView: FirstMouseHostingView<SnapshotStudioChatView>?
+    private var studioDiscovery: Task<Void, Never>?
     private var studioProviderOptions: [SnapshotStudioProviderOption] = []
     private var studioState = SnapshotStudioState() {
         didSet {
@@ -2579,7 +2580,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     // MARK: - Live AI Studio Execution
 
     private func refreshStudioProviders() {
-        let options = SnapshotStudioProviderCatalog.discoverProviders()
+        studioDiscovery?.cancel()
+        studioDiscovery = Task { [weak self] in
+            let options = await SnapshotStudioProviderCatalog.discoverProviders()
+            guard !Task.isCancelled else { return }
+            self?.applyStudioProviders(options)
+        }
+    }
+
+    private func applyStudioProviders(_ options: [SnapshotStudioProviderOption]) {
         studioProviderOptions = options
         let choices = options.map { opt -> SnapshotStudioRailState.ProviderChoice in
             var modelIDs = opt.models.map(\.id)
@@ -2601,11 +2610,11 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         studioRailState.providers = choices
         let savedBackend = SnapshotStudioProviderCatalog.selectedBackend()
-        if studioRailState.selectedProviderID.isEmpty {
+        if !choices.contains(where: { $0.id == studioRailState.selectedProviderID }) {
             if let saved = savedBackend, let match = options.first(where: { $0.backend == saved }) {
                 studioRailState.selectedProviderID = match.id
                 studioRailState.selectedModel = match.model
-            } else if let first = choices.first(where: { $0.isLocal }) {
+            } else if let first = choices.first {
                 studioRailState.selectedProviderID = first.id
                 studioRailState.selectedModel = first.model
             }
@@ -2643,7 +2652,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             selected: SnapshotStudioProviderCatalog.selectedBackend(), input: trimmed
         )
         if SnapshotStudioAIDirector.requestsImageEdit(trimmed), !allowImageGen {
-            studioRailState.appendMessage(.init(isUser: false, text: "Para editar imagens, selecione Gemini ou OpenAI com uma chave configurada."))
+            studioRailState.appendMessage(.init(isUser: false, text: "Para editar imagens, conecte e selecione Gemini ou OpenAI em Ajustes → IA."))
             studioRailState.isProviderPickerOpen = true
             return
         }

@@ -461,6 +461,12 @@ public final class ChatImageStudioState {
         MiniBoxImageModel.model(id: selectedModelID) ?? .defaultModel
     }
 
+    func refreshImageAccount() {
+        if defaults.object(forKey: MiniBoxImageProviderStore.imageModelDefaultsKey) == nil, store.usesHiggsfieldMCP {
+            selectedModelID = store.selectedModelID
+        }
+    }
+
     public func isConfigured(_ provider: MiniBoxImageProvider) -> Bool { store.isConfigured(provider) }
 
     /// Picks a model and keeps the resolution inside what it can make.
@@ -508,6 +514,7 @@ public final class ChatImageStudioState {
         progressMessage = "Enviando para \(model.provider.shortName)…"
         prompt = ""
         let engine = self.engine
+        let profile = session?.resolvedExecutionProfile(for: .quickSummary) ?? PrismConfigStore.shared.routing.summary
         let parentID = base?.id
 
         let onProgress: @Sendable (MiniBoxImageProgress) -> Void = { [weak self] progress in
@@ -518,7 +525,7 @@ public final class ChatImageStudioState {
         }
         let task = Task { @MainActor [weak self] in
             do {
-                let result = try await engine.generateOrEdit(request, onProgress: onProgress)
+                let result = try await engine.generateOrEdit(request, modelProfile: profile, onProgress: onProgress)
                 try Task.checkCancellation()
                 guard let self, self.jobToken == token else { return }
                 let version = self.appendVersion(imageData: result.imageData, prompt: text, model: model, parentID: parentID)
@@ -812,8 +819,10 @@ struct ChatImageStudioView: View {
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: state.isChatDrawerOpen)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: state.isGenerating)
         .onAppear {
+            state.refreshImageAccount()
             voice.onTranscript = { [state] text, _ in state.prompt = text }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in state.refreshImageAccount() }
         .onDisappear { voice.stopListening(commitFinal: false) }
     }
 
@@ -1099,7 +1108,7 @@ struct ChatImageStudioView: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Darkroom.amber)
             Text(message).font(.system(size: 12)).foregroundStyle(Darkroom.ink).lineLimit(2)
             if state.providerNeedingKey != nil {
-                Button("Configurar chave", action: onConfigure)
+                Button("Conectar", action: onConfigure)
                     .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Darkroom.ink)
                     .padding(.horizontal, 9).frame(height: 24).background(Color.white.opacity(0.1), in: Capsule())
             }

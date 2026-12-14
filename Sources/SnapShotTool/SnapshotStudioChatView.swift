@@ -624,6 +624,7 @@ public struct SnapshotStudioChatView: View {
         guard let provider = state.activeProvider else {
             return "Nenhum provedor configurado"
         }
+        if provider.badge == "Conectado via CLI" { return "Usando \(provider.shortName) via CLI" }
         let model = state.activeModelName
         if model.isEmpty {
             return provider.shortName
@@ -635,7 +636,7 @@ public struct SnapshotStudioChatView: View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 6) {
                 if state.providers.isEmpty {
-                    Text("Configure uma chave em Ajustes ou ative o Splash local para usar o Estúdio IA.")
+                    Text("Conecte uma conta em Ajustes → IA ou ative a IA deste Mac.")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -820,6 +821,16 @@ public struct SnapshotStudioChatView: View {
                     }
                     .padding(.top, 2)
 
+                    if state.activeProvider?.badge == "Conectado via CLI" {
+                        Label("A IA recebe o texto e o mapa dos elementos da captura.", systemImage: "text.viewfinder")
+                            .font(.system(size: 12)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if state.providers.isEmpty {
+                        Button("Conectar uma IA") { MiniBoxImageStudioBus.openImageSettings() }
+                            .buttonStyle(.plain).foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                            .padding(.horizontal, 12).frame(minHeight: 32).background(StudioPalette.raised, in: Capsule())
+                    }
                     Text("AÇÕES RÁPIDAS DO ESTÚDIO")
                         .font(.system(size: 9.5, weight: .bold))
                         .tracking(0.7)

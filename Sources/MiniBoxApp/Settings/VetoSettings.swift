@@ -14,8 +14,16 @@ extension SettingsContext {
             id: "ai-reader", pane: .ai, group: who, title: "Ler o que as IAs mandam",
             words: "modelo ia splash l1 l2 triagem leitor resumo radar ticker local particular", state: readerState,
             controls: [.timing(seconds: jobs.remote.flatMap { seconds($0) }), .caption("Automático")])
-        return [reader] + AIJob.allCases.map { entry($0, who) } + [backupEntry(who)] + computerEntries
-            + [.imageStudio] + MiniBoxAIKeyProvider.allCases.map(accountEntry)
+        var providers = (jobs.connected + MiniBoxCLI.allCases.filter { !jobs.connected.contains($0) }).map { cli in
+            SettingEntry(id: "ai-cli-" + cli.id, pane: .ai, group: jobs.connected.contains(cli) ? "Conectados" : "Disponíveis",
+                         title: cli.backend.shortName, words: "cli login entrar provedor modelo conta " + (cli.cloud?.shortName ?? ""),
+                         state: .plain(jobs.connected.contains(cli) ? "Conectado via CLI" : "Conectar neste Mac"))
+        }
+        let tools = SettingEntry(id: "ai-mcp", pane: .ai, group: "Ferramentas externas", title: "Conectar ferramentas",
+                                 words: "higgsfield mcp oauth adicionar servidor stdio http", state: .plain("Teste e escolha as ferramentas da IA."))
+        providers.insert(tools, at: jobs.connected.isEmpty ? providers.count : jobs.connected.count)
+        return providers + [.imageStudio, reader] + AIJob.allCases.map { entry($0, who) } + [backupEntry(who)]
+            + computerEntries + MiniBoxAIKeyProvider.allCases.map(accountEntry)
     }
 
     private var readerState: SettingState {
@@ -50,8 +58,8 @@ extension SettingsContext {
         if obstacle != nil {
             if job != .talk, jobs.obstacle(talk) == nil {
                 controls.append(.button("Usar a da conversa", style: .fix) { [self] in pick(talk, job) })
-            } else if jobs.needsKey(profile), let account = profile.backend.vaultProvider {
-                controls.append(pasteButton(account, style: .fix))
+            } else if jobs.needsKey(profile), let cli = jobs.connected.first {
+                controls.append(.button("Usar " + cli.backend.shortName, style: .fix) { [self] in pick(.init(backend: cli.backend, model: "auto"), job) })
             } else {
                 controls.append(.button("Testar de novo", style: .fix) { [self] in Task { await jobs.test(profile) }; return nil })
             }
@@ -79,14 +87,14 @@ extension SettingsContext {
 
     private func backupEntry(_ group: String) -> SettingEntry {
         let backup = jobs.backup, name = AIJobs.name(backup.fallbackProfile)
-        let known: [(String, String, MiniBoxAIProfile)] = [
+        let known: [(String, String, MiniBoxAIProfile)] = jobs.connected.map { ($0.backend.rawValue, "Usar " + $0.backend.shortName + " via CLI", MiniBoxAIProfile(backend: $0.backend, model: "auto")) } + [
             ("gemini", "Usar o Gemini", .init(backend: .gemini)), ("anthropic", "Usar o Claude", .init(backend: .anthropic))
         ]
         let current = backup.fallbackProfile.backend.rawValue
         var options = known.map { SettingOption(id: $0.0, title: $0.1) }
         if !known.contains(where: { $0.0 == current }) { options.insert(.init(id: current, title: "Usar \(name)"), at: 0) }
         options.append(.init(id: "none", title: "Parar e avisar"))
-        let leaves = backup.fallbackProfile.backend.requiresAPIKey ? "O texto sai do seu Mac. As mensagens do Radar, nunca." : ""
+        let leaves = !MiniBoxPrivateEndpoint.isPrivate(backup.fallbackProfile) ? "O texto sai do seu Mac. As mensagens do Radar, nunca." : ""
         let state = !backup.isEnabled ? "Nada vai para outra IA. O trabalho para e o Chat avisa." : "\(name) responde no lugar. \(leaves)"
         return .init(id: "ai-backup", pane: .ai, group: group, title: "Quando a escolhida não responder",
                      words: "fallback reserva nuvem offline plano b", state: .plain(state.trimmingCharacters(in: .whitespaces)),
@@ -154,7 +162,7 @@ extension SettingsContext {
             state = .off("Sem chave. Copie a chave na sua conta e clique em Colar.")
             controls = [pasteButton(account)]
         }
-        return .init(id: id, pane: .ai, group: "Contas na nuvem", title: account.plainName,
+        return .init(id: id, pane: .ai, group: "Avançado", title: account.plainName,
                      words: "chave api key conta nuvem senha provedor token vault claude gpt", state: notes[id] ?? state, controls: controls)
     }
 
