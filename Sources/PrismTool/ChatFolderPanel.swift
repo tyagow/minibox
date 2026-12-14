@@ -134,7 +134,7 @@ struct PrismWorkspacePopover: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(parent == nil)
-                    .help("Subir para a pasta pai")
+                    .miniBoxIconLabel(name: "Subir uma pasta", side: .bottom)
 
                     Button {
                         session.setWorkspacePath(nil)
@@ -146,7 +146,7 @@ struct PrismWorkspacePopover: View {
                             .background(RoundedRectangle(cornerRadius: metrics.corner(6), style: .continuous).fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
-                    .help("Desanexar pasta desta conversa")
+                    .miniBoxIconLabel(name: "Desanexar pasta", side: .bottom)
                 }
             }
 
@@ -251,7 +251,7 @@ struct PrismWorkspacePopover: View {
                                 .foregroundStyle(.white.opacity(0.45))
                         }
                         .buttonStyle(.plain)
-                        .help("Limpar filtro").accessibilityLabel("Limpar filtro")
+                        .miniBoxIconLabel(name: "Limpar filtro", side: .bottom)
                     }
                 }
                 .padding(.horizontal, metrics.space(7))
@@ -357,7 +357,7 @@ struct PrismWorkspacePopover: View {
                             .background(RoundedRectangle(cornerRadius: metrics.corner(5), style: .continuous).fill(Color.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
-                    .help("Abrir uma nova conversa em \(project.name)")
+                    .miniBoxIconLabel(name: "Abrir uma nova conversa em \(project.name)")
 
                     Button {
                         store.unpinProject(path: project.path)
@@ -368,7 +368,7 @@ struct PrismWorkspacePopover: View {
                             .frame(width: metrics.controlHeight(18), height: metrics.controlHeight(18))
                     }
                     .buttonStyle(.plain)
-                    .help("Remover dos projetos fixados")
+                    .miniBoxIconLabel(name: "Remover dos projetos fixados")
                 }
                 .padding(.horizontal, metrics.space(6))
                 .padding(.vertical, metrics.space(4))

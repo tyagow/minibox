@@ -52,8 +52,7 @@ struct PrismFluidAnswerView: View {
                         .frame(width: metrics.controlHeight(26), height: metrics.controlHeight(26))
                         .contentShape(Rectangle())
                 }
-                .help("Dispensar")
-                .accessibilityLabel("Dispensar resposta")
+                .miniBoxIconLabel(name: "Dispensar resposta", side: .bottom)
             }
             .miniBoxWindowDragHandle()
 

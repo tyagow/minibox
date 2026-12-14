@@ -240,8 +240,7 @@ public struct PrismVisualCanvasView: View {
                 .frame(width: metrics.controlHeight(25), height: metrics.controlHeight(24))
                 .contentShape(Rectangle())
         }
-        .help(title)
-        .accessibilityLabel(title)
+        .miniBoxIconLabel(name: title, side: .bottom)
     }
 
     private func adjust(_ factor: Double) {

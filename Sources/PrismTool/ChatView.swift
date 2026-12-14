@@ -60,7 +60,7 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: metrics.space(6)) {
-            ChatIconButton("sidebar.left", "Conversas (⌃⌘S)", isOn: showsInlineList || window.isDrawerOpen, action: toggleList)
+            ChatIconButton("sidebar.left", "Conversas", shortcut: "⌃⌘S", isOn: showsInlineList || window.isDrawerOpen, action: toggleList)
             title
             Spacer(minLength: metrics.space(8))
             if let onMove { ChatIconButton("arrow.up.forward.app", "Levar para a janela principal", action: onMove) }
@@ -68,9 +68,9 @@ struct ChatView: View {
                 window.isPinned.toggle()
                 onPin(window.isPinned)
             }
-            ChatIconButton("theatermasks", "Conversa anônima (⌘⇧N)", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: openAnonymous)
-            ChatIconButton("plus", "Nova conversa (⌘N)", title: "Nova", action: newChat)
-            ChatIconButton("eye.slash", "Esconder (⌥⌘E)", action: onHide)
+            ChatIconButton("theatermasks", "Conversa anônima", shortcut: "⌘⇧N", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: openAnonymous)
+            ChatIconButton("plus", "Nova conversa", shortcut: "⌘N", title: "Nova", action: newChat)
+            ChatIconButton("eye.slash", "Esconder", shortcut: "⌥⌘E", action: onHide)
         }
         .buttonStyle(.plain)
         .padding(.leading, 84).padding(.trailing, metrics.space(10))
