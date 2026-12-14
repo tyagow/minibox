@@ -5,7 +5,7 @@ import MiniBoxCore
 /// Nothing here sends an answer.
 @MainActor @Observable
 final class TickerPathReader {
-    static let shared = TickerPathReader()
+    static let shared = TickerPathReader(cache: .shared)
 
     struct Path: Equatable {
         let source: String
@@ -13,18 +13,19 @@ final class TickerPathReader {
         let isFromSender: Bool
     }
 
-    private var drawn: [String: String] = [:]
+    private let cache: TickerReader
     private(set) var pending: Set<String> = []
     @ObservationIgnored private let infer: TickerReader.Inference?
 
     /// Tests pass their own `infer`. Without it, a test run never reaches a model.
-    init(infer: TickerReader.Inference? = nil) {
+    init(cache: TickerReader = TickerReader(), infer: TickerReader.Inference? = nil) {
+        self.cache = cache
         self.infer = infer ?? (TickerInteractionRuntime.isRunningTests ? nil : TickerReader.localAnswer)
     }
 
     func path(for item: TickerItem) -> Path {
         if let own = Self.ownDiagram(item) { return .init(source: own, isFromSender: true) }
-        if let source = drawn[TickerReader.key(item)] { return .init(source: source, isFromSender: false) }
+        if let source = cache.guide(item).diagram { return .init(source: source, isFromSender: false) }
         return .init(source: Self.options(item), isFromSender: true)
     }
 
@@ -32,12 +33,13 @@ final class TickerPathReader {
 
     func draw(_ item: TickerItem) async {
         let key = TickerReader.key(item)
-        guard let infer, item.hasPendingInteraction, Self.ownDiagram(item) == nil, drawn[key] == nil,
+        guard let infer, item.hasPendingInteraction, Self.ownDiagram(item) == nil, cache.guide(item).diagram == nil,
               pending.insert(key).inserted else { return }
-        let prompt = "MENSAGEM:\n" + TickerReader.evidence(item).text
-        let answer = await TickerLocalInferenceGate.shared.withPermit { await infer(Self.instructions, prompt) }
+        let prompt = MiniBoxContextVault.truncateUTF8("MENSAGEM:\n" + TickerReader.evidence(item).text,
+                                                     maxBytes: TickerReadingIndex.budget - Self.instructions.utf8.count).value
+        let answer = await TickerLocalInferenceGate.shared.withPermit(priority: .open) { await infer(Self.instructions, prompt) }
         pending.remove(key)
-        if let answer, Self.covers(answer, item) { drawn[key] = answer }
+        if let answer, Self.covers(answer, item) { cache.cacheDiagram(answer, for: item) }
     }
 
     static func ownDiagram(_ item: TickerItem) -> String? {
