@@ -95,6 +95,7 @@ struct PrismModelCommandOverlay: View {
     private let splash = MiniBoxSplashTierState.shared
     private let catalog = MiniBoxModelCatalog.shared
 
+    @State private var connected: [MiniBoxCLI] = []
     @State private var query = ""
     @State private var category = Search.Category.all
     @State private var selection: String?
@@ -130,13 +131,13 @@ struct PrismModelCommandOverlay: View {
 
     private var results: [Search.Row] {
         let providers: [MiniBoxAIBackend] = [
-            .openAICompatible, .splashLocal, .ollama, .lmStudio, .codexCLI, .claudeCLI, .antigravityCLI, .piCLI, .customCLI,
+            .openAICompatible, .splashLocal, .ollama, .lmStudio, .codexCLI, .claudeCLI, .geminiCLI, .cursorCLI, .antigravityCLI, .piCLI, .customCLI,
             .openAI, .anthropic, .gemini, .grok, .openRouter
         ]
         var rows = MiniBoxSplashTier.allCases.filter { splash.installedTiers.contains($0) }.map(Search.Row.init(tier:))
         for backend in providers {
             let profile = profile(for: backend)
-            let missing = backend.requiresAPIKey && profile.resolvedAPIKey() == nil
+            let missing = backend.requiresAPIKey && !connected.contains { $0.cloud == backend } && profile.resolvedAPIKey() == nil
             var options = state(for: profile).models
             let isOwnServer = MiniBoxPrivateEndpoint.isRemote(profile)
             if backend == active.backend || isOwnServer, !profile.model.isEmpty, !options.contains(where: { $0.id == profile.model }) {
@@ -192,6 +193,7 @@ struct PrismModelCommandOverlay: View {
         }
         .onDisappear { window.handleModelKey = nil }
         .task { await splash.refresh() }
+        .task { connected = await MiniBoxCLI.connected() }
         .task(id: active.backend) { await refresh(active.backend, force: false) }
         .task { if ownServer != nil { await refresh(.openAICompatible, force: false) } }
         .onChange(of: query) { selection = nil; custom = nil }
@@ -356,7 +358,7 @@ struct PrismModelCommandOverlay: View {
         let backend = row.backend
         let current = backend == active.backend && row.model.id == active.model
         let symbol = row.isOwnServer ? "desktopcomputer" : backend.isLocal ? "cpu" : backend.usesHTTP ? "cloud" : "terminal"
-        let badge = row.missingKey ? "Sem chave" : current ? "Ativo" : row.isOwnServer ? "Sua rede" : row.category == .cli ? "CLI" : row.category.rawValue
+        let badge = row.missingKey ? "Conectar" : current ? "Ativo" : row.isOwnServer ? "Sua rede" : row.category == .cli ? "CLI" : row.category.rawValue
         return HStack(spacing: metrics.space(6)) {
             Button { apply(row) } label: {
                 HStack(spacing: metrics.space(8)) {
@@ -378,7 +380,7 @@ struct PrismModelCommandOverlay: View {
                 .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(35))
                 .contentShape(Rectangle())
             }
-            .help(row.missingKey ? "Configure a chave de \(backend.shortName) em Ajustes" : row.model.id)
+            .help(row.missingKey ? "Conecte \(backend.shortName) em Ajustes" : row.model.id)
             .accessibilityAddTraits(selected ? .isSelected : [])
             if backend.usesHTTP {
                 let loading = state(for: profile(for: backend)).isLoading

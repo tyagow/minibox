@@ -48,16 +48,13 @@ public enum SnapshotStudioProviderCatalog {
 
     public static func discoverProviders(
         vault: MiniBoxAIKeyVault = .shared, defaults: UserDefaults = .standard
-    ) -> [SnapshotStudioProviderOption] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        let dirs = path.split(separator: ":").map(String.init) + [
-            "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.nvm/versions/node/v22.0.0/bin", "/usr/bin"
-        ]
-        return options(vault: vault, defaults: defaults, splash: MiniBoxAIBackend.discoveredSplashEndpoints(),
-                       environment: ProcessInfo.processInfo.environment) { name in
-            dirs.contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(name)") }
+    ) async -> [SnapshotStudioProviderOption] {
+        let connected = await MiniBoxCLI.connected()
+        let providers = options(vault: vault, defaults: defaults, splash: MiniBoxAIBackend.discoveredSplashEndpoints(),
+                                environment: ProcessInfo.processInfo.environment) { name in
+            name == "ollama" ? MiniBoxCLI.resolve(name) != nil : connected.contains { $0.backend.rawValue == name }
         }
+        return providers.filter { $0.isConfigured }.sorted { !$0.backend.usesHTTP && $1.backend.usesHTTP }
     }
 
     static func options(
@@ -69,7 +66,7 @@ public enum SnapshotStudioProviderCatalog {
         var result: [SnapshotStudioProviderOption] = []
         func add(_ backend: MiniBoxAIBackend, _ ready: Bool, _ badge: String, endpoint: String? = nil) {
             let useSaved = saved == backend && !model.isEmpty && !SnapshotStudioProviderOption.isImageModel(model)
-            result.append(.init(backend: backend, model: useSaved ? model : backend.defaultModel,
+            result.append(.init(backend: backend, model: useSaved ? model : (backend.usesHTTP ? backend.defaultModel : "auto"),
                                 endpointURL: endpoint ?? backend.defaultEndpointURL, isConfigured: ready, statusBadge: badge))
         }
         for endpoint in splash {
@@ -81,9 +78,9 @@ public enum SnapshotStudioProviderCatalog {
             let configured = vault.keySource(for: provider, environment: environment).isConfigured
             add(backend, configured, configured ? "Configurado" : "Sem chave")
         }
-        for backend in [MiniBoxAIBackend.ollama, .codexCLI, .claudeCLI] {
+        for backend in [.ollama] + MiniBoxCLI.allCases.map(\.backend) {
             let available = installed(backend.rawValue)
-            add(backend, available, available ? "Instalado" : "Não detectado")
+            add(backend, available, available ? (backend.usesHTTP ? "Instalado" : "Conectado via CLI") : "Não detectado")
         }
         return result.sorted { $0.isConfigured && !$1.isConfigured }
     }
@@ -127,7 +124,7 @@ public enum SnapshotStudioDirectorError: LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .missingImageGenKey: "Para gerar ou editar imagens, configure uma chave do Gemini ou da OpenAI no MiniBox."
+        case .missingImageGenKey: "Para gerar ou editar imagens, conecte um gerador nos Ajustes de IA."
         case .invalidImage: "Não foi possível preparar a imagem da captura."
         case .invalidResponse: "O provedor não retornou o conteúdo solicitado."
         case .rejected(let status): "O provedor recusou a solicitação (HTTP \(status))."
@@ -394,7 +391,7 @@ extension SnapshotStudioAIDirector {
         if reply == nil {
             reply = try await MiniBoxAIRunner.shared.complete(
                 profile: profile, systemPrompt: systemPrompt, userPrompt: prompt + "\nSem imagem anexada. Use apenas o mapa.",
-                allowFallback: false
+                allowFallback: false, onPartial: nil
             ).text
         }
         guard let reply, !reply.isEmpty else { throw SnapshotStudioDirectorError.invalidResponse }

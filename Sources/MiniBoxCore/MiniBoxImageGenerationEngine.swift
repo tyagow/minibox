@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import ImageIO
 
 // MARK: - Providers, Aspect Ratios, Resolutions & Model Catalog (Pure MiniBoxCore, Rule R02)
 
@@ -373,11 +374,11 @@ public enum MiniBoxImageGenerationError: Error, LocalizedError, Equatable, Senda
         case .missingCredentials(let provider):
             switch provider {
             case .gemini:
-                return "Chave Google Gemini não configurada. Adicione GEMINI_API_KEY nos ajustes do MiniBox."
+                return "Conecte um gerador de imagens em Ajustes → IA."
             case .higgsfield:
-                return "Credenciais Higgsfield não configuradas. Informe Key ID e Key Secret de open.higgsfield.ai."
+                return "Conecte o Higgsfield pelo navegador em Ajustes → IA."
             case .openAI:
-                return "Chave OpenAI não configurada. Adicione OPENAI_API_KEY nos ajustes do MiniBox."
+                return "Conecte um gerador de imagens em Ajustes → IA."
             }
         case .invalidCredentials(let provider):
             switch provider {
@@ -616,6 +617,7 @@ public final class MiniBoxImageProviderStore: @unchecked Sendable {
                    MiniBoxImageModel.model(id: saved) != nil {
                     return saved
                 }
+                if usesHiggsfieldMCP, let soul = MiniBoxImageModel.models(for: .higgsfield).first { return soul.id }
                 return MiniBoxImageModel.defaultModel.id
             }
         }
@@ -722,8 +724,10 @@ public final class MiniBoxImageProviderStore: @unchecked Sendable {
         resolveWithSource(for: provider).source
     }
 
+    public var usesHiggsfieldMCP: Bool { MiniBoxMCPClient.Server.saved(defaults).contains(.higgsfield) }
+
     public func isConfigured(_ provider: MiniBoxImageProvider) -> Bool {
-        resolveCredentials(for: provider) != nil
+        (provider == .higgsfield && usesHiggsfieldMCP) || resolveCredentials(for: provider) != nil
     }
 
     public func configuredProviders() -> [MiniBoxImageProvider] {
@@ -885,6 +889,7 @@ public final class MiniBoxImageGenerationEngine: Sendable {
     /// Executes an image generation or edit request against the model's provider.
     public func generateOrEdit(
         _ request: MiniBoxImageEditRequest,
+        modelProfile: MiniBoxAIProfile? = nil,
         onProgress: (@Sendable (MiniBoxImageProgress) -> Void)? = nil
     ) async throws -> MiniBoxImageEditResult {
         let prompt = request.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -896,6 +901,9 @@ public final class MiniBoxImageGenerationEngine: Sendable {
         normalized.prompt = prompt
 
         let provider = normalized.model.provider
+        if provider == .higgsfield, store.usesHiggsfieldMCP {
+            return try await runHiggsfieldMCP(normalized, profile: modelProfile, onProgress: onProgress)
+        }
         guard let credentials = store.resolveCredentials(for: provider) else {
             throw MiniBoxImageGenerationError.missingCredentials(provider)
         }
@@ -1198,6 +1206,78 @@ public final class MiniBoxImageGenerationEngine: Sendable {
     }
 
     // MARK: - Higgsfield AI Async Engine
+
+    private func runHiggsfieldMCP(
+        _ request: MiniBoxImageEditRequest, profile: MiniBoxAIProfile?,
+        onProgress: (@Sendable (MiniBoxImageProgress) -> Void)?
+    ) async throws -> MiniBoxImageEditResult {
+        guard request.sourceImageData == nil, request.maskImageData == nil, request.referenceImages.isEmpty else {
+            throw MiniBoxImageGenerationError.unsupportedOperation("A conexão do Higgsfield aceita texto e referências por URL. Para editar arquivos locais, escolha outro gerador.")
+        }
+        let start = ContinuousClock.now
+        onProgress?(.init(phase: .submitting, message: "Consultando o Higgsfield…"))
+        let client = MiniBoxMCPClient(.higgsfield)
+        let tools = try await client.tools()
+        guard let generate = tools.first(where: {
+            let name = $0.id.lowercased()
+            return name.contains("image") && (name.contains("generate") || name.contains("create")) && !name.contains("video")
+        }) ?? tools.first(where: { ["generate", "generate_media", "create_generation"].contains($0.id) }) else {
+            throw MiniBoxImageGenerationError.unsupportedOperation("Esta conta não oferece geração de imagens. Teste o Higgsfield em Ajustes → IA.")
+        }
+        guard let profile else { throw MiniBoxMCPClient.Failure.invalid }
+        let instruction = """
+        Generate one image using \(request.model.displayName) (\(request.model.id)).
+        Aspect: \(request.aspectRatio.label). Size: \(request.resolution.label). Reference: \(request.sourceImageURL ?? "none").
+        Prompt: \(request.prompt)
+        """
+        let arguments = try await MiniBoxMCPClient.arguments(for: generate, instruction: instruction, profile: profile)
+        var data = try await client.call(generate, arguments: arguments)
+        var poll: (MiniBoxMCPClient.Tool, String)?
+        while true {
+            try Task.checkCancellation()
+            let response = try Self.mcpImage(data)
+            if let bytes = response.data {
+                return .init(imageData: bytes, mimeType: Self.detectImageMimeType(bytes), provider: .higgsfield,
+                             modelID: request.model.id, elapsedSeconds: elapsedSeconds(since: start))
+            }
+            if let url = response.url {
+                let image = try await downloadImage(from: url, provider: .higgsfield)
+                guard CGImageSourceCreateWithData(image.data as CFData, nil) != nil else { throw MiniBoxMCPClient.Failure.noImage }
+                return .init(imageData: image.data, mimeType: image.mimeType, provider: .higgsfield, modelID: request.model.id,
+                             remoteImageURL: url, elapsedSeconds: elapsedSeconds(since: start))
+            }
+            guard ContinuousClock.now - start < pollTimeout else { throw MiniBoxMCPClient.Failure.noImage }
+            if poll == nil, let id = response.id,
+               let status = tools.first(where: { $0.id.lowercased().contains("status") && $0.id.lowercased().contains("generat") }) {
+                poll = (status, try await MiniBoxMCPClient.arguments(for: status, instruction: "Check generation ID \(id)", profile: profile))
+            }
+            guard let (tool, params) = poll else { throw MiniBoxMCPClient.Failure.noImage }
+            onProgress?(.init(phase: .rendering, message: "Gerando no Higgsfield…"))
+            try await sleep(.seconds(4))
+            data = try await client.call(tool, arguments: params)
+        }
+    }
+
+    static func mcpImage(_ data: Data) throws -> (url: URL?, data: Data?, id: String?) {
+        typealias JSON = [String: Any]
+        guard let root = try JSONSerialization.jsonObject(with: data) as? JSON else { throw MiniBoxMCPClient.Failure.noImage }
+        var id: String?
+        for item in [root["structuredContent"] as? JSON ?? [:]] + (root["content"] as? [JSON] ?? []) {
+            if item["type"] as? String == "image", let encoded = item["data"] as? String,
+               let image = decodeBase64Image(encoded) { return (nil, image, nil) }
+            let text = item["text"] as? String ?? ""
+            let json = (try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? JSON) ?? item
+            let result = extractHiggsfieldImage(from: json)
+            if result.url != nil || result.data != nil { return (result.url, result.data, nil) }
+            if let link = text.firstMatch(of: /https:\/\/[^\s"<>)]+/), let url = validHTTPSImageURL(String(link.output)) {
+                return (url, nil, nil)
+            }
+            for key in ["generation_id", "job_id", "request_id", "id"] {
+                if let value = json[key] as? String { id = value; break }
+            }
+        }
+        return (nil, nil, id)
+    }
 
     private func runHiggsfield(
         _ request: MiniBoxImageEditRequest,

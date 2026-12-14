@@ -56,15 +56,16 @@ final class AIJobs {
     let local: MiniBoxSplashTierState
     private(set) var answers: [String: Answer] = [:]
     /// Programs found on this Mac.
-    private(set) var programs: Set<MiniBoxAIBackend> = []
+    var connections: [MiniBoxCLI: MiniBoxCLI.Status] = [:]
+    var connected: [MiniBoxCLI] { MiniBoxCLI.allCases.filter { connections[$0]?.state == .connected } }
     private let ask: Ask
     private let probe: Probe
     private let environment: [String: String]
-    private let isInstalled: @Sendable (String) -> Bool
+    private let isInstalled: (@Sendable (String) -> Bool)?
 
     init(config: PrismConfigStore = .shared, backup: MiniBoxAIFallbackStore = .shared, vault: MiniBoxAIKeyVault = .shared,
          local: MiniBoxSplashTierState = .shared, environment: [String: String] = ProcessInfo.processInfo.environment,
-         isInstalled: @escaping @Sendable (String) -> Bool = AIJobs.findsProgram, ask: @escaping Ask = AIJobs.ask,
+         isInstalled: (@Sendable (String) -> Bool)? = nil, ask: @escaping Ask = AIJobs.ask,
          probe: @escaping Probe = { await MiniBoxAIRunner.shared.probeModel(endpointURL: $0, bypassCache: true) }) {
         self.config = config
         self.backup = backup
@@ -125,8 +126,9 @@ final class AIJobs {
         }
         if let remote { add(remote, .own) }
         add(.init(backend: .splashLocal), .own)
-        for backend in [MiniBoxAIBackend.anthropic, .openAI, .gemini, .grok, .openRouter] { add(saved(backend), .cloud) }
-        for backend in [MiniBoxAIBackend.codexCLI, .claudeCLI, .antigravityCLI, .piCLI] where programs.contains(backend) { add(saved(backend), .program) }
+        for cli in connected { add(saved(cli.backend), .program) }
+        for backend in [MiniBoxAIBackend.anthropic, .openAI, .gemini, .grok, .openRouter]
+            where !connected.contains(where: { $0.cloud == backend }) { add(saved(backend), .cloud) }
         // An AI that a job uses now is always in the list, also when it came from an older version.
         for job in AIJob.allCases {
             let profile = config.routing[keyPath: job.route]
@@ -149,14 +151,16 @@ final class AIJobs {
 
     /// Why this AI cannot answer now. Nil when nothing is known to be wrong.
     func obstacle(_ profile: MiniBoxAIProfile) -> String? {
-        if profile.backend.requiresAPIKey, let account = profile.backend.vaultProvider, profile.apiKey.isEmpty,
+        if let cli = MiniBoxCLI.allCases.first(where: { $0.backend == profile.backend }),
+           let status = connections[cli], status.state == .missing || status.state == .signedOut { return "conecte a conta em IA" }
+        if profile.backend.requiresAPIKey, !connected.contains(where: { $0.cloud == profile.backend }), let account = profile.backend.vaultProvider, profile.apiKey.isEmpty,
            !vault.keySource(for: account, customEnvVar: profile.apiKeyEnvVar, environment: environment).isConfigured {
-            return "falta a chave da conta"
+            return "a conta ainda não está conectada"
         }
         return answers[Self.key(profile)] == .silent ? "não respondeu ao teste" : nil
     }
 
-    func needsKey(_ profile: MiniBoxAIProfile) -> Bool { obstacle(profile) == "falta a chave da conta" }
+    func needsKey(_ profile: MiniBoxAIProfile) -> Bool { obstacle(profile) == "a conta ainda não está conectada" }
 
     // MARK: Changes
 
@@ -186,9 +190,17 @@ final class AIJobs {
     /// Looks at what is installed and whether the private servers answer. It asks nothing to a paid AI.
     func refresh() async {
         let finds = isInstalled
-        programs = await Task.detached {
-            Set([MiniBoxAIBackend.codexCLI: "codex", .claudeCLI: "claude", .antigravityCLI: "agy", .piCLI: "pi"].filter { finds($0.value) }.keys)
-        }.value
+        await withTaskGroup(of: (MiniBoxCLI, MiniBoxCLI.Status).self) { group in
+            for cli in MiniBoxCLI.allCases {
+                group.addTask {
+                    if let finds { return (cli, .init(finds(cli.rawValue) ? .connected : .missing)) }
+                    return (cli, await cli.probe())
+                }
+            }
+            for await (cli, status) in group {
+                connections[cli] = status
+            }
+        }
         await local.refresh()
         if let remote, answers[Self.key(remote)] != .testing {
             let key = Self.key(remote)
@@ -204,7 +216,7 @@ final class AIJobs {
 
     func testAll() async {
         var seen: Set<String> = []
-        let profiles = AIJob.allCases.map(profile).filter { !needsKey($0) && seen.insert(Self.key($0)).inserted }
+        let profiles = AIJob.allCases.map(profile).filter { (obstacle($0) == nil || answers[Self.key($0)] == .silent) && seen.insert(Self.key($0)).inserted }
         await withTaskGroup(of: Void.self) { group in
             for profile in profiles { group.addTask { await self.test(profile) } }
         }
@@ -244,15 +256,9 @@ final class AIJobs {
 
     nonisolated static let ask: Ask = { profile in
         _ = try await MiniBoxAIRunner.shared.complete(profile: profile, systemPrompt: "Answer with one word.",
-                                                     userPrompt: "Answer: ok", allowFallback: false)
+                                                     userPrompt: "Answer: ok", allowFallback: false, onPartial: nil)
     }
 
-    nonisolated static let findsProgram: @Sendable (String) -> Bool = { name in
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        return (path + ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"])
-            .contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(name)") }
-    }
 }
 
 extension MiniBoxSplashTier {

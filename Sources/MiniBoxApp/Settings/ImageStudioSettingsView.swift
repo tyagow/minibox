@@ -31,7 +31,8 @@ struct ImageStudioSettingsView: View {
                     }
                 }
             }
-            .onChange(of: model) { store.selectedModel = model }
+            .onChange(of: model) { if store.selectedModel != model { store.selectedModel = model } }
+            .onChange(of: context.revision) { model = store.selectedModel }
             Text(description).foregroundStyle(SettingsLook.muted)
             HStack(spacing: scale.space(16)) {
                 Picker("Proporção", selection: $ratio) {
@@ -46,9 +47,11 @@ struct ImageStudioSettingsView: View {
                 Text("Este modelo define a resolução automaticamente.")
                     .font(scale.font(.caption)).foregroundStyle(SettingsLook.muted)
             }
-            ForEach(MiniBoxImageProvider.allCases) { provider in
-                Rectangle().fill(SettingsLook.line).frame(height: 1)
-                ImageProviderRow(provider: provider, store: store, revision: context.revision)
+            DisclosureGroup("Avançado · Chaves para geração de imagens") {
+                ForEach(MiniBoxImageProvider.allCases) { provider in
+                    Rectangle().fill(SettingsLook.line).frame(height: 1)
+                    ImageProviderRow(provider: provider, store: store, revision: context.revision)
+                }
             }
         }
         .font(scale.font(.body))

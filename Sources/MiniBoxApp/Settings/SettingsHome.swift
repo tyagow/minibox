@@ -78,7 +78,7 @@ struct SettingsHome: View {
             Image(systemName: "magnifyingglass").foregroundStyle(SettingsLook.muted)
             TextField("", text: $navigation.query, prompt: Text("Buscar ajuste").foregroundStyle(SettingsLook.muted))
                 .textFieldStyle(.plain).font(scale.font(.body))
-                .frame(minHeight: 22 * scale.text)
+                .frame(height: max(24, 25 * scale.text))
                 .focused($isSearching)
                 .onExitCommand { navigation.query = ""; isSearching = false }
                 .accessibilityLabel("Buscar ajuste")
@@ -188,7 +188,10 @@ struct SettingsHome: View {
         guard let target = navigation.target else { return }
         // The rows of a new pane exist only on the next pass.
         Task { @MainActor in
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) { reader.scrollTo(target, anchor: target == SettingEntry.imageStudioID ? .top : .center) }
+            let destination = target == SettingEntry.imageStudioID ? "ai-mcp" : target
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.35)) {
+                reader.scrollTo(destination, anchor: destination == "ai-mcp" ? .top : .center)
+            }
         }
     }
 
@@ -268,8 +271,35 @@ private struct SettingGroupView: View {
     let isSearch: Bool
     @Environment(\.miniboxScale) private var scale
     private var context: SettingsContext { navigation.context }
+    @State private var advanced = false
 
     var body: some View {
+        if group.entries.first?.id.hasPrefix("ai-cli-") == true {
+            VStack(alignment: .leading, spacing: scale.space(10)) {
+                HStack {
+                    Text(group.title).font(scale.font(15, weight: .semibold))
+                    Spacer()
+                    if group.title == "Conectados" || context.jobs.connected.isEmpty {
+                        Button("Atualizar") { Task { await context.jobs.refresh() } }.buttonStyle(SettingsButtonStyle(kind: .quiet))
+                    }
+                }
+                ForEach(group.entries) { entry in
+                    if let cli = MiniBoxCLI(rawValue: String(entry.id.dropFirst(7))) {
+                        AIProviderCard(context: context, cli: cli)
+                            .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(SettingsGlass.rim)).id(entry.id)
+                    }
+                }
+            }
+        } else if group.entries.first?.id.hasPrefix("key-") == true {
+            DisclosureGroup("Avançado · Chaves de API", isExpanded: $advanced) { rows }
+                .onChange(of: navigation.target, initial: true) { if navigation.target?.hasPrefix("key-") == true { advanced = true } }
+        } else {
+            rows
+        }
+    }
+
+    private var rows: some View {
         VStack(alignment: .leading, spacing: scale.space(8)) {
             HStack(spacing: 6) {
                 Text(group.title).font(scale.font(14, weight: .semibold)).miniBoxGlassLabel()
@@ -284,7 +314,9 @@ private struct SettingGroupView: View {
                     if entry.id != group.entries.first?.id {
                         Rectangle().fill(SettingsLook.line).frame(height: 1).padding(.leading, scale.space(16))
                     }
-                    if entry.id == SettingEntry.imageStudioID {
+                    if entry.id == "ai-mcp" {
+                        MCPSettings(context: context).id(entry.id)
+                    } else if entry.id == SettingEntry.imageStudioID {
                         ImageStudioSettingsView(context: context).id(entry.id)
                     } else if entry.id == SettingEntry.replay.id {
                         ReplaySettingsView().id(entry.id)
