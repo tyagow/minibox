@@ -4,13 +4,15 @@ import SwiftUI
 /// Pure SwiftUI Obsidian Markdown renderer for Radar cards and shared surfaces (Rule R02: zero `*Tool` imports).
 public struct MiniBoxMarkdownView: View {
     @Environment(\.miniboxScale) private var metrics
+    private let isGlass: Bool
     public let markdown: String
     public var accent: Color
 
     private let scrollProxy: ScrollViewProxy?
     private struct SectionID: Hashable { let index: Int }
 
-    public init(markdown: String, accent: Color = MiniBoxTheme.signalGreen, scrollProxy: ScrollViewProxy? = nil) {
+    public init(markdown: String, accent: Color = MiniBoxTheme.signalGreen, scrollProxy: ScrollViewProxy? = nil, isGlass: Bool = false) {
+        self.isGlass = isGlass
         self.scrollProxy = scrollProxy
         self.markdown = markdown
         self.accent = accent
@@ -47,7 +49,7 @@ public struct MiniBoxMarkdownView: View {
                             inlineText(title).font(metrics.font(.callout).weight(.medium))
                                 .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                                 .padding(.horizontal, metrics.space(10)).frame(minHeight: metrics.controlHeight(28))
-                                .background(MiniBoxTheme.Obsidian.inset, in: Capsule())
+                                .background(isGlass ? Color.white.opacity(0.07) : MiniBoxTheme.Obsidian.inset, in: Capsule())
                         }
                         .buttonStyle(.plain).help("Ir para " + title)
                     }
@@ -127,12 +129,12 @@ public struct MiniBoxMarkdownView: View {
             tableView(headers: headers, rows: rows)
 
         case .code(let language, let code):
-            MiniBoxMarkdownCodeBlock(language: language, code: code)
+            MiniBoxMarkdownCodeBlock(isGlass: isGlass, language: language, code: code)
         }
     }
 
     private func tableView(headers: [String], rows: [[String]]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(isGlass ? 16 : 9), style: .continuous)
         let numbered = headers.count > 1 && headers[0].count <= 7 && !rows.isEmpty
             && rows.allSatisfy { row in row.first.map { $0.count <= 4 && Int($0) != nil } == true }
         let firstWidth: CGFloat? = numbered ? 64 * metrics.text : nil
@@ -140,7 +142,7 @@ public struct MiniBoxMarkdownView: View {
         return ScrollView(.horizontal) {
             VStack(alignment: .leading, spacing: 0) {
                 tableRow(headers, columns: headers.count, firstWidth: firstWidth, header: true)
-                    .background(MiniBoxTheme.Obsidian.inset)
+                    .background(isGlass ? Color.white.opacity(0.07) : MiniBoxTheme.Obsidian.inset)
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     Rectangle().fill(MiniBoxTheme.Obsidian.line).frame(height: 1)
                     tableRow(row, columns: headers.count, firstWidth: firstWidth, header: false)
@@ -149,7 +151,7 @@ public struct MiniBoxMarkdownView: View {
             .containerRelativeFrame(.horizontal) { width, _ in max(width, minimum) }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .background(MiniBoxTheme.Obsidian.card, in: shape)
+        .background(isGlass ? Color.white.opacity(0.045) : MiniBoxTheme.Obsidian.card, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(MiniBoxTheme.Obsidian.line))
     }
@@ -176,13 +178,14 @@ public struct MiniBoxMarkdownView: View {
 }
 
 private struct MiniBoxMarkdownCodeBlock: View {
+    let isGlass: Bool
     @Environment(\.miniboxScale) private var metrics
     let language: String
     let code: String
     @State private var copied = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(isGlass ? 16 : 9), style: .continuous)
         VStack(alignment: .leading, spacing: metrics.space(6)) {
             HStack {
                 if !language.isEmpty {
@@ -208,7 +211,7 @@ private struct MiniBoxMarkdownCodeBlock: View {
             }
         }
         .padding(metrics.space(10))
-        .background(MiniBoxTheme.Obsidian.inset, in: shape)
+        .background(isGlass ? Color.white.opacity(0.07) : MiniBoxTheme.Obsidian.inset, in: shape)
         .overlay(shape.strokeBorder(MiniBoxTheme.Obsidian.line))
     }
 }

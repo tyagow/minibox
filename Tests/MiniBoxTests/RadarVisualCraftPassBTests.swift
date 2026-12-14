@@ -106,7 +106,8 @@ struct RadarVisualCraftPassBTests {
                     RadarGlass.amber, RadarGlass.orange, RadarGlass.metric]
         let primary = MiniBoxTheme.actionToken(for: .primaryMint)
         let secondary = MiniBoxTheme.actionToken(for: .secondary)
-        for fill in [RadarGlass.light, RadarGlass.shade, RadarGlass.row, RadarGlass.popoverLight, RadarGlass.popoverShade] {
+        for fill in [RadarGlass.light, RadarGlass.shade, RadarGlass.row, RadarGlass.paneTop,
+                     RadarGlass.paneMiddle, RadarGlass.paneBottom, RadarGlass.popoverLight, RadarGlass.popoverShade] {
             let surface = try sample(fill.background(Color.white))
             for ink in inks {
                 let color = try sample(ink)
