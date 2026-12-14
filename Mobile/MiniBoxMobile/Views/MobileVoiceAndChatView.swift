@@ -263,7 +263,7 @@ struct MobileQuickChatSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-                    Text("Sobre: \(card.title)")
+                    Text(MobileCardReading(card: card).headline)
                         .font(.subheadline)
                         .foregroundStyle(MobileObsidian.muted)
                         .lineLimit(2)
@@ -313,7 +313,7 @@ struct MobileQuickChatSheet: View {
                     if !answer.isEmpty {
                         VStack(alignment: .leading, spacing: MobileObsidian.Spacing.xs) {
                             MobilePill("Inferido · sua IA", systemImage: "cpu", role: .warning)
-                            Text(answer)
+                            MobileMarkdown(answer)
                                 .font(.body)
                                 .foregroundStyle(MobileObsidian.ink)
                                 .textSelection(.enabled)
@@ -380,13 +380,14 @@ struct MobileQuickChatSheet: View {
 
 struct MobileConversationHistory: View {
     let cardID: UUID
+    var preview = false
     @Environment(MobileRadarStore.self) private var store
 
     var body: some View {
         let lines = store.conversation(for: cardID)
         if !lines.isEmpty {
             LazyVStack(alignment: .leading, spacing: 11) {
-                ForEach(lines) { line in
+                ForEach(lines.suffix(preview ? 2 : lines.count)) { line in
                     let answer = line.role == "answer"
                     HStack(alignment: .top, spacing: 9) {
                         Image(systemName: answer ? "sparkles" : line.role == "question" ? "person" : "chevron.left.forwardslash.chevron.right")
@@ -399,8 +400,14 @@ struct MobileConversationHistory: View {
                                 Text(MobileStatusLine.age(from: line.timestamp, now: .now))
                                     .font(.caption).foregroundStyle(Dusk.muted)
                             }
-                            Text(line.text).font(.footnote).textSelection(.enabled)
-                                .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                            if preview {
+                                Text(MobileCardReading.lines(line.text).first ?? "Ver em Ler tudo")
+                                    .font(.footnote).lineLimit(2)
+                                    .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                            } else {
+                                MobileMarkdown(line.text).font(.subheadline)
+                                    .foregroundStyle(answer ? Dusk.mint : Dusk.secondary)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }

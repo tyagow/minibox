@@ -136,6 +136,7 @@ public struct MobileRadarItemSnakeWire: Decodable, Sendable {
     public let source: String
     public let channel: String?
     public let text: String
+    public let summary: String?
     public let details: String?
     public let updatedAt: Date
     public let archivedAt: Date?
@@ -152,7 +153,7 @@ public struct MobileRadarItemSnakeWire: Decodable, Sendable {
     public let receiptPhase: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, revision, source, channel, text, details, actions
+        case id, revision, source, channel, text, summary, details, actions
         case updatedAt = "updated_at"
         case archivedAt = "archived_at"
         case isRead = "is_read"
@@ -382,7 +383,7 @@ public enum MobileWireBridge {
             revision: wire.revision,
             source: wire.source,
             title: wire.text,
-            summary: wire.details,
+            summary: wire.summary ?? wire.details,
             createdAt: wire.updatedAt,
             updatedAt: wire.updatedAt,
             isPendingDecision: wire.hasPendingInteraction && !isArchived,

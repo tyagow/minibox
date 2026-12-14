@@ -130,7 +130,13 @@ struct MobilePhoneRadarView: View {
             guard store.fixtureMode else { return }
             switch MobileRadarFixtures.screen {
             case "focus": focus = true
-            case "card": opened = cards.first?.id
+            case "card", "long": opened = cards.first?.id
+            case "chat": chatCard = cards.first
+            case "markdown":
+                if let first = cards.first {
+                    opened = first.id
+                    proof = MobileProofFocus(cardID: first.id, spans: [])
+                }
             default: break
             }
         }
@@ -482,7 +488,7 @@ struct MobileDecisionSheetContainer: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: MobileObsidian.Spacing.md) {
-                    Text(card.title).font(.headline).foregroundStyle(MobileObsidian.ink)
+                    Text(MobileCardReading(card: card).headline).lineLimit(2).font(.headline).foregroundStyle(MobileObsidian.ink)
                     Text(card.source).font(.subheadline).foregroundStyle(MobileObsidian.muted)
                     if let sheet = card.decisionSheet {
                         MobileDecisionSheetSection(card: card, sheet: sheet)
@@ -712,7 +718,7 @@ struct MobileQueueList: View {
                 Spacer()
                 Text(MobileStatusLine.age(from: card.updatedAt, now: .now)).font(.caption).foregroundStyle(MobileObsidian.muted)
             }
-            Text(card.title).font(.subheadline).foregroundStyle(MobileObsidian.ink).lineLimit(2)
+            Text(MobileCardReading(card: card).headline).font(.subheadline).foregroundStyle(MobileObsidian.ink).lineLimit(2)
         }
         .frame(minHeight: MobileObsidian.minTouch)
         .listRowBackground(MobileObsidian.card)

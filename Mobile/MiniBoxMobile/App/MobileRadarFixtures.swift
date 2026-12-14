@@ -29,6 +29,26 @@ enum MobileRadarFixtures {
             evidence[id] = MobileEvidence(itemID: id, revision: "1", digest: digest, body: content,
                 sourceLabel: source, capturedAt: updated, conversation: conversation)
         }
+        if screen == "markdown" || screen == "long" {
+            add("Codex", "# **Publicar o aplicativo hoje?**", """
+                **Summary:** A revisão terminou. Falta confirmar a publicação.
+                Testes: 32/32 · Versão: 2.4
+                """, actions: ["Publicar", "Esperar"], body: """
+                ## O que mudou
+                - **Busca** mais rápida.
+                - Correção do teclado no iPhone.
+
+                | Etapa | Resultado | Tempo | Responsável |
+                |---|---|---|---|
+                | Compilação | Concluída | 2 min | Equipe mobile |
+                | Testes | 32/32 | 50 s | Qualidade |
+
+                ### Comando
+                ```sh
+                swift test --filter Mobile
+                ```
+                """ + String(repeating: "\n\nO relatório completo fica disponível para conferência.", count: 24))
+        }
         add("Claude Code", "Publicar a versão 2.4 agora?", """
             O salvamento automático passou nos testes e já protege os rascunhos de 38 pessoas.
             Testes: 212/212 · Reversão: 1 clique · Pessoas: 38

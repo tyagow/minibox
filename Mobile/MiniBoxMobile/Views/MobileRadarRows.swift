@@ -9,14 +9,45 @@ struct MobileCardReading {
         let symbol: String
     }
 
+    let headline: String
     var summary = ""
     var metrics: [Fact] = []
     var rows: [Fact] = []
     var warning: String?
 
+    /// Only a bounded excerpt is parsed in the list. Keep the signed source intact.
+    static func lines(_ source: String) -> [String] {
+        var fence: String?
+        var lines: [String] = []
+        for raw in source.prefix(4096).split(whereSeparator: \.isNewline) {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if let marker = fence {
+                if line.hasPrefix(marker) { fence = nil }
+                continue
+            }
+            if line.hasPrefix("```") || line.hasPrefix("~~~") {
+                fence = String(line.prefix(3))
+                continue
+            }
+            guard !line.hasPrefix("|"), !line.hasPrefix("---") else { continue }
+            line = line.replacingOccurrences(of: #"^(?:#{1,6}|>|[-*+•]|\d+[.)])\s+"#, with: "", options: .regularExpression)
+            if let parsed = try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                line = String(parsed.characters)
+            }
+            line = line.replacingOccurrences(of: #"(?i)^(summary|resumo|tl;dr|título)(?:\s*:\s*|$)"#, with: "", options: .regularExpression)
+            if !line.isEmpty { lines.append(line) }
+        }
+        return lines
+    }
+
     init(card: MobileRadarCard, evidence: MobileEvidence? = nil) {
-        let details = card.summary ?? card.decisionSheet?.summary ?? ""
-        for line in details.split(separator: "\n") {
+        let title = Self.lines(card.title)
+        headline = title.first ?? card.source
+        let details = Self.lines(card.summary ?? card.decisionSheet?.summary ?? "")
+        let body = evidence.map { Self.lines($0.body) } ?? []
+        let facts = [("Mudou", "point.3.connected.trianglepath.dotted"), ("Risco", "bolt"), ("Próximo passo", "scope")]
+        let preview = details.isEmpty ? Array(title.dropFirst()) + body : details
+        for line in preview where line != headline {
             let pieces = line.components(separatedBy: " · ")
             let values = pieces.compactMap { part -> Fact? in
                 let pair = part.components(separatedBy: ": ")
@@ -25,18 +56,16 @@ struct MobileCardReading {
                 return Fact(label: pair[0], value: pair[1], symbol: "")
             }
             if line.hasPrefix("Falta: ") {
-                warning = String(line)
-            } else if values.count == pieces.count && metrics.count + values.count <= 3 {
-                metrics += values
-            } else {
-                summary += (summary.isEmpty ? "" : "\n") + line
+                warning = line
+            } else if values.count == pieces.count {
+                metrics += values.prefix(3 - metrics.count)
+            } else if summary.isEmpty, !facts.contains(where: { line.hasPrefix($0.0 + ": ") }) {
+                summary = line.count > 180 ? String(line.prefix(177)) + "…" : line
             }
         }
-        let body = (evidence?.body ?? details).split(separator: "\n")
-        for (label, symbol) in [("Mudou", "point.3.connected.trianglepath.dotted"),
-                                ("Risco", "bolt"), ("Próximo passo", "scope")] {
+        for (label, symbol) in facts {
             let prefix = label + ": "
-            if let line = body.first(where: { $0.hasPrefix(prefix) }) {
+            if let line = (body + details).first(where: { $0.hasPrefix(prefix) }) {
                 rows.append(Fact(label: label, value: String(line.dropFirst(prefix.count)), symbol: symbol))
             }
         }
@@ -87,15 +116,12 @@ struct MobileDecisionRow: View {
                 HStack(alignment: .top, spacing: 7) {
                     Circle().fill(Dusk.amber).frame(width: 6, height: 6).padding(.top, 6)
                     VStack(alignment: .leading, spacing: 3) {
-                        ViewThatFits(in: .horizontal) {
-                            Text(card.title).font(.subheadline.weight(.semibold)).fixedSize()
-                            Text(card.title).font(.footnote.weight(.semibold))
-                        }
+                        Text(reading.headline).font(.subheadline.weight(.semibold)).lineLimit(2)
                         if !reading.summary.isEmpty {
-                            Text(reading.summary).font(.caption).foregroundStyle(Dusk.secondary)
+                            Text(reading.summary).lineLimit(3).font(.caption).foregroundStyle(Dusk.secondary)
                         }
                         if let warning = reading.warning {
-                            Text(warning).font(.caption.bold()).foregroundStyle(Dusk.gold)
+                            Text(warning).lineLimit(1).font(.caption.bold()).foregroundStyle(Dusk.gold)
                         }
                         if !reading.metrics.isEmpty {
                             MobileMetricStrip(facts: reading.metrics, compact: true).padding(.vertical, 1)
@@ -146,7 +172,7 @@ struct MobileNewsRow: View {
         Button(action: open) {
             HStack(spacing: 9) {
                 Circle().fill(card.isRead == true ? Dusk.muted : Dusk.amber).frame(width: 6, height: 6)
-                Text(card.title).font(card.isFiltered ? .caption.weight(.medium) : .footnote.weight(.semibold)).multilineTextAlignment(.leading)
+                Text(MobileCardReading.lines(card.title).first ?? card.source).lineLimit(2).font(card.isFiltered ? .caption.weight(.medium) : .footnote.weight(.semibold)).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 if let metric = MobileCardReading(card: card).metrics.first {
                     Text(metric.value).font(.subheadline.bold()).foregroundStyle(Dusk.mint).fixedSize()
