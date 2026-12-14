@@ -564,7 +564,9 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         let safeFrame = clamped(frame)
         if let panel = hudPanel {
             move(panel, to: safeFrame, animate: animate)
-            panel.orderFront(nil)
+            // MiniBox is never the active app here. orderFront(nil) does nothing then; this one shows the panel
+            // without taking the keyboard or the main window.
+            panel.orderFrontRegardless()
             return
         }
         store.pruneExpired()
@@ -602,7 +604,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                 panel.setFrame(self.clamped(self.temporaryFrame ?? resting), display: true)
             }
         }
-        panel.orderFront(nil)
+        panel.orderFrontRegardless()
     }
 
     public func windowWillStartLiveResize(_ notification: Notification) {

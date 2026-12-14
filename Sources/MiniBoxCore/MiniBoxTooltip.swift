@@ -166,7 +166,7 @@ private final class TooltipView: NSView {
         tip.alphaValue = 0
         panel = tip
         window.addChildWindow(tip, ordered: .above)
-        tip.orderFront(nil)
+        tip.orderFrontRegardless() // shows over an inactive app without taking keys
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
             tip.animator().alphaValue = 1

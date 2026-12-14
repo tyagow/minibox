@@ -49,7 +49,8 @@ struct WindowFrontTests {
             if path.hasSuffix("/MiniBoxCenterWindow") { source = source.components(separatedBy: "func open(atPointer")[0] }
             if path.hasSuffix("/TickerHUDWindow") {
                 source = source.components(separatedBy: "public func presentQuickPost(")[0]
-                #expect(!source.contains(".orderFrontRegardless("))
+                // orderFront(nil) shows nothing while MiniBox is inactive, so a click on the floating button opened nothing.
+                #expect(!source.contains(".orderFront(nil)"))
             }
             if path.hasSuffix("/TickerDock") { source = try #require(source.components(separatedBy: "struct TickerDraftFocus:").last) }
             if path.hasSuffix("/TickerMiniApp") { #expect(source.contains("startServerAutomatically: Bool = false")) }
