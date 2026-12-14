@@ -649,6 +649,11 @@ public final class PrismCardSession {
 
         activeTask = Task { @MainActor [weak self] in
             guard let strongSelf = self else { return }
+            MiniBoxCenterController.signal(.started(turnID))
+            defer {
+                let failed = Task.isCancelled || strongSelf.turns.last?.error != nil
+                MiniBoxCenterController.signal(failed ? .cancelled(turnID) : .finished(turnID))
+            }
             do {
                 var webContextBlock: String?
 

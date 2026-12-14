@@ -110,14 +110,19 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         observeQuestions()
     }
 
+    private var unseen = 0
+
     private func observeQuestions() {
         pending = withObservationTracking {
             guard registry.isEnabled("ticker"), let radar = registry.app(withID: "ticker") as? TickerMiniApp else { return 0 }
-            return radar.store.pendingActionItems.count
+            let items = radar.store.pendingActionItems
+            unseen = items.filter { !$0.isRead }.count
+            return items.count
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeQuestions() }
         }
-        onCount?(pending)
+        // The dot counts only what the user has not seen yet; reading an item clears it there.
+        onCount?(pending == 0 ? 0 : unseen)
         refreshIcon()
     }
 
