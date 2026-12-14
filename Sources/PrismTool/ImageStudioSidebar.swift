@@ -228,13 +228,79 @@ struct ImageStudioSidebar: View {
         Button("Apagar", role: .destructive) { state.delete([item.id]) }
     }
 
-    private func importPanel() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.prompt = "Importar"
-        if panel.runModal() == .OK { state.importImages(panel.urls) }
+    private func importPanel() { ImageStudioDrop.importPanel(state: state) }
+}
+
+/// The library as a slim strip of thumbnails, for a narrow window: the picture keeps the room,
+/// and the whole library, with search and days, is one click away over the canvas.
+struct ImageStudioSlimLibrary: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Bindable var state: ChatImageStudioState
+    @Bindable var library: ImageStudioLibrary
+    var isPeeking = false
+    var onExpand: () -> Void
+    @State private var isDropTargeted = false
+
+    var body: some View {
+        let visible = ImageStudioLibrary.filter(library.items, query: state.libraryQuery, filter: state.libraryFilter)
+        VStack(spacing: 8) {
+            StudioToolButton(symbol: isPeeking ? "xmark" : "square.grid.2x2", name: isPeeking ? "Fechar a biblioteca" : "Abrir a biblioteca",
+                             tooltipSide: .trailing, isOn: isPeeking, size: 40, action: onExpand)
+            StudioToolButton(symbol: "plus", name: "Importar imagens", tooltipSide: .trailing, size: 40) {
+                ImageStudioDrop.importPanel(state: state)
+            }
+            Capsule(style: .circular).fill(StudioDusk.hairline).frame(width: 26, height: 1).padding(.vertical, 2)
+            ScrollViewReader { reader in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 8) {
+                        ForEach(visible) { item in
+                            LibraryThumb(item: item, library: library, isOpen: item.id == state.selectedVersion?.id, isSelected: false,
+                                         compact: true,
+                                         onClick: { withAnimation(StudioDusk.spring(reduceMotion)) { state.open(item) } },
+                                         menu: {
+                                             Button("Abrir") { state.open(item) }
+                                             Button(item.favorite ? "Tirar das favoritas" : "Favoritar") { library.setFavorite(item.id, !item.favorite) }
+                                             Button("Mostrar no Finder") { NSWorkspace.shared.activateFileViewerSelecting([library.imageURL(item)]) }
+                                             Divider()
+                                             Button("Apagar", role: .destructive) { state.delete([item.id]) }
+                                         })
+                                .frame(width: 44, height: 44)
+                                .id(item.id)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .scrollIndicators(.never)
+                // Both ends fade, so a thumbnail is never cut square at the edge.
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                    }
+                }
+                .onChange(of: state.selectedVersionID) { _, id in
+                    guard let id, visible.contains(where: { $0.id == id }) else { return }
+                    withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id) }
+                }
+            }
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .studioPanel()
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: StudioDusk.panelRadius, style: .continuous)
+                    .strokeBorder(StudioDusk.accent, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
+            ImageStudioDrop.accept(providers, state: state)
+        }
+        .onAppear { library.loadIfNeeded() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Biblioteca, \(library.items.count) imagens")
     }
 }
 
@@ -245,6 +311,8 @@ private struct LibraryThumb<Menu: View>: View {
     let library: ImageStudioLibrary
     let isOpen: Bool
     let isSelected: Bool
+    /// The slim strip's 44 pt thumbnails: a smaller star, no lift.
+    var compact = false
     let onClick: () -> Void
     @ViewBuilder let menu: () -> Menu
     @State private var isHovering = false
@@ -259,9 +327,9 @@ private struct LibraryThumb<Menu: View>: View {
                 .overlay(shape.strokeBorder(lit ? StudioDusk.accent : Color.white.opacity(isHovering ? 0.32 : 0.12), lineWidth: lit ? 2 : 0.75))
                 .overlay(alignment: .topTrailing) {
                     if item.favorite {
-                        Image(systemName: "star.fill").font(.system(size: 9.5, weight: .bold)).foregroundStyle(StudioDusk.star)
-                            .frame(width: 20, height: 20).background(Circle().fill(Color.black.opacity(0.55)))
-                            .padding(5)
+                        Image(systemName: "star.fill").font(.system(size: compact ? 7.5 : 9.5, weight: .bold)).foregroundStyle(StudioDusk.star)
+                            .frame(width: compact ? 15 : 20, height: compact ? 15 : 20).background(Circle().fill(Color.black.opacity(0.55)))
+                            .padding(compact ? 3 : 5)
                     }
                 }
                 .overlay(alignment: .topLeading) {
@@ -272,9 +340,9 @@ private struct LibraryThumb<Menu: View>: View {
                     }
                 }
                 .shadow(color: lit ? StudioDusk.accent.opacity(0.55) : .black.opacity(isHovering ? 0.45 : 0.22),
-                        radius: lit ? 10 : isHovering ? 10 : 4, y: isHovering ? 6 : 2)
-                .scaleEffect(isHovering && !reduceMotion ? 1.04 : 1)
-                .offset(y: isHovering && !reduceMotion ? -2 : 0)
+                        radius: compact ? (lit ? 5 : 3) : lit ? 10 : isHovering ? 10 : 4, y: compact ? 1 : isHovering ? 6 : 2)
+                .scaleEffect(isHovering && !reduceMotion && !compact ? 1.04 : 1)
+                .offset(y: isHovering && !reduceMotion && !compact ? -2 : 0)
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -292,6 +360,15 @@ private struct LibraryThumb<Menu: View>: View {
 /// Files and pictures dropped on the Estúdio become library pictures.
 @MainActor
 enum ImageStudioDrop {
+    static func importPanel(state: ChatImageStudioState) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Importar"
+        if panel.runModal() == .OK { state.importImages(panel.urls) }
+    }
+
     static func accept(_ providers: [NSItemProvider], state: ChatImageStudioState) -> Bool {
         let files = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         let images = providers.filter { !$0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)

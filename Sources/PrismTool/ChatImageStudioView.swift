@@ -1081,13 +1081,31 @@ enum ImageStudioSidebarMetrics {
     static let minCanvas: CGFloat = 420
     /// The left margin of the floating library panel.
     static let inset: CGFloat = 12
+    /// The slim strip of thumbnails that stands in for the library in a narrow window.
+    static let slimWidth: CGFloat = 64
+    /// Below this width the library is the slim strip, so the picture keeps the room.
+    static let slimBelow: CGFloat = 900
+    /// Next to the full library, the canvas keeps at least this share of the width.
+    static let canvasShare: CGFloat = 0.70
 
-    /// Clamps a stored or dragged width. With `available`, the canvas keeps `minCanvas` and the library takes at most 45%.
+    /// How the library shows: not at all, as the slim strip, or in full.
+    enum Mode: Equatable { case hidden, slim, full }
+
+    /// The user's own choice wins: collapsed stays collapsed at every width. Otherwise the width decides.
+    /// Neither rule writes anything back, so the saved width and the saved choice come back as they were in a wide window.
+    static func mode(available: CGFloat, collapsed: Bool, hasLibrary: Bool = true, drawerOpen: Bool = false) -> Mode {
+        guard hasLibrary, !collapsed, !drawerOpen else { return .hidden }
+        return available < slimBelow ? .slim : .full
+    }
+
+    /// Clamps a stored or dragged width. With `available`, the canvas keeps `canvasShare` of it and at least `minCanvas`.
     static func clamp(_ width: CGFloat, available: CGFloat? = nil) -> CGFloat {
         let value = width.isFinite ? width : defaultWidth
         var upper = maxWidth
-        if let available { upper = min(upper, max(minWidth, min(available * 0.45, available - minCanvas - inset))) }
-        return min(upper, max(minWidth, value)).rounded()
+        if let available {
+            upper = min(upper, max(minWidth, min(available * (1 - canvasShare) - inset, available - minCanvas - inset)))
+        }
+        return min(upper, max(minWidth, value)).rounded(.down)
     }
 }
 
@@ -1116,6 +1134,8 @@ struct ChatImageStudioView: View {
     @State private var isRenaming = false
     @State private var renameText = ""
     @State private var liveSidebarWidth: CGFloat?
+    /// The full library floating over the canvas, opened from the slim strip. It never changes the saved choice.
+    @State private var isPeeking = false
     @State private var isDropTargeted = false
     @State private var resizeWidthText = ""
     @FocusState private var promptFocused: Bool
@@ -1125,19 +1145,31 @@ struct ChatImageStudioView: View {
         GeometryReader { proxy in
             let drawerWidth = state.isChatDrawerOpen && drawer != nil ? min(440, max(340, (proxy.size.width * 0.32).rounded())) : 0
             let available = proxy.size.width - drawerWidth
-            let showsSidebar = state.library != nil && !state.isSidebarCollapsed && drawerWidth == 0
-                && available >= ImageStudioSidebarMetrics.minWidth + ImageStudioSidebarMetrics.minCanvas
-            let sidebarWidth = showsSidebar ? ImageStudioSidebarMetrics.clamp(liveSidebarWidth ?? state.sidebarWidth, available: available) : 0
-            let column = showsSidebar ? sidebarWidth + ImageStudioSidebarMetrics.inset : 0
+            let mode = ImageStudioSidebarMetrics.mode(available: available, collapsed: state.isSidebarCollapsed,
+                                                      hasLibrary: state.library != nil, drawerOpen: drawerWidth > 0)
+            let sidebarWidth: CGFloat = switch mode {
+            case .full: ImageStudioSidebarMetrics.clamp(liveSidebarWidth ?? state.sidebarWidth, available: available)
+            case .slim: ImageStudioSidebarMetrics.slimWidth
+            case .hidden: 0
+            }
+            let column = mode == .hidden ? 0 : sidebarWidth + ImageStudioSidebarMetrics.inset
             let canvas = CGSize(width: max(1, available - column), height: proxy.size.height)
             HStack(spacing: 0) {
-                if showsSidebar, let library = state.library {
+                if mode == .full, let library = state.library {
                     ImageStudioSidebar(state: state, library: library, now: now ?? Date(), onRename: { _ in startRename() })
                         .frame(width: sidebarWidth)
                         .padding(.vertical, 12)
                         .overlay(alignment: .trailing) { resizeHandle(available: available) }
                         .padding(.leading, ImageStudioSidebarMetrics.inset)
                         .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+                } else if mode == .slim, let library = state.library {
+                    ImageStudioSlimLibrary(state: state, library: library, isPeeking: isPeeking) {
+                        withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { isPeeking.toggle() }
+                    }
+                    .frame(width: sidebarWidth)
+                    .padding(.vertical, 12)
+                    .padding(.leading, ImageStudioSidebarMetrics.inset)
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 }
                 canvasView(canvas)
                     .frame(width: canvas.width, height: canvas.height)
@@ -1146,6 +1178,14 @@ struct ChatImageStudioView: View {
                     drawerPanel(drawer).frame(width: drawerWidth).transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if mode == .slim, isPeeking, let library = state.library {
+                    peek(library, width: min(ImageStudioSidebarMetrics.clamp(state.sidebarWidth), available - column - 48))
+                        .padding(.leading, column)
+                        .transition(.opacity)
+                }
+            }
+            .onChange(of: mode) { _, _ in isPeeking = false }
         }
         .background { if !glassShell { ImageStudioBackdrop() } }
         .preferredColorScheme(.dark)
@@ -1161,6 +1201,30 @@ struct ChatImageStudioView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in state.refreshImageAccount() }
         .onDisappear { voice.stopListening(commitFinal: false) }
         .onChange(of: state.selectedVersionID) { _, _ in isRenaming = false }
+    }
+
+    // MARK: Peek
+
+    /// The full library floating over the canvas next to the slim strip. Esc, a click on the canvas or the strip's button closes it.
+    private func peek(_ library: ImageStudioLibrary, width: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.32)
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { isPeeking = false } }
+                .accessibilityHidden(true)
+            ImageStudioSidebar(state: state, library: library, now: now ?? Date(), onRename: { _ in
+                isPeeking = false
+                startRename()
+            })
+            .frame(width: max(ImageStudioSidebarMetrics.minWidth, width))
+            .padding(.vertical, 12)
+            .padding(.leading, 8)
+            .shadow(color: .black.opacity(0.45), radius: 24, x: 8)
+            .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+            Button("") { withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { isPeeking = false } }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+        }
     }
 
     // MARK: Sidebar edge

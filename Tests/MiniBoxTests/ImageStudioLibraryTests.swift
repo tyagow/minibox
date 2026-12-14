@@ -629,8 +629,9 @@ struct ImageStudioSidebarLogicTests {
         #expect(ImageStudioSidebarMetrics.clamp(100) == 212)
         #expect(ImageStudioSidebarMetrics.clamp(1000) == 440)
         #expect(ImageStudioSidebarMetrics.clamp(.nan) == 272)
-        #expect(ImageStudioSidebarMetrics.clamp(300, available: 760) == 300)
-        #expect(ImageStudioSidebarMetrics.clamp(400, available: 760) == 328)
+        #expect(ImageStudioSidebarMetrics.clamp(272, available: 1070) == 272)
+        #expect(ImageStudioSidebarMetrics.clamp(400, available: 1070) == 309)
+        #expect(ImageStudioSidebarMetrics.clamp(272, available: 900) == 258)
         #expect(ImageStudioSidebarMetrics.clamp(400, available: 1400) == 400)
         #expect(ImageStudioSidebarMetrics.clamp(400, available: 500) == 212)
 
@@ -708,12 +709,50 @@ struct ImageStudioSidebarLogicTests {
         #expect(selection.ids == [ids[0]] && !selection.isMultiple)
     }
 
+    @Test("Below 900 pt the library is a slim strip; the canvas keeps 70% or more; the user's own choice and width are never rewritten")
+    func sidebarModes() {
+        typealias M = ImageStudioSidebarMetrics
+        #expect(M.mode(available: 760, collapsed: false) == .slim)
+        #expect(M.mode(available: 899, collapsed: false) == .slim)
+        #expect(M.mode(available: 900, collapsed: false) == .full)
+        #expect(M.mode(available: 1400, collapsed: false) == .full)
+        #expect(M.mode(available: 1400, collapsed: true) == .hidden, "collapsed stays collapsed in a wide window")
+        #expect(M.mode(available: 760, collapsed: true) == .hidden, "collapsed stays collapsed in a narrow window")
+        #expect(M.mode(available: 1400, collapsed: false, drawerOpen: true) == .hidden)
+        #expect(M.mode(available: 1400, collapsed: false, hasLibrary: false) == .hidden)
+
+        // Full library, widest the user can drag it: the canvas keeps 70% at every window width from 900 pt up.
+        for available in stride(from: CGFloat(900), through: 2600, by: 17) {
+            let column = M.clamp(M.maxWidth, available: available) + M.inset
+            #expect(available - column >= available * M.canvasShare, "\(available): column \(column)")
+        }
+        // Slim strip at 760 pt: the canvas keeps 90%.
+        #expect(760 - (M.slimWidth + M.inset) >= 760 * 0.9)
+
+        // Narrow windows only read the saved width and choice: back in a wide window both are as the user left them.
+        let ctx = LibraryContext()
+        defer { ctx.tearDown() }
+        let state = ctx.state(ctx.library())
+        state.sidebarWidth = 400
+        for available in [CGFloat(700), 760, 899] {
+            #expect(M.mode(available: available, collapsed: state.isSidebarCollapsed) == .slim)
+            _ = M.clamp(state.sidebarWidth, available: available)
+        }
+        #expect(state.sidebarWidth == 400 && !state.isSidebarCollapsed)
+        #expect(ctx.defaults.double(forKey: "minibox.prism.studioSidebarWidth") == 400)
+        #expect(M.clamp(state.sidebarWidth, available: 1400) == 400)
+    }
+
     @Test("Canvas layout: nothing overlaps at 1070×910, 1400×900 and 760×700, and the picture keeps its shape")
     func canvasLayout() {
         for window in [CGSize(width: 1070, height: 910), CGSize(width: 1400, height: 900), CGSize(width: 760, height: 700)] {
             let available = window.width
-            let sidebar = ImageStudioSidebarMetrics.clamp(ImageStudioSidebarMetrics.defaultWidth, available: available)
-            let canvas = CGSize(width: window.width - sidebar - ImageStudioSidebarMetrics.inset, height: window.height - 44)
+            let column: CGFloat = switch ImageStudioSidebarMetrics.mode(available: available, collapsed: false) {
+            case .full: ImageStudioSidebarMetrics.clamp(ImageStudioSidebarMetrics.defaultWidth, available: available) + ImageStudioSidebarMetrics.inset
+            case .slim: ImageStudioSidebarMetrics.slimWidth + ImageStudioSidebarMetrics.inset
+            case .hidden: 0
+            }
+            let canvas = CGSize(width: window.width - column, height: window.height - 44)
             for aspect in [1.6, 0.75, 1.0] {
                 let layout = ImageStudioCanvasLayout.make(canvas: canvas, imageAspect: aspect, showsRail: true, showsStrip: true)
                 let rail = layout.rail!, strip = layout.strip!
