@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import Testing
 @testable import MiniBoxApp
@@ -7,19 +8,39 @@ import Testing
 @MainActor
 @Suite("Craft Pass C1 & C5 — Obsidian Window Rail & Calm Chat Composer")
 struct WindowAndChatCraftTests {
-    @Test("C1 rail palette matches unified Obsidian hex values")
-    func railPaletteHexTokens() {
-        #expect(MainRailPalette.voidSRGB.hex == "#07080B")
-        #expect(MainRailPalette.raisedSRGB.hex == "#191D26")
-        #expect(MainRailPalette.darkInkSRGB.hex == "#071013")
+    @Test("Glass shell palette is the #050507 darkroom with dark-ink badges")
+    func glassPaletteHexTokens() {
+        #expect(MainGlassPalette.darkroomSRGB.hex == "#050507")
+        #expect(MainGlassPalette.darkInkSRGB.hex == "#071013")
+        #expect(MainGlassPalette.veilOpacity >= 0.8)
     }
 
-    @Test("C1 unread and alert rail badges strictly pass R18 WCAG contrast with darkInk")
-    func railBadgeContrastPassesR18() {
-        let coralRatio = MiniBoxTheme.wcagContrastRatio(MainRailPalette.darkInkSRGB, MainRailPalette.badgeCoralSRGB)
-        let amberRatio = MiniBoxTheme.wcagContrastRatio(MainRailPalette.darkInkSRGB, MainRailPalette.badgeAmberSRGB)
+    @Test("Glass pill badges and quiet pill text pass R18 WCAG contrast")
+    func glassBadgeContrastPassesR18() {
+        let coralRatio = MiniBoxTheme.wcagContrastRatio(MainGlassPalette.darkInkSRGB, MainGlassPalette.badgeCoralSRGB)
+        let amberRatio = MiniBoxTheme.wcagContrastRatio(MainGlassPalette.darkInkSRGB, MainGlassPalette.badgeAmberSRGB)
         #expect(coralRatio >= 5.3)
         #expect(amberRatio >= 5.3)
+        #expect(MiniBoxTheme.wcagContrastRatio(MainGlassPalette.quietSRGB, MainGlassPalette.darkroomSRGB) >= 4.5)
+    }
+
+    @Test("Glass bar is 44 pt at 100% and grows a little with large text")
+    func glassBarHeight() {
+        #expect(MainGlassPalette.barHeight(MiniBoxScaleMetrics(text: 1, density: .balanced)) == 44)
+        #expect(MainGlassPalette.barHeight(MiniBoxScaleMetrics(text: 1.44, density: .xl)) <= 56)
+    }
+
+    @Test("Window buttons sit centered on the 44 pt glass bar, 14 pt in and 20 pt apart")
+    func trafficLightsCentered() {
+        let size = NSSize(width: 14, height: 16)
+        let close = MainWindowController.trafficLightOrigin(index: 0, buttonSize: size, superviewHeight: 44)
+        let zoom = MainWindowController.trafficLightOrigin(index: 2, buttonSize: size, superviewHeight: 44)
+        #expect(close == NSPoint(x: 14, y: 14))
+        #expect(zoom.x == 54)
+        #expect(MainWindowController.trafficLightBarHeight == 44)
+        // A taller bar for large text moves the buttons down with its centre.
+        let tall = MainWindowController.trafficLightOrigin(index: 0, buttonSize: size, superviewHeight: 54, barHeight: 54)
+        #expect(tall.y == 19)
     }
 
     @Test("C5 chat palette matches unified Obsidian surfaces and passes WCAG contrast")

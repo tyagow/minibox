@@ -510,70 +510,289 @@ struct ImageStudioEngineFlowTests {
     }
 }
 
+// MARK: - Direction A + D logic
+
+@Suite("Image Studio · Spatial darkroom logic")
+@MainActor
+struct ImageStudioSpatialDarkroomTests {
+    @Test("4:5 is a real aspect case, offered in the Studio and sent to OpenAI as portrait")
+    func fourByFiveRatio() {
+        #expect(MiniBoxImageAspectRatio(rawValue: "4:5") == .fourByFive)
+        #expect(MiniBoxImageAspectRatio.fourByFive.label == "4:5")
+        #expect(MiniBoxImageAspectRatio.fourByFive.apiValue == "4:5")
+        #expect(MiniBoxImageAspectRatio.fourByFive.openAISize == "1024x1536")
+        #expect(ImageStudioCatalog.aspectRatios == [.auto, .square, .landscape16x9, .portrait9x16, .fourByFive])
+        #expect(ImageStudioCatalog.aspectRatios.map(ImageStudioCatalog.ratioLabel) == ["Auto", "1:1", "16:9", "9:16", "4:5"])
+    }
+
+    @Test("Settings and Studio share one resolution under minibox.studio.resolution")
+    func sharedResolution() {
+        let ctx = StudioContext()
+        defer { ctx.tearDown() }
+        #expect(MiniBoxImageProviderStore.resolutionDefaultsKey == "minibox.studio.resolution")
+        #expect(ChatImageStudioState.resolutionDefaultsKey == MiniBoxImageProviderStore.resolutionDefaultsKey)
+        #expect(ctx.store.defaultResolution == .standard1K)
+        ctx.store.defaultResolution = .hd2K
+        let state = ctx.state()
+        #expect(state.resolution == .hd2K)
+        state.resolution = .ultra4K
+        #expect(ctx.store.defaultResolution == .ultra4K)
+        #expect(ctx.defaults.string(forKey: "minibox.studio.resolution") == "4K")
+    }
+
+    @Test("Lens and light enrich the prompt; Auto + Natural leave it as typed")
+    func promptEnrichment() {
+        let ctx = StudioContext()
+        defer { ctx.tearDown() }
+        let state = ctx.state()
+        #expect(state.enrichedPrompt("Fundo urbano") == "Fundo urbano")
+        state.lens = .anamorphic85
+        state.light = .neonRain
+        let directed = state.enrichedPrompt("Fundo urbano")
+        #expect(directed.hasPrefix("Fundo urbano\nDireção de cinema: "))
+        #expect(directed.contains("anamórfica 85mm"))
+        #expect(directed.contains("neon"))
+        state.lens = .auto
+        state.light = .goldenRim
+        #expect(state.enrichedPrompt("x").contains("golden rim"))
+        #expect(!state.enrichedPrompt("x").contains("lente"))
+    }
+
+    @Test("The edit request carries the dial direction to the engine")
+    func requestCarriesDirection() async throws {
+        let ctx = StudioContext(env: ["GEMINI_API_KEY": "k"])
+        defer { ctx.tearDown() }
+        let result = StudioFixtures.png(hue: 0.1)
+        let transport = StudioMockTransport { request, _ in
+            (try StudioFixtures.geminiResponse(result), StudioMockTransport.ok(request.url))
+        }
+        let state = ctx.state(transport: transport)
+        state.selectedModelID = "gemini-2.5-flash-image"
+        state.load(imageData: StudioFixtures.png(), sourceLabel: "SnapShot")
+        state.lens = .wide35
+        let task = try #require(state.generateOrEdit(prompt: "Trocar o céu", session: nil))
+        await task.value
+        let body = try #require(transport.requests.first?.httpBody.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(body.contains("Trocar o céu"))
+        #expect(body.contains("lente 35mm"))
+        #expect(state.versions.last?.prompt == "Trocar o céu")
+    }
+
+    @Test("Dial engines are the seven named motors, all in the catalog")
+    func dialEngines() {
+        let names = ImageStudioCatalog.dialModels.map(ImageStudioCatalog.dialName)
+        #expect(names == ["Higgsfield Soul v1.0", "Gemini 3 Pro 4K", "Gemini 2.5 Flash", "Higgsfield Flux Pro", "Recraft", "Ideogram",
+                          "OpenAI GPT Image 1.5"])
+    }
+
+    @Test("Branches start at two versions, skip the hero and cap at three; the sheet holds Original + 3 newest")
+    func branchesAndContactSheet() throws {
+        let ctx = StudioContext()
+        defer { ctx.tearDown() }
+        let state = ctx.state()
+        state.load(imageData: StudioFixtures.png(), sourceLabel: "SnapShot")
+        #expect(state.branchVersions.isEmpty)
+        #expect(state.contactSheetVersions.map(\.label) == ["Original"])
+        let model = try #require(MiniBoxImageModel.model(id: "gemini-3-pro-image-preview"))
+        let original = try #require(state.original)
+        let v1 = state.appendVersion(imageData: StudioFixtures.png(hue: 0.1), prompt: "a", model: model, parentID: original.id)
+        #expect(state.branchVersions.map(\.label) == ["Original"])
+        for index in 2...4 {
+            state.appendVersion(imageData: StudioFixtures.png(hue: 0.1 * Double(index)), prompt: "p\(index)", model: model, parentID: original.id)
+        }
+        state.select(v1.id)
+        #expect(state.branchVersions.map(\.label) == ["v2", "v3", "v4"])
+        #expect(state.contactSheetVersions.map(\.label) == ["Original", "v2", "v3", "v4"])
+    }
+
+    @Test("Spatial layout: hero alone when narrow or branchless, branches to its right with forward threads when wide")
+    func spatialLayout() {
+        let canvas = CGSize(width: 1440, height: 856)
+        let alone = ImageStudioSpatialLayout.make(canvas: canvas, heroAspect: 1.6, branchAspects: [])
+        #expect(alone.branches.isEmpty)
+        #expect(alone.hero.minY >= ImageStudioSpatialLayout.insets.top)
+        #expect(alone.hero.maxY <= canvas.height - ImageStudioSpatialLayout.insets.bottom)
+        #expect(abs(alone.hero.width / alone.hero.height - 1.6) < 0.02)
+
+        let wide = ImageStudioSpatialLayout.make(canvas: canvas, heroAspect: 1.6, branchAspects: [1.6, 1.6, 1.6])
+        #expect(wide.branches.count == 3)
+        for branch in wide.branches {
+            #expect(branch.minX > wide.hero.maxX + 40)
+            #expect(branch.maxX <= canvas.width - ImageStudioSpatialLayout.dialReserve)
+            #expect(branch.minY >= 0 && branch.maxY <= canvas.height)
+            let thread = ImageStudioSpatialLayout.thread(from: wide.hero, to: branch).boundingRect
+            #expect(thread.minX >= wide.hero.maxX - 0.5 && thread.maxX <= branch.minX + 0.5)
+        }
+        // Each branch steps down the lane.
+        #expect(zip(wide.branches, wide.branches.dropFirst()).allSatisfy { $0.minY < $1.minY })
+
+        let narrow = ImageStudioSpatialLayout.make(canvas: CGSize(width: 1000, height: 640), heroAspect: 1.6, branchAspects: [1.6])
+        #expect(narrow.branches.isEmpty)
+    }
+
+    @Test("Darkroom text and the white Criar pill pass R18 contrast on OLED black and dark glass")
+    func darkroomContrast() {
+        #expect(Darkroom.oledSRGB.hex == "#050507")
+        for text in [Darkroom.inkSRGB, Darkroom.mutedSRGB, Darkroom.faintSRGB] {
+            #expect(MiniBoxTheme.wcagContrastRatio(text, Darkroom.oledSRGB) >= 4.5)
+            #expect(MiniBoxTheme.wcagContrastRatio(text, Darkroom.glassSRGB) >= 4.5)
+        }
+        #expect(MiniBoxTheme.wcagContrastRatio(Darkroom.createInkSRGB, Darkroom.createFillSRGB) >= 5.3)
+    }
+
+    @Test("A Chat / HTML preset opens the drawer state")
+    func drawerState() {
+        let ctx = StudioContext()
+        defer { ctx.tearDown() }
+        let state = ctx.state()
+        #expect(!state.isChatDrawerOpen)
+        #expect(ImageStudioPreset.all.contains { $0.target == .chatHTML && $0.title == "Redesenhar UI (HTML)" })
+        state.isChatDrawerOpen = true
+        #expect(state.isChatDrawerOpen)
+    }
+}
+
 // MARK: - Render
+
+private enum StudioScene {
+    /// A dusk street with lit windows, so the render reads like a real photo, not a gradient.
+    static func png(width: Int, height: Int, sky: (NSColor, NSColor), glow: NSColor, windows: NSColor, seed: UInt64) -> Data {
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let w = CGFloat(width), h = CGFloat(height)
+        let skyGradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [sky.0.cgColor, sky.1.cgColor] as CFArray, locations: [0, 1])!
+        context.drawLinearGradient(skyGradient, start: CGPoint(x: 0, y: h), end: CGPoint(x: 0, y: h * 0.35), options: [.drawsAfterEndLocation])
+        let sun = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                             colors: [glow.withAlphaComponent(0.95).cgColor, glow.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1])!
+        context.drawRadialGradient(sun, startCenter: CGPoint(x: w * 0.68, y: h * 0.52), startRadius: 0,
+                                   endCenter: CGPoint(x: w * 0.68, y: h * 0.52), endRadius: w * 0.32, options: [])
+        var rng = seed
+        func next() -> CGFloat { rng = rng &* 6364136223846793005 &+ 1442695040888963407; return CGFloat((rng >> 33) % 10_000) / 10_000 }
+        var x: CGFloat = 0
+        while x < w {
+            let bw = w * (0.05 + next() * 0.07), bh = h * (0.22 + next() * 0.4)
+            context.setFillColor(NSColor(white: 0.04 + next() * 0.05, alpha: 1).cgColor)
+            context.fill(CGRect(x: x, y: h * 0.28, width: bw, height: bh))
+            var wy = h * 0.31
+            while wy < h * 0.28 + bh - 14 {
+                var wx = x + 6
+                while wx < x + bw - 10 {
+                    if next() > 0.45 {
+                        context.setFillColor(windows.withAlphaComponent(0.55 + next() * 0.45).cgColor)
+                        context.fill(CGRect(x: wx, y: wy, width: 6, height: 8))
+                    }
+                    wx += 12
+                }
+                wy += 16
+            }
+            x += bw + w * 0.006
+        }
+        // Wet street with the reflection of the glow.
+        let street = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                colors: [NSColor(white: 0.07, alpha: 1).cgColor, NSColor(white: 0.015, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+        context.drawLinearGradient(street, start: CGPoint(x: 0, y: h * 0.28), end: .zero, options: [])
+        context.setFillColor(glow.withAlphaComponent(0.35).cgColor)
+        for index in 0..<14 {
+            context.fill(CGRect(x: w * (0.5 + 0.03 * CGFloat(index % 7)) + next() * 20, y: h * (0.04 + 0.016 * CGFloat(index)),
+                                width: w * 0.05, height: 2))
+        }
+        return ChatImageStudioState.pngData(from: context.makeImage()!)!
+    }
+
+    static let original = png(width: 1600, height: 1000, sky: (NSColor(white: 0.62, alpha: 1), NSColor(white: 0.40, alpha: 1)),
+                              glow: NSColor(white: 0.9, alpha: 1), windows: NSColor(white: 0.85, alpha: 1), seed: 7)
+    static let golden = png(width: 1600, height: 1000, sky: (NSColor(red: 0.16, green: 0.12, blue: 0.22, alpha: 1), NSColor(red: 0.85, green: 0.45, blue: 0.2, alpha: 1)),
+                            glow: NSColor(red: 1, green: 0.72, blue: 0.35, alpha: 1), windows: NSColor(red: 1, green: 0.8, blue: 0.45, alpha: 1), seed: 7)
+    static let neon = png(width: 1600, height: 1000, sky: (NSColor(red: 0.03, green: 0.05, blue: 0.12, alpha: 1), NSColor(red: 0.1, green: 0.22, blue: 0.35, alpha: 1)),
+                          glow: NSColor(red: 0.25, green: 0.85, blue: 1, alpha: 1), windows: NSColor(red: 1, green: 0.35, blue: 0.75, alpha: 1), seed: 7)
+    static let soft = png(width: 1600, height: 1000, sky: (NSColor(red: 0.25, green: 0.3, blue: 0.42, alpha: 1), NSColor(red: 0.75, green: 0.72, blue: 0.7, alpha: 1)),
+                          glow: NSColor(red: 1, green: 0.95, blue: 0.85, alpha: 1), windows: NSColor(red: 1, green: 0.9, blue: 0.7, alpha: 1), seed: 7)
+}
 
 @Suite("Image Studio · Render")
 @MainActor
 struct ImageStudioRenderTests {
-    @Test("Studio renders at 1280×820 with a compare curtain, mask and filmstrip")
+    @Test("Direction A + D renders at 1440×900: OLED canvas, hero, branches, dial, contact sheet, one capsule")
     func renderStudio() async throws {
         _ = NSApplication.shared
-        let ctx = StudioContext(env: ["GEMINI_API_KEY": "k"])
+        let ctx = StudioContext(env: ["HIGGSFIELD_API_KEY_ID": "k", "HIGGSFIELD_API_KEY_SECRET": "s"])
         defer { ctx.tearDown() }
         let state = ctx.state()
-        state.selectedModelID = "gemini-3-pro-image-preview"
-        state.load(imageData: StudioFixtures.png(width: 1200, height: 760, hue: 0.58), sourceLabel: "SnapShot · Safari")
-        let model = try #require(MiniBoxImageModel.model(id: "gemini-3-pro-image-preview"))
-        let v1 = state.appendVersion(imageData: StudioFixtures.png(width: 1200, height: 760, hue: 0.05), prompt: "Cinema Soul",
-                                     model: model, parentID: state.original!.id)
-        _ = state.appendVersion(imageData: StudioFixtures.png(width: 1200, height: 760, hue: 0.78), prompt: "Luz", model: model,
-                                parentID: v1.id)
-        state.splitPosition = 0.42
+        state.selectedModelID = "higgsfield/soul/v1.0/text-to-image"
+        state.load(imageData: StudioScene.original, sourceLabel: "SnapShot · Safari")
+        let gemini = try #require(MiniBoxImageModel.model(id: "gemini-3-pro-image-preview"))
+        let soul = try #require(MiniBoxImageModel.model(id: "higgsfield/soul/v1.0/text-to-image"))
+        let gpt = try #require(MiniBoxImageModel.model(id: "gpt-image-1.5"))
+        let original = try #require(state.original)
+        state.appendVersion(imageData: StudioScene.neon, prompt: "Neon chuva", model: gemini, parentID: original.id)
+        state.appendVersion(imageData: StudioScene.soft, prompt: "Softbox", model: gpt, parentID: original.id)
+        let hero = state.appendVersion(imageData: StudioScene.golden, prompt: "Golden rim 85mm", model: soul, parentID: original.id)
+        state.select(hero.id)
+        state.compareVersionID = original.id
+        state.isComparingBeforeAfter = true
+        state.splitPosition = 0.44
+        state.lens = .anamorphic85
+        state.light = .goldenRim
+        state.prompt = "Iluminação de cinema 85mm, fundo urbano chuvoso neon sutil"
         state.isMaskBrushActive = true
-        state.beginMaskStroke(at: CGPoint(x: 0.62, y: 0.3), imageWidth: 700)
-        state.continueMaskStroke(to: CGPoint(x: 0.72, y: 0.42))
-        state.continueMaskStroke(to: CGPoint(x: 0.8, y: 0.38))
-
-        let session = ephemeralSession()
-        let view = HStack(spacing: 0) {
-            ChatImageStudioView(state: state, session: session).frame(width: 768)
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Veto Chat").font(.system(size: 13, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
-                Text("v2 pronta no Estúdio de Imagem com Gemini 3 Pro Image em 6.2 s.")
-                    .font(.system(size: 12.5)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
-                Spacer()
-            }
-            .padding(18)
-            .frame(width: 512, height: 820, alignment: .topLeading)
-            .background(MiniBoxTheme.Obsidian.canvas)
-            .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.1)).frame(width: 1) }
+        state.maskBrushRadius = 26
+        state.beginMaskStroke(at: CGPoint(x: 0.66, y: 0.36), imageWidth: 640)
+        for point in [CGPoint(x: 0.72, y: 0.44), CGPoint(x: 0.8, y: 0.40), CGPoint(x: 0.86, y: 0.48), CGPoint(x: 0.78, y: 0.55)] {
+            state.continueMaskStroke(to: point)
         }
-        .frame(width: 1280, height: 820)
-        .environment(\.colorScheme, .dark)
 
-        let host = NSHostingView(rootView: view)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820), styleMask: .borderless,
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        for _ in 0..<5 {
-            host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        #expect(rep.pixelsWide >= 1280 && rep.pixelsHigh >= 820)
+        let size = CGSize(width: 1440, height: 900)
+        let view = ChatImageStudioView(state: state, session: ephemeralSession(), drawer: AnyView(Color.clear))
+            .frame(width: size.width, height: size.height)
+            .environment(\.colorScheme, .dark)
+        let rep = try await Self.render(view, size: size)
+        #expect(rep.pixelsWide >= 1440 && rep.pixelsHigh >= 900)
 
-        // The canvas void is near #07080B; the stage centre shows the picture, not the void.
-        let corner = try #require(rep.colorAt(x: rep.pixelsWide / 4, y: rep.pixelsHigh - Int(Double(rep.pixelsHigh) * 0.03)))
-        #expect(corner.brightnessComponent < 0.2)
+        // Pure OLED canvas in the top-right corner (between header and dial), and the hero shows the picture.
+        let corner = try #require(rep.colorAt(x: rep.pixelsWide - 12, y: 12)?.usingColorSpace(.sRGB))
+        #expect(corner.brightnessComponent < 0.06)
+        let layout = ImageStudioSpatialLayout.make(canvas: size, heroAspect: 1.6, branchAspects: [1.6, 1.6, 1.6])
+        let scale = CGFloat(rep.pixelsWide) / size.width
+        let heroPoint = try #require(rep.colorAt(x: Int(layout.hero.minX * scale + 20 * scale), y: Int(layout.hero.minY * scale + layout.hero.height * scale * 0.2)))
+        #expect(heroPoint.brightnessComponent > 0.25)
 
         if let dir = ProcessInfo.processInfo.environment["MINIBOX_PREVIEW_DIR"], !dir.isEmpty {
             let folder = URL(fileURLWithPath: dir, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("image-studio-1280x820.png"))
+            try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("image-studio-ad-1440x900.png"))
+            // The same Studio with the Chat / HTML drawer open, and a narrow window without branches.
+            state.isChatDrawerOpen = true
+            state.isMaskBrushActive = false
+            let drawer = AnyView(VStack(alignment: .leading, spacing: 10) {
+                Text("Redesenhar UI (HTML)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                Text("v3 pronta no Estúdio de Imagem com Higgsfield Soul v1.0 em 6.2 s.").font(.system(size: 12.5))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                Spacer()
+            }.padding(16).frame(maxWidth: .infinity, alignment: .leading))
+            let open = try await Self.render(ChatImageStudioView(state: state, session: ephemeralSession(), drawer: drawer)
+                .frame(width: size.width, height: size.height).environment(\.colorScheme, .dark), size: size)
+            try open.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("image-studio-ad-drawer-1440x900.png"))
+            state.isChatDrawerOpen = false
+            let small = CGSize(width: 980, height: 640)
+            let narrow = try await Self.render(ChatImageStudioView(state: state, session: ephemeralSession(), drawer: drawer)
+                .frame(width: small.width, height: small.height).environment(\.colorScheme, .dark), size: small)
+            try narrow.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("image-studio-ad-980x640.png"))
         }
+    }
+
+    private static func render(_ view: some View, size: CGSize) async throws -> NSBitmapImageRep {
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        for _ in 0..<6 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
         window.contentView = nil
         window.close()
+        return rep
     }
 }

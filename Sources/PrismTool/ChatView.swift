@@ -324,10 +324,10 @@ struct ChatView: View {
             HStack(spacing: 0) {
                 if showsInlineList {
                     list.transition(.move(edge: .leading).combined(with: .opacity))
-                } else if isMain {
+                } else if isMain, !isStudioFullBleed {
                     ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
                 }
-                if showsInlineList || isMain { Rectangle().fill(ChatStyle.hairline).frame(width: 1) }
+                if showsInlineList || (isMain && !isStudioFullBleed) { Rectangle().fill(ChatStyle.hairline).frame(width: 1) }
                 workspace
             }
             .overlay(alignment: .leading) { drawer }
@@ -341,6 +341,9 @@ struct ChatView: View {
             MiniBoxContextVault.shared.refresh(workspaces: projects + [session.workspacePath].compactMap { $0 })
         }
     }
+
+    /// The Image Studio takes the whole page: no chat rail beside the darkroom.
+    private var isStudioFullBleed: Bool { session.imageStudio != nil && session.isImageStudioVisible }
 
     private var spring: Animation? { reduceMotion || !isSettled ? nil : .spring(response: 0.3, dampingFraction: 0.86) }
 
@@ -378,27 +381,18 @@ struct ChatView: View {
         }
     }
 
-    /// The Image Studio on the left (60%) and the same conversation on the right (40%).
+    /// The Image Studio fills the window; the same conversation slides in as a glass drawer when asked or when HTML comes.
     private func imageStudioWorkspace(_ studio: ChatImageStudioState) -> some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let side = width >= 900 ? max(340, (width * 0.4).rounded()) : 0
-            HStack(spacing: 0) {
-                ChatImageStudioView(
-                    state: studio,
-                    session: session,
-                    onClose: { session.closeImageStudio(); scheduleCommandFocus() },
-                    onAskChat: { instruction, title in session.askChatAboutStudioImage(instruction: instruction, displayPrompt: title) }
-                )
-                .frame(width: width - side)
-                if side > 0 {
-                    conversation
-                        .frame(width: side)
-                        .background(ChatStyle.canvas)
-                        .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.1)).frame(width: 1) }
-                }
+        ChatImageStudioView(
+            state: studio,
+            session: session,
+            drawer: AnyView(conversation.background(ChatStyle.canvas.opacity(0.6))),
+            onClose: { session.closeImageStudio(); scheduleCommandFocus() },
+            onAskChat: { instruction, title in
+                studio.isChatDrawerOpen = true
+                session.askChatAboutStudioImage(instruction: instruction, displayPrompt: title)
             }
-        }
+        )
         .transition(.opacity)
     }
 

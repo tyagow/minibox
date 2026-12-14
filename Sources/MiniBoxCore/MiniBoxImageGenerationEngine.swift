@@ -52,6 +52,8 @@ public enum MiniBoxImageAspectRatio: String, CaseIterable, Identifiable, Codable
     case portrait9x16 = "9:16"
     case landscape4x3 = "4:3"
     case portrait3x4 = "3:4"
+    /// The portrait feed ratio. Studio and Settings show the same case.
+    case fourByFive = "4:5"
     case landscape3x2 = "3:2"
     case portrait2x3 = "2:3"
     case ultrawide21x9 = "21:9"
@@ -79,7 +81,7 @@ public enum MiniBoxImageAspectRatio: String, CaseIterable, Identifiable, Codable
             return "1024x1024"
         case .landscape16x9, .landscape4x3, .landscape3x2, .ultrawide21x9:
             return "1536x1024"
-        case .portrait9x16, .portrait3x4, .portrait2x3:
+        case .portrait9x16, .portrait3x4, .fourByFive, .portrait2x3:
             return "1024x1536"
         }
     }
@@ -581,6 +583,8 @@ public final class MiniBoxImageProviderStore: @unchecked Sendable {
 
     public static let imageModelDefaultsKey = "minibox.studio.imageModel"
     public static let aspectRatioDefaultsKey = "minibox.studio.aspectRatio"
+    /// One resolution for Settings and the Image Studio.
+    public static let resolutionDefaultsKey = "minibox.studio.resolution"
     public static let keychainService = "com.tiago.minibox.studio.image"
 
     private enum Account {
@@ -646,6 +650,18 @@ public final class MiniBoxImageProviderStore: @unchecked Sendable {
             lock.withLock {
                 defaults.set(newValue.rawValue, forKey: Self.aspectRatioDefaultsKey)
             }
+        }
+    }
+
+    /// The output size Settings and the Studio share. 1K until the user picks another.
+    public var defaultResolution: MiniBoxImageResolution {
+        get {
+            lock.withLock {
+                defaults.string(forKey: Self.resolutionDefaultsKey).flatMap(MiniBoxImageResolution.init(rawValue:)) ?? .standard1K
+            }
+        }
+        set {
+            lock.withLock { defaults.set(newValue.rawValue, forKey: Self.resolutionDefaultsKey) }
         }
     }
 

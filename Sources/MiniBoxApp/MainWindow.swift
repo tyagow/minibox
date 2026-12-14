@@ -2,7 +2,7 @@ import AppKit
 import MiniBoxCore
 import SwiftUI
 
-/// The main window: it opens where the user left it, and always on a screen that is there.
+/// The main window, a crystal glass shell: it opens where the user left it, and always on a screen that is there.
 @MainActor
 final class MainWindowController {
     nonisolated static let minimum = NSSize(width: 980, height: 640)
@@ -11,6 +11,7 @@ final class MainWindowController {
     let navigation: MainNavigation
     private let makeView: () -> AnyView
     private var window: NSWindow?
+    private var lightObservers: [NSObjectProtocol] = []
 
     init(navigation: MainNavigation, makeView: @escaping () -> AnyView) {
         self.navigation = navigation
@@ -37,6 +38,7 @@ final class MainWindowController {
         window.showHere()
         let postShow = Self.recovered(window.frame, screens: screens)
         if postShow != window.frame { window.setFrame(postShow, display: true) }
+        Self.centerTrafficLights(in: window)
     }
 
     private func makeWindow() -> NSWindow {
@@ -55,14 +57,62 @@ final class MainWindowController {
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
+        // Clear and non-opaque, so the vibrancy under the glass bar sees the desktop; the view draws the darkroom veil.
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
         window.minSize = Self.minimum
         window.setFrameAutosaveName(Self.frameName)
         let host = NSHostingView(rootView: makeView())
         host.sizingOptions = []
         window.contentView = host
         MiniBoxWindowDragInstaller.install(on: window)
+        // AppKit lays the window buttons out again after a resize or full screen; put them back in the glass bar each time.
+        for name in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didExitFullScreenNotification,
+                     NSWindow.didBecomeKeyNotification] {
+            lightObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+                MainActor.assumeIsolated { if let window { Self.centerTrafficLights(in: window) } }
+            })
+        }
+        Self.centerTrafficLights(in: window)
         return window
+    }
+
+    /// The height of the glass bar the window buttons sit in, at 100% text.
+    nonisolated static let trafficLightBarHeight: CGFloat = 44
+    /// The bar height each window last reported; larger text makes the bar taller.
+    private static var barHeights: [ObjectIdentifier: CGFloat] = [:]
+
+    /// Called by the glass bar with its real height, so the buttons follow the text size.
+    static func setBarHeight(_ height: CGFloat, for window: NSWindow) {
+        guard height > 0, barHeights[ObjectIdentifier(window)] != height else { return }
+        barHeights[ObjectIdentifier(window)] = height
+        centerTrafficLights(in: window)
+    }
+
+    /// Centers the close, minimize and zoom buttons on the 44 pt glass bar, 14 pt from the left edge.
+    static func centerTrafficLights(in window: NSWindow) {
+        guard !window.styleMask.contains(.fullScreen),
+              let close = window.standardWindowButton(.closeButton), let container = close.superview?.superview else { return }
+        let height = barHeights[ObjectIdentifier(window)] ?? trafficLightBarHeight
+        var frame = container.frame
+        frame.size.height = height
+        frame.origin.y = window.frame.height - height
+        if container.frame != frame { container.frame = frame }
+        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for (index, type) in buttons.enumerated() {
+            guard let button = window.standardWindowButton(type) else { continue }
+            let origin = trafficLightOrigin(index: index, buttonSize: button.frame.size, superviewHeight: button.superview?.frame.height ?? height,
+                                            barHeight: height)
+            if button.frame.origin != origin { button.setFrameOrigin(origin) }
+        }
+    }
+
+    /// Where a window button sits in its titlebar view: 14 pt from the left, 20 pt apart, centered on the bar.
+    nonisolated static func trafficLightOrigin(index: Int, buttonSize: NSSize, superviewHeight: CGFloat,
+                                               barHeight: CGFloat = trafficLightBarHeight) -> NSPoint {
+        let barTop = superviewHeight - barHeight
+        return NSPoint(x: 14 + CGFloat(index) * 20, y: (barTop + (barHeight - buttonSize.height) / 2).rounded())
     }
 
     /// Keeps the window cleanly inside a visible screen (never half off-screen), preferring `preferredScreen`
