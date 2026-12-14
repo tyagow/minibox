@@ -106,7 +106,7 @@ struct SettingsHome: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         paneGroup("Veto", SettingsPane.veto, entries, results)
-                        paneGroup("MiniBox", SettingsPane.miniBox, entries, results).padding(.top, scale.space(10))
+                        paneGroup("Ferramentas", SettingsPane.miniBox, entries, results).padding(.top, scale.space(10))
                     }
                     .padding(scale.space(8))
                 }
@@ -281,6 +281,8 @@ private struct SettingGroupView: View {
                     }
                     if entry.id == SettingEntry.imageStudioID {
                         ImageStudioSettingsView(context: context).id(entry.id)
+                    } else if entry.id == SettingEntry.replay.id {
+                        ReplaySettingsView().id(entry.id)
                     } else {
                         SettingRow(entry: entry, navigation: navigation).id(entry.id)
                     }

@@ -7,7 +7,8 @@ import MiniBoxCore
 struct ImageStudioSettingsTests {
     @Test func search() {
         let desk = SettingsDesk()
-        for query in ["higgsfield", "gemini", "nano banana", "estúdio de imagem", "imagem", "soul"] {
+        #expect(SettingEntry.imageStudioID == "ai-image")
+        for query in ["ai-image", "higgsfield", "gemini", "nano banana", "estúdio de imagem", "imagem", "soul"] {
             let found = desk.navigation.results(query)
             #expect(found.contains { $0.id == SettingEntry.imageStudioID && $0.pane == .ai })
         }
@@ -54,6 +55,15 @@ struct ImageStudioSettingsTests {
 }
 
 extension SettingsPreviewTests {
+    @Test func replay() async throws {
+        let desk = SettingsDesk()
+        desk.navigation.open(.snapshot)
+        for scale in [1.0, 1.25, 1.44] {
+            let view = SettingsHome(navigation: desk.navigation).environment(\.miniboxScale, MiniBoxScaleMetrics(text: scale))
+            try await SurfacePreviewTests.write(view, NSSize(width: 900, height: 980), "replay-\(scale)")
+        }
+    }
+
     @Test func imageStudio() async throws {
         let desk = SettingsDesk()
         desk.context.jobs.vault.setSavedKey("preview", for: .gemini)

@@ -445,7 +445,7 @@ extension SettingsContext {
             })]),
             elsewhere("chat-reading", "Modo de leitura: alívio, um por vez ou completo", "leitura alívio completo passo", "Fica na barra de ferramentas do Chat."),
             elsewhere("chat-memory", "Memória, contexto e pastas", "memória contexto skills pasta biblioteca blocos projeto", "Fica ao lado do campo de pergunta.")
-        ]
+        ] + [.replay]
     }
 
     private func elsewhere(_ id: String, _ title: String, _ words: String, _ place: String) -> SettingEntry {
