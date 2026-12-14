@@ -48,7 +48,7 @@ struct ImageStudioSettingsView: View {
                     .font(scale.font(.caption)).foregroundStyle(SettingsLook.muted)
             }
             DisclosureGroup("Avançado · Chaves para geração de imagens") {
-                ForEach(MiniBoxImageProvider.allCases) { provider in
+                ForEach(MiniBoxImageProvider.allCases.filter { $0 != .antigravity }) { provider in
                     Rectangle().fill(SettingsLook.line).frame(height: 1)
                     ImageProviderRow(provider: provider, store: store, revision: context.revision)
                 }
@@ -175,6 +175,7 @@ private struct ImageProviderRow: View {
 
     private var linkTitle: String {
         switch provider {
+        case .antigravity: "Abrir Antigravity"
         case .gemini: "Obter chave no Google AI Studio"
         case .higgsfield: "Abrir Higgsfield Console"
         case .openAI: "Obter chave na OpenAI"
@@ -185,6 +186,7 @@ private struct ImageProviderRow: View {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let password = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         switch provider {
+        case .antigravity: return
         case .gemini: store.setGeminiAPIKey(value)
         case .openAI: store.setOpenAIAPIKey(value)
         case .higgsfield: store.setHiggsfieldCredentials(keyID: value, keySecret: password)

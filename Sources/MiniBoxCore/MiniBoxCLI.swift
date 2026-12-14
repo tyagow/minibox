@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Child processes own their logins. Never persist their output, environment or account identity.
 public enum MiniBoxCLI: String, CaseIterable, Sendable, Identifiable {
@@ -73,15 +74,27 @@ public enum MiniBoxCLI: String, CaseIterable, Sendable, Identifiable {
         Self.resolve(rawValue, path: path) ?? (self == .cursor ? Self.resolve("agent", path: path) : nil)
     }
 
-    @MainActor private static var verified: [MiniBoxCLI: Status] = [:]
+    private static let verified = OSAllocatedUnfairLock<[String: Status]>(initialState: [:])
+
+    func lastStatus(path: String?) -> Status? {
+        Self.verified.withLock { $0[rawValue + ":" + (path ?? "")] }
+    }
+
+    func recordLogin(_ state: State, path: String?) {
+        let key = rawValue + ":" + (path ?? "")
+        Self.verified.withLock { cache in
+            cache[key] = Status(state, version: cache[key]?.version ?? "")
+        }
+    }
 
     public func probe(path: String? = nil, interactive: Bool = false) async -> Status {
         let status = await checkStatus(path: path, interactive: interactive)
-        if path == nil, self == .gemini || self == .antigravity {
-            return await MainActor.run {
-                if !interactive, status.state == .unknown, let previous = Self.verified[self],
+        if self == .gemini || self == .antigravity {
+            let key = rawValue + ":" + (path ?? "")
+            return Self.verified.withLock { cache in
+                if !interactive, status.state == .unknown, let previous = cache[key],
                    previous.version == status.version { return previous }
-                Self.verified[self] = status
+                cache[key] = status
                 return status
             }
         }
