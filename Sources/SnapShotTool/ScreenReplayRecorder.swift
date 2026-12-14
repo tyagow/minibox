@@ -5,7 +5,11 @@ import AppKit
 final class ScreenReplayRecorder {
     private var streams: [(stream: SCStream, display: SCDisplay, pipeline: ReplayDisplayPipeline)] = []
     private var cursorTask: Task<Void, Never>?
-    var pipelines: [ReplayDisplayPipeline] { streams.map { $0.pipeline } }
+    private(set) var pipelines: [ReplayDisplayPipeline]
+
+    init(pipelines: [ReplayDisplayPipeline] = []) {
+        self.pipelines = pipelines
+    }
     private var halted = false
     private var targetFPS = 2
 
@@ -56,6 +60,7 @@ final class ScreenReplayRecorder {
             let stream = SCStream(filter: filter, configuration: config, delegate: pipeline)
             try stream.addStreamOutput(pipeline, type: .screen, sampleHandlerQueue: pipeline.queue)
             streams.append((stream, source, pipeline))
+            pipelines.append(pipeline)
             try await stream.startCapture()
             guard !halted else { throw CancellationError() }
         }
@@ -113,17 +118,22 @@ final class ScreenReplayRecorder {
     func halt() {
         halted = true
         cursorTask?.cancel()
-        for entry in streams { entry.pipeline.halt() }
+        for pipeline in pipelines { pipeline.halt() }
     }
 
     func stop() async {
         halt()
-        for entry in streams {
-            try? await entry.stream.stopCapture()
-            try? entry.stream.removeStreamOutput(entry.pipeline, type: .screen)
-            try? await entry.pipeline.seal(releaseEncoder: true)
+        // Stop all streams before waiting for any one display to flush its movie.
+        let stops = streams.map { entry in
+            Task { @MainActor in
+                try? await entry.stream.stopCapture()
+                try? entry.stream.removeStreamOutput(entry.pipeline, type: .screen)
+            }
         }
+        for stop in stops { await stop.value }
+        for pipeline in pipelines { try? await pipeline.seal(releaseEncoder: true) }
         streams.removeAll()
+        pipelines.removeAll()
     }
 
     func sealCurrentSegments() async throws {

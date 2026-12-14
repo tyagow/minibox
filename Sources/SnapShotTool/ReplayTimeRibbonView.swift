@@ -244,6 +244,7 @@ public struct ReplayCompactTimeRibbonView: View {
     public let displayName: String
     public let privacyGaps: [ReplayTimelineGap]
     public let isPrivacyGap: Bool
+    public let isPlaybackPaused: Bool
     public let onScrub: (Date) -> Void
     public let onScrubEnded: ((Date) -> Void)?
 
@@ -254,6 +255,7 @@ public struct ReplayCompactTimeRibbonView: View {
         displayName: String,
         privacyGaps: [ReplayTimelineGap] = [],
         isPrivacyGap: Bool = false,
+        isPlaybackPaused: Bool = false,
         onScrub: @escaping (Date) -> Void,
         onScrubEnded: ((Date) -> Void)? = nil
     ) {
@@ -263,12 +265,14 @@ public struct ReplayCompactTimeRibbonView: View {
         self.displayName = displayName
         self.privacyGaps = privacyGaps
         self.isPrivacyGap = isPrivacyGap
+        self.isPlaybackPaused = isPlaybackPaused
         self.onScrub = onScrub
         self.onScrubEnded = onScrubEnded
     }
 
     private var relativeLabel: String {
-        bounds == nil ? "−−:−−" : ReplayTimelineMath.formatRelativeOffset(timestamp: timestamp, referenceNow: referenceNow)
+        if isPlaybackPaused && referenceNow.timeIntervalSince(timestamp) < 1 { return "Quadro pausado" }
+        return bounds == nil ? "−−:−−" : ReplayTimelineMath.formatRelativeOffset(timestamp: timestamp, referenceNow: referenceNow)
     }
 
     private var progress: Double {
@@ -286,7 +290,7 @@ public struct ReplayCompactTimeRibbonView: View {
                     Text(displayName)
                     Text("·")
                 }
-                Text(isPrivacyGap ? "Pausa por privacidade" : relativeLabel)
+                Text(isPrivacyGap ? "Intervalo sem gravação" : relativeLabel)
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                 if bounds != nil {
                     Spacer(minLength: 4)
@@ -337,6 +341,7 @@ public struct ReplayScrubberStageView: View {
 
     @Bindable public var viewModel: ReplayScrubberViewModel
     private let retentionMinutes: Int?
+    private let onToggleRecording: (@MainActor () -> Void)?
     public var onEnableReplay: (@MainActor () -> Void)?
     public var onCropFrame: (@MainActor (Date, CGDirectDisplayID, CGImage) -> Void)?
     public var onOpenInStudio: (@MainActor (Date, CGDirectDisplayID, CGImage) -> Void)?
@@ -345,12 +350,14 @@ public struct ReplayScrubberStageView: View {
         viewModel: ReplayScrubberViewModel,
         retentionMinutes: Int? = nil,
         onEnableReplay: (@MainActor () -> Void)? = nil,
+        onToggleRecording: (@MainActor () -> Void)? = nil,
         onCropFrame: (@MainActor (Date, CGDirectDisplayID, CGImage) -> Void)? = nil,
         onOpenInStudio: (@MainActor (Date, CGDirectDisplayID, CGImage) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.retentionMinutes = retentionMinutes
         self.onEnableReplay = onEnableReplay
+        self.onToggleRecording = onToggleRecording
         self.onCropFrame = onCropFrame
         self.onOpenInStudio = onOpenInStudio
     }
@@ -413,7 +420,7 @@ public struct ReplayScrubberStageView: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .help(viewModel.zoomCursor ? "Mostrar tela inteira" : "Aplicar zoom no cursor")
+                .miniBoxTooltip(viewModel.zoomCursor ? "Mostrar tela inteira" : "Aplicar zoom no cursor", side: .bottom)
             }
             recordingStatus
         }
@@ -433,12 +440,32 @@ public struct ReplayScrubberStageView: View {
     private var recordingStatus: some View {
         let count = viewModel.displays.count
         let title = count == 1 ? "Gravando 1 tela" : "Gravando \(count) telas"
-        return Label(viewModel.isRecording ? title : "Pausado", systemImage: viewModel.isRecording ? "record.circle" : "pause.circle")
-            .font(metrics.font(12, weight: .semibold))
-            .foregroundStyle(MiniBoxTheme.actionToken(for: viewModel.isRecording ? .positive : .warning).foregroundColor)
-            .padding(.horizontal, metrics.space(10))
-            .fixedSize()
-            .help("A seleção muda apenas o que você vê. Todas as telas continuam sendo gravadas.")
+        let recording = viewModel.isRecording
+        let action = recording ? "Pausar gravação" : "Retomar gravação"
+        let ink = MiniBoxTheme.actionToken(for: recording ? .positive : .warning).foregroundColor
+        return HStack(spacing: metrics.space(8)) {
+            Label(recording ? title : "Gravação pausada", systemImage: recording ? "record.circle" : "pause.circle")
+                .font(metrics.font(12, weight: .semibold))
+                .foregroundStyle(ink)
+            if let onToggleRecording {
+                Button(action: onToggleRecording) {
+                    HStack(spacing: metrics.space(5)) {
+                        Image(systemName: recording ? "pause.fill" : "record.circle")
+                        Text(recording ? "Pausar gravação" : "Retomar")
+                    }
+                    .font(metrics.font(12, weight: .semibold))
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                    .padding(.horizontal, metrics.space(10))
+                    .frame(minHeight: metrics.space(34))
+                    .background(.white.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.cardRim))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(action)
+                .miniBoxTooltip(action + " em todas as telas", side: .bottom)
+            }
+        }
+        .fixedSize()
     }
 
     private func mode(_ title: String, _ symbol: String, display: ReplayTimelineDisplay? = nil,
@@ -447,7 +474,7 @@ public struct ReplayScrubberStageView: View {
             withAnimation(spring) { action() }
         } label: {
             HStack(spacing: metrics.space(6)) {
-                if let display, let image = viewModel.liveImages[display.id] {
+                if let display, let image = viewModel.isRecording ? viewModel.liveImages[display.id] : viewModel.image(for: display.id) {
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
                         .frame(width: metrics.space(54), height: metrics.space(34))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -469,7 +496,7 @@ public struct ReplayScrubberStageView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(display.map { "Ver \($0.name) · \($0.resolutionLabel)" } ?? title)
+        .miniBoxTooltip(display.map { "Ver \($0.name) · \($0.resolutionLabel)" } ?? title, side: .bottom)
     }
 
     var timeRibbon: ReplayCompactTimeRibbonView {
@@ -480,6 +507,7 @@ public struct ReplayScrubberStageView: View {
             displayName: viewModel.showsAll ? "Todas as telas" : viewModel.currentDisplay?.name ?? "",
             privacyGaps: viewModel.privacyGaps,
             isPrivacyGap: viewModel.isAtPrivacyGap,
+            isPlaybackPaused: !viewModel.isLive && !viewModel.isPlaying,
             onScrub: { timestamp in
                 viewModel.stopPlayback()
                 viewModel.scrub(to: timestamp, quality: .scrub)
@@ -546,7 +574,7 @@ public struct ReplayScrubberStageView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Ampliar \(display.name)")
+                .miniBoxTooltip("Ampliar \(display.name)", side: .top)
             }
         }
     }
@@ -565,11 +593,11 @@ public struct ReplayScrubberStageView: View {
                     .foregroundStyle(warning.foregroundColor)
             }
 
-            Text("Pausado por privacidade neste instante")
+            Text("Sem gravação neste instante")
                 .font(metrics.font(15, weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.Obsidian.ink)
 
-            Text("Um app protegido ou campo sensível estava ativo — nenhum quadro foi gravado nesta janela.")
+            Text("A gravação estava pausada. Escolha outro instante na linha do tempo.")
                 .font(metrics.font(12.5, weight: .regular))
                 .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 .multilineTextAlignment(.center)
@@ -707,9 +735,10 @@ public struct ReplayScrubberStageView: View {
                     )
             }
             .buttonStyle(.plain)
-            .disabled(!canNavigate)
+            .disabled(!canNavigate && !viewModel.isLive)
+            .accessibilityLabel(viewModel.isPlaying || viewModel.isLive ? "Pausar reprodução" : "Reproduzir")
             .keyboardShortcut(.space, modifiers: [])
-            .help(viewModel.isPlaying || viewModel.isLive ? "Pausar (Espaço)" : "Reproduzir (Espaço)")
+            .miniBoxTooltip(viewModel.isPlaying || viewModel.isLive ? "Pausar reprodução (Espaço)" : "Reproduzir (Espaço)", side: .top)
 
             transportButton(
                 symbol: "chevron.right",
@@ -726,6 +755,12 @@ public struct ReplayScrubberStageView: View {
                 .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                 .padding(.leading, metrics.space(6))
 
+            if !viewModel.isLive && !viewModel.isPlaying {
+                Text("Reprodução pausada")
+                    .font(metrics.font(12, weight: .semibold))
+                    .foregroundStyle(MiniBoxTheme.actionToken(for: .warning).foregroundColor)
+                    .lineLimit(1)
+            }
             if viewModel.isRecording {
                 liveButton
             }
@@ -747,7 +782,7 @@ public struct ReplayScrubberStageView: View {
         .buttonStyle(.plain)
         .fixedSize()
         .keyboardShortcut("l", modifiers: [])
-        .help("Voltar ao vivo (L)")
+        .miniBoxTooltip("Voltar ao vivo (L)", side: .top)
     }
 
     private func transportButton(symbol: String, help: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -767,7 +802,7 @@ public struct ReplayScrubberStageView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .help(help)
+        .miniBoxTooltip(help, side: .top)
     }
 
     private var actionControls: some View {
@@ -801,7 +836,7 @@ public struct ReplayScrubberStageView: View {
             }
             .buttonStyle(.plain)
             .disabled(!ready)
-            .help("Abrir este quadro no recorte rápido")
+            .miniBoxTooltip("Abrir este quadro no recorte rápido", side: .top)
 
             Button {
                 guard let displayID = viewModel.currentDisplay?.id,
@@ -830,7 +865,7 @@ public struct ReplayScrubberStageView: View {
             }
             .buttonStyle(.plain)
             .disabled(!ready)
-            .help("Enviar este quadro em resolução nativa para o Estúdio IA")
+            .miniBoxTooltip("Enviar este quadro em resolução nativa para o Estúdio IA", side: .top)
         }
     }
 

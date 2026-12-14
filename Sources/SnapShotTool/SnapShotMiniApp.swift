@@ -7,6 +7,7 @@ import SwiftUI
 public final class SnapShotMiniApp: MiniApp {
     public static let pasteLastActionID = "snapshot.paste-last"
     public static let galleryActionID = "snapshot.gallery"
+    public static let replayPauseActionID = "snapshot.replay-pause"
 
     public let id = "snapshot"
     public let name = "SnapShot"
@@ -85,12 +86,20 @@ public final class SnapShotMiniApp: MiniApp {
                 defaultHotkey: .ctrlShiftG
             ) { [weak self] in
                 self?.openGallery()
+            },
+            MiniAppShortcutAction(
+                id: Self.replayPauseActionID,
+                title: "Pausar ou retomar a gravação do Replay",
+                symbolName: "pause.circle",
+                defaultHotkey: nil
+            ) {
+                ReplayCoordinator.shared.toggleRecordingPause()
             }
         ]
     }
 
     public var menuActions: [MiniAppMenuAction] {
-        [
+        var actions = [
             MiniAppMenuAction(
                 id: "snapshot.region",
                 title: "Capturar a tela",
@@ -127,6 +136,15 @@ public final class SnapShotMiniApp: MiniApp {
                 SnapShotStorage.shared.openFolderInFinder()
             }
         ]
+        let replay = ReplayCoordinator.shared
+        if replay.settings.enabled {
+            actions.append(MiniAppMenuAction(
+                id: Self.replayPauseActionID,
+                title: replay.userPaused ? "Retomar a gravação do Replay" : "Pausar a gravação do Replay",
+                symbolName: replay.userPaused ? "record.circle" : "pause.circle"
+            ) { replay.toggleRecordingPause() })
+        }
+        return actions
     }
 
     public func triggerPrimaryAction() {
