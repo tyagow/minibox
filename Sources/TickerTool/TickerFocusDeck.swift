@@ -129,19 +129,28 @@ struct TickerFocusDeck: View {
         }
     }
 
+    /// Below this width a side preview would show only an empty edge, so the front card takes the whole row.
+    static let tightWidth: CGFloat = 600
+
+    /// The layers the deck draws at this width. A narrow deck shows the front card alone; ← → still pass between items.
+    static func shownLayers(_ order: TickerFocusOrder, width: CGFloat, text: CGFloat) -> [TickerItem] {
+        width < tightWidth * text ? Array(order.layers.prefix(1)) : order.layers
+    }
+
     private func cards(_ order: TickerFocusOrder, width: CGFloat) -> some View {
         let narrow = width < 800
+        let tight = width < Self.tightWidth * metrics.text
         let compact = width < 960 * metrics.text
         // Leave room for the actions and the three figures before showing full side previews.
         let typeFactor: CGFloat = width < 720 * metrics.text ? 0.80 : (compact ? 0.90 : 1)
         let scale = MiniBoxScaleMetrics(text: max(min(metrics.text, 1), metrics.text * typeFactor),
                                         density: compact ? .compact : metrics.density)
-        let frontWidth = narrow ? max(1, width - (order.items.count > 1 ? 64 : 0))
+        let frontWidth = tight ? width : narrow ? max(1, width - (order.items.count > 1 ? 64 : 0))
             : min(width * 0.60, max(520 * scale.text, width * 0.50))
         let exposed = (width - frontWidth) / 2
         let wingWidth = narrow ? exposed + 18 : max(exposed + 18, frontWidth * 0.625)
         let wingScale: CGFloat = !narrow && exposed < 240 ? 0.78 : 0.86
-        let layers = order.layers
+        let layers = Self.shownLayers(order, width: width, text: metrics.text)
         return ZStack {
             ForEach(layers) { item in
                 let front = item.id == layers.first?.id
@@ -156,7 +165,7 @@ struct TickerFocusDeck: View {
                             .frame(height: 366)
                     } else {
                         TickerRadarRow(controller: controller, palette: palette, item: item, layout: front ? .front : .wing,
-                                       wingOverlap: side * (wingWidth - exposed) / size)
+                                       wingOverlap: side * (wingWidth - exposed) / size, tight: tight)
                             .environment(\.miniboxScale, scale)
                             .disabled(!front).allowsHitTesting(front).accessibilityHidden(!front)
                     }

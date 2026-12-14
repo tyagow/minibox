@@ -123,4 +123,28 @@ struct TickerReportTests {
         .background(MiniBoxTheme.Obsidian.canvas)
         try await SurfacePreviewTests.write(detail, NSSize(width: 1240, height: 800), "report-table")
     }
+
+    @Test("A number the reading already shows is not shown again as a second fact")
+    func digestDropsAFactThatRepeatsTheReading() {
+        let reading = MiniBoxReading(
+            verdict: .needsYou,
+            sentence: "O domínio da loja de teste vence em 3 dias; renovar custa R$ 89.",
+            facts: [.init(name: "Prazo", value: "3 dias"), .init(name: "Custo", value: "R$ 89")]
+        )
+        let digest = TickerReportDigest(
+            body: "O domínio vence em 3 dias. Renovar custa R$ 89 por ano. A fila tem 3 pedidos.",
+            reading: reading
+        )
+        let shown = digest.metrics.map { $0.value + " · " + $0.name }
+        #expect(shown == ["3 dias · Prazo", "R$ 89 · Custo", "3 · pedidos"], "\(shown)")
+    }
+
+    @Test("A fact repeats another only for the same number and the same words")
+    func repeatsComparesNumberAndWords() {
+        let prazo = MiniBoxReading.Fact(name: "Prazo", value: "3 dias")
+        #expect(TickerReportDigest.repeats(.init(name: "dias", value: "3"), prazo))
+        #expect(TickerReportDigest.repeats(.init(name: "Prazo final", value: "3 dias"), prazo))
+        #expect(!TickerReportDigest.repeats(.init(name: "Fila", value: "3"), prazo))
+        #expect(!TickerReportDigest.repeats(.init(name: "dias", value: "30"), prazo))
+    }
 }
