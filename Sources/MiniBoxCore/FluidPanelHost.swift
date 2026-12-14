@@ -22,6 +22,9 @@ public final class FluidPanel: NSPanel, NSWindowDelegate {
             becomesKeyOnlyIfNeeded = (focusPolicy == .keyOnDemand)
         }
     }
+    fileprivate var onClose: (() -> Void)?
+    public func windowWillClose(_ notification: Notification) { onClose?() }
+
     fileprivate var onLiveResize: ((CGRect) -> Void)?
 
     public func windowDidEndLiveResize(_ notification: Notification) { onLiveResize?(frame) }
@@ -83,6 +86,117 @@ public final class FluidPanel: NSPanel, NSWindowDelegate {
 @MainActor
 private final class FluidHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Independently promoted documents do not occupy a slot in the four-panel fluid scene.
+@MainActor
+public enum MiniBoxDesktopCard {
+    private static var open: [UUID: FluidPanel] = [:]
+    static let minimum = CGSize(width: 380, height: 156)
+
+    static func initialWidth(on screenWidth: CGFloat, scale: MiniBoxScaleMetrics) -> CGFloat {
+        min(screenWidth, max(480 * scale.text, screenWidth * 0.38))
+    }
+
+    public static func close(id: UUID) { open[id]?.close() }
+
+    @discardableResult
+    public static func show<Content: View>(id: UUID, key: String?, title: String, scale: MiniBoxScaleMetrics,
+                                           @ViewBuilder content: () -> Content) -> FluidPanel {
+        if let panel = open[id] {
+            panel.orderFrontRegardless()
+            return panel
+        }
+        let parent = NSApp.keyWindow
+        let screen = parent?.screen ?? MiniBoxWindowPolicy.currentScreen
+        let area = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let anchor = parent?.frame ?? area
+        let width = initialWidth(on: area.width, scale: scale)
+        let placement = key.map { $0 + "." + id.uuidString }
+        let restored = placement.flatMap { MiniBoxWindowPolicy.shared.savedFrame(for: $0) } != nil
+        let shift = CGFloat(open.count % 6) * 28
+        let initial = CGRect(x: min(area.maxX - width - 16, anchor.maxX - width * 0.66) - shift,
+                             y: anchor.maxY - 360 - shift, width: width, height: 300)
+        let panel = FluidPanel.make(frame: initial, focusPolicy: .keyOnClick, accessibilityTitle: title)
+        let close: () -> Void = { [weak panel] in panel?.close() }
+        panel.onEscape = close
+        panel.onClose = { open[id] = nil }
+        let sheet = DesktopCardSheet(title: title, content: content(), restored: restored, close: close, fit: { [weak panel] height in
+            if let panel { fit(panel, height: height) }
+        }, resize: { [weak panel] rect in panel?.setFrame(rect, display: true) })
+        let host = FluidHostingView(rootView: sheet.environment(\.miniboxScale, scale).environment(\.colorScheme, .dark))
+        host.sizingOptions = []
+        panel.contentView = host
+        host.wantsLayer = true
+        host.layer?.cornerRadius = MiniBoxWindowLayout.cornerRadius
+        host.layer?.masksToBounds = true
+        MiniBoxWindowDragInstaller.install(on: panel)
+        MiniBoxWindowPolicy.shared.install(panel, key: placement, minimum: minimum)
+        open[id] = panel
+        host.layoutSubtreeIfNeeded()
+        panel.orderFrontRegardless()
+        return panel
+    }
+
+    /// Keep the top edge and the user's width. The scroll document is measured without a height proposal.
+    static func fit(_ panel: NSPanel, height: CGFloat) {
+        guard !panel.inLiveResize, let screen = panel.screen?.visibleFrame else { return }
+        var frame = panel.frame
+        frame.origin.y = frame.maxY - ceil(height)
+        frame.size.height = ceil(height)
+        let target = MiniBoxWindowLayout.recovered(frame, screens: [screen], minimum: minimum)
+        guard target != panel.frame else { return }
+        panel.setFrame(target, display: true, animate: panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+}
+
+struct DesktopCardSheet<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.miniboxScale) private var metrics
+    let title: String
+    let content: Content
+    let restored: Bool
+    let close: () -> Void
+    let fit: (CGFloat) -> Void
+    let resize: (CGRect) -> Void
+    @State private var resizing = false
+    @State private var appeared = false
+    @State private var idealHeight: CGFloat = 0
+
+    var body: some View {
+        let header = metrics.controlHeight(46)
+        let shape = RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
+        VStack(spacing: 0) {
+            HStack {
+                MiniBoxBarButton(icon: "xmark", "Fechar", action: close)
+                Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+                MiniBoxBarButton(icon: "arrow.up.left.and.down.right.magnifyingglass", "Ajustar ao conteúdo") { fit(idealHeight) }
+            }
+            .padding(.horizontal, 12).frame(height: header)
+            .miniBoxWindowDragHandle()
+            ScrollView {
+                content.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, metrics.space(20)).padding(.bottom, metrics.space(20))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height + header } action: { height in
+                        let firstLayout = idealHeight == 0
+                        idealHeight = height
+                        if !resizing, !(firstLayout && restored) { fit(height) }
+                    }
+            }
+        }
+        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+        .background(opaque ? MiniBoxTheme.Obsidian.card : MiniBoxTheme.GlassShell.card)
+        .background { if !opaque { VisualEffectBlur(material: .sidebar) } }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.8).allowsHitTesting(false))
+        .fluidResizeHandles(minSize: MiniBoxDesktopCard.minimum, maxSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+                            onBegin: { resizing = true }, onResize: resize, onEnd: { _ in resizing = false },
+                            onDoubleClickReset: { fit(idealHeight) })
+        .scaleEffect(appeared || reduceMotion ? 1 : 0.97)
+        .onAppear { withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) { appeared = true } }
+    }
 }
 
 /// Weak trampoline keeping `CADisplayLink` free of retain cycles and safe under Swift 6.1 strict concurrency.

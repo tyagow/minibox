@@ -14,7 +14,7 @@ struct WindowAndChatCraftTests {
         #expect(MainGlassPalette.darkroomSRGB.hex == "#050507")
         #expect(MainGlassPalette.darkInkSRGB.hex == "#071013")
         #expect(MainGlassPalette.veilOpacity == MiniBoxTheme.GlassShell.tintOpacity)
-        #expect((0.18...0.28).contains(MainGlassPalette.veilOpacity))
+        #expect((0.0...0.10).contains(MainGlassPalette.veilOpacity))
         #expect(MiniBoxTheme.GlassShell.tintSRGB.hex == "#384A63")
     }
 
@@ -46,16 +46,16 @@ struct WindowAndChatCraftTests {
         #expect(!bar.contains(".background(MiniBoxTheme.Obsidian.canvas)"))
         let window = try source("Sources/MiniBoxApp/MainWindowView.swift")
         #expect(window.contains(".environment(\\.miniboxIsGlassShell, true)"))
-        #expect(window.contains("GlassVibrancy(material: .hudWindow)"))
+        #expect(window.contains("view.blendingMode = .behindWindow"))
     }
 
-    @Test("Radar inside the glass shell keeps one 44 pt strip above the first card")
-    func radarOneStrip() {
+    @Test("Radar uses the main window header without a second strip")
+    func radarUsesShellHeader() {
         for (text, density) in [(1.0, MiniBoxVisualDensity.balanced), (1.25, .balanced), (1.44, .xl)] {
             let metrics = MiniBoxScaleMetrics(text: text, density: density)
             let glass = TickerRadarChrome.chromeAboveFirstCard(metrics, floating: false, glass: true)
             let stacked = TickerRadarChrome.chromeAboveFirstCard(metrics, floating: false)
-            #expect(glass == metrics.controlHeight(44) + 1)
+            #expect(glass == 0)
             #expect(glass < stacked)
         }
     }

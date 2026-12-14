@@ -236,6 +236,7 @@ final class ChatCoordinator {
     }
 
     private func end(_ session: PrismCardSession) {
+        for turn in session.turns { MiniBoxDesktopCard.close(id: turn.id) }
         session.onTurnCompleted = nil
         session.cancel()
     }

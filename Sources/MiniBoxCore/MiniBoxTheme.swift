@@ -542,11 +542,11 @@ public extension MiniBoxTheme {
     enum GlassShell {
         public static let windowRadius: CGFloat = 18
         public static let tintSRGB = SRGB(r: 0.22, g: 0.29, b: 0.39)
-        public static let tintOpacity = 0.22
+        public static let tintOpacity = 0.065
         public static let tint = tintSRGB.color.opacity(tintOpacity)
-        public static let sheenTopOpacity = 0.115
+        public static let sheenTopOpacity = 0.055
         public static var sheen: LinearGradient {
-            LinearGradient(colors: [.white.opacity(sheenTopOpacity), .white.opacity(0.065)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.white.opacity(sheenTopOpacity), .white.opacity(0.012)], startPoint: .top, endPoint: .bottom)
         }
         public static var specularRim: LinearGradient {
             LinearGradient(stops: [.init(color: .white.opacity(0.78), location: 0),
@@ -560,7 +560,7 @@ public extension MiniBoxTheme {
         public static let selectedSRGB = SRGB(r: 0.065, g: 0.09, b: 0.14)
         public static let selectedOpacity = 0.92
         public static let selected = selectedSRGB.color.opacity(selectedOpacity)
-        public static let column = cardSRGB.color.opacity(0.81)
+        public static let column = cardSRGB.color.opacity(0.85)
         public static let columnLine = Color.white.opacity(0.11)
         public static let hairline = Color.white.opacity(0.06)
         public static var cardRim: LinearGradient {
@@ -571,19 +571,18 @@ public extension MiniBoxTheme {
         public static let composer = selectedSRGB.color.opacity(composerOpacity)
         public static let composerRadius: CGFloat = 34
         public static let send = Color(red: 0.75, green: 0.95, blue: 0.92)
-        public static let composerWidth: CGFloat = 660
         public static var composerRim: LinearGradient {
             LinearGradient(colors: [.white.opacity(0.46), .white.opacity(0.15)], startPoint: .top, endPoint: .bottom)
         }
 
         /// Keep the user's reading multiplier and density. Only the main window uses these base sizes.
-        public static let place: CGFloat = 10.5
-        public static let title: CGFloat = 17
-        public static let headline: CGFloat = 12.5
-        public static let body: CGFloat = 12
-        public static let gap: CGFloat = 10
+        public static let place: CGFloat = 12
+        public static let title: CGFloat = 23
+        public static let headline: CGFloat = 16
+        public static let body: CGFloat = 14
+        public static let gap: CGFloat = 16
         public static let inset: CGFloat = 16
-        public static let margin: CGFloat = 28
+        public static let margin: CGFloat = 18
     }
 }
 
@@ -610,9 +609,13 @@ public extension View {
     /// Shade compact labels without changing their hit targets or alignment.
     func miniBoxGlassLabel() -> some View {
         background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
-                .padding(.horizontal, -6).padding(.vertical, -3)
+            GeometryReader { bounds in
+                if bounds.size.height > 0, bounds.size.width > 0 {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
+                        .padding(.horizontal, -6).padding(.vertical, -3)
+                }
+            }
         }
     }
 

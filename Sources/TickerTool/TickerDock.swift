@@ -19,6 +19,7 @@ struct TickerDock: View {
     var onDrawerExpandedChange: ((Bool) -> Void)? = nil
     @State private var host = TickerHostWindowBox()
     @State private var copied = false
+    @State private var showModelName = false
     @State private var drawerRevealed = false
     @State private var drawerPinnedOpen = true
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
@@ -49,6 +50,7 @@ struct TickerDock: View {
                 .foregroundStyle(MiniBoxTheme.signalGreen).symbolEffect(.bounce, value: checks)
             Text("Enviado para \(item.source)").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
         }
+        .miniBoxGlassLabel()
         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(44))
         .onAppear { checks += 1 }
     }
@@ -430,6 +432,7 @@ struct TickerDock: View {
         .background(isGlass ? MiniBoxTheme.GlassShell.composer : palette.canvas.opacity(0.55), in: shape)
         .overlay(shape.strokeBorder(border, lineWidth: isGlass && accent == nil ? 0.75 : 1))
         .contentShape(shape).onTapGesture { focused = .note }
+        .onGeometryChange(for: Bool.self) { isGlass && $0.size.width >= 640 * metrics.text } action: { showModelName = $0 }
     }
 
     private var targetSwitcher: some View {
@@ -573,11 +576,17 @@ struct TickerDock: View {
                 }
             }
         } label: {
-            Image(systemName: info.symbol)
-                .font(.system(size: metrics.icon(12), weight: .semibold))
-                .foregroundStyle(info.isCloud ? MiniBoxTheme.signalAmber : palette.tertiaryText)
-                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
-                .contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Image(systemName: info.symbol).font(.system(size: metrics.icon(isGlass ? 15 : 12), weight: .semibold))
+                if showModelName {
+                    Text(info.label).font(metrics.font(.caption).weight(.medium)).lineLimit(1)
+                        .frame(maxWidth: metrics.space(160))
+                }
+            }
+            .foregroundStyle(info.isCloud ? MiniBoxTheme.signalAmber : palette.secondaryText)
+            .padding(.horizontal, showModelName ? 10 : 0)
+            .frame(minWidth: metrics.controlHeight(28), minHeight: metrics.controlHeight(28))
+            .background(.white.opacity(showModelName ? 0.08 : 0), in: Capsule()).contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -590,10 +599,11 @@ struct TickerDock: View {
 
     private func round(_ symbol: String, _ help: String, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
         let send = isGlass && symbol == "arrow.up"
+        let size = metrics.controlHeight(isGlass ? 34 : 28)
         return Button(action: action) {
             Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
                 .foregroundStyle(isOn || send ? .black : palette.secondaryText)
-                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
+                .frame(width: size, height: size)
                 .background(isOn ? color : send ? MiniBoxTheme.GlassShell.send : .white.opacity(0.08), in: Circle()).contentShape(Circle())
         }.buttonStyle(.plain).help(help).accessibilityLabel(help)
     }

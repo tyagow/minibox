@@ -59,14 +59,14 @@ struct GlassShellMockATests {
         #expect(MiniBoxTheme.GlassShell.composerOpacity < 1)
     }
 
-    @Test("No band and no divider: the bar, the Radar strip and the Radar reply field")
+    @Test("No band and no divider: the bar, the Radar list and the Radar reply field")
     func noBandsOrDividers() throws {
         let window = try Self.source("Sources/MiniBoxApp/MainWindowView.swift")
         #expect(!window.contains("Rectangle().fill(MainGlassPalette.hairline)"))
         #expect(window.contains(".miniBoxWindowDragHandle(zoomOnDoubleClick: true)"))
 
         let radar = try Self.source("Sources/TickerTool/TickerSurfaceView.swift")
-        #expect(radar.contains("Rectangle().fill(merged ? Color.clear : palette.line)"))
+        #expect(!radar.contains("glassStrip("))
         #expect(!radar.contains("glass: Color.white.opacity(0.04)"))
         #expect(radar.contains("if !isGlass { Rectangle().fill(palette.specular)"))
 
@@ -78,9 +78,10 @@ struct GlassShellMockATests {
         #expect(composer.contains("MiniBoxTheme.GlassShell.composerRim"))
     }
 
-    @Test("The Radar strip keeps the same height, so the first card does not move")
-    func stripHeightUnchanged() {
-        let metrics = MiniBoxScaleMetrics(text: 1.25, density: .balanced)
-        #expect(TickerRadarChrome.chromeAboveFirstCard(metrics, floating: false, glass: true) == metrics.controlHeight(44) + 1)
+    @Test("The desktop glass has no second toolbar or fixed composer width")
+    func flexibleShell() throws {
+        let tokens = try Self.source("Sources/MiniBoxCore/MiniBoxTheme.swift")
+        #expect(!tokens.contains("composerWidth:"))
+        #expect(MainGlassPalette.veilOpacity < 0.1)
     }
 }

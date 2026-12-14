@@ -92,7 +92,7 @@ extension ChatView {
     var sourceDrawer: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.space(10)) {
-                Text(sourceLabel).font(metrics.font(.caption)).foregroundStyle(.white.opacity(0.6))
+                Text(sourceLabel).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 if let data = session.ingested.imagePNGData, let image = NSImage(data: data) {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                         .frame(maxHeight: metrics.space(130)).clipShape(RoundedRectangle(cornerRadius: metrics.corner(7)))
@@ -107,7 +107,7 @@ extension ChatView {
             .frame(maxWidth: .infinity)
         }
         .frame(maxHeight: metrics.space(170))
-        .background(Color.black.opacity(0.24))
+        .background(isGlassShell ? MiniBoxTheme.GlassShell.card : Color.black.opacity(0.24))
     }
 
     // MARK: - Conversation
@@ -121,13 +121,13 @@ extension ChatView {
                 VStack(spacing: metrics.space(12)) {
                     Text("Pronto para ler: " + sourceLabel).foregroundStyle(.white.opacity(0.75))
                     Button("Resumir") { session.run(tier: .quickSummary, includeVault: true) }.buttonStyle(ChatPrimaryButton())
-                }.font(metrics.font(.body))
+                }.font(metrics.font(.body)).miniBoxGlassTile(accent: prismAccent)
             }
         } else {
             PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count) {
                 VStack(alignment: .leading, spacing: metrics.space(28)) {
                     ForEach(session.turns) { turn in
-                        turnCard(turn, isLatest: turn.id == session.turns.last?.id).miniBoxGlassTile(accent: prismAccent)
+                        turnCard(turn, isLatest: turn.id == session.turns.last?.id)
                     }
                 }
                 .frame(maxWidth: readingWidth, alignment: .leading)
@@ -157,11 +157,13 @@ extension ChatView {
         let plain = segments.allSatisfy { if case .prose = $0 { true } else { false } }
         let selected = session.studioID
 
-        return VStack(alignment: .leading, spacing: metrics.space(12)) {
+        let layout = sideBySideTurn ? AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(18)))
+                                    : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(12)))
+        return layout {
             if let visiblePrompt = turn.displayPrompt ?? turn.prompt {
                 let rich = turn.promptSegments.contains(where: { if case .prose = $0 { false } else { true } })
                 HStack(spacing: 0) {
-                    Spacer(minLength: metrics.space(56))
+                    if !sideBySideTurn { Spacer(minLength: metrics.space(56)) }
                     Group {
                         if rich {
                             PrismRichMarkdownView(segments: turn.promptSegments, isRunning: false,
@@ -173,10 +175,26 @@ extension ChatView {
                         }
                     }
                     .padding(.horizontal, metrics.space(14)).padding(.vertical, metrics.space(9))
-                    .background((session.isEphemeral ? PrismChatMode.web.color : prismAccent).opacity(0.15), in: RoundedRectangle(cornerRadius: metrics.corner(14)))
+                    .background(isGlassShell ? MiniBoxTheme.GlassShell.selected : (session.isEphemeral ? PrismChatMode.web.color : prismAccent).opacity(0.15),
+                                in: RoundedRectangle(cornerRadius: metrics.corner(14)))
                 }
             }
 
+            response(turn, isLatest: isLatest, plain: plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .miniBoxGlassTile(accent: prismAccent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering { hoveredTurnID = turn.id } else if hoveredTurnID == turn.id { hoveredTurnID = nil }
+        }
+    }
+
+    private func response(_ turn: PrismConversationTurn, isLatest: Bool, plain: Bool) -> some View {
+        let segments = turn.segments
+        let selected = session.studioID
+        return VStack(alignment: .leading, spacing: metrics.space(12)) {
             if let error = turn.error, !turn.isInterrupted {
                 failure(error, turn)
             } else {
@@ -261,11 +279,6 @@ extension ChatView {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            if hovering { hoveredTurnID = turn.id } else if hoveredTurnID == turn.id { hoveredTurnID = nil }
-        }
     }
 
     private func failure(_ message: String, _ turn: PrismConversationTurn) -> some View {
@@ -311,7 +324,7 @@ extension ChatView {
         var seen = Set<String>()
         let sites = sources.filter { seen.insert($0.domain).inserted }
         return FlowWrapRow(spacing: metrics.space(10)) {
-            Text("Fontes").foregroundStyle(.white.opacity(0.55))
+            Text("Fontes").foregroundStyle(MiniBoxTheme.Obsidian.muted)
             ForEach(sites) { source in
                 Button(source.domain) { if let url = URL(string: source.url) { NSWorkspace.shared.open(url) } }
                     .buttonStyle(.plain).underline().foregroundStyle(.white.opacity(0.8)).help(source.title + "\n" + source.url)
@@ -325,6 +338,20 @@ extension ChatView {
         var actions = [
             ChatActionItem(id: id + ".copy", symbol: "doc.on.doc", title: "Copiar") { copyText(text, title: "Resposta copiada") }
         ]
+        if isGlassShell {
+            actions.append(ChatActionItem(id: id + ".detach", symbol: "rectangle.portrait.and.arrow.right",
+                                          title: "Destacar resposta na mesa") {
+                MiniBoxDesktopCard.show(id: turn.id, key: session.isEphemeral ? nil : "minibox.prism.answerFrame",
+                                        title: session.isEphemeral ? "Conversa anônima" : turn.displayPrompt ?? turn.prompt ?? "Chat",
+                                        scale: metrics) {
+                    if let report = turn.deSlopReport {
+                        PrismDeSlopView(report: report)
+                    } else {
+                        PrismRichMarkdownView(segments: turn.segments, isRunning: false)
+                    }
+                }
+            })
+        }
         // A voice that cannot speak is hidden, never drawn as a dimmed speaker.
         if canListen {
             actions.append(ChatActionItem(id: id + ".listen", symbol: "speaker.wave.2", title: "Ouvir", color: PrismChatMode.web.color) { listen(text) })
@@ -376,7 +403,7 @@ extension ChatView {
                 ChatGhostActionBar(
                     groups: [actions, reading].filter { !$0.isEmpty },
                     hovered: $window.hoveredTool,
-                    iconSize: 28,
+                    iconSize: isGlassShell && sideBySideTurn ? 32 : 28,
                     dividerHeight: 0,
                     dividerPadding: 5,
                     restingForeground: restingColor
@@ -388,7 +415,7 @@ extension ChatView {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
             if isLatest, turn.fallbackNotice == nil, let timing = turn.metrics ?? turn.speedLabel {
-                Text(timing).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.faint.opacity(0.75)).lineLimit(1)
+                Text(timing).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.faint).lineLimit(1)
             }
             if session.loadedFromCache, isLatest {
                 Button { chat.show(chat.conversation(about: session.ingested, refresh: true), in: window) } label: {

@@ -44,13 +44,17 @@ struct ChatView: View {
     var session: PrismCardSession { window.session }
     var sessionStore: PrismSessionStore { PrismSessionStore.shared }
     var isEmptyQuickChat: Bool { session.turns.isEmpty && !session.hasSource }
-    /// Long lines are hard to follow, so the text column stops growing.
-    var readingWidth: CGFloat { 690 * metrics.text }
+    /// Share wide windows between the question and its answer. The side document has its own split.
+    var sideBySideTurn: Bool {
+        isGlassShell && !needsArtifactSpace && width - (showsInlineList ? listWidth : 54) >= 920 * metrics.text
+    }
+
+    var readingWidth: CGFloat { isGlassShell ? .infinity : 690 * metrics.text }
 
     var listWidth: CGFloat { (150 + 96 * metrics.text).rounded() }
     private var needsArtifactSpace: Bool { session.studioID != nil }
     private var fitsList: Bool { width - listWidth >= (needsArtifactSpace ? 760 : 300 + 120 * metrics.text) }
-    private var showsInlineList: Bool { window.showsList && fitsList }
+    var showsInlineList: Bool { window.showsList && fitsList }
 
     // MARK: - Header of the floating window
 
@@ -325,11 +329,18 @@ struct ChatView: View {
             splashBanner
             HStack(spacing: 0) {
                 if showsInlineList {
-                    list.transition(.move(edge: .leading).combined(with: .opacity))
+                    if isGlassShell {
+                        VStack(spacing: metrics.space(12)) {
+                            list.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            conversationTools
+                        }.padding(.leading, 12).padding(.vertical, 14)
+                    } else {
+                        list.transition(.move(edge: .leading).combined(with: .opacity))
+                    }
                 } else if isMain, !isStudioFullBleed {
                     ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
                 }
-                if showsInlineList || (isMain && !isStudioFullBleed) { Rectangle().fill(ChatStyle.columnLine).frame(width: 1) }
+                if !isGlassShell && (showsInlineList || (isMain && !isStudioFullBleed)) { Rectangle().fill(ChatStyle.columnLine).frame(width: 1) }
                 workspace
             }
             .overlay(alignment: .leading) { drawer }
@@ -457,7 +468,7 @@ struct ChatView: View {
             Label(sourceLabel, systemImage: session.ingested.hasImage ? "photo" : "doc.text").font(metrics.font(.callout))
         }
         .padding(.horizontal, metrics.space(12)).frame(height: metrics.controlHeight(30))
-        .background(.white.opacity(0.06), in: Capsule())
+        .background(isGlassShell ? MiniBoxTheme.GlassShell.card : .white.opacity(0.06), in: Capsule())
         .padding(.vertical, metrics.space(8))
     }
 
@@ -489,7 +500,7 @@ struct ChatView: View {
                     .buttonStyle(ChatActionButton(role: .destructive))
             }
         }
-        .font(metrics.font(.callout)).padding(.horizontal, metrics.space(18)).padding(.bottom, metrics.space(6))
+        .font(metrics.font(.callout)).miniBoxGlassLabel().padding(.horizontal, metrics.space(18)).padding(.bottom, metrics.space(6))
     }
 
     private var contentWithEvents: some View {

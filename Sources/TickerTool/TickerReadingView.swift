@@ -2,6 +2,29 @@ import AppKit
 import MiniBoxCore
 import SwiftUI
 
+/// A promoted reading follows its own item even as the main window changes selection.
+struct TickerDesktopReading: View {
+    let item: TickerItem
+    let controller: TickerHUDController
+    let palette: TickerHUDPalette
+
+    @discardableResult
+    static func show(item: TickerItem, controller: TickerHUDController, palette: TickerHUDPalette,
+                     scale: MiniBoxScaleMetrics) -> FluidPanel {
+        MiniBoxDesktopCard.show(id: item.id, key: "minibox.ticker.readingFrame", title: "Radar · " + item.source, scale: scale) {
+            TickerDesktopReading(item: item, controller: controller, palette: palette)
+        }
+    }
+
+    var body: some View {
+        let current = controller.store.items.first { $0.id == item.id } ?? item
+        ScrollViewReader { proxy in
+            TickerReadingView(item: current, controller: controller, palette: palette, scrollProxy: proxy, desktop: true)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// One message, from the headline to the rendered Markdown proof and structured cards.
 /// The conversation about it comes after, in `TickerConversationView`.
 struct TickerReadingView: View {
@@ -11,6 +34,7 @@ struct TickerReadingView: View {
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     var scrollProxy: ScrollViewProxy? = nil
+    var desktop = false
     var suppressDetachedLens: FluidLensKind? = nil
     var suppressDecisionSheet: Bool = false
     /// Modo Livre supplies its own header.
@@ -22,7 +46,11 @@ struct TickerReadingView: View {
     @State private var showUnchanged = false
     @State private var segments: [SentencePlayheadSegment] = []
     @State private var proof: SentenceProofAnchor?
-    @State private var showOriginalMarkdown = false
+    @State private var expanded: Bool?
+    @State private var availableWidth: CGFloat = 0
+    private var layered: Bool { isGlass || desktop }
+    private var sideBySide: Bool { layered && availableWidth >= 730 * metrics.text }
+    private var showOriginalMarkdown: Bool { expanded ?? (sideBySide && !richBody.isEmpty) }
     @State private var copied = false
     @State private var sceneHistory: VisualSceneReframeHistory?
     @State private var compiledSceneKey = ""
@@ -473,49 +501,26 @@ struct TickerReadingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(14)) {
-            summary
-            missingRemote2WayNotice
-            if canAnswer { missing }
-            if richBody.isEmpty {
-                if calmAntiSlop, item.interaction?.decisionSheet == nil, let presentation = effectivePresentation {
-                    VetoPresentationView(presentation: presentation, palette: palette)
-                } else if let facts = reading?.facts, !facts.isEmpty {
-                    factGrid(facts)
+            let layout = sideBySide && showFullReport
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(18)))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(16)))
+            layout {
+                highlights.frame(maxWidth: .infinity, alignment: .leading)
+                if showFullReport {
+                    document.frame(maxWidth: .infinity, alignment: .leading)
+                        .miniBoxGlassTile(accent: .clear)
                 }
             }
-            if hasInputBlocks {
-                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
-            }
-            reportTools
-            storyHeader
-            if showFullReport {
-                if Self.showsSentencePlayhead(segmentCount: segments.count, perspective: perspective,
-                                              showFullReport: showFullReport, isHeightConstrained: isHeightConstrained) {
-                    TickerSentencePlayheadView(segments: segments, highlightedProof: proof) { proof = $0 }
-                        .id(TickerReader.key(item))
-                    if let proof { proofStrip(proof) }
-                }
-                if perspective == .sentences, !segments.isEmpty {
-                    sentencesLens
-                } else {
-                    MiniBoxMarkdownView(markdown: richBody, accent: TickerTheme.radar, scrollProxy: scrollProxy)
-                }
-                livingVisualCanvasSection
-            }
-            decisionSheetSection
-            passiveDecisionSection
-            visualMockSection
-            localPrototypeSection
-            if hasVisualOrReadOnlyBlocks {
-                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store,
-                                      section: .evidenceOnly, suppressDetachedLens: suppressDetachedLens)
-            }
+            attachments
         }
         .foregroundStyle(palette.primaryText)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if layered { availableWidth = width }
+        }
         .onChange(of: perspective) { _, lens in applyPerspective(lens) }
         .task(id: TickerReader.key(item)) {
             reader.read(item, prioritize: true)
-            showOriginalMarkdown = false
+            expanded = nil
             let stories = controller.storyController
             await stories.update(controller.visibleItems)
             guard !Task.isCancelled else { return }
@@ -551,6 +556,61 @@ struct TickerReadingView: View {
         }
     }
 
+    private var highlights: some View {
+        VStack(alignment: .leading, spacing: metrics.space(16)) {
+            summary.miniBoxGlassTile(accent: TickerTheme.radar)
+            if layered, let digest = reader.digest(for: item), !digest.points.isEmpty {
+                points(digest).miniBoxGlassTile(accent: .clear)
+            }
+            VStack(alignment: .leading, spacing: metrics.space(10)) {
+                missingRemote2WayNotice
+                if canAnswer { missing }
+                if richBody.isEmpty {
+                    if calmAntiSlop, item.interaction?.decisionSheet == nil, let presentation = effectivePresentation {
+                        VetoPresentationView(presentation: presentation, palette: palette)
+                    } else if let facts = reading?.facts, !facts.isEmpty {
+                        factGrid(facts)
+                    }
+                }
+                if hasInputBlocks {
+                    TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
+                }
+                reportTools
+                storyHeader
+            }.miniBoxGlassLabel()
+        }
+    }
+
+    private var document: some View {
+        VStack(alignment: .leading, spacing: metrics.space(14)) {
+            if Self.showsSentencePlayhead(segmentCount: segments.count, perspective: perspective,
+                                          showFullReport: showFullReport, isHeightConstrained: isHeightConstrained) {
+                TickerSentencePlayheadView(segments: segments, highlightedProof: proof) { proof = $0 }
+                    .id(TickerReader.key(item))
+                if let proof { proofStrip(proof) }
+            }
+            if perspective == .sentences, !segments.isEmpty {
+                sentencesLens
+            } else {
+                MiniBoxMarkdownView(markdown: richBody, accent: TickerTheme.radar, scrollProxy: scrollProxy)
+            }
+            livingVisualCanvasSection
+        }
+    }
+
+    @ViewBuilder private var attachments: some View {
+        VStack(alignment: .leading, spacing: metrics.space(14)) {
+            decisionSheetSection
+            passiveDecisionSection
+            visualMockSection
+            localPrototypeSection
+            if hasVisualOrReadOnlyBlocks {
+                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store,
+                                      section: .evidenceOnly, suppressDetachedLens: suppressDetachedLens)
+            }
+        }.miniBoxGlassLabel()
+    }
+
     // MARK: - Voice-to-Lens perspective
 
     /// The live voice lens, or the remembered one for this sender and report kind.
@@ -578,7 +638,7 @@ struct TickerReadingView: View {
     private func applyPerspective(_ lens: VisualLensPerspective?) {
         guard let lens else { return }
         if !richBody.isEmpty, !showOriginalMarkdown {
-            showOriginalMarkdown = true
+            expanded = true
             showUnchanged = true
             onOriginalExpandedChange?(true)
         }
@@ -711,7 +771,7 @@ struct TickerReadingView: View {
             }
             HStack(alignment: .top) {
                 Text(headline)
-                    .font(isGlass ? metrics.font(MiniBoxTheme.GlassShell.title, weight: .medium, design: controller.config.fontStyle.fontDesign)
+                    .font(layered ? metrics.font(MiniBoxTheme.GlassShell.title, weight: .medium, design: controller.config.fontStyle.fontDesign)
                                   : metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
                     .tracking(-0.4)
                     .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -779,9 +839,11 @@ struct TickerReadingView: View {
                 .help(reading?.isPartial == true ? "Sua IA leu o começo e o fim do relatório." : "Resumo da mensagem")
             if !digest.sentence.isEmpty, digest.sentence != headline {
                 Text(digest.sentence).font(metrics.font(15)).lineSpacing(metrics.space(2))
-                    .lineLimit(3).textSelection(.enabled)
+                    .lineLimit(layered ? nil : 3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            if !digest.metrics.isEmpty {
+            if layered, !digest.metrics.isEmpty {
+                TickerMetricHighlights(facts: digest.metrics, compact: false).textSelection(.enabled)
+            } else if !digest.metrics.isEmpty {
                 TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(6)) {
                     ForEach(Array(digest.metrics.enumerated()), id: \.offset) { _, fact in
                         HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
@@ -793,17 +855,22 @@ struct TickerReadingView: View {
                     }
                 }
             }
-            Grid(alignment: .topLeading, horizontalSpacing: metrics.space(14), verticalSpacing: metrics.space(8)) {
-                ForEach(Array(digest.points.enumerated()), id: \.offset) { _, point in
-                    GridRow {
-                        Text(point.label.isEmpty ? "•" : point.label)
-                            .font(metrics.font(13, weight: .semibold)).foregroundStyle(palette.secondaryText)
-                        Text(point.text).font(metrics.font(14)).lineLimit(2).textSelection(.enabled)
-                    }
+            if !layered { points(digest) }
+        }
+        .padding(.top, metrics.space(4))
+    }
+
+    private func points(_ digest: TickerReportDigest) -> some View {
+        Grid(alignment: .topLeading, horizontalSpacing: metrics.space(14), verticalSpacing: metrics.space(8)) {
+            ForEach(Array(digest.points.enumerated()), id: \.offset) { _, point in
+                GridRow {
+                    Text(point.label.isEmpty ? "•" : point.label)
+                        .font(metrics.font(13, weight: .semibold)).foregroundStyle(point.label == "Risco" ? MiniBoxTheme.signalAmber : palette.secondaryText)
+                    Text(point.text).font(metrics.font(14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
         }
-        .padding(.top, metrics.space(4))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var reportTools: some View {
@@ -812,7 +879,7 @@ struct TickerReadingView: View {
             HStack(spacing: metrics.space(14)) {
                 if !richBody.isEmpty {
                     Button {
-                        showOriginalMarkdown.toggle()
+                        expanded = !showOriginalMarkdown
                         showUnchanged = true
                         onOriginalExpandedChange?(showOriginalMarkdown)
                     } label: {
@@ -849,7 +916,7 @@ struct TickerReadingView: View {
                             .foregroundStyle(palette.tertiaryText)
                     }
                 }
-                Spacer(minLength: 0)
+                if !layered { Spacer(minLength: 0) }
             }
             .font(metrics.font(11.5, weight: .medium))
         }

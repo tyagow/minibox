@@ -720,8 +720,8 @@ struct ImageStudioSpatialLayout: Equatable {
     var hero: CGRect
     var branches: [CGRect]
 
-    /// Room kept free for the floating header, the capsule and the dial.
-    static let insets = (top: CGFloat(94), bottom: CGFloat(112), leading: CGFloat(28))
+    /// Space for the comparison label, image controls, composer and dial.
+    static let insets = (top: CGFloat(62), bottom: CGFloat(126), leading: CGFloat(28))
 
     /// Branches show only when the canvas has room for them next to the hero.
     static let minimumBranchWidth: CGFloat = 1040
@@ -738,13 +738,8 @@ struct ImageStudioSpatialLayout: Equatable {
                             height: max(1, canvas.height - insets.top - insets.bottom))
         let aspect = heroAspect.isFinite && heroAspect > 0 ? heroAspect : 1.6
         guard !branchAspects.isEmpty, canvas.width >= minimumBranchWidth else {
-            var box = spaced
-            // Center whenever possible. On small canvases give up the left margin before shrinking below 60%.
-            let centeredWidth = canvas.width - 2 * reserve
-            box.size.width = min(canvas.width * 0.65, max(centeredWidth, canvas.width * 0.60), spaced.width)
-            box.origin.x = (canvas.width - box.width) / 2
-            var hero = fit(aspect, in: box)
-            hero.origin.x = min(hero.minX, rightEdge - hero.width)
+            var hero = fit(aspect, in: spaced)
+            hero.origin.x = min((canvas.width - hero.width) / 2, rightEdge - hero.width)
             return ImageStudioSpatialLayout(hero: hero, branches: [])
         }
         let heroBox = CGRect(x: spaced.minX, y: spaced.minY, width: (spaced.width * 0.68).rounded(), height: spaced.height)
@@ -816,7 +811,7 @@ struct ChatImageStudioView: View {
                     if state.selectedVersion == nil {
                         createStage.padding(.trailing, canvas.width >= 760 ? 120 : 0)
                     } else {
-                        ImageStudioSpatialStage(state: state, canvas: canvas, embedded: drawer == nil)
+                        ImageStudioSpatialStage(state: state, canvas: canvas, embedded: drawer == nil, onConfigure: onConfigure)
                     }
                     overlays(canvas)
                 }
@@ -841,14 +836,7 @@ struct ChatImageStudioView: View {
 
     private func overlays(_ canvas: CGSize) -> some View {
         ZStack {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 14).padding(.leading, 16)
-
-            if state.selectedVersion != nil || canvas.width >= 760 {
+            if state.selectedVersion == nil, canvas.width >= 760 {
                 HStack {
                     Spacer(minLength: 0)
                     ImageStudioCinemaDial(state: state, diameter: ImageStudioCinemaDial.diameter(for: canvas.width), onConfigure: onConfigure)
@@ -874,13 +862,15 @@ struct ChatImageStudioView: View {
                 else if let error = state.lastError { errorPill(error).transition(.opacity) }
                 if state.isMaskBrushActive { brushRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
                 if showsPresets { presetRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
-                capsule.frame(maxWidth: min(700, max(480, canvas.width * 0.52), canvas.width - 32))
+                capsule
+                    .padding(.leading, canvas.width >= 760 && state.selectedVersion != nil ? 248 : 18)
+                    .padding(.trailing, 18)
             }
             .padding(.bottom, 18)
         }
     }
 
-    // MARK: Floating header
+    // MARK: Empty stage
 
     private var createStage: some View {
         VStack(spacing: 14) {
@@ -913,57 +903,17 @@ struct ChatImageStudioView: View {
         .onAppear { promptFocused = true }
     }
 
-    private var header: some View {
-        HStack(spacing: 2) {
-            if state.selectedVersion != nil {
-                zoomPill
-                separator
-                StudioGhostPill("doc.on.doc", help: "Copiar a imagem") { state.copyCurrentToClipboard() }
-                StudioGhostPill("square.and.arrow.down", help: "Salvar PNG") { state.saveCurrentPNG() }
-                StudioGhostPill("pin", help: "Fixar na tela") { state.pinCurrentToScreen() }
-                StudioGhostPill("dot.radiowaves.left.and.right", help: "Mandar ao Radar") { state.sendCurrentToRadar() }
-                separator
-            }
-            StudioGhostPill("bubble.left.and.text.bubble.right", title: drawer == nil ? nil : "Chat / HTML",
-                            help: "Abrir Chat / HTML", isOn: drawer != nil && state.isChatDrawerOpen) {
-                if drawer == nil { onOpenChat() } else { state.isChatDrawerOpen.toggle() }
-            }
-            if drawer != nil { StudioGhostPill("xmark", help: "Fechar o Estúdio", action: onClose) }
-        }
-        .padding(.horizontal, 6).padding(.vertical, 4)
-        .darkGlass(Capsule(), opacity: 0.74)
-    }
-
-    private var separator: some View {
-        Rectangle().fill(Color.white.opacity(0.13)).frame(width: 1, height: 14).padding(.horizontal, 4)
-    }
-
-    private var zoomPill: some View {
-        HStack(spacing: 0) {
-            Button { state.zoomOut() } label: { Image(systemName: "minus").frame(width: 28, height: 28) }
-                .help("Diminuir")
-            Button { state.zoomToFit() } label: {
-                Text("\(Int((state.zoom * 100).rounded()))%").font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .frame(minWidth: 40, minHeight: 28)
-            }
-            .help("Ajustar à tela")
-            Button { state.zoomIn() } label: { Image(systemName: "plus").frame(width: 28, height: 28) }
-                .help("Aumentar")
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 10, weight: .bold))
-        .foregroundStyle(Darkroom.muted)
-        .padding(.horizontal, 3)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Zoom \(Int((state.zoom * 100).rounded()))%")
-    }
-
     // MARK: Director capsule
 
     private var canSend: Bool { !state.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !state.isGenerating }
 
     private var capsule: some View {
         HStack(spacing: 8) {
+            StudioGhostPill("bubble.left.and.text.bubble.right", title: drawer == nil ? nil : "Chat / HTML",
+                            help: "Abrir Chat / HTML", isOn: drawer != nil && state.isChatDrawerOpen) {
+                if drawer == nil { onOpenChat() } else { state.isChatDrawerOpen.toggle() }
+            }
+            if drawer != nil { StudioGhostPill("xmark", help: "Fechar o Estúdio", action: onClose) }
             voiceButton
             TextField("", text: $state.prompt, prompt: Text(promptPlaceholder).foregroundColor(Darkroom.faint))
                 .accessibilityLabel("Pedido para o Estúdio")
@@ -1176,6 +1126,8 @@ struct ImageStudioSpatialStage: View {
     @Bindable var state: ChatImageStudioState
     let canvas: CGSize
     let embedded: Bool
+    var onConfigure: () -> Void
+    @Environment(\.miniboxScale) private var metrics
 
     var body: some View {
         let selected = state.selectedVersion
@@ -1227,6 +1179,14 @@ struct ImageStudioSpatialStage: View {
             ImageStudioHero(state: state, image: image, size: layout.hero.size)
                 .frame(width: layout.hero.width, height: layout.hero.height)
                 .position(x: layout.hero.midX, y: layout.hero.midY)
+            let diameter = ImageStudioCinemaDial.diameter(for: canvas.width)
+            let dialWidth = diameter + ImageStudioCinemaDial.labelWidth
+            let end = layout.branches.isEmpty ? layout.hero.maxX + 14 : canvas.width - dialWidth - 16
+            ImageStudioCinemaDial(state: state, diameter: diameter, onConfigure: onConfigure)
+                .frame(width: dialWidth, alignment: .leading)
+                .position(x: end + dialWidth / 2, y: layout.hero.midY)
+            imageControls
+                .position(x: max(canvas.width >= 760 ? 428 : 170, layout.hero.midX), y: layout.hero.maxY + 29)
             if !layout.branches.isEmpty {
                 Circle().fill(Color.white.opacity(0.85)).frame(width: 5, height: 5)
                     .shadow(color: .white, radius: 3)
@@ -1234,6 +1194,45 @@ struct ImageStudioSpatialStage: View {
             }
         }
         .frame(width: canvas.width, height: canvas.height)
+    }
+
+    private var imageControls: some View {
+        HStack(spacing: 14) {
+            zoomPill.padding(4).darkGlass(Capsule(), opacity: 0.74)
+            HStack(spacing: 3) {
+                StudioGhostPill("doc.on.doc", help: "Copiar a imagem") { state.copyCurrentToClipboard() }
+                StudioGhostPill("square.and.arrow.down", help: "Salvar PNG") { state.saveCurrentPNG() }
+                if let version = state.selectedVersion {
+                    StudioGhostPill("rectangle.portrait.and.arrow.right", help: "Destacar imagem na mesa") {
+                        version.showOnDesktop(scale: metrics)
+                    }
+                }
+                StudioGhostPill("pin", help: "Fixar na tela") { state.pinCurrentToScreen() }
+                StudioGhostPill("dot.radiowaves.left.and.right", help: "Mandar ao Radar") { state.sendCurrentToRadar() }
+            }
+            .padding(4).darkGlass(Capsule(), opacity: 0.74)
+        }
+        .fixedSize()
+    }
+
+    private var zoomPill: some View {
+        HStack(spacing: 0) {
+            Button { state.zoomOut() } label: { Image(systemName: "minus").frame(width: 28, height: 28) }
+                .help("Diminuir")
+            Button { state.zoomToFit() } label: {
+                Text("\(Int((state.zoom * 100).rounded()))%").font(.system(size: 13, weight: .medium, design: .monospaced))
+                    .frame(minWidth: 40, minHeight: 28)
+            }
+            .help("Ajustar à tela")
+            Button { state.zoomIn() } label: { Image(systemName: "plus").frame(width: 28, height: 28) }
+                .help("Aumentar")
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 13, weight: .bold))
+        .foregroundStyle(Darkroom.muted)
+        .padding(.horizontal, 3)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Zoom \(Int((state.zoom * 100).rounded()))%")
     }
 
     /// The average color of the left and right halves of a picture, a little brighter, for the halo.
@@ -1451,7 +1450,18 @@ struct ImageStudioStage: View {
 }
 
 /// One branched generation floating beside the hero. A click promotes it to the centre.
+private extension ImageStudioVersion {
+    @MainActor func showOnDesktop(scale: MiniBoxScaleMetrics) {
+        guard let image = NSImage(data: imageData) else { return }
+        MiniBoxDesktopCard.show(id: id, key: "minibox.prism.imageFrame", title: label + " · " + modelDisplayName, scale: scale) {
+            Image(nsImage: image).resizable().scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+}
+
 private struct BranchArtboard: View {
+    @Environment(\.miniboxScale) private var metrics
     let version: ImageStudioVersion
     let image: NSImage?
     let size: CGSize
@@ -1482,6 +1492,11 @@ private struct BranchArtboard: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isHovering)
+        .overlay(alignment: .topTrailing) {
+            StudioGhostPill("rectangle.portrait.and.arrow.right", help: "Destacar versão na mesa") {
+                version.showOnDesktop(scale: metrics)
+            }.darkGlass(Circle()).padding(5)
+        }
         .help("\(name): clique para trazer ao centro e ramificar dali")
         .accessibilityLabel("Ramo \(name)")
         .contextMenu {
@@ -1796,13 +1811,13 @@ private struct StudioGhostPill: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+                Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
                 if let title { Text(title).font(.system(size: 11.5, weight: .medium)).lineLimit(1) }
             }
             .fixedSize()
             .foregroundStyle(isOn || isHovering ? Darkroom.ink : Darkroom.muted)
             .padding(.horizontal, title == nil ? 0 : 10)
-            .frame(minWidth: 28, minHeight: 28)
+            .frame(minWidth: 32, minHeight: 32)
             .background(isOn ? Color.white.opacity(0.10) : isHovering ? Darkroom.ghostHover : Color.clear, in: Capsule())
             .contentShape(Capsule())
         }

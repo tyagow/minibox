@@ -114,6 +114,25 @@ struct TickerQuickAnswers: View {
     }
 }
 
+/// One visual hierarchy for numbers in the feed and the full reading.
+struct TickerMetricHighlights: View {
+    @Environment(\.miniboxScale) private var metrics
+    let facts: [MiniBoxReading.Fact]
+    let compact: Bool
+
+    var body: some View {
+        TickerCardActionFlowLayout(spacing: metrics.space(compact ? 14 : 22), lineSpacing: metrics.space(10)) {
+            ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
+                VStack(alignment: .leading, spacing: metrics.space(3)) {
+                    Text(fact.value).font(metrics.font(compact ? 17 : 23, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(MiniBoxTheme.GlassShell.send)
+                    Text(fact.name).font(metrics.font(compact ? .caption : .callout)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                }
+            }
+        }
+    }
+}
+
 /// One message in the list, in a column or in the recap.
 /// Calm executive row: clear at rest, a `white 0.05` wash on hover, a raised `#191D26` surface when open.
 /// A fixed 14 pt gutter keeps every title on one edge: it holds the unread dot, and only `.needsYou` adds a 2 pt amber edge.
@@ -147,7 +166,16 @@ struct TickerRadarRow: View {
             gutter(showsDot: showsDot)
             VStack(alignment: .leading, spacing: metrics.space(5)) {
                 headline(place, isOpen: isOpen)
-                if item.hasPendingInteraction || reader.reading(for: item) == nil { evidence }
+                if isGlass || item.hasPendingInteraction || reader.reading(for: item) == nil { evidence }
+                if isGlass, place != .filtered, details.contains(.summary),
+                   let facts = reader.digest(for: item)?.metrics, !facts.isEmpty {
+                    TickerMetricHighlights(facts: facts, compact: true).padding(.vertical, metrics.space(6))
+                }
+                if isGlass, place != .filtered, !isOpen, details.contains(.answers), item.isAnswerablePendingInteraction {
+                    TickerCardActionFlowLayout(spacing: metrics.space(8)) {
+                        TickerQuickAnswers(controller: controller, item: item, calm: true)
+                    }
+                }
                 if place == .filtered {
                     Text(reader.filterExplanation(item)).font(metrics.font(.caption))
                         .foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
@@ -160,7 +188,7 @@ struct TickerRadarRow: View {
                     Spacer(minLength: 0)
                     if place == .filtered {
                         Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint).font(metrics.font(.caption))
-                    } else if !isOpen, details.contains(.answers) { TickerQuickAnswers(controller: controller, item: item, calm: true) }
+                    } else if !isGlass, !isOpen, details.contains(.answers) { TickerQuickAnswers(controller: controller, item: item, calm: true) }
                     TickerCardSourceTools(controller: controller, item: item)
                 }
             }
@@ -181,6 +209,8 @@ struct TickerRadarRow: View {
                                                 lineWidth: 0.75))
             } else {
                 shape.fill(isGlass ? MiniBoxTheme.GlassShell.card : isHovered ? palette.hover : Color.clear)
+                    .shadow(color: isGlass ? .black.opacity(0.28) : .clear, radius: 12, y: 6)
+                    .shadow(color: isGlass && isHovered ? place.color.opacity(0.42) : .clear, radius: 15)
             }
         }
         .overlay { if isGlass { shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: isHovered ? 1.5 : 0.75) } }
