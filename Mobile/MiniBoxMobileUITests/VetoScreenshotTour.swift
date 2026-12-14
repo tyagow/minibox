@@ -10,7 +10,7 @@ final class VetoScreenshotTour: XCTestCase {
 
     private func shot(_ name: String) {
         let data = XCUIScreen.main.screenshot().pngRepresentation
-        try? data.write(to: URL(fileURLWithPath: "\(folder)/\(prefix)\(name).png"))
+        XCTAssertNoThrow(try data.write(to: URL(fileURLWithPath: "\(folder)/\(prefix)\(name).png")))
     }
 
     private func pause(_ seconds: UInt32 = 1) { sleep(seconds) }
@@ -51,7 +51,7 @@ final class VetoScreenshotTour: XCTestCase {
         shot("f07-composer-digitado")
         app.swipeDown(); pause(1)
         let chat = app.buttons["Abrir conversa privada"]
-        if chat.exists { chat.tap(); pause(2); shot("f08-conversa-privada"); app.swipeDown(velocity: .fast); pause(1) }
+        if chat.exists { chat.tap(); pause(2); shot("f08-conversa-privada"); app.buttons["Fechar"].firstMatch.tap(); pause(1) }
         let mic = app.buttons["Ditar pergunta"]
         if mic.exists { mic.press(forDuration: 1.5); pause(1); shot("f09-voz") }
         dismissAlerts()
@@ -66,7 +66,8 @@ final class VetoScreenshotTour: XCTestCase {
 
     private func realTour() {
         shot("r01-offline-banner")
-        app.buttons["Fechar aviso"].firstMatch.tap(); pause(1)
+        XCTAssertFalse(app.buttons["Fechar aviso"].exists)
+        pause(1)
         shot("r02-offline-sem-banner")
         app.swipeUp(); pause(1)
         shot("r03-lista-rolada")
@@ -75,6 +76,9 @@ final class VetoScreenshotTour: XCTestCase {
         app.swipeDown(); app.swipeDown(); app.swipeDown(); pause(1)
         app.staticTexts["Publicar a versão 2.4 agora?"].firstMatch.tap(); pause(3)
         shot("r05-card-aberto")
+        app.buttons["Ler tudo"].firstMatch.tap(); pause(1)
+        shot("r05b-leitura")
+        app.buttons["Fechar"].firstMatch.tap(); pause(1)
         app.swipeUp(); pause(1)
         shot("r06-card-rolado")
         app.swipeUp(); pause(1)
@@ -83,7 +87,7 @@ final class VetoScreenshotTour: XCTestCase {
         shot("r08-menu-mais")
         app.buttons["Prova"].firstMatch.tap(); pause(2)
         shot("r09-prova-sheet")
-        app.swipeDown(velocity: .fast); pause(1)
+        app.buttons["Fechar"].firstMatch.tap(); pause(1)
         app.buttons["Publicar"].firstMatch.tap(); pause(2)
         shot("r10-decidir-offline")
         app.buttons["Fechar"].firstMatch.tap(); pause(1)
