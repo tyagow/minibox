@@ -178,12 +178,17 @@ public enum ImageStudioLight: String, CaseIterable, Identifiable, Sendable {
 
 // MARK: - State
 
-/// Everything the Image Studio knows: the versions, the selection, the mask, the engine and the job that runs.
+/// Everything the Image Studio knows: the versions, the selection, the mask, the engine and the job that runs,
+/// and the library every version is written to.
 @MainActor
 @Observable
 public final class ChatImageStudioState {
     /// The same key Settings uses, so both show one resolution.
     public static let resolutionDefaultsKey = MiniBoxImageProviderStore.resolutionDefaultsKey
+    public static let sidebarWidthKey = "minibox.prism.studioSidebarWidth"
+    public static let sidebarCollapsedKey = "minibox.prism.studioSidebarCollapsed"
+    public static let exportFormatKey = "minibox.prism.studioExportFormat"
+    public static let exportScaleKey = "minibox.prism.studioExportScale"
 
     public private(set) var versions: [ImageStudioVersion] = []
     public var selectedVersionID: UUID?
@@ -207,6 +212,11 @@ public final class ChatImageStudioState {
     /// The brush radius of each stroke, as a fraction of the image width.
     public private(set) var maskStrokeWidths: [CGFloat] = []
 
+    // Crop: a rectangle in 0...1 image space while the crop is open, nil otherwise.
+    public var cropRect: CGRect?
+    public var cropAspect: ImageStudioCropAspect = .free
+    public internal(set) var isApplyingEdit = false
+
     // Engine
     public var selectedModelID: String {
         didSet { if oldValue != selectedModelID { store.selectedModelID = selectedModelID } }
@@ -218,40 +228,74 @@ public final class ChatImageStudioState {
         didSet { if oldValue != resolution { store.defaultResolution = resolution } }
     }
 
-    // Cinema dial
+    // Direction
     public var lens: ImageStudioLens = .auto
     public var light: ImageStudioLight = .natural
     /// The glass drawer on the right with the conversation and its live HTML.
     public var isChatDrawerOpen = false
     public var prompt = ""
-    public private(set) var isGenerating = false
-    public private(set) var progressMessage: String?
-    public private(set) var lastError: String?
+    public internal(set) var isGenerating = false
+    public internal(set) var progressMessage: String?
+    public internal(set) var lastError: String?
     /// The provider that needs a key after the last attempt, so the view can offer "Configurar chave".
     public private(set) var providerNeedingKey: MiniBoxImageProvider?
     public private(set) var lastElapsedSeconds: Double?
     @ObservationIgnored public private(set) var activeTask: Task<Void, Never>?
     @ObservationIgnored private var jobToken = 0
 
+    // Library
+    /// Where every version is written the moment it exists. Nil keeps the versions in memory only.
+    @ObservationIgnored public let library: ImageStudioLibrary?
+    public var librarySelection = ImageStudioLibrarySelection()
+    public var libraryQuery = ""
+    public var libraryFilter: ImageStudioLibraryFilter = .all
+    public var isSidebarCollapsed: Bool {
+        didSet { if oldValue != isSidebarCollapsed { defaults.set(isSidebarCollapsed, forKey: Self.sidebarCollapsedKey) } }
+    }
+    /// The stored width of the library. The view clamps it to the window.
+    public var sidebarWidth: CGFloat {
+        didSet {
+            // A write inside didSet does not call didSet again, so clamp and save in one pass.
+            let clamped = ImageStudioSidebarMetrics.clamp(sidebarWidth)
+            if clamped != sidebarWidth { sidebarWidth = clamped }
+            if oldValue != clamped { defaults.set(Double(clamped), forKey: Self.sidebarWidthKey) }
+        }
+    }
+    public var exportFormat: ImageStudioExportFormat {
+        didSet { defaults.set(exportFormat.rawValue, forKey: Self.exportFormatKey) }
+    }
+    public var exportScale: ImageStudioExportScale {
+        didSet { defaults.set(exportScale.rawValue, forKey: Self.exportScaleKey) }
+    }
+    /// What the root of a new family is: a capture by default, an import when the user brings a file.
+    @ObservationIgnored private var rootOrigin: ImageStudioLibraryItem.Origin = .capture
+    @ObservationIgnored public private(set) var lastReceipt: ImageStudioTrashReceipt?
+
     @ObservationIgnored let store: MiniBoxImageProviderStore
     @ObservationIgnored private let engine: MiniBoxImageGenerationEngine
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored var pasteboard: NSPasteboard = .general
-    @ObservationIgnored var saveFolder: URL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first?
-        .appendingPathComponent("MiniBox", isDirectory: true).appendingPathComponent("Estudio", isDirectory: true)
-        ?? FileManager.default.temporaryDirectory
+    @ObservationIgnored var saveFolder: URL
 
     public init(
         store: MiniBoxImageProviderStore = .shared,
         engine: MiniBoxImageGenerationEngine? = nil,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        library: ImageStudioLibrary? = .shared
     ) {
         self.store = store
         self.engine = engine ?? MiniBoxImageGenerationEngine(store: store)
         self.defaults = defaults
+        self.library = library
+        saveFolder = library?.exportFolder ?? ImageStudioLibrary.defaultRoot.appendingPathComponent("Exportadas", isDirectory: true)
         selectedModelID = store.selectedModelID
         aspectRatio = store.selectedAspectRatio
         resolution = store.defaultResolution
+        isSidebarCollapsed = defaults.bool(forKey: Self.sidebarCollapsedKey)
+        let width = defaults.double(forKey: Self.sidebarWidthKey)
+        sidebarWidth = ImageStudioSidebarMetrics.clamp(width > 0 ? CGFloat(width) : ImageStudioSidebarMetrics.defaultWidth)
+        exportFormat = defaults.string(forKey: Self.exportFormatKey).flatMap(ImageStudioExportFormat.init(rawValue:)) ?? .png
+        exportScale = defaults.string(forKey: Self.exportScaleKey).flatMap(ImageStudioExportScale.init(rawValue:)) ?? .original
     }
 
     // MARK: Versions
@@ -263,13 +307,12 @@ public final class ChatImageStudioState {
     /// The "before" side: the chosen compare version, else the parent of the selection, else the original.
     public var compareVersion: ImageStudioVersion? {
         if let id = compareVersionID, id != selectedVersion?.id, let match = versions.first(where: { $0.id == id }) { return match }
-        if let parent = selectedVersion?.parentVersionID { return versions.first { $0.id == parent } }
-        return selectedVersion?.isOriginal == true ? nil : original
+        if let parent = selectedVersion?.parentVersionID, let match = versions.first(where: { $0.id == parent }) { return match }
+        return selectedVersion?.isOriginal == true || selectedVersion?.id == original?.id ? nil : original
     }
     public var canCompare: Bool { compareVersion != nil }
 
-    /// The other generations that float beside the hero picture, newest last, at most three.
-    /// The original joins only when it is the one other version.
+    /// The other generations, newest last, at most three. The original joins only when it is the one other version.
     public var branchVersions: [ImageStudioVersion] {
         guard versions.count >= 2, let selected = selectedVersion else { return [] }
         let others = versions.filter { $0.id != selected.id }
@@ -277,13 +320,13 @@ public final class ChatImageStudioState {
         return Array((edits.isEmpty ? others : edits).suffix(3))
     }
 
-    /// The four pictures of the contact sheet: the original and the three newest edits.
+    /// The original and the three newest edits.
     public var contactSheetVersions: [ImageStudioVersion] {
         guard let original else { return [] }
         return [original] + versions.dropFirst().suffix(3)
     }
 
-    /// The prompt with the lens and light of the dial, so one click directs the shot.
+    /// The prompt with the lens and light of the direction, so one click directs the shot.
     public func enrichedPrompt(_ text: String) -> String {
         let directions = [lens.direction, light.direction].compactMap { $0 }
         guard !directions.isEmpty else { return text }
@@ -296,20 +339,28 @@ public final class ChatImageStudioState {
         if let initial = handoff.initialPrompt { prompt = initial }
     }
 
+    /// Starts over with one picture as `Original`. A capture is written to the library with its first edit.
     public func load(imageData: Data, sourceLabel: String) {
         cancel()
         let original = ImageStudioVersion(imageData: imageData, label: "Original", modelDisplayName: sourceLabel)
         versions = [original]
-        selectedVersionID = original.id
-        compareVersionID = nil
-        isComparingBeforeAfter = false
-        splitPosition = 0.5
-        zoom = 1
-        clearMask()
+        rootOrigin = .capture
+        resetCanvas(selecting: original.id)
         self.sourceLabel = sourceLabel
         lastError = nil
         providerNeedingKey = nil
         progressMessage = nil
+    }
+
+    private func resetCanvas(selecting id: UUID?) {
+        selectedVersionID = id
+        compareVersionID = nil
+        isComparingBeforeAfter = false
+        splitPosition = 0.5
+        zoom = 1
+        cropRect = nil
+        isMaskBrushActive = false
+        clearMask()
     }
 
     func openLatestCapture() async {
@@ -325,8 +376,13 @@ public final class ChatImageStudioState {
         openImage(at: URL(fileURLWithPath: path))
     }
 
+    /// Opens a picture file. With a library it is imported first, so it stays in the Biblioteca.
     func openImage(at url: URL) {
         dismissError()
+        if library != nil {
+            importImages([url])
+            return
+        }
         guard let image = NSImage(contentsOf: url), let data = image.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: data), let png = bitmap.representation(using: .png, properties: [:]) else {
             lastError = "Não foi possível abrir essa imagem."
@@ -339,10 +395,11 @@ public final class ChatImageStudioState {
         guard versions.contains(where: { $0.id == id }) else { return }
         selectedVersionID = id
         compareVersionID = nil
+        cropRect = nil
         if selectedVersion?.isOriginal == true { isComparingBeforeAfter = false }
     }
 
-    /// Adds an edit made from `parentID` and selects it. Labels count up: v1, v2, v3.
+    /// Adds an edit made from `parentID` and selects it. Labels count up: v1, v2, v3. The version is written to the library.
     @discardableResult
     public func appendVersion(
         imageData: Data,
@@ -358,18 +415,234 @@ public final class ChatImageStudioState {
             provider: model.provider,
             parentVersionID: parentID
         )
+        if parentID == nil { rootOrigin = .generated }
         versions.append(version)
         selectedVersionID = version.id
         compareVersionID = parentID
-        isComparingBeforeAfter = parentID != nil
+        // The new picture shows alone; "Antes / Depois" opens the comparison.
+        isComparingBeforeAfter = false
         if parentID == nil { sourceLabel = ImageStudioCatalog.dialName(model) }
         splitPosition = 0.5
+        persist(version)
+        return version
+    }
+
+    /// Adds a version made without an engine (crop, turn, mirror, size, copy) and selects it.
+    @discardableResult
+    func appendLocalVersion(imageData: Data, title: String, parentID: UUID) -> ImageStudioVersion {
+        let version = ImageStudioVersion(imageData: imageData, label: "v\(versions.count)", prompt: title,
+                                         modelDisplayName: ImageStudioVersion.localModelName, parentVersionID: parentID)
+        versions.append(version)
+        selectedVersionID = version.id
+        compareVersionID = parentID
+        isComparingBeforeAfter = false
+        splitPosition = 0.5
+        persist(version)
         return version
     }
 
     nonisolated static func clampSplit(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return 0.5 }
         return min(0.95, max(0.05, value))
+    }
+
+    // MARK: Library
+
+    /// The library item of the selected version, once it is written.
+    public var selectedItem: ImageStudioLibraryItem? { selectedVersion.flatMap { library?.item($0.id) } }
+    public var isSelectedFavorite: Bool { selectedItem?.favorite ?? false }
+
+    /// The name the canvas shows for the selected picture.
+    public var selectedTitle: String {
+        if let item = selectedItem { return item.title }
+        guard let version = selectedVersion else { return "" }
+        if version.isOriginal, version.prompt == nil { return sourceLabel }
+        return version.prompt.map { ImageStudioLibraryItem(fileName: "", label: version.label, prompt: $0, model: "", origin: .edited,
+                                                            pixelWidth: 0, pixelHeight: 0).title } ?? version.label
+    }
+
+    /// Writes `version` (and the versions it came from) to the library. Returns its item, or nil without a library.
+    @discardableResult
+    func persist(_ version: ImageStudioVersion) -> ImageStudioLibraryItem? {
+        guard let library else { return nil }
+        if let item = library.item(version.id) { return item }
+        var lineage = version.id
+        if let parentID = version.parentVersionID {
+            if let parent = versions.first(where: { $0.id == parentID }), parent.id != version.id {
+                lineage = persist(parent)?.lineageID ?? parentID
+            } else if let parentItem = library.item(parentID) {
+                lineage = parentItem.lineageID
+            }
+        }
+        let origin: ImageStudioLibraryItem.Origin = version.parentVersionID != nil ? .edited
+            : version.provider != nil ? .generated : rootOrigin
+        let name: String? = version.parentVersionID == nil && version.prompt == nil && origin == .capture ? sourceLabel : nil
+        do {
+            return try library.add(imageData: version.imageData, id: version.id, label: version.label, prompt: version.prompt,
+                                   model: version.modelDisplayName, provider: version.provider?.rawValue,
+                                   ratio: aspectRatio == .auto ? nil : aspectRatio.rawValue, parentID: version.parentVersionID,
+                                   lineageID: lineage, origin: origin, name: name, createdAt: version.createdAt)
+        } catch {
+            lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Opens a library picture with every version of its family, so the version strip shows them.
+    public func open(_ item: ImageStudioLibraryItem) {
+        guard let library else { return }
+        if versions.contains(where: { $0.id == item.id }) {
+            select(item.id)
+            return
+        }
+        let family = library.lineage(of: item)
+        let loaded = family.compactMap { member -> ImageStudioVersion? in
+            guard let data = library.imageData(member) else { return nil }
+            return ImageStudioVersion(id: member.id, imageData: data, label: member.label, prompt: member.prompt,
+                                      modelDisplayName: member.model, provider: member.provider.flatMap(MiniBoxImageProvider.init(rawValue:)),
+                                      createdAt: member.createdAt, parentVersionID: member.parentID)
+        }
+        guard loaded.contains(where: { $0.id == item.id }) else {
+            lastError = ImageStudioLibraryError.missingFile.errorDescription
+            return
+        }
+        versions = loaded
+        rootOrigin = family.first?.origin ?? .imported
+        sourceLabel = family.first?.title ?? item.title
+        resetCanvas(selecting: item.id)
+        lastError = nil
+        providerNeedingKey = nil
+    }
+
+    /// Imports files into the library and opens the first one.
+    @discardableResult
+    public func importImages(_ urls: [URL]) -> [ImageStudioLibraryItem] {
+        guard let library else {
+            if let url = urls.first { openImage(at: url) }
+            return []
+        }
+        let items = library.importFiles(urls)
+        if let first = items.first { open(first) } else if !urls.isEmpty { lastError = ImageStudioLibraryError.notAnImage.errorDescription }
+        return items
+    }
+
+    /// Imports a picture that came as data (a drop from another app) and opens it.
+    @discardableResult
+    public func importImageData(_ data: Data, name: String?) -> ImageStudioLibraryItem? {
+        guard let library else {
+            load(imageData: data, sourceLabel: name ?? "Imagem")
+            return nil
+        }
+        do {
+            let item = try library.importData(data, name: name)
+            open(item)
+            return item
+        } catch {
+            lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return nil
+        }
+    }
+
+    public func toggleFavorite() {
+        guard let version = selectedVersion, let item = persist(version) else { return }
+        library?.setFavorite(item.id, !item.favorite)
+    }
+
+    public func renameSelected(_ name: String) {
+        guard let version = selectedVersion, let item = persist(version) else { return }
+        library?.rename(item.id, to: name)
+        if version.isOriginal { sourceLabel = library?.item(item.id)?.title ?? sourceLabel }
+    }
+
+    /// Runs a crop, turn, mirror, size change or copy off the main thread and adds the result as a new version.
+    @discardableResult
+    public func applyLocalEdit(_ edit: ImageStudioLocalEdit) async -> ImageStudioVersion? {
+        guard let base = selectedVersion, !isApplyingEdit else { return nil }
+        isApplyingEdit = true
+        defer { isApplyingEdit = false }
+        let data = base.imageData
+        let result = await Task.detached(priority: .userInitiated) { ImageStudioImageOps.apply(edit, to: data) }.value
+        guard let result else {
+            lastError = "Não consegui editar essa imagem."
+            return nil
+        }
+        // The user may have opened another picture meanwhile; then the edit goes to the library only.
+        guard versions.contains(where: { $0.id == base.id }) else {
+            if let library, let parent = library.item(base.id) {
+                _ = try? library.add(imageData: result, label: "v\(library.lineage(of: parent).count)", prompt: edit.title,
+                                     model: ImageStudioVersion.localModelName, parentID: base.id, lineageID: parent.lineageID, origin: .edited)
+            }
+            return nil
+        }
+        if case .crop = edit { cropRect = nil }
+        return appendLocalVersion(imageData: result, title: edit.title, parentID: base.id)
+    }
+
+    /// Opens the crop on the selected picture with the last aspect.
+    public func beginCrop() {
+        guard let version = selectedVersion else { return }
+        isMaskBrushActive = false
+        isComparingBeforeAfter = false
+        zoom = 1
+        cropRect = ImageStudioImageOps.centeredCrop(ratio: cropAspect.ratio, imageSize: Self.pixelSize(of: version.imageData) ?? .zero)
+    }
+
+    /// Picks an aspect and shows the largest centered crop of it.
+    public func setCropAspect(_ aspect: ImageStudioCropAspect) {
+        cropAspect = aspect
+        guard let version = selectedVersion else { return }
+        if aspect == .free, cropRect != nil { return }
+        cropRect = ImageStudioImageOps.centeredCrop(ratio: aspect.ratio, imageSize: Self.pixelSize(of: version.imageData) ?? .zero)
+    }
+
+    public func cancelCrop() { cropRect = nil }
+
+    /// Moves the pictures to the Trash, takes them off the canvas and offers Desfazer.
+    @discardableResult
+    public func delete(_ ids: [UUID]) -> ImageStudioTrashReceipt? {
+        let receipt = library?.delete(ids)
+        removeFromCanvas(Set(ids))
+        librarySelection.ids.subtract(ids)
+        if let receipt {
+            lastReceipt = receipt
+            if NSApp != nil {
+                let count = receipt.entries.count
+                ToastHUD.shared.show(title: count == 1 ? "Imagem no Lixo" : "\(count) imagens no Lixo",
+                                     subtitle: receipt.entries.first?.item.title, symbolName: "trash.fill",
+                                     accent: StudioDusk.danger, duration: 6, actionTitle: "Desfazer") { [weak self] in
+                    self?.undoDelete(receipt)
+                }
+            }
+        }
+        return receipt
+    }
+
+    /// Deletes the picture on the canvas. A capture that was never written only leaves the canvas.
+    public func deleteSelected() {
+        guard let version = selectedVersion else { return }
+        if library?.item(version.id) == nil {
+            removeFromCanvas([version.id])
+        } else {
+            delete([version.id])
+        }
+    }
+
+    public func undoDelete(_ receipt: ImageStudioTrashReceipt) {
+        guard let library else { return }
+        let restored = library.undo(receipt)
+        if lastReceipt == receipt { lastReceipt = nil }
+        if let first = restored.first { open(first) }
+    }
+
+    private func removeFromCanvas(_ ids: Set<UUID>) {
+        guard versions.contains(where: { ids.contains($0.id) }) else { return }
+        let selected = selectedVersion
+        versions.removeAll { ids.contains($0.id) }
+        if let selected, ids.contains(selected.id) {
+            let parent = selected.parentVersionID.flatMap { id in versions.first { $0.id == id } }
+            resetCanvas(selecting: (parent ?? versions.last)?.id)
+        }
+        if versions.isEmpty { resetCanvas(selecting: nil) }
     }
 
     // MARK: Zoom
@@ -486,6 +759,9 @@ public final class ChatImageStudioState {
         }
         let base = selectedVersion
         cancel()
+        cropRect = nil
+        // The source is written now, so a result that arrives after another picture was opened still finds its family.
+        if let base { persist(base) }
 
         let model = selectedModel
         let reference = base.map { MiniBoxImageReference(data: $0.imageData,
@@ -528,11 +804,16 @@ public final class ChatImageStudioState {
                 let result = try await engine.generateOrEdit(request, modelProfile: profile, onProgress: onProgress)
                 try Task.checkCancellation()
                 guard let self, self.jobToken == token else { return }
-                let version = self.appendVersion(imageData: result.imageData, prompt: text, model: model, parentID: parentID)
+                let onCanvas = parentID.map { id in self.versions.contains { $0.id == id } } ?? self.versions.isEmpty
+                if onCanvas || self.library == nil {
+                    let version = self.appendVersion(imageData: result.imageData, prompt: text, model: model, parentID: parentID)
+                    if mask != nil { self.clearMask(); self.isMaskBrushActive = false }
+                    session?.recordImageStudioTurn(prompt: text, version: version, elapsedSeconds: result.elapsedSeconds, note: result.textNote)
+                } else {
+                    self.storeArrivedElsewhere(result.imageData, prompt: text, model: model, parentID: parentID)
+                }
                 self.lastElapsedSeconds = result.elapsedSeconds
-                if mask != nil { self.clearMask(); self.isMaskBrushActive = false }
                 self.finish(token)
-                session?.recordImageStudioTurn(prompt: text, version: version, elapsedSeconds: result.elapsedSeconds, note: result.textNote)
             } catch {
                 guard let self, self.jobToken == token else { return }
                 self.fail(error, provider: model.provider, token: token)
@@ -540,6 +821,20 @@ public final class ChatImageStudioState {
         }
         activeTask = task
         return task
+    }
+
+    /// A result whose source is no longer on the canvas goes to the library, and a toast offers to open it.
+    private func storeArrivedElsewhere(_ data: Data, prompt: String, model: MiniBoxImageModel, parentID: UUID?) {
+        guard let library else { return }
+        let parent = parentID.flatMap { library.item($0) }
+        let label = parent.map { "v\(library.lineage(of: $0).count)" } ?? "Original"
+        guard let item = try? library.add(imageData: data, label: label, prompt: prompt, model: model.displayName,
+                                          provider: model.provider.rawValue, parentID: parent?.id, lineageID: parent?.lineageID,
+                                          origin: parent == nil ? .generated : .edited) else { return }
+        if NSApp != nil {
+            ToastHUD.shared.show(title: "\(item.label) pronta na Biblioteca", subtitle: item.title, symbolName: "photo.on.rectangle.angled",
+                                 accent: StudioDusk.accent, duration: 6, actionTitle: "Abrir") { [weak self] in self?.open(item) }
+        }
     }
 
     /// Stops the running job. The selected version stays as it was.
@@ -594,7 +889,7 @@ public final class ChatImageStudioState {
         return ok
     }
 
-    /// Writes the selected version as PNG in Pictures/MiniBox/Estudio and returns the file.
+    /// Writes the selected version as PNG in the save folder and returns the file.
     @discardableResult
     public func saveCurrentPNG() -> URL? {
         guard let version = selectedVersion else { return nil }
@@ -611,7 +906,8 @@ public final class ChatImageStudioState {
         do {
             try FileManager.default.createDirectory(at: saveFolder, withIntermediateDirectories: true)
             let url = saveFolder.appendingPathComponent(name)
-            try data.write(to: url, options: .atomic)
+            try ImageStudioLibrary.atomicWrite(data, to: url)
+            if let item = persist(version) { library?.markSaved(item.id) }
             if NSApp != nil {
                 ToastHUD.shared.show(title: "PNG salvo", subtitle: url.lastPathComponent, symbolName: "square.and.arrow.down.fill",
                                      accent: MiniBoxTheme.signalGreen)
@@ -621,6 +917,43 @@ public final class ChatImageStudioState {
             lastError = "Não consegui salvar: \(error.localizedDescription)"
             return nil
         }
+    }
+
+    /// Exports the selected picture with the chosen format and size into Exportadas (or `folder`), and offers Mostrar.
+    @discardableResult
+    public func exportSelected(to folder: URL? = nil, fileName: String? = nil) -> URL? {
+        guard let version = selectedVersion, let item = persist(version) else { return saveCurrentPNG() }
+        return export([item.id], to: folder, fileName: fileName).first
+    }
+
+    /// Exports library pictures. Returns the files written.
+    @discardableResult
+    public func export(_ ids: [UUID], to folder: URL? = nil, fileName: String? = nil) -> [URL] {
+        guard let library else { return [] }
+        var urls: [URL] = []
+        for id in ids {
+            guard let item = library.item(id) else { continue }
+            do {
+                urls.append(try library.export(item, format: exportFormat, scale: exportScale, to: folder,
+                                               fileName: ids.count == 1 ? fileName : nil))
+            } catch {
+                lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+        if let first = urls.first, NSApp != nil {
+            ToastHUD.shared.show(title: urls.count == 1 ? "\(exportFormat.title) salvo" : "\(urls.count) imagens salvas",
+                                 subtitle: first.lastPathComponent, symbolName: "square.and.arrow.down.fill",
+                                 accent: MiniBoxTheme.signalGreen, duration: 5, actionTitle: "Mostrar") {
+                NSWorkspace.shared.activateFileViewerSelecting(urls)
+            }
+        }
+        return urls
+    }
+
+    /// Shows the file of the selected picture in Finder, writing it first when needed.
+    public func revealSelectedInFinder() {
+        guard let version = selectedVersion, let library, let item = persist(version) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([library.imageURL(item)])
     }
 
     private func entity(title: String) -> MiniBoxEntity? {
@@ -660,131 +993,46 @@ private func min(_ a: MiniBoxImageResolution, _ b: MiniBoxImageResolution) -> Mi
     return (order.firstIndex(of: a) ?? 0) <= (order.firstIndex(of: b) ?? 0) ? a : b
 }
 
-// MARK: - Palette
+extension ImageStudioVersion {
+    /// The engine name of a crop, a turn, a mirror, a size change or a copy.
+    static let localModelName = "Estúdio"
 
-/// Pure OLED darkroom with dark glass. Text colors pass WCAG 4.5:1 on `oled` and on `glass`.
-enum Darkroom {
-    static let oledSRGB = MiniBoxTheme.SRGB(r: 5 / 255, g: 5 / 255, b: 7 / 255)       // #050507
-    static let glassSRGB = MiniBoxTheme.SRGB(r: 16 / 255, g: 17 / 255, b: 22 / 255)   // #101116
-    static let inkSRGB = MiniBoxTheme.SRGB(r: 0.93, g: 0.945, b: 0.97)
-    static let mutedSRGB = MiniBoxTheme.SRGB(r: 0.714, g: 0.745, b: 0.796)
-    static let faintSRGB = MiniBoxTheme.SRGB(r: 0.604, g: 0.639, b: 0.698)
-    static let createInkSRGB = MiniBoxTheme.SRGB(r: 5 / 255, g: 5 / 255, b: 7 / 255)
-    static let createFillSRGB = MiniBoxTheme.SRGB(r: 0.97, g: 0.97, b: 0.98)
-
-    static let oled = oledSRGB.color
-    static let glass = glassSRGB.color
-    static let ink = inkSRGB.color
-    static let muted = mutedSRGB.color
-    static let faint = faintSRGB.color
-    static let createInk = createInkSRGB.color
-    static let createFill = createFillSRGB.color
-    static let line = Color.white.opacity(0.08)
-    static let ghost = Color.white.opacity(0.055)
-    static let ghostHover = Color.white.opacity(0.10)
-    static let violet = prismAccent
-    static let coral = Color(red: 1, green: 0.46, blue: 0.42)
-    static let green = MiniBoxTheme.signalGreen
-    static let amber = MiniBoxTheme.signalAmber
-
-    /// The razor top rim of dark glass: light on top, gone at the bottom.
-    static var rim: LinearGradient {
-        LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)
-    }
-}
-
-/// Dark glass: a darkroom fill, a soft shadow and the specular rim.
-private struct DarkGlass<S: InsettableShape>: ViewModifier {
-    let shape: S
-    var opacity: Double = 0.88
-
-    func body(content: Content) -> some View {
-        content
-            .background(shape.fill(Darkroom.glass.opacity(opacity)))
-            .background(shape.fill(.ultraThinMaterial).opacity(0.35))
-            .overlay(shape.strokeBorder(Darkroom.rim, lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.55), radius: 18, y: 8)
-    }
-}
-
-private extension View {
-    func darkGlass<S: InsettableShape>(_ shape: S, opacity: Double = 0.88) -> some View {
-        modifier(DarkGlass(shape: shape, opacity: opacity))
-    }
-}
-
-// MARK: - Spatial layout
-
-/// Where the hero picture and the branch artboards sit on the canvas. Pure, so it is tested without a window.
-struct ImageStudioSpatialLayout: Equatable {
-    var hero: CGRect
-    var branches: [CGRect]
-
-    /// Space for the comparison label, image controls, composer and dial.
-    static let insets = (top: CGFloat(62), bottom: CGFloat(126), leading: CGFloat(28))
-
-    /// Branches show only when the canvas has room for them next to the hero.
-    static let minimumBranchWidth: CGFloat = 1040
-
-    /// Leave a gutter between the image and the open dial, including its labels.
-    static func dialReserve(_ width: CGFloat) -> CGFloat {
-        ImageStudioCinemaDial.diameter(for: width) + ImageStudioCinemaDial.labelWidth + 28
-    }
-
-    static func make(canvas: CGSize, heroAspect: CGFloat, branchAspects: [CGFloat]) -> ImageStudioSpatialLayout {
-        let reserve = dialReserve(canvas.width)
-        let rightEdge = canvas.width - reserve
-        let spaced = CGRect(x: insets.leading, y: insets.top, width: max(1, rightEdge - insets.leading),
-                            height: max(1, canvas.height - insets.top - insets.bottom))
-        let aspect = heroAspect.isFinite && heroAspect > 0 ? heroAspect : 1.6
-        guard !branchAspects.isEmpty, canvas.width >= minimumBranchWidth else {
-            var hero = fit(aspect, in: spaced)
-            hero.origin.x = min((canvas.width - hero.width) / 2, rightEdge - hero.width)
-            return ImageStudioSpatialLayout(hero: hero, branches: [])
+    @MainActor func showOnDesktop(scale: MiniBoxScaleMetrics) {
+        guard let image = NSImage(data: imageData) else { return }
+        MiniBoxDesktopCard.show(id: id, key: "minibox.prism.imageFrame", title: label + " · " + modelDisplayName, scale: scale) {
+            Image(nsImage: image).resizable().scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        let heroBox = CGRect(x: spaced.minX, y: spaced.minY, width: (spaced.width * 0.68).rounded(), height: spaced.height)
-        let hero = fit(aspect, in: heroBox.insetBy(dx: 12, dy: 18))
-        let lane = CGRect(x: heroBox.maxX + 56, y: spaced.minY, width: max(1, spaced.maxX - heroBox.maxX - 56), height: spaced.height)
-        let count = CGFloat(branchAspects.count)
-        let width = min(300, lane.width * 0.86)
-        let step = count > 1 ? min(lane.height * 0.30, (lane.height - width / 1.6) / (count - 1)) : 0
-        let total = step * (count - 1) + width / max(0.5, branchAspects.last ?? 1.6)
-        let startY = lane.midY - total / 2
-        let branches = branchAspects.enumerated().map { index, raw -> CGRect in
-            let ratio = raw.isFinite && raw > 0 ? raw : 1.6
-            let height = min(width / ratio, lane.height * 0.46)
-            let w = height * ratio
-            let x = lane.minX + CGFloat(index) * min(36, (lane.width - w) / max(1, count))
-            return CGRect(x: x.rounded(), y: (startY + step * CGFloat(index)).rounded(), width: w.rounded(), height: height.rounded())
-        }
-        return ImageStudioSpatialLayout(hero: hero, branches: branches)
     }
+}
 
-    static func fit(_ aspect: CGFloat, in box: CGRect) -> CGRect {
-        var width = box.width, height = width / aspect
-        if height > box.height { height = box.height; width = height * aspect }
-        return CGRect(x: (box.midX - width / 2).rounded(), y: (box.midY - height / 2).rounded(), width: width.rounded(), height: height.rounded())
-    }
+/// The width of the library column: dragged by its edge, stored, and kept inside the window.
+enum ImageStudioSidebarMetrics {
+    static let defaultWidth: CGFloat = 272
+    static let minWidth: CGFloat = 212
+    static let maxWidth: CGFloat = 440
+    /// The canvas keeps at least this much room next to the library.
+    static let minCanvas: CGFloat = 420
+    /// The left margin of the floating library panel.
+    static let inset: CGFloat = 12
 
-    /// The hairline from the right edge of the hero to the left edge of a branch: a cubic curve.
-    static func thread(from hero: CGRect, to branch: CGRect) -> Path {
-        let start = CGPoint(x: hero.maxX, y: hero.midY)
-        let end = CGPoint(x: branch.minX, y: branch.midY)
-        let pull = max(40, (end.x - start.x) * 0.55)
-        var path = Path()
-        path.move(to: start)
-        path.addCurve(to: end, control1: CGPoint(x: start.x + pull, y: start.y), control2: CGPoint(x: end.x - pull, y: end.y))
-        return path
+    /// Clamps a stored or dragged width. With `available`, the canvas keeps `minCanvas` and the library takes at most 45%.
+    static func clamp(_ width: CGFloat, available: CGFloat? = nil) -> CGFloat {
+        let value = width.isFinite ? width : defaultWidth
+        var upper = maxWidth
+        if let available { upper = min(upper, max(minWidth, min(available * 0.45, available - minCanvas - inset))) }
+        return min(upper, max(minWidth, value)).rounded()
     }
 }
 
 // MARK: - View
 
-/// The Image Studio as a spatial darkroom: the hero picture floats in OLED black with its branches, a 2×2 contact sheet,
-/// a cinema dial and one director capsule. The conversation slides in as a glass drawer only when asked.
+/// The Estúdio: the Biblioteca on the left, the picture in the middle with its versions under it, the tools on the right,
+/// and one composer at the bottom, all in dusk glass. The conversation slides in as a glass drawer only when asked.
 struct ChatImageStudioView: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.miniboxIsGlassShell) private var glassShell
     @Bindable var state: ChatImageStudioState
     let session: PrismCardSession?
     var drawer: AnyView? = nil
@@ -792,168 +1040,644 @@ struct ChatImageStudioView: View {
     var onOpenChat: () -> Void = {}
     var onAskChat: (String, String) -> Void = { _, _ in }
     var onConfigure: () -> Void = { MiniBoxImageStudioBus.openImageSettings() }
+    /// Fixed "now" for previews, so the days of the library stay stable.
+    var now: Date? = nil
+
+    enum Pop: Hashable { case engine, lens, light, ratio, direction, presets, export, resize, flip, brush }
 
     @State private var voice = MiniBoxVoiceDictationController()
-    @State private var showsPresets = false
-    @State private var showsRatios = false
+    @State private var pop: Pop?
+    @State private var isRenaming = false
+    @State private var renameText = ""
+    @State private var liveSidebarWidth: CGFloat?
+    @State private var isDropTargeted = false
+    @State private var resizeWidthText = ""
     @FocusState private var promptFocused: Bool
+    @FocusState private var renameFocused: Bool
 
     var body: some View {
         GeometryReader { proxy in
             let drawerWidth = state.isChatDrawerOpen && drawer != nil ? min(440, max(340, (proxy.size.width * 0.32).rounded())) : 0
-            let canvas = CGSize(width: proxy.size.width - drawerWidth, height: proxy.size.height)
+            let available = proxy.size.width - drawerWidth
+            let showsSidebar = state.library != nil && !state.isSidebarCollapsed && drawerWidth == 0
+                && available >= ImageStudioSidebarMetrics.minWidth + ImageStudioSidebarMetrics.minCanvas
+            let sidebarWidth = showsSidebar ? ImageStudioSidebarMetrics.clamp(liveSidebarWidth ?? state.sidebarWidth, available: available) : 0
+            let column = showsSidebar ? sidebarWidth + ImageStudioSidebarMetrics.inset : 0
+            let canvas = CGSize(width: max(1, available - column), height: proxy.size.height)
             HStack(spacing: 0) {
-                ZStack {
-                    if drawer != nil {
-                        RadialGradient(colors: [Darkroom.violet.opacity(0.065), Darkroom.oled],
-                                       center: .center, startRadius: 0, endRadius: max(canvas.width, canvas.height) * 0.56)
-                    }
-                    if state.selectedVersion == nil {
-                        createStage.padding(.trailing, canvas.width >= 760 ? 120 : 0)
-                    } else {
-                        ImageStudioSpatialStage(state: state, canvas: canvas, embedded: drawer == nil, onConfigure: onConfigure)
-                    }
-                    overlays(canvas)
+                if showsSidebar, let library = state.library {
+                    ImageStudioSidebar(state: state, library: library, now: now ?? Date(), onRename: { _ in startRename() })
+                        .frame(width: sidebarWidth)
+                        .padding(.vertical, 12)
+                        .overlay(alignment: .trailing) { resizeHandle(available: available) }
+                        .padding(.leading, ImageStudioSidebarMetrics.inset)
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 }
-                .frame(width: canvas.width, height: canvas.height)
-                .clipped()
+                canvasView(canvas)
+                    .frame(width: canvas.width, height: canvas.height)
+                    .clipped()
                 if drawerWidth > 0, let drawer {
                     drawerPanel(drawer).frame(width: drawerWidth).transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
         }
-        .background(Darkroom.oled)
+        .background { if !glassShell { ImageStudioBackdrop() } }
         .preferredColorScheme(.dark)
-        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: state.isChatDrawerOpen)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: state.isGenerating)
+        .animation(StudioDusk.spring(reduceMotion, response: 0.38), value: state.isSidebarCollapsed)
+        .animation(StudioDusk.spring(reduceMotion), value: state.isChatDrawerOpen)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: state.isGenerating)
+        .animation(StudioDusk.spring(reduceMotion), value: state.selectedVersionID)
         .onAppear {
             state.refreshImageAccount()
+            state.library?.loadIfNeeded()
             voice.onTranscript = { [state] text, _ in state.prompt = text }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in state.refreshImageAccount() }
         .onDisappear { voice.stopListening(commitFinal: false) }
+        .onChange(of: state.selectedVersionID) { _, _ in isRenaming = false }
     }
 
-    private func overlays(_ canvas: CGSize) -> some View {
+    // MARK: Sidebar edge
+
+    private func resizeHandle(available: CGFloat) -> some View {
+        Color.clear
+            .frame(width: 12)
+            .contentShape(Rectangle())
+            .offset(x: 9)
+            .onContinuousHover { phase in
+                switch phase {
+                case .active: NSCursor.resizeLeftRight.set()
+                case .ended: NSCursor.arrow.set()
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { value in
+                let start = ImageStudioSidebarMetrics.clamp(state.sidebarWidth, available: available)
+                liveSidebarWidth = ImageStudioSidebarMetrics.clamp(start + value.translation.width, available: available)
+            }.onEnded { _ in
+                if let width = liveSidebarWidth { state.sidebarWidth = width }
+                liveSidebarWidth = nil
+            })
+            .onTapGesture(count: 2) { state.sidebarWidth = ImageStudioSidebarMetrics.defaultWidth }
+            .accessibilityLabel("Largura da biblioteca")
+    }
+
+    // MARK: Canvas
+
+    private func canvasView(_ canvas: CGSize) -> some View {
+        let version = state.selectedVersion
+        let layout = ImageStudioCanvasLayout.make(canvas: canvas, imageAspect: version.flatMap(StudioImageCache.aspect),
+                                                  showsRail: version != nil, showsStrip: state.versions.count > 1)
+        return ZStack(alignment: .topLeading) {
+            if let version {
+                ImageStudioHeroView(state: state, version: version, size: layout.hero.size)
+                    .overlay { if state.isGenerating { GeneratingVeil() } }
+                    .frame(width: layout.hero.width, height: layout.hero.height)
+                    .offset(x: layout.hero.minX, y: layout.hero.minY)
+                    .transition(.opacity)
+            } else {
+                emptyStage
+                    .frame(width: layout.heroArea.width, height: layout.heroArea.height)
+                    .offset(x: layout.heroArea.minX, y: layout.heroArea.minY)
+            }
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: StudioDusk.panelRadius, style: .continuous)
+                    .strokeBorder(StudioDusk.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .overlay(Label("Soltar para importar", systemImage: "square.and.arrow.down")
+                        .font(metrics.font(14, weight: .semibold)).foregroundStyle(StudioDusk.ink)
+                        .padding(.horizontal, 16).frame(height: 38).studioGlass(Capsule(style: .circular)))
+                    .frame(width: layout.heroArea.width, height: layout.heroArea.height)
+                    .offset(x: layout.heroArea.minX, y: layout.heroArea.minY)
+                    .allowsHitTesting(false)
+            }
+            statusPills(layout, hasImage: version != nil)
+            header(layout)
+                .frame(width: layout.header.width, height: layout.header.height)
+                .offset(x: layout.header.minX, y: layout.header.minY)
+            if let rail = layout.rail {
+                toolRail(height: rail.height)
+                    .frame(width: rail.width, height: rail.height, alignment: .top)
+                    .offset(x: rail.minX, y: rail.minY)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            if let strip = layout.strip {
+                ImageStudioVersionStrip(state: state, cache: state.library?.thumbnails ?? Self.memoryThumbnails, compact: strip.width < 560)
+                    .frame(maxWidth: strip.width)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: strip.width, height: strip.height)
+                    .offset(x: strip.minX, y: strip.minY)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if state.cropRect != nil, layout.header.width < 600 {
+                cropAspects
+                    .frame(width: layout.composer.width, height: layout.composer.height)
+                    .offset(x: layout.composer.minX, y: layout.composer.minY)
+                    .transition(.opacity)
+            } else {
+                composer(width: layout.composer.width)
+                    .frame(width: layout.composer.width, height: layout.composer.height)
+                    .offset(x: layout.composer.minX, y: layout.composer.minY)
+            }
+        }
+        .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
+        .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { ImageStudioDrop.accept($0, state: state) }
+        .animation(StudioDusk.spring(reduceMotion), value: state.versions.count > 1)
+        .animation(StudioDusk.spring(reduceMotion), value: version == nil)
+        .animation(StudioDusk.spring(reduceMotion, response: 0.24), value: isDropTargeted)
+    }
+
+    private static let memoryThumbnails = ImageStudioThumbnailCache()
+
+    // MARK: Header
+
+    private func header(_ layout: ImageStudioCanvasLayout) -> some View {
+        HStack(spacing: 10) {
+            if state.library != nil, drawer == nil || !state.isChatDrawerOpen {
+                StudioToolButton(symbol: "sidebar.left", name: state.isSidebarCollapsed ? "Mostrar a biblioteca · ⌃⌘B" : "Esconder a biblioteca · ⌃⌘B",
+                                 tooltipSide: .bottom, isOn: !state.isSidebarCollapsed) {
+                    withAnimation(StudioDusk.spring(reduceMotion, response: 0.38)) { state.isSidebarCollapsed.toggle() }
+                }
+                .keyboardShortcut("b", modifiers: [.command, .control])
+            }
+            if state.cropRect != nil {
+                cropBar(compact: layout.header.width < 600)
+            } else if let version = state.selectedVersion {
+                titleChip(version)
+                Spacer(minLength: 8)
+                // A narrow canvas gives the room to the title; zoom stays on pinch and ⌘= / ⌘− / ⌘0.
+                if layout.header.width >= 600 { zoomPill }
+                zoomKeys
+            } else {
+                Text("Estúdio").font(metrics.font(17, weight: .semibold)).foregroundStyle(StudioDusk.ink)
+                Spacer(minLength: 8)
+            }
+            if state.cropRect == nil {
+                StudioToolButton(symbol: "bubble.left.and.text.bubble.right", name: "Chat e HTML", tooltipSide: .bottom,
+                                 isOn: drawer != nil && state.isChatDrawerOpen) {
+                    if drawer == nil { onOpenChat() } else { state.isChatDrawerOpen.toggle() }
+                }
+                if drawer != nil {
+                    StudioToolButton(symbol: "xmark", name: "Fechar o Estúdio", tooltipSide: .bottom, action: onClose)
+                }
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
+    }
+
+    private func titleChip(_ version: ImageStudioVersion) -> some View {
+        let meta = [version.label, Self.engineName(version), ChatImageStudioState.pixelSize(of: version.imageData)
+            .map { "\(Int($0.width))×\(Int($0.height))" }].compactMap { $0 }.joined(separator: " · ")
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                if isRenaming {
+                    TextField("", text: $renameText, prompt: Text("Nome da imagem").foregroundColor(StudioDusk.faint))
+                        .textFieldStyle(.plain).font(metrics.font(14, weight: .semibold)).foregroundStyle(StudioDusk.ink)
+                        .focused($renameFocused)
+                        .onSubmit(commitRename)
+                        .onExitCommand { isRenaming = false }
+                        .frame(minWidth: 160)
+                        .accessibilityLabel("Nome da imagem")
+                } else {
+                    Text(state.selectedTitle).font(metrics.font(14, weight: .semibold)).foregroundStyle(StudioDusk.ink).lineLimit(1)
+                }
+                Text(meta).font(metrics.font(11.5)).foregroundStyle(StudioDusk.faint).lineLimit(1)
+            }
+            if state.isSelectedFavorite {
+                Image(systemName: "star.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(StudioDusk.star)
+                    .accessibilityLabel("Favorita")
+            }
+        }
+        .padding(.horizontal, 14).frame(height: 48)
+        .studioGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture { if !isRenaming { startRename() } }
+        .miniBoxTooltip(isRenaming ? "Enter salva, Esc cancela" : "Clique para renomear", edge: .bottom)
+        .layoutPriority(-1)
+    }
+
+    static func engineName(_ version: ImageStudioVersion) -> String? {
+        if version.modelDisplayName == ImageStudioVersion.localModelName { return "Estúdio" }
+        guard version.provider != nil || !version.isOriginal else { return nil }
+        let model = MiniBoxImageModel.catalog.first { $0.displayName == version.modelDisplayName }
+        return model.map(ImageStudioCatalog.dialName) ?? version.modelDisplayName
+    }
+
+    private func startRename() {
+        guard state.selectedVersion != nil else { return }
+        renameText = state.selectedTitle
+        isRenaming = true
+        DispatchQueue.main.async { renameFocused = true }
+    }
+
+    private func commitRename() {
+        state.renameSelected(renameText)
+        isRenaming = false
+    }
+
+    /// Zoom from the keyboard, whether or not the pill shows.
+    private var zoomKeys: some View {
         ZStack {
-            if state.selectedVersion == nil, canvas.width >= 760 {
-                HStack {
-                    Spacer(minLength: 0)
-                    ImageStudioCinemaDial(state: state, diameter: ImageStudioCinemaDial.diameter(for: canvas.width), onConfigure: onConfigure)
-                }
-                .padding(.trailing, 16)
-                .padding(.bottom, ImageStudioSpatialLayout.insets.bottom - ImageStudioSpatialLayout.insets.top)
-            }
+            Button("Aumentar") { state.zoomIn() }.keyboardShortcut("=", modifiers: .command)
+            Button("Diminuir") { state.zoomOut() }.keyboardShortcut("-", modifiers: .command)
+            Button("Ajustar à tela") { state.zoomToFit() }.keyboardShortcut("0", modifiers: .command)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
 
-            VStack {
-                Spacer(minLength: 0)
-                HStack(alignment: .bottom, spacing: 0) {
-                    if canvas.width >= 760, state.selectedVersion != nil {
-                        ImageStudioContactSheet(state: state).padding(.leading, 16)
+    private var zoomPill: some View {
+        HStack(spacing: 0) {
+            Button { state.zoomOut() } label: { Image(systemName: "minus").frame(width: 30, height: 30).contentShape(Rectangle()) }
+                .miniBoxTooltip("Diminuir", edge: .bottom)
+            Button { state.zoomToFit() } label: {
+                Text("\(Int((state.zoom * 100).rounded()))%").font(.system(size: 12.5, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .frame(minWidth: 44, minHeight: 30).contentShape(Rectangle())
+            }
+            .miniBoxTooltip("Ajustar à tela", edge: .bottom)
+            Button { state.zoomIn() } label: { Image(systemName: "plus").frame(width: 30, height: 30).contentShape(Rectangle()) }
+                .miniBoxTooltip("Aumentar", edge: .bottom)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 12.5, weight: .bold))
+        .foregroundStyle(StudioDusk.muted)
+        .padding(.horizontal, 4).frame(height: 38)
+        .studioGlass(Capsule(style: .circular))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Zoom \(Int((state.zoom * 100).rounded()))%")
+    }
+
+    /// The seven aspects in one glass capsule that hugs them.
+    private var cropAspects: some View {
+        let chips = HStack(spacing: 4) {
+            ForEach(ImageStudioCropAspect.allCases) { aspect in
+                StudioChip(title: aspect.title, isOn: state.cropAspect == aspect, height: 30) {
+                    withAnimation(StudioDusk.spring(reduceMotion)) { state.setCropAspect(aspect) }
+                }
+            }
+        }
+        .padding(4)
+        return ViewThatFits(in: .horizontal) {
+            chips
+            ScrollView(.horizontal, showsIndicators: false) { chips }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .studioGlass(Capsule(style: .circular))
+        .clipShape(Capsule(style: .circular))
+    }
+
+    private func cropBar(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            // A narrow canvas shows the aspects where the prompt bar was, so all seven stay in view.
+            if compact {
+                Text("Recortar").font(metrics.font(15, weight: .semibold)).foregroundStyle(StudioDusk.ink).lineLimit(1)
+            } else {
+                cropAspects.layoutPriority(-1)
+            }
+            Spacer(minLength: 0)
+            // A narrow canvas keeps all seven aspects in view: Cancelar and Aplicar become round icons.
+            if compact {
+                StudioToolButton(symbol: "xmark", name: "Cancelar · Esc", tooltipSide: .bottom) {
+                    withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() }
+                }
+                .keyboardShortcut(.cancelAction)
+                Button { applyCrop() } label: { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)) }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(state.isApplyingEdit)
+                    .miniBoxTooltip("Aplicar · ↩", edge: .bottom)
+                    .accessibilityLabel("Aplicar")
+            } else {
+                Button("Cancelar") { withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() } }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: false))
+                    .keyboardShortcut(.cancelAction)
+                Button("Aplicar") { applyCrop() }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(state.isApplyingEdit)
+            }
+        }
+    }
+
+    private func applyCrop() {
+        guard let rect = state.cropRect else { return }
+        Task { await state.applyLocalEdit(.crop(rect)) }
+    }
+
+    // MARK: Tool rail
+
+    private func toolRail(height: CGFloat) -> some View {
+        let rail = VStack(spacing: 6) {
+            StudioToolButton(symbol: "crop", name: "Recortar · ⌘K", isOn: state.cropRect != nil) {
+                withAnimation(StudioDusk.spring(reduceMotion)) { if state.cropRect == nil { state.beginCrop() } else { state.cancelCrop() } }
+            }
+            .keyboardShortcut("k", modifiers: [.command])
+            StudioToolButton(symbol: "rotate.right", name: "Girar 90° · ⌘R") { run(.rotate(clockwise: true)) }
+                .keyboardShortcut("r", modifiers: [.command])
+            StudioToolButton(symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", name: "Espelhar",
+                             isOn: pop == .flip) { toggle(.flip) }
+                .popover(isPresented: popBinding(.flip), arrowEdge: .leading) { flipPopover }
+            StudioToolButton(symbol: "arrow.up.left.and.arrow.down.right", name: "Redimensionar", isOn: pop == .resize) {
+                resizeWidthText = state.selectedVersion.flatMap { ChatImageStudioState.pixelSize(of: $0.imageData) }
+                    .map { String(Int($0.width)) } ?? ""
+                toggle(.resize)
+            }
+            .popover(isPresented: popBinding(.resize), arrowEdge: .leading) { resizePopover }
+            StudioToolButton(symbol: state.isMaskBrushActive ? "paintbrush.pointed.fill" : "paintbrush.pointed",
+                             name: "Máscara: pinte a área que a IA muda", isOn: state.isMaskBrushActive, tint: StudioDusk.coral) {
+                withAnimation(StudioDusk.spring(reduceMotion)) {
+                    state.cropRect = nil
+                    state.isMaskBrushActive.toggle()
+                }
+            }
+            railDivider
+            StudioToolButton(symbol: state.isSelectedFavorite ? "star.fill" : "star", name: state.isSelectedFavorite ? "Tirar das favoritas" : "Favoritar",
+                             isOn: state.isSelectedFavorite, tint: StudioDusk.star) { state.toggleFavorite() }
+            StudioToolButton(symbol: "pencil", name: "Renomear", isOn: isRenaming) { startRename() }
+            StudioToolButton(symbol: "plus.square.on.square", name: "Duplicar como nova versão · ⌘D") { run(.duplicate) }
+                .keyboardShortcut("d", modifiers: [.command])
+            railDivider
+            StudioToolButton(symbol: "doc.on.doc", name: "Copiar a imagem") { state.copyCurrentToClipboard() }
+            StudioToolButton(symbol: "square.and.arrow.up", name: "Salvar e exportar · ⌘E", isOn: pop == .export) { toggle(.export) }
+                .keyboardShortcut("e", modifiers: [.command])
+                .popover(isPresented: popBinding(.export), arrowEdge: .leading) { exportPopover }
+            StudioToolButton(symbol: "folder", name: "Mostrar no Finder") { state.revealSelectedInFinder() }
+                .disabled(state.library == nil)
+            railDivider
+            StudioToolButton(symbol: "trash", name: "Apagar · ⌘⌫", tint: StudioDusk.danger) {
+                withAnimation(StudioDusk.spring(reduceMotion)) { state.deleteSelected() }
+            }
+            .keyboardShortcut(promptFocused || isRenaming ? nil : KeyboardShortcut(.delete, modifiers: [.command]))
+        }
+        .padding(.vertical, 8)
+        .frame(width: ImageStudioCanvasLayout.railWidth)
+        // The rail hugs its buttons; only a short window makes it scroll.
+        return ViewThatFits(in: .vertical) {
+            rail
+            ScrollView(.vertical, showsIndicators: false) { rail }.frame(height: height)
+        }
+            .studioGlass(Capsule(style: .circular))
+            .environment(\.isEnabled, !state.isApplyingEdit)
+    }
+
+    private var railDivider: some View {
+        Rectangle().fill(StudioDusk.hairline).frame(width: 24, height: 1).padding(.vertical, 3)
+    }
+
+    private func run(_ edit: ImageStudioLocalEdit) {
+        pop = nil
+        Task { await state.applyLocalEdit(edit) }
+    }
+
+    private func toggle(_ kind: Pop) { pop = pop == kind ? nil : kind }
+
+    private func popBinding(_ kind: Pop) -> Binding<Bool> {
+        Binding(get: { pop == kind }, set: { if !$0, pop == kind { pop = nil } })
+    }
+
+    private var flipPopover: some View {
+        StudioPopover(title: "Espelhar", width: 230) {
+            StudioOptionRow(title: "Na horizontal", detail: "Esquerda vira direita", isOn: false) { run(.flip(horizontal: true)) }
+            StudioOptionRow(title: "Na vertical", detail: "Cima vira baixo", isOn: false) { run(.flip(horizontal: false)) }
+            StudioOptionRow(title: "Girar 90° à esquerda", isOn: false) { run(.rotate(clockwise: false)) }
+        }
+    }
+
+    private var resizePopover: some View {
+        let size = state.selectedVersion.flatMap { ChatImageStudioState.pixelSize(of: $0.imageData) } ?? CGSize(width: 1, height: 1)
+        let ratio = size.height / max(1, size.width)
+        return StudioPopover(title: "Redimensionar · \(Int(size.width))×\(Int(size.height))", width: 280) {
+            HStack(spacing: 6) {
+                ForEach([0.5, 2.0], id: \.self) { factor in
+                    StudioChip(title: factor < 1 ? "50%" : "200%", isOn: false) {
+                        run(.resize(CGSize(width: (size.width * factor).rounded(), height: (size.height * factor).rounded())))
                     }
-                    Spacer(minLength: 0)
                 }
-                .padding(.bottom, 16)
+                ForEach([1024.0, 2048.0], id: \.self) { width in
+                    StudioChip(title: "\(Int(width)) px", isOn: false) {
+                        run(.resize(CGSize(width: width, height: (width * ratio).rounded())))
+                    }
+                }
             }
-
-            VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                TextField("", text: $resizeWidthText, prompt: Text("Largura").foregroundColor(StudioDusk.faint))
+                    .textFieldStyle(.plain).font(.system(size: 12.5, weight: .medium)).monospacedDigit().foregroundStyle(StudioDusk.ink)
+                    .padding(.horizontal, 12).frame(width: 96, height: 32)
+                    .background(Capsule(style: .circular).fill(StudioDusk.inset))
+                    .overlay(Capsule(style: .circular).strokeBorder(StudioDusk.hairline, lineWidth: 0.75))
+                    .accessibilityLabel("Largura em pixels")
+                let width = Double(resizeWidthText.filter(\.isNumber)) ?? 0
+                Text(width > 0 ? "× \(Int((width * ratio).rounded())) px" : "px").font(.system(size: 12)).foregroundStyle(StudioDusk.muted)
                 Spacer(minLength: 0)
-                if state.isGenerating { progressPill.transition(.opacity.combined(with: .move(edge: .bottom))) }
-                else if let error = state.lastError { errorPill(error).transition(.opacity) }
-                if state.isMaskBrushActive { brushRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
-                if showsPresets { presetRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
-                capsule
-                    .padding(.leading, canvas.width >= 760 && state.selectedVersion != nil ? 248 : 18)
-                    .padding(.trailing, 18)
+                Button("Aplicar") { run(.resize(CGSize(width: width, height: (width * ratio).rounded()))) }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 32))
+                    .disabled(width < 1 || width > 16_384)
             }
-            .padding(.bottom, 18)
+        }
+    }
+
+    private var exportPopover: some View {
+        StudioPopover(title: "Salvar e exportar", width: 300) {
+            Text("Formato").font(.system(size: 11, weight: .medium)).foregroundStyle(StudioDusk.faint)
+            HStack(spacing: 6) {
+                ForEach(ImageStudioExportFormat.allCases) { format in
+                    StudioChip(title: format.title, isOn: state.exportFormat == format) { state.exportFormat = format }
+                }
+            }
+            Text("Tamanho").font(.system(size: 11, weight: .medium)).foregroundStyle(StudioDusk.faint)
+            HStack(spacing: 6) {
+                ForEach(ImageStudioExportScale.allCases) { scale in
+                    StudioChip(title: scale.title, isOn: state.exportScale == scale) { state.exportScale = scale }
+                        .miniBoxTooltip(scale.detail)
+                }
+            }
+            HStack(spacing: 8) {
+                Button("Salvar como…") { saveAs() }.buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 32))
+                Spacer(minLength: 0)
+                Button("Salvar") {
+                    pop = nil
+                    state.exportSelected()
+                }
+                .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 32))
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 4)
+            Divider().overlay(StudioDusk.hairline)
+            HStack(spacing: 6) {
+                if let version = state.selectedVersion {
+                    StudioToolButton(symbol: "rectangle.portrait.and.arrow.right", name: "Destacar na mesa", tooltipSide: .bottom, size: 32) {
+                        version.showOnDesktop(scale: metrics)
+                    }
+                }
+                StudioToolButton(symbol: "pin", name: "Fixar na tela", tooltipSide: .bottom, size: 32) { state.pinCurrentToScreen() }
+                StudioToolButton(symbol: "dot.radiowaves.left.and.right", name: "Mandar ao Radar", tooltipSide: .bottom, size: 32) {
+                    state.sendCurrentToRadar()
+                }
+            }
+        }
+    }
+
+    private func saveAs() {
+        pop = nil
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [state.exportFormat.utType]
+        panel.nameFieldStringValue = ImageStudioLibrary.sanitize(state.selectedTitle) + "." + state.exportFormat.fileExtension
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            state.exportSelected(to: url.deletingLastPathComponent(), fileName: url.lastPathComponent)
         }
     }
 
     // MARK: Empty stage
 
-    private var createStage: some View {
+    private var emptyStage: some View {
         VStack(spacing: 14) {
             Image(systemName: "photo.badge.plus")
-                .font(.system(size: 40, weight: .light)).foregroundStyle(Darkroom.violet)
-                .shadow(color: Darkroom.violet.opacity(0.48), radius: 24)
-            Text("Crie uma imagem").font(.system(size: 26, weight: .medium)).foregroundStyle(Darkroom.ink)
-            Text(drawer == nil ? "Descreva sua ideia abaixo ou solte uma imagem aqui." : "Descreva sua ideia abaixo ou comece com uma foto.")
-                .font(.system(size: 14)).foregroundStyle(Darkroom.muted)
+                .font(.system(size: 34, weight: .light)).foregroundStyle(StudioDusk.accent)
+                .frame(width: 84, height: 84)
+                .studioGlass(Circle())
+                .shadow(color: StudioDusk.accent.opacity(0.35), radius: 24)
+            Text("Crie uma imagem").font(metrics.font(24, weight: .medium)).foregroundStyle(StudioDusk.ink)
+            Text("Descreva abaixo, solte um arquivo ou abra da Biblioteca.")
+                .font(metrics.font(13.5)).foregroundStyle(StudioDusk.muted).multilineTextAlignment(.center)
             HStack(spacing: 10) {
-                Button { Task { await state.openLatestCapture() } } label: {
-                    Label("Última captura", systemImage: "viewfinder").padding(.horizontal, 14).frame(height: 36)
-                        .darkGlass(Capsule())
-                }
+                Button { Task { await state.openLatestCapture() } } label: { Label("Última captura", systemImage: "viewfinder") }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 36))
                 Button {
                     let panel = NSOpenPanel()
                     panel.allowedContentTypes = [.image]
+                    panel.allowsMultipleSelection = true
                     panel.canChooseDirectories = false
-                    if panel.runModal() == .OK, let url = panel.url { state.openImage(at: url) }
-                } label: {
-                    Label("Escolher imagem", systemImage: "folder").padding(.horizontal, 14).frame(height: 36)
-                        .darkGlass(Capsule())
-                }
+                    if panel.runModal() == .OK { state.importImages(panel.urls) }
+                } label: { Label("Escolher imagem", systemImage: "folder") }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 36))
             }
-            .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Darkroom.ink)
-            .padding(.top, 10).disabled(state.isGenerating)
+            .padding(.top, 6)
+            .disabled(state.isGenerating)
         }
-        .multilineTextAlignment(.center)
-        .padding(.bottom, 44)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { promptFocused = true }
     }
 
-    // MARK: Director capsule
+    // MARK: Progress, errors and the brush
+
+    @ViewBuilder private func statusPills(_ layout: ImageStudioCanvasLayout, hasImage: Bool) -> some View {
+        let anchor = hasImage ? CGPoint(x: layout.hero.midX, y: layout.hero.maxY - 34) : CGPoint(x: layout.composer.midX, y: layout.composer.minY - 30)
+        VStack(spacing: 8) {
+            if state.isMaskBrushActive, hasImage { brushRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
+            if state.isGenerating {
+                progressPill.transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else if let error = state.lastError ?? state.library?.lastError {
+                errorPill(error).transition(.opacity)
+            }
+        }
+        .frame(maxWidth: max(200, min(560, layout.heroArea.width - 24)))
+        .fixedSize(horizontal: false, vertical: true)
+        .position(x: anchor.x, y: anchor.y)
+    }
+
+    private var progressPill: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small).tint(StudioDusk.accent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(state.progressMessage ?? "Gerando…").font(metrics.font(12.5, weight: .semibold)).foregroundStyle(StudioDusk.ink).lineLimit(1)
+                Text(ImageStudioCatalog.dialName(state.selectedModel)).font(metrics.font(11)).foregroundStyle(StudioDusk.faint).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Button("Cancelar") { state.cancel() }
+                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 30))
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(.leading, 16).padding(.trailing, 8).frame(height: 50)
+        .studioGlass(Capsule(style: .circular))
+    }
+
+    private func errorPill(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(StudioDusk.danger)
+            Text(message).font(metrics.font(12.5)).foregroundStyle(StudioDusk.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if state.providerNeedingKey != nil {
+                Button("Conectar", action: onConfigure).buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 30))
+            }
+            StudioToolButton(symbol: "xmark", name: "Fechar o aviso", tooltipSide: .top, size: 30) {
+                state.dismissError()
+                state.library?.lastError = nil
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(red: 0.20, green: 0.09, blue: 0.13).opacity(0.94)))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(StudioDusk.danger.opacity(0.45), lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+    }
+
+    private var brushRow: some View {
+        HStack(spacing: 10) {
+            Circle().fill(StudioDusk.coral).frame(width: 8, height: 8).shadow(color: StudioDusk.coral, radius: 4)
+            Text("Pincel").font(metrics.font(12, weight: .medium)).foregroundStyle(StudioDusk.muted)
+            Slider(value: $state.maskBrushRadius, in: 6...90).frame(width: 140).controlSize(.small).tint(StudioDusk.coral)
+                .accessibilityLabel("Tamanho do pincel")
+            Button("Limpar") { state.clearMask() }
+                .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 28))
+                .disabled(!state.hasMask)
+        }
+        .padding(.leading, 16).padding(.trailing, 8).frame(height: 44)
+        .studioGlass(Capsule(style: .circular))
+    }
+
+    // MARK: Composer
 
     private var canSend: Bool { !state.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !state.isGenerating }
 
-    private var capsule: some View {
-        HStack(spacing: 8) {
-            StudioGhostPill("bubble.left.and.text.bubble.right", title: drawer == nil ? nil : "Chat / HTML",
-                            help: "Abrir Chat / HTML", isOn: drawer != nil && state.isChatDrawerOpen) {
-                if drawer == nil { onOpenChat() } else { state.isChatDrawerOpen.toggle() }
-            }
-            if drawer != nil { StudioGhostPill("xmark", help: "Fechar o Estúdio", action: onClose) }
+    private func composer(width: CGFloat) -> some View {
+        let mode = ImageStudioCanvasLayout.composerMode(width)
+        return HStack(spacing: 8) {
             voiceButton
-            TextField("", text: $state.prompt, prompt: Text(promptPlaceholder).foregroundColor(Darkroom.faint))
+            TextField("", text: $state.prompt, prompt: Text(promptPlaceholder).foregroundColor(StudioDusk.faint))
                 .accessibilityLabel("Pedido para o Estúdio")
-                .textFieldStyle(.plain).font(metrics.font(12)).foregroundStyle(Darkroom.ink)
+                .textFieldStyle(.plain).font(metrics.font(13.5)).foregroundStyle(StudioDusk.ink)
                 .focused($promptFocused)
                 .onSubmit(send)
-                .padding(.horizontal, 12).frame(height: 34)
-                .background(Darkroom.oled.opacity(0.66), in: Capsule())
-                .overlay(Capsule().strokeBorder(promptFocused ? Darkroom.violet.opacity(0.5) : Darkroom.line, lineWidth: 0.75))
-            if state.selectedVersion != nil {
-                CapsuleIconButton(symbol: state.isMaskBrushActive ? "paintbrush.pointed.fill" : "paintbrush.pointed",
-                                  help: "Máscara: pintar a área que a IA pode mudar", color: Darkroom.coral, isOn: state.isMaskBrushActive) {
-                    state.isMaskBrushActive.toggle()
-                }
+                .frame(maxWidth: .infinity)
+                .layoutPriority(1)
+            Rectangle().fill(StudioDusk.hairline).frame(width: 1, height: 24)
+            switch mode {
+            case .wide:
+                enginePill(title: ImageStudioCatalog.dialName(state.selectedModel), kind: .engine)
+                StudioMenuPill(title: state.lens == .auto ? "Lente" : state.lens.title, name: "Lente") { toggle(.lens) }
+                    .popover(isPresented: popBinding(.lens), arrowEdge: .bottom) { lensOptions }
+                StudioMenuPill(title: state.light == .natural ? "Luz" : state.light.title, name: "Luz") { toggle(.light) }
+                    .popover(isPresented: popBinding(.light), arrowEdge: .bottom) { lightOptions }
+                StudioMenuPill(title: ImageStudioCatalog.ratioLabel(state.aspectRatio), symbol: "aspectratio", name: "Proporção") { toggle(.ratio) }
+                    .popover(isPresented: popBinding(.ratio), arrowEdge: .bottom) { ratioOptions }
+            case .medium:
+                enginePill(title: ImageStudioCatalog.shortName(state.selectedModel), kind: .direction)
+                StudioMenuPill(title: ImageStudioCatalog.ratioLabel(state.aspectRatio), symbol: "aspectratio", name: "Proporção") { toggle(.ratio) }
+                    .popover(isPresented: popBinding(.ratio), arrowEdge: .bottom) { ratioOptions }
+            case .compact:
+                enginePill(title: ImageStudioCatalog.shortName(state.selectedModel), kind: .direction)
             }
-            ratioPill
-            CapsuleIconButton(symbol: "sparkles", help: "Atalhos criativos", color: Darkroom.violet, isOn: showsPresets) {
-                showsPresets.toggle()
-            }
-            Button("Criar", action: send)
-                .buttonStyle(CreatePillStyle())
+            StudioToolButton(symbol: "sparkles", name: "Atalhos criativos", tooltipSide: .top, isOn: pop == .presets) { toggle(.presets) }
+                .popover(isPresented: popBinding(.presets), arrowEdge: .bottom) { presetOptions }
+            Button(state.selectedVersion == nil ? "Criar" : "Editar", action: send)
+                .buttonStyle(StudioCapsuleButtonStyle(primary: true, height: 38))
                 .disabled(!canSend)
                 .keyboardShortcut(.return, modifiers: .command)
-                .help("Criar com \(ImageStudioCatalog.dialName(state.selectedModel)) (⌘↩)")
+                .miniBoxTooltip("Criar com \(ImageStudioCatalog.dialName(state.selectedModel)) · ⌘↩")
         }
-        .padding(.horizontal, 8).frame(height: 50)
-        .darkGlass(Capsule(), opacity: 0.9)
+        .padding(.leading, 10).padding(.trailing, 8)
+        .frame(height: ImageStudioCanvasLayout.composerHeight)
+        .studioGlass(Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(promptFocused ? StudioDusk.accent.opacity(0.45) : .clear, lineWidth: 1))
     }
 
-    private struct CreatePillStyle: ButtonStyle {
-        @Environment(\.miniboxScale) private var metrics
-        @Environment(\.isEnabled) private var isEnabled
-
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.font(metrics.font(12, weight: .semibold))
-                .foregroundStyle(Darkroom.createInk.opacity(isEnabled ? 1 : 0.74))
-                .padding(.horizontal, 16).frame(height: 34)
-                .background(Darkroom.createFill.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
-                .shadow(color: .white.opacity(isEnabled ? 0.18 : 0), radius: 8)
-        }
+    private func enginePill(title: String, kind: Pop) -> some View {
+        StudioMenuPill(title: title, dot: state.isConfigured(state.selectedModel.provider) ? StudioDusk.green : StudioDusk.amber,
+                       name: kind == .engine ? "Motor" : "Motor, lente, luz e proporção") { toggle(kind) }
+            .popover(isPresented: popBinding(kind), arrowEdge: .bottom) {
+                if kind == .engine { engineOptions } else { directionOptions }
+            }
     }
 
     private var voiceButton: some View {
@@ -963,79 +1687,122 @@ struct ChatImageStudioView: View {
                 if listening {
                     PrismVoiceWaveform(level: voice.audioLevel, isListening: true).frame(width: 26, height: 18)
                 } else {
-                    Image(systemName: "waveform").font(.system(size: 13, weight: .semibold)).foregroundStyle(Darkroom.violet)
+                    Image(systemName: "mic").font(.system(size: 14, weight: .semibold)).foregroundStyle(StudioDusk.muted)
                 }
             }
-            .frame(width: 34, height: 34)
-            .background(Circle().fill(listening ? Darkroom.violet.opacity(0.22) : Darkroom.ghost))
+            .frame(width: 36, height: 36)
+            .background(Circle().fill(listening ? StudioDusk.accent.opacity(0.24) : StudioDusk.ghost))
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(listening ? "Parar o ditado" : voice.state.errorMessage ?? "Ditar o pedido por voz")
+        .miniBoxTooltip(listening ? "Parar o ditado" : voice.state.errorMessage ?? "Ditar o pedido")
         .accessibilityLabel("Voz")
     }
 
-    private var ratioPill: some View {
-        Button { showsRatios.toggle() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "aspectratio").font(.system(size: 10.5, weight: .semibold))
-                Text(ImageStudioCatalog.ratioLabel(state.aspectRatio)).font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+    private var engineOptions: some View {
+        StudioPopover(title: "Motor", width: 300) { engineList }
+    }
+
+    private var engineList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(ImageStudioCatalog.dialModels) { model in
+                let ready = state.isConfigured(model.provider)
+                HStack(spacing: 6) {
+                    Circle().fill(ready ? StudioDusk.green : StudioDusk.amber).frame(width: 7, height: 7)
+                    StudioOptionRow(title: ImageStudioCatalog.dialName(model), isOn: state.selectedModelID == model.id) {
+                        state.selectModel(model)
+                        pop = nil
+                    }
+                    if !ready {
+                        Button("Conectar") {
+                            pop = nil
+                            onConfigure()
+                        }
+                        .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 26))
+                    }
+                }
             }
-            .foregroundStyle(Darkroom.muted)
-            .padding(.horizontal, 10).frame(height: 34)
-            .background(Darkroom.ghost, in: Capsule())
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .help("Proporção")
-        .accessibilityLabel("Proporção \(ImageStudioCatalog.ratioLabel(state.aspectRatio))")
-        .popover(isPresented: $showsRatios, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 2) {
+    }
+
+    private var lensOptions: some View {
+        StudioPopover(title: "Lente", width: 280) {
+            ForEach(ImageStudioLens.allCases) { lens in
+                StudioOptionRow(title: lens.title, detail: lens.direction, isOn: state.lens == lens) { state.lens = lens; pop = nil }
+            }
+        }
+    }
+
+    private var lightOptions: some View {
+        StudioPopover(title: "Luz", width: 280) {
+            ForEach(ImageStudioLight.allCases) { light in
+                StudioOptionRow(title: light.title, detail: light.direction, isOn: state.light == light) { state.light = light; pop = nil }
+            }
+        }
+    }
+
+    private var ratioOptions: some View {
+        StudioPopover(title: "Proporção e resolução", width: 260) { ratioChips }
+    }
+
+    private var ratioChips: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
                 ForEach(ImageStudioCatalog.aspectRatios) { ratio in
-                    DialOption(title: ImageStudioCatalog.ratioLabel(ratio), isOn: ratio == state.aspectRatio) {
-                        state.aspectRatio = ratio
-                        showsRatios = false
-                    }
-                }
-                Divider().padding(.vertical, 4)
-                Text("Resolução").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Darkroom.faint).padding(.horizontal, 8)
-                HStack(spacing: 4) {
-                    ForEach(MiniBoxImageResolution.allCases) { res in
-                        let allowed = res != .ultra4K || state.selectedModel.maxResolution == .ultra4K
-                        DialOption(title: res.label, isOn: res == state.resolution) { state.resolution = res }
-                            .disabled(!allowed).opacity(allowed ? 1 : 0.45)
-                    }
+                    StudioChip(title: ImageStudioCatalog.ratioLabel(ratio), isOn: ratio == state.aspectRatio) { state.aspectRatio = ratio }
                 }
             }
-            .padding(8).frame(width: 190).background(Darkroom.glass)
+            HStack(spacing: 5) {
+                ForEach(MiniBoxImageResolution.allCases) { res in
+                    let allowed = res != .ultra4K || state.selectedModel.maxResolution == .ultra4K
+                    StudioChip(title: res.label, isOn: res == state.resolution) { state.resolution = res }
+                        .disabled(!allowed).opacity(allowed ? 1 : 0.45)
+                }
+            }
         }
     }
 
-    private var presetRow: some View {
-        HStack(spacing: 6) {
-            ForEach(ImageStudioPreset.all.filter { $0.id != "light" }) { preset in
-                StudioPresetChip(preset: preset, isDisabled: state.isGenerating) {
-                    showsPresets = false
+    private var directionOptions: some View {
+        StudioPopover(title: "Direção", width: 340) {
+            engineList
+            Divider().overlay(StudioDusk.hairline)
+            Text("Lente").font(.system(size: 11, weight: .medium)).foregroundStyle(StudioDusk.faint)
+            HStack(spacing: 5) {
+                ForEach(ImageStudioLens.allCases) { lens in
+                    StudioChip(title: lens == .anamorphic85 ? "85mm" : lens.title, isOn: state.lens == lens) { state.lens = lens }
+                }
+            }
+            Text("Luz").font(.system(size: 11, weight: .medium)).foregroundStyle(StudioDusk.faint)
+            HStack(spacing: 5) {
+                ForEach(ImageStudioLight.allCases) { light in
+                    StudioChip(title: light.title, isOn: state.light == light) { state.light = light }
+                }
+            }
+            Text("Proporção").font(.system(size: 11, weight: .medium)).foregroundStyle(StudioDusk.faint)
+            ratioChips
+        }
+    }
+
+    private var presetOptions: some View {
+        StudioPopover(title: "Atalhos criativos", width: 260) {
+            ForEach(ImageStudioPreset.all) { preset in
+                Button {
+                    pop = nil
                     runPreset(preset)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: preset.symbol).font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(preset.target == .chatHTML ? StudioDusk.green : StudioDusk.accent).frame(width: 18)
+                        Text(preset.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(StudioDusk.ink)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10).frame(height: 32)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .disabled(state.isGenerating || (preset.target == .image && state.selectedVersion == nil && preset.id != "cinema"))
             }
         }
-        .padding(6)
-        .darkGlass(Capsule(), opacity: 0.86)
-    }
-
-    private var brushRow: some View {
-        HStack(spacing: 10) {
-            Circle().fill(Darkroom.coral).frame(width: 7, height: 7).shadow(color: Darkroom.coral, radius: 4)
-            Text("Pincel").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Darkroom.muted)
-            Slider(value: $state.maskBrushRadius, in: 6...90).frame(width: 140).controlSize(.mini).tint(Darkroom.coral)
-                .accessibilityLabel("Tamanho do pincel")
-            Button("Limpar") { state.clearMask() }
-                .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Darkroom.ink)
-                .disabled(!state.hasMask).opacity(state.hasMask ? 1 : 0.5)
-        }
-        .padding(.horizontal, 14).frame(height: 34)
-        .darkGlass(Capsule(), opacity: 0.86)
     }
 
     private var promptPlaceholder: String {
@@ -1060,822 +1827,39 @@ struct ChatImageStudioView: View {
         }
     }
 
-    // MARK: Progress & errors
-
-    private var progressPill: some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small).tint(Darkroom.violet)
-            Text(state.progressMessage ?? "Gerando…").font(.system(size: 12, weight: .medium)).foregroundStyle(Darkroom.ink).lineLimit(1)
-            Text(ImageStudioCatalog.dialName(state.selectedModel)).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Darkroom.faint)
-            Button("Cancelar") { state.cancel() }
-                .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Darkroom.ink)
-                .padding(.horizontal, 9).frame(height: 24)
-                .background(Color.white.opacity(0.08), in: Capsule())
-                .keyboardShortcut(.cancelAction)
-        }
-        .padding(.leading, 14).padding(.trailing, 6).frame(height: 36)
-        .darkGlass(Capsule(), opacity: 0.94)
-    }
-
-    private func errorPill(_ message: String) -> some View {
-        let destructive = MiniBoxTheme.actionToken(for: .destructive)
-        return HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Darkroom.amber)
-            Text(message).font(.system(size: 12)).foregroundStyle(Darkroom.ink).lineLimit(2)
-            if state.providerNeedingKey != nil {
-                Button("Conectar", action: onConfigure)
-                    .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Darkroom.ink)
-                    .padding(.horizontal, 9).frame(height: 24).background(Color.white.opacity(0.1), in: Capsule())
-            }
-            Button { state.dismissError() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
-                .buttonStyle(.plain).foregroundStyle(Darkroom.muted).help("Fechar o aviso")
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .frame(maxWidth: 560)
-        .background(destructive.backgroundColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Darkroom.coral.opacity(0.3)))
-    }
-
     // MARK: Chat / HTML drawer
 
     private func drawerPanel(_ content: AnyView) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Darkroom.violet)
-                Text("Chat · HTML").font(.system(size: 12, weight: .semibold)).foregroundStyle(Darkroom.ink)
+                Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(StudioDusk.accent)
+                Text("Chat · HTML").font(metrics.font(13, weight: .semibold)).foregroundStyle(StudioDusk.ink)
                 Spacer()
-                Button { state.isChatDrawerOpen = false } label: {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain).foregroundStyle(Darkroom.muted).help("Fechar a gaveta")
+                StudioToolButton(symbol: "xmark", name: "Fechar a gaveta", tooltipSide: .bottom, size: 30) { state.isChatDrawerOpen = false }
             }
-            .padding(.horizontal, 14).frame(height: 40)
-            Rectangle().fill(Darkroom.line).frame(height: 1)
+            .padding(.horizontal, 14).frame(height: 48)
+            Rectangle().fill(StudioDusk.hairline).frame(height: 1)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Darkroom.glass.opacity(0.94))
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .leading) { Rectangle().fill(Darkroom.rim).frame(width: 0.75) }
+        .studioPanel()
+        .padding(12)
     }
 }
 
-// MARK: - Spatial stage
-
-/// The hero picture with its halo, curtain and mask, and the branch artboards on hairline threads.
-struct ImageStudioSpatialStage: View {
-    @Bindable var state: ChatImageStudioState
-    let canvas: CGSize
-    let embedded: Bool
-    var onConfigure: () -> Void
-    @Environment(\.miniboxScale) private var metrics
+/// A slow light that crosses the picture while an engine works.
+private struct GeneratingVeil: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let selected = state.selectedVersion
-        let image = selected.flatMap { NSImage(data: $0.imageData) }
-        // Compare in the darkroom. Turning the curtain off brings back the branching artboards.
-        let branches = embedded && state.isComparingBeforeAfter ? [] : state.branchVersions
-        let branchImages = branches.map { NSImage(data: $0.imageData) }
-        let layout = ImageStudioSpatialLayout.make(
-            canvas: canvas,
-            heroAspect: image.map(Self.aspect) ?? 1.6,
-            branchAspects: branchImages.map { $0.map(Self.aspect) ?? 1.6 }
-        )
-        return ZStack(alignment: .topLeading) {
-            if !embedded, let selected {
-                // Ambient halo: the left and right colors of the picture, glowing softly behind it.
-                let tones = Self.ambientTones(selected.imageData)
-                ForEach(0..<2, id: \.self) { side in
-                    // The gradient reaches zero inside its square, so no edge shows; the scale makes it an ellipse.
-                    Rectangle()
-                        .fill(RadialGradient(colors: [tones[side].opacity(0.46), tones[side].opacity(0.24), tones[side].opacity(0)],
-                                             center: .center, startRadius: 0, endRadius: layout.hero.width * 0.54))
-                        .frame(width: layout.hero.width * 1.1, height: layout.hero.width * 1.1)
-                        .scaleEffect(x: 1, y: layout.hero.height * 1.65 / max(1, layout.hero.width))
-                        .position(x: layout.hero.minX + layout.hero.width * (side == 0 ? 0.22 : 0.78), y: layout.hero.midY)
-                        .allowsHitTesting(false)
-                }
-            }
-            ForEach(Array(layout.branches.enumerated()), id: \.offset) { index, rect in
-                ImageStudioSpatialLayout.thread(from: layout.hero, to: rect)
-                    .stroke(LinearGradient(colors: [.white.opacity(0.42), .white.opacity(0.16)], startPoint: .leading, endPoint: .trailing),
-                            style: StrokeStyle(lineWidth: 1, lineCap: .round))
-                    .shadow(color: .white.opacity(0.25), radius: 2)
-                    .allowsHitTesting(false)
-                Circle().fill(Color.white.opacity(0.7)).frame(width: 4, height: 4)
-                    .position(x: rect.minX, y: rect.midY).allowsHitTesting(false)
-            }
-            ForEach(Array(zip(branches.indices, branches)), id: \.1.id) { index, version in
-                if index < layout.branches.count {
-                    let rect = layout.branches[index]
-                    BranchArtboard(version: version, image: branchImages[index], size: rect.size,
-                                   onPromote: { state.select(version.id) },
-                                   onCompare: {
-                                       state.compareVersionID = version.id
-                                       state.isComparingBeforeAfter = true
-                                   })
-                        .position(x: rect.midX, y: rect.midY)
-                }
-            }
-            ImageStudioHero(state: state, image: image, size: layout.hero.size)
-                .frame(width: layout.hero.width, height: layout.hero.height)
-                .position(x: layout.hero.midX, y: layout.hero.midY)
-            let diameter = ImageStudioCinemaDial.diameter(for: canvas.width)
-            let dialWidth = diameter + ImageStudioCinemaDial.labelWidth
-            let end = layout.branches.isEmpty ? layout.hero.maxX + 14 : canvas.width - dialWidth - 16
-            ImageStudioCinemaDial(state: state, diameter: diameter, onConfigure: onConfigure)
-                .frame(width: dialWidth, alignment: .leading)
-                .position(x: end + dialWidth / 2, y: layout.hero.midY)
-            imageControls
-                .position(x: max(canvas.width >= 760 ? 428 : 170, layout.hero.midX), y: layout.hero.maxY + 29)
-            if !layout.branches.isEmpty {
-                Circle().fill(Color.white.opacity(0.85)).frame(width: 5, height: 5)
-                    .shadow(color: .white, radius: 3)
-                    .position(x: layout.hero.maxX, y: layout.hero.midY).allowsHitTesting(false)
-            }
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let phase = reduceMotion ? 0.5 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+            LinearGradient(stops: [.init(color: .clear, location: max(0, phase - 0.25)),
+                                   .init(color: StudioDusk.accent.opacity(0.22), location: phase),
+                                   .init(color: .clear, location: min(1, phase + 0.25))],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .background(Color.black.opacity(0.18))
         }
-        .frame(width: canvas.width, height: canvas.height)
-    }
-
-    private var imageControls: some View {
-        HStack(spacing: 14) {
-            zoomPill.padding(4).darkGlass(Capsule(), opacity: 0.74)
-            HStack(spacing: 3) {
-                StudioGhostPill("doc.on.doc", help: "Copiar a imagem") { state.copyCurrentToClipboard() }
-                StudioGhostPill("square.and.arrow.down", help: "Salvar PNG") { state.saveCurrentPNG() }
-                if let version = state.selectedVersion {
-                    StudioGhostPill("rectangle.portrait.and.arrow.right", help: "Destacar imagem na mesa") {
-                        version.showOnDesktop(scale: metrics)
-                    }
-                }
-                StudioGhostPill("pin", help: "Fixar na tela") { state.pinCurrentToScreen() }
-                StudioGhostPill("dot.radiowaves.left.and.right", help: "Mandar ao Radar") { state.sendCurrentToRadar() }
-            }
-            .padding(4).darkGlass(Capsule(), opacity: 0.74)
-        }
-        .fixedSize()
-    }
-
-    private var zoomPill: some View {
-        HStack(spacing: 0) {
-            Button { state.zoomOut() } label: { Image(systemName: "minus").frame(width: 28, height: 28) }
-                .help("Diminuir")
-            Button { state.zoomToFit() } label: {
-                Text("\(Int((state.zoom * 100).rounded()))%").font(.system(size: 13, weight: .medium, design: .monospaced))
-                    .frame(minWidth: 40, minHeight: 28)
-            }
-            .help("Ajustar à tela")
-            Button { state.zoomIn() } label: { Image(systemName: "plus").frame(width: 28, height: 28) }
-                .help("Aumentar")
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 13, weight: .bold))
-        .foregroundStyle(Darkroom.muted)
-        .padding(.horizontal, 3)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Zoom \(Int((state.zoom * 100).rounded()))%")
-    }
-
-    /// The average color of the left and right halves of a picture, a little brighter, for the halo.
-    static func ambientTones(_ data: Data) -> [Color] {
-        if let cached = toneCache.object(forKey: data as NSData) as? [NSColor] { return cached.map(Color.init(nsColor:)) }
-        var pixels = [UInt8](repeating: 0, count: 8)
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                                                         kCGImageSourceThumbnailMaxPixelSize: 64] as CFDictionary),
-              let context = CGContext(data: &pixels, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
-                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return [Darkroom.violet, Darkroom.violet] }
-        context.interpolationQuality = .medium
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 1))
-        let colors = (0..<2).map { index -> NSColor in
-            let base = NSColor(red: CGFloat(pixels[index * 4]) / 255, green: CGFloat(pixels[index * 4 + 1]) / 255,
-                               blue: CGFloat(pixels[index * 4 + 2]) / 255, alpha: 1)
-            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
-            base.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-            return NSColor(hue: hue, saturation: min(1, saturation * 1.4 + 0.1), brightness: max(0.55, brightness), alpha: 1)
-        }
-        toneCache.setObject(colors as NSArray, forKey: data as NSData)
-        return colors.map(Color.init(nsColor:))
-    }
-
-    nonisolated(unsafe) private static let toneCache = NSCache<NSData, NSArray>()
-
-    static func aspect(_ image: NSImage) -> CGFloat {
-        let size = ImageStudioStage.pixelSize(image)
-        return size.height > 0 ? size.width / size.height : 1.6
-    }
-}
-
-/// The hero picture: zoom, the before/after curtain and the glowing coral mask brush.
-struct ImageStudioHero: View {
-    @Bindable var state: ChatImageStudioState
-    @State private var imageOriginX: CGFloat = 0
-    let image: NSImage?
-    let size: CGSize
-
-    var body: some View {
-        let shown = CGSize(width: size.width * state.zoom, height: size.height * state.zoom)
-        ScrollView([.horizontal, .vertical], showsIndicators: state.zoom > 1) {
-            ImageStudioStage(state: state, image: image, size: shown)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("studioHero")).minX } action: { imageOriginX = $0 }
-                .frame(minWidth: size.width, minHeight: size.height)
-        }
-        .coordinateSpace(name: "studioHero")
-        .scrollDisabled(state.zoom <= 1 || state.isMaskBrushActive)
-        .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.7), radius: 30, y: 14)
-        .overlay(alignment: .topLeading) { labels }
-        .overlay(alignment: .top) {
-            if state.canCompare {
-                let x = state.isComparingBeforeAfter ? imageOriginX + shown.width * state.splitPosition : size.width / 2
-                StudioGhostPill("rectangle.split.2x1", title: "Antes / Depois", help: "Comparar com a versão anterior",
-                                isOn: state.isComparingBeforeAfter) { state.isComparingBeforeAfter.toggle() }
-                    .darkGlass(Capsule())
-                    .offset(x: max(40, min(size.width - 40, x)) - size.width / 2, y: -38)
-            }
-        }
-    }
-
-    @ViewBuilder private var labels: some View {
-        if let version = state.selectedVersion {
-            HStack {
-                if state.isComparingBeforeAfter, let before = state.compareVersion {
-                    tag(before.label)
-                    Spacer(minLength: 8)
-                    tag(Self.title(version, lens: state.lens))
-                } else {
-                    tag(version.isOriginal ? version.label : Self.title(version, lens: state.lens))
-                    Spacer(minLength: 8)
-                }
-            }
-            .padding(12)
-            .allowsHitTesting(false)
-        }
-    }
-
-    static func title(_ version: ImageStudioVersion, lens: ImageStudioLens) -> String {
-        guard !version.isOriginal else { return version.label }
-        let model = MiniBoxImageModel.catalog.first { $0.displayName == version.modelDisplayName }
-        let name = model.map(ImageStudioCatalog.dialName) ?? version.modelDisplayName
-        return lens == .auto ? "\(version.label) · \(name)" : "\(name) · \(lens.title)"
-    }
-
-    private func tag(_ text: String) -> some View {
-        Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(Darkroom.ink).lineLimit(1)
-            .padding(.horizontal, 10).frame(height: 24)
-            .background(Color.black.opacity(0.62), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
-    }
-}
-
-/// The picture at its shown size, with the curtain and the mask. Points go to the state in 0...1 image space.
-struct ImageStudioStage: View {
-    @Bindable var state: ChatImageStudioState
-    let image: NSImage?
-    let size: CGSize
-    @State private var isDraggingStroke = false
-
-    var body: some View {
-        ZStack {
-            if let image {
-                Image(nsImage: image).resizable().interpolation(.high).antialiased(true)
-                    .frame(width: size.width, height: size.height)
-                if state.isComparingBeforeAfter, let before = state.compareVersion.flatMap({ NSImage(data: $0.imageData) }) {
-                    curtain(before: before)
-                }
-                maskOverlay
-            } else {
-                VStack(spacing: 8) {
-                    Image(systemName: "photo").font(.system(size: 28, weight: .light)).foregroundStyle(Darkroom.faint)
-                    Text("Sem imagem").font(.system(size: 12)).foregroundStyle(Darkroom.muted)
-                }
-            }
-        }
-        .frame(width: size.width, height: size.height)
-    }
-
-    private func curtain(before: NSImage) -> some View {
-        let x = size.width * state.splitPosition
-        return ZStack(alignment: .topLeading) {
-            Image(nsImage: before).resizable().interpolation(.high)
-                .frame(width: size.width, height: size.height)
-                .mask(alignment: .leading) { Rectangle().frame(width: x) }
-            // Luminous razor line.
-            Rectangle().fill(Color.white.opacity(0.95)).frame(width: 1, height: size.height)
-                .shadow(color: .white.opacity(0.9), radius: 4).shadow(color: Darkroom.violet.opacity(0.5), radius: 10)
-                .offset(x: x - 0.5)
-            // Circular glass handle.
-            Circle().fill(.ultraThinMaterial)
-                .overlay(Circle().fill(Color.white.opacity(0.14)))
-                .overlay(Circle().strokeBorder(Darkroom.rim, lineWidth: 1))
-                .overlay(Image(systemName: "arrow.left.and.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Darkroom.ink))
-                .frame(width: 30, height: 30)
-                .shadow(color: .black.opacity(0.45), radius: 6)
-                .offset(x: x - 15, y: size.height / 2 - 15)
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .allowsHitTesting(!state.isMaskBrushActive)
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-            state.splitPosition = ChatImageStudioState.clampSplit(value.location.x / max(1, size.width))
-        })
-        .accessibilityElement()
-        .accessibilityLabel("Antes e depois")
-        .accessibilityValue("\(Int(state.splitPosition * 100))%")
-        .accessibilityAdjustableAction { direction in
-            state.splitPosition += direction == .increment ? 0.05 : -0.05
-        }
-    }
-
-    private var maskOverlay: some View {
-        let strokes = state.maskStrokes
-        let radii = state.maskStrokeWidths
-        return Canvas { context, canvasSize in
-            // A soft coral glow under a brighter core, so the mask reads as light on the photo.
-            var glow = context
-            glow.addFilter(.blur(radius: 9))
-            for pass in 0..<2 {
-                let ctx = pass == 0 ? glow : context
-                let color = pass == 0 ? Darkroom.coral.opacity(0.75) : Darkroom.coral.opacity(0.5)
-                for (index, stroke) in strokes.enumerated() where !stroke.isEmpty {
-                    let radius = max(1, (index < radii.count ? radii[index] : 0.02) * canvasSize.width)
-                    let points = stroke.map { CGPoint(x: $0.x * canvasSize.width, y: $0.y * canvasSize.height) }
-                    var path = Path()
-                    if points.count == 1 {
-                        path.addEllipse(in: CGRect(x: points[0].x - radius, y: points[0].y - radius, width: radius * 2, height: radius * 2))
-                        ctx.fill(path, with: .color(color))
-                    } else {
-                        path.addLines(points)
-                        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: radius * 2, lineCap: .round, lineJoin: .round))
-                    }
-                }
-            }
-        }
-        .frame(width: size.width, height: size.height)
-        .blendMode(.screen)
-        .allowsHitTesting(state.isMaskBrushActive)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-            let point = CGPoint(x: value.location.x / max(1, size.width), y: value.location.y / max(1, size.height))
-            if !isDraggingStroke {
-                isDraggingStroke = true
-                state.beginMaskStroke(at: point, imageWidth: size.width)
-            } else {
-                state.continueMaskStroke(to: point)
-            }
-        }.onEnded { _ in isDraggingStroke = false }, including: state.isMaskBrushActive ? .all : .none)
-        .onContinuousHover { phase in
-            guard state.isMaskBrushActive else { return }
-            switch phase {
-            case .active: NSCursor.crosshair.set()
-            case .ended: NSCursor.arrow.set()
-            }
-        }
-    }
-
-    static func pixelSize(_ image: NSImage) -> CGSize {
-        if let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
-            return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
-        }
-        return image.size
-    }
-
-    static func fit(_ size: CGSize, in box: CGSize) -> CGSize {
-        guard size.width > 0, size.height > 0 else { return box }
-        let scale = min(box.width / size.width, box.height / size.height)
-        return CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
-    }
-}
-
-/// One branched generation floating beside the hero. A click promotes it to the centre.
-private extension ImageStudioVersion {
-    @MainActor func showOnDesktop(scale: MiniBoxScaleMetrics) {
-        guard let image = NSImage(data: imageData) else { return }
-        MiniBoxDesktopCard.show(id: id, key: "minibox.prism.imageFrame", title: label + " · " + modelDisplayName, scale: scale) {
-            Image(nsImage: image).resizable().scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-    }
-}
-
-private struct BranchArtboard: View {
-    @Environment(\.miniboxScale) private var metrics
-    let version: ImageStudioVersion
-    let image: NSImage?
-    let size: CGSize
-    let onPromote: () -> Void
-    let onCompare: () -> Void
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: onPromote) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Darkroom.glass)
-                if let image { Image(nsImage: image).resizable().interpolation(.medium).scaledToFill() }
-            }
-            .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(isHovering ? Color.white.opacity(0.5) : Color.white.opacity(0.14), lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.6), radius: 20, y: 10)
-            .overlay(alignment: .topLeading) {
-                Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(Darkroom.ink).lineLimit(1)
-                    .padding(.horizontal, 10).frame(height: 24)
-                    .background(Color.black.opacity(0.66), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
-                    .offset(x: 8, y: -10)
-            }
-            .scaleEffect(isHovering ? 1.025 : 1)
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isHovering)
-        .overlay(alignment: .topTrailing) {
-            StudioGhostPill("rectangle.portrait.and.arrow.right", help: "Destacar versão na mesa") {
-                version.showOnDesktop(scale: metrics)
-            }.darkGlass(Circle()).padding(5)
-        }
-        .help("\(name): clique para trazer ao centro e ramificar dali")
-        .accessibilityLabel("Ramo \(name)")
-        .contextMenu {
-            Button("Trazer ao centro", action: onPromote)
-            Button("Comparar com o centro", action: onCompare)
-        }
-    }
-
-    private var name: String {
-        guard !version.isOriginal else { return version.label }
-        return MiniBoxImageModel.catalog.first { $0.displayName == version.modelDisplayName }.map(ImageStudioCatalog.dialName)
-            ?? version.modelDisplayName
-    }
-}
-
-// MARK: - Contact sheet
-
-/// The 2×2 contact sheet of the original and the newest edits, for one-click switching.
-struct ImageStudioContactSheet: View {
-    @Bindable var state: ChatImageStudioState
-    static let thumb = CGSize(width: 96, height: 62)
-
-    var body: some View {
-        let items = state.contactSheetVersions
-        let column = GridItem(.fixed(Self.thumb.width), spacing: 6)
-        LazyVGrid(columns: Array(repeating: column, count: min(items.count, 2)), spacing: 6) {
-            ForEach(items) { version in
-                ContactThumb(version: version, isSelected: version.id == state.selectedVersion?.id,
-                             isCompare: state.isComparingBeforeAfter && version.id == state.compareVersion?.id) {
-                    state.select(version.id)
-                }
-            }
-        }
-        .padding(8)
-        .fixedSize()
-        .darkGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), opacity: 0.84)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Folha de contato")
-    }
-}
-
-private struct ContactThumb: View {
-    let version: ImageStudioVersion
-    let isSelected: Bool
-    let isCompare: Bool
-    let action: () -> Void
-
-    var body: some View {
-        let image = NSImage(data: version.imageData)
-        return Button(action: action) {
-            ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Darkroom.glass)
-                if let image { Image(nsImage: image).resizable().interpolation(.medium).scaledToFill() }
-                Text(version.label).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Darkroom.ink)
-                    .padding(.horizontal, 5).frame(height: 15)
-                    .background(Color.black.opacity(0.66), in: Capsule())
-                    .padding(4)
-            }
-            .frame(width: ImageStudioContactSheet.thumb.width, height: ImageStudioContactSheet.thumb.height)
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(isSelected ? Color.white.opacity(0.95) : isCompare ? Color.white.opacity(0.4) : Color.white.opacity(0.08),
-                              lineWidth: isSelected ? 2 : 0.75))
-        }
-        .buttonStyle(.plain)
-        .help(version.prompt ?? version.modelDisplayName)
-        .accessibilityLabel(version.label)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-// MARK: - Cinema dial
-
-/// The sculptural dark-glass dial on the right edge: Lente, Luz and Motor, each one click away.
-struct ImageStudioCinemaDial: View {
-    enum Segment: String, CaseIterable, Identifiable {
-        case lens, light, engine
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .lens: "Lente"
-            case .light: "Luz"
-            case .engine: "Motor"
-            }
-        }
-        /// Where the segment points on the dial, in degrees from 3 o'clock, clockwise.
-        var angle: Double {
-            switch self {
-            case .lens: -46
-            case .light: 0
-            case .engine: 46
-            }
-        }
-    }
-
-    @Bindable var state: ChatImageStudioState
-    let diameter: CGFloat
-    var onConfigure: () -> Void
-    @State private var isOpen = true
-    @State private var picking: Segment?
-    nonisolated static let labelWidth: CGFloat = 100
-
-    nonisolated static func diameter(for width: CGFloat) -> CGFloat {
-        min(132, max(108, (width * 0.175).rounded() - labelWidth - 28))
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ZStack {
-                if isOpen { ring.transition(.scale(scale: 0.6).combined(with: .opacity)) }
-                knob
-            }
-            .frame(width: diameter, height: diameter)
-            if isOpen {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Segment.allCases) { segment in
-                        label(segment).frame(height: 46, alignment: .leading)
-                    }
-                }
-                .frame(width: Self.labelWidth, alignment: .leading)
-                .transition(.opacity)
-            }
-        }
-        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: isOpen)
-    }
-
-    private var ring: some View {
-        let radius = diameter / 2
-        return ZStack {
-            Circle().fill(RadialGradient(colors: [Color(white: 0.13), Color(white: 0.05)], center: .center, startRadius: 4, endRadius: radius))
-                .overlay(Circle().fill(.ultraThinMaterial).opacity(0.25))
-                .overlay(Circle().strokeBorder(Darkroom.rim, lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.65), radius: 22, y: 10)
-            Canvas { context, size in
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                for tick in 0..<60 {
-                    let angle = Double(tick) / 60 * 2 * .pi
-                    let inner = radius - (tick % 5 == 0 ? 12 : 9)
-                    var path = Path()
-                    path.move(to: CGPoint(x: center.x + cos(angle) * inner, y: center.y + sin(angle) * inner))
-                    path.addLine(to: CGPoint(x: center.x + cos(angle) * (radius - 6), y: center.y + sin(angle) * (radius - 6)))
-                    context.stroke(path, with: .color(.white.opacity(tick % 5 == 0 ? 0.32 : 0.14)), lineWidth: 1)
-                }
-                for segment in Segment.allCases {
-                    let angle = segment.angle * .pi / 180
-                    let on = picking == segment
-                    var arc = Path()
-                    arc.addArc(center: center, radius: radius - 18, startAngle: .degrees(segment.angle - 14), endAngle: .degrees(segment.angle + 14),
-                               clockwise: false)
-                    context.stroke(arc, with: .color(.white.opacity(on ? 0.75 : 0.28)), style: StrokeStyle(lineWidth: on ? 2.5 : 1.5, lineCap: .round))
-                    var marker = Path()
-                    marker.move(to: CGPoint(x: center.x + cos(angle) * (radius - 24), y: center.y + sin(angle) * (radius - 24)))
-                    marker.addLine(to: CGPoint(x: center.x + cos(angle) * (radius - 4), y: center.y + sin(angle) * (radius - 4)))
-                    context.stroke(marker, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    // Leader line from the rim to the label column.
-                    var leader = Path()
-                    let rim = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
-                    let labelY = center.y + CGFloat(Segment.allCases.firstIndex(of: segment)! - 1) * size.height / 3
-                    leader.move(to: rim)
-                    leader.addLine(to: CGPoint(x: size.width + 8, y: labelY))
-                    context.stroke(leader, with: .color(.white.opacity(0.3)), lineWidth: 0.75)
-                }
-            }
-            .allowsHitTesting(false)
-            // The three arcs are buttons too.
-            ForEach(Segment.allCases) { segment in
-                let angle = segment.angle * .pi / 180
-                Button { picking = segment } label: { Circle().fill(Color.white.opacity(0.001)).frame(width: 34, height: 34) }
-                    .buttonStyle(.plain)
-                    .offset(x: cos(angle) * (radius - 18), y: sin(angle) * (radius - 18))
-                    .help(segment.title)
-                    .accessibilityLabel(segment.title)
-            }
-        }
-    }
-
-    private var knob: some View {
-        Button { isOpen.toggle(); picking = nil } label: {
-            ZStack {
-                Circle().fill(LinearGradient(colors: [Color(white: 0.20), Color(white: 0.07)], startPoint: .top, endPoint: .bottom))
-                Circle().strokeBorder(Darkroom.rim, lineWidth: 0.75)
-                Circle().fill(RadialGradient(colors: [Color(white: 0.11), Color(white: 0.04)], center: .center, startRadius: 1, endRadius: 22))
-                    .padding(9)
-                if !isOpen {
-                    Image(systemName: "camera.aperture").font(.system(size: 15, weight: .medium)).foregroundStyle(Darkroom.muted)
-                }
-            }
-            .frame(width: isOpen ? diameter * 0.47 : 46, height: isOpen ? diameter * 0.47 : 46)
-            .shadow(color: .black.opacity(0.6), radius: 8, y: 4)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(isOpen ? "Recolher o dial de cinema" : "Abrir o dial de cinema: lente, luz e motor")
-        .accessibilityLabel("Dial de cinema")
-    }
-
-    private func label(_ segment: Segment) -> some View {
-        Button { picking = picking == segment ? nil : segment } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(segment.title).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Darkroom.faint)
-                HStack(spacing: 5) {
-                    if segment == .engine {
-                        Circle().fill(state.isConfigured(state.selectedModel.provider) ? Darkroom.green : Darkroom.amber).frame(width: 6, height: 6)
-                    }
-                    Text(value(segment)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Darkroom.ink)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.leading, 12)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(segment.title): \(value(segment))")
-        .popover(isPresented: Binding(get: { picking == segment }, set: { if !$0, picking == segment { picking = nil } }),
-                 arrowEdge: .leading) {
-            options(segment)
-        }
-    }
-
-    private func value(_ segment: Segment) -> String {
-        switch segment {
-        case .lens: state.lens.title
-        case .light: state.light.title
-        case .engine: ImageStudioCatalog.dialName(state.selectedModel)
-        }
-    }
-
-    @ViewBuilder private func options(_ segment: Segment) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            switch segment {
-            case .lens:
-                ForEach(ImageStudioLens.allCases) { lens in
-                    DialOption(title: lens.title, detail: lens.direction, isOn: state.lens == lens) { state.lens = lens; picking = nil }
-                }
-            case .light:
-                ForEach(ImageStudioLight.allCases) { light in
-                    DialOption(title: light.title, detail: light.direction, isOn: state.light == light) { state.light = light; picking = nil }
-                }
-            case .engine:
-                ForEach(ImageStudioCatalog.dialModels) { model in
-                    let ready = state.isConfigured(model.provider)
-                    HStack(spacing: 6) {
-                        Circle().fill(ready ? Darkroom.green : Darkroom.amber).frame(width: 6, height: 6)
-                        DialOption(title: ImageStudioCatalog.dialName(model), isOn: state.selectedModelID == model.id) {
-                            state.selectModel(model)
-                            picking = nil
-                        }
-                        if !ready {
-                            Button("Configurar") {
-                                picking = nil
-                                onConfigure()
-                            }
-                            .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Darkroom.violet)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(8)
-        .frame(width: segment == .engine ? 280 : 250)
-        .background(Darkroom.glass)
-    }
-}
-
-private struct DialOption: View {
-    let title: String
-    var detail: String?
-    let isOn: Bool
-    let action: () -> Void
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).opacity(isOn ? 1 : 0)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 12, weight: isOn ? .semibold : .medium)).foregroundStyle(Darkroom.ink)
-                    if let detail { Text(detail).font(.system(size: 10.5)).foregroundStyle(Darkroom.faint).lineLimit(2) }
-                }
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(Darkroom.ink)
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(isHovering ? Color.white.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-// MARK: - Small parts
-
-/// A ghost pill of the floating header: no box until hover, a soft glass fill when on.
-private struct StudioGhostPill: View {
-    let symbol: String
-    let title: String?
-    let help: String
-    var isOn = false
-    let action: () -> Void
-    @State private var isHovering = false
-
-    init(_ symbol: String, title: String? = nil, help: String, isOn: Bool = false, action: @escaping () -> Void) {
-        self.symbol = symbol
-        self.title = title
-        self.help = help
-        self.isOn = isOn
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
-                if let title { Text(title).font(.system(size: 11.5, weight: .medium)).lineLimit(1) }
-            }
-            .fixedSize()
-            .foregroundStyle(isOn || isHovering ? Darkroom.ink : Darkroom.muted)
-            .padding(.horizontal, title == nil ? 0 : 10)
-            .frame(minWidth: 32, minHeight: 32)
-            .background(isOn ? Color.white.opacity(0.10) : isHovering ? Darkroom.ghostHover : Color.clear, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help(help).accessibilityLabel(title ?? help)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .onHover { isHovering = $0 }
-    }
-}
-
-private struct CapsuleIconButton: View {
-    let symbol: String
-    let help: String
-    let color: Color
-    var isOn = false
-    let action: () -> Void
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(isOn ? color : isHovering ? Darkroom.ink : Darkroom.muted)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(isOn ? color.opacity(0.2) : isHovering ? Darkroom.ghostHover : Darkroom.ghost))
-                .overlay(Circle().strokeBorder(isOn ? color.opacity(0.55) : .clear, lineWidth: 0.75))
-                .shadow(color: isOn ? color.opacity(0.5) : .clear, radius: 6)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .onHover { isHovering = $0 }
-    }
-}
-
-private struct StudioPresetChip: View {
-    let preset: ImageStudioPreset
-    let isDisabled: Bool
-    let action: () -> Void
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: preset.symbol).font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(preset.target == .chatHTML ? Darkroom.green : Darkroom.violet)
-                Text(preset.title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(isHovering ? Darkroom.ink : Darkroom.muted)
-                    .lineLimit(1)
-            }
-            .fixedSize()
-            .padding(.horizontal, 10).frame(height: 26)
-            .background(Color.white.opacity(isHovering ? 0.09 : 0.04), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled).opacity(isDisabled ? 0.5 : 1)
-        .help(preset.target == .chatHTML ? "Pede ao Chat uma página HTML ao vivo" : preset.prompt)
-        .onHover { isHovering = $0 }
+        .clipShape(RoundedRectangle(cornerRadius: StudioDusk.cardRadius + 2, style: .continuous))
+        .allowsHitTesting(false)
     }
 }

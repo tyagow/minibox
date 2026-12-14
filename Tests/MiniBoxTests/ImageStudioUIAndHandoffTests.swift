@@ -68,12 +68,19 @@ private struct StudioContext {
     let suiteName: String
     let defaults: UserDefaults
     let store: MiniBoxImageProviderStore
+    /// Each test writes its versions into its own temporary library, never the user's Pictures.
+    let library: ImageStudioLibrary
 
     init(env: [String: String] = [:]) {
         suiteName = "minibox.test.imageStudio.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)!
         store = MiniBoxImageProviderStore(defaults: defaults, secretStorage: InMemoryMiniBoxImageSecretStorage(),
                                           environmentProvider: { env })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.estudio.\(UUID().uuidString)", isDirectory: true)
+        library = ImageStudioLibrary(root: root) { url in
+            try FileManager.default.removeItem(at: url)
+            return nil
+        }
     }
 
     func state(transport: StudioMockTransport? = nil, sleep: (@Sendable (Duration) async throws -> Void)? = nil) -> ChatImageStudioState {
@@ -83,10 +90,13 @@ private struct StudioContext {
             pollTimeout: .seconds(120),
             sleep: sleep ?? { _ in }
         )
-        return ChatImageStudioState(store: store, engine: engine, defaults: defaults)
+        return ChatImageStudioState(store: store, engine: engine, defaults: defaults, library: library)
     }
 
-    func tearDown() { defaults.removePersistentDomain(forName: suiteName) }
+    func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: library.root)
+    }
 }
 
 @MainActor private func ephemeralSession(image: Data? = nil) -> PrismCardSession {
@@ -300,7 +310,8 @@ struct ImageStudioVersionTests {
         #expect(state.versions.map(\.label) == ["Original", "v1", "v2"])
         #expect(v2.parentVersionID == v1.id)
         #expect(state.selectedVersionID == v2.id)
-        #expect(state.isComparingBeforeAfter)
+        #expect(!state.isComparingBeforeAfter, "the new picture shows alone")
+        #expect(state.canCompare)
         #expect(state.compareVersion?.id == v1.id)
         #expect(v2.provider == .gemini && v2.modelDisplayName == "Gemini 3 Pro Image")
 
@@ -414,7 +425,7 @@ struct ImageStudioEngineFlowTests {
         let v1 = try #require(state.selectedVersion)
         #expect(v1.label == "v1" && v1.imageData == output && v1.provider == .gemini)
         #expect(v1.parentVersionID == state.original?.id)
-        #expect(state.isComparingBeforeAfter)
+        #expect(!state.isComparingBeforeAfter && state.canCompare)
         #expect(!state.hasMask)
 
         // The request carried the prompt, the source picture and the mask.
@@ -529,7 +540,7 @@ struct ImageStudioEngineFlowTests {
 
 // MARK: - Direction A + D logic
 
-@Suite("Image Studio · Spatial darkroom logic")
+@Suite("Image Studio · Direction and versions")
 @MainActor
 struct ImageStudioSpatialDarkroomTests {
     @Test("4:5 is a real aspect case, offered in the Studio and sent to OpenAI as portrait")
@@ -627,44 +638,6 @@ struct ImageStudioSpatialDarkroomTests {
         #expect(state.contactSheetVersions.map(\.label) == ["Original", "v2", "v3", "v4"])
     }
 
-    @Test("Spatial layout: hero alone when narrow or branchless, branches to its right with forward threads when wide")
-    func spatialLayout() {
-        let canvas = CGSize(width: 1440, height: 856)
-        let alone = ImageStudioSpatialLayout.make(canvas: canvas, heroAspect: 1.6, branchAspects: [])
-        #expect(alone.branches.isEmpty)
-        #expect(alone.hero.maxX == canvas.width - ImageStudioSpatialLayout.dialReserve(canvas.width))
-        #expect(alone.hero.height == canvas.height - ImageStudioSpatialLayout.insets.top - ImageStudioSpatialLayout.insets.bottom)
-        #expect(alone.hero.minY >= ImageStudioSpatialLayout.insets.top)
-        #expect(alone.hero.maxY <= canvas.height - ImageStudioSpatialLayout.insets.bottom)
-        #expect(abs(alone.hero.width / alone.hero.height - 1.6) < 0.02)
-
-        let wide = ImageStudioSpatialLayout.make(canvas: canvas, heroAspect: 1.6, branchAspects: [1.6, 1.6, 1.6])
-        #expect(wide.branches.count == 3)
-        for branch in wide.branches {
-            #expect(branch.minX > wide.hero.maxX + 40)
-            #expect(branch.maxX <= canvas.width - ImageStudioSpatialLayout.dialReserve(canvas.width))
-            #expect(branch.minY >= 0 && branch.maxY <= canvas.height)
-            let thread = ImageStudioSpatialLayout.thread(from: wide.hero, to: branch).boundingRect
-            #expect(thread.minX >= wide.hero.maxX - 0.5 && thread.maxX <= branch.minX + 0.5)
-        }
-        // Each branch steps down the lane.
-        #expect(zip(wide.branches, wide.branches.dropFirst()).allSatisfy { $0.minY < $1.minY })
-
-        let narrow = ImageStudioSpatialLayout.make(canvas: CGSize(width: 1000, height: 640), heroAspect: 1.6, branchAspects: [1.6])
-        #expect(narrow.branches.isEmpty)
-        #expect(narrow.hero.maxX <= 1000 - ImageStudioSpatialLayout.dialReserve(1000))
-    }
-
-    @Test("Darkroom text and the white Criar pill pass R18 contrast on OLED black and dark glass")
-    func darkroomContrast() {
-        #expect(Darkroom.oledSRGB.hex == "#050507")
-        for text in [Darkroom.inkSRGB, Darkroom.mutedSRGB, Darkroom.faintSRGB] {
-            #expect(MiniBoxTheme.wcagContrastRatio(text, Darkroom.oledSRGB) >= 4.5)
-            #expect(MiniBoxTheme.wcagContrastRatio(text, Darkroom.glassSRGB) >= 4.5)
-        }
-        #expect(MiniBoxTheme.wcagContrastRatio(Darkroom.createInkSRGB, Darkroom.createFillSRGB) >= 5.3)
-    }
-
     @Test("A Chat / HTML preset opens the drawer state")
     func drawerState() {
         let ctx = StudioContext()
@@ -737,7 +710,7 @@ private enum StudioScene {
 @Suite("Image Studio · Render")
 @MainActor
 struct ImageStudioRenderTests {
-    @Test("Direction A + D renders at 1440×900: OLED canvas, hero, branches, dial, contact sheet, one capsule")
+    @Test("The studio renders at 1440×900: dusk sky, library, picture, tool rail, versions, composer")
     func renderStudio() async throws {
         _ = NSApplication.shared
         let ctx = StudioContext(env: ["HIGGSFIELD_API_KEY_ID": "k", "HIGGSFIELD_API_KEY_SECRET": "s"])
@@ -773,13 +746,19 @@ struct ImageStudioRenderTests {
         let rep = try await Self.render(view, size: size)
         #expect(rep.pixelsWide >= 1440 && rep.pixelsHigh >= 900)
 
-        // Pure OLED canvas in the top-right corner (between header and dial), and the hero shows the picture.
-        let corner = try #require(rep.colorAt(x: rep.pixelsWide - 12, y: 12)?.usingColorSpace(.sRGB))
-        #expect(corner.brightnessComponent < 0.06)
-        let layout = ImageStudioSpatialLayout.make(canvas: size, heroAspect: 1.6, branchAspects: [1.6, 1.6, 1.6])
+        // The dusk sky shows in the top-right corner: dark, blue over red, never OLED black or a gray box.
+        let corner = try #require(rep.colorAt(x: rep.pixelsWide - 6, y: 6)?.usingColorSpace(.sRGB))
+        #expect(corner.brightnessComponent > 0.1 && corner.brightnessComponent < 0.4)
+        #expect(corner.blueComponent > corner.redComponent)
+        // The library takes the left column; the picture sits in the canvas beside it.
+        let column = ImageStudioSidebarMetrics.clamp(state.sidebarWidth, available: size.width) + ImageStudioSidebarMetrics.inset
+        let layout = ImageStudioCanvasLayout.make(canvas: CGSize(width: size.width - column, height: size.height), imageAspect: 1.6,
+                                                  showsRail: true, showsStrip: true)
         let scale = CGFloat(rep.pixelsWide) / size.width
-        let heroPoint = try #require(rep.colorAt(x: Int(layout.hero.minX * scale + 20 * scale), y: Int(layout.hero.minY * scale + layout.hero.height * scale * 0.2)))
+        let heroPoint = try #require(rep.colorAt(x: Int((column + layout.hero.minX + 20) * scale),
+                                                 y: Int((layout.hero.minY + layout.hero.height * 0.2) * scale)))
         #expect(heroPoint.brightnessComponent > 0.25)
+        #expect(ctx.library.items.count == 4, "the original and three versions are in the library")
 
         if let dir = ProcessInfo.processInfo.environment["MINIBOX_PREVIEW_DIR"], !dir.isEmpty {
             let folder = URL(fileURLWithPath: dir, isDirectory: true)
