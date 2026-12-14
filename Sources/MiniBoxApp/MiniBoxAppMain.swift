@@ -1,4 +1,5 @@
 import AppKit
+import DiskSweepTool
 import MiniBoxCatalog
 import MiniBoxCore
 import PrismTool
@@ -79,6 +80,13 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         }
         (registry.app(withID: "snapshot") as? SnapShotMiniApp)?.onOpenGallery = { [weak self] in self?.main.show(.snapshot) }
         (registry.app(withID: "prism") as? PrismMiniApp)?.onOpenMainWindow = { [weak self] in self?.main.show(.chat) }
+        if let diskSweep = registry.app(withID: "disk-sweep") as? DiskSweepMiniApp {
+            diskSweep.onOpenMainWindow = { [weak self, weak diskSweep] in
+                guard let self, let diskSweep, let view = diskSweep.makeMainView() else { return }
+                self.showWindow(diskSweep.id, title: diskSweep.name, size: NSSize(width: 820, height: 680), view: view)
+            }
+            diskSweep.startBackgroundMonitor()
+        }
         (registry.app(withID: "prism") as? PrismMiniApp)?.latestCaptureForStudio = { [weak self] in
             (self?.registry.app(withID: "snapshot") as? SnapShotMiniApp)?.latestStudioHandoff()
         }
