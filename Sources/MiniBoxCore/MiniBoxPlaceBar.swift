@@ -138,7 +138,7 @@ public struct MiniBoxBarButton: View {
         if isGhost { return isHovering ? MiniBoxTheme.Obsidian.hover : .clear }
         return .white.opacity(isHovering ? 0.11 : 0.07)
     }
-    private var iconSize: CGFloat { metrics.icon(showsTitle ? 13 : isGlass ? 14 : 15) }
+    private var iconSize: CGFloat { metrics.icon(showsTitle ? 13 : isGlass ? 16 : 15) }
 
     /// The color of an idle icon-only tool: faint on the glass shell, muted alone. Both pass 4.5:1 on their floor.
     nonisolated static func ghostInk(isGlass: Bool) -> MiniBoxTheme.SRGB {
@@ -178,7 +178,7 @@ public struct MiniBoxBarButton: View {
     }
 
     private var side: CGFloat {
-        isIconOnly ? (metrics.density.factor > 1 ? 32 : 28) : metrics.controlHeight(32)
+        isIconOnly ? (isGlass ? max(32, metrics.controlHeight(30)) : metrics.density.factor > 1 ? 32 : 28) : metrics.controlHeight(32)
     }
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)

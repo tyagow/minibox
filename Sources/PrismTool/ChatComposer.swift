@@ -231,7 +231,6 @@ extension ChatView {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: session.chatMode)
         }
-        .frame(maxWidth: isGlassShell ? MiniBoxTheme.GlassShell.composerWidth : .infinity)
         .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, 14)

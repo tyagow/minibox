@@ -45,7 +45,7 @@ struct ChatView: View {
     var sessionStore: PrismSessionStore { PrismSessionStore.shared }
     var isEmptyQuickChat: Bool { session.turns.isEmpty && !session.hasSource }
     /// Long lines are hard to follow, so the text column stops growing.
-    var readingWidth: CGFloat { 690 * metrics.text }
+    var readingWidth: CGFloat { isGlassShell ? .infinity : 690 * metrics.text }
 
     var listWidth: CGFloat { (150 + 96 * metrics.text).rounded() }
     private var needsArtifactSpace: Bool { session.studioID != nil }

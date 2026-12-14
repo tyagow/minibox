@@ -39,7 +39,10 @@ struct MainWindowView<SettingsPage: View>: View {
             .environment(\.miniboxIsGlassShell, true)
         }
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: place)
-        .background { MainGlassBackdrop() }
+        .background {
+            if place == .studio || place == .replay { MainGlassPalette.darkroom }
+            else { MainGlassBackdrop() }
+        }
         .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.GlassShell.windowRadius, style: .continuous))
         .overlay { MainGlassEdge().allowsHitTesting(false) }
         .environment(\.colorScheme, .dark)
@@ -119,10 +122,20 @@ enum MainGlassPalette {
 struct MainGlassBackdrop: View {
     @Environment(\.mainGlassNativeBlur) private var nativeBlur
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
+        if reduceTransparency {
+            MiniBoxTheme.Obsidian.canvas.ignoresSafeArea()
+        } else {
+            glass
+        }
+    }
+
+    private var glass: some View {
         ZStack {
             // An offscreen preview cannot sample the desktop, so it draws its own blurred desktop under the tint instead.
-            if nativeBlur { GlassVibrancy(material: .hudWindow) }
+            if nativeBlur { GlassVibrancy() }
             MiniBoxTheme.GlassShell.tint
             MiniBoxTheme.GlassShell.sheen
         }
@@ -142,18 +155,19 @@ struct MainGlassEdge: View {
 }
 
 struct GlassVibrancy: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .hudWindow
-
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = material
+        // A dark HUD material obscures the wallpaper even with a clear SwiftUI overlay.
+        view.material = .titlebar
+        view.appearance = NSAppearance(named: .aqua)
+        view.alphaValue = 0.14
         view.blendingMode = .behindWindow
         view.state = .active
         view.isEmphasized = false
         return view
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) { view.material = material }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 /// The 44 pt glass strip: the window buttons, the places as pills, then search, update and settings.
@@ -180,9 +194,7 @@ struct MainGlassBar: View {
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
                 GlassGhostButton(symbol: "magnifyingglass", name: "Buscar", help: "Buscar em tudo · ⌘K", action: onSearch)
-                GlassGhostButton(symbol: MainPlace.settings.symbol, name: MainPlace.settings.name,
-                                 help: settingsHelp, dot: navigation.count(.settings) > 0 ? MainGlassPalette.badgeAmberSRGB.color : nil,
-                                 isOn: navigation.place == .settings) { navigation.open(.settings) }
+                    .background(MainGlassPalette.groupFill, in: Circle())
             }
         }
         .padding(.trailing, metrics.space(12))
@@ -195,17 +207,46 @@ struct MainGlassBar: View {
         .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.72), value: update)
     }
 
-    private var settingsHelp: String {
-        let problems = navigation.count(.settings)
-        return problems == 0 ? "Ajustes · ⌘," : "Ajustes: \(problems) para resolver · ⌘,"
+    /// Secondary destinations share their parent pill, including when reached by shortcut.
+    private var primaryPlaces: [MainPlace] {
+        let tools = navigation.tools
+        return [MainPlace.radar, .studio, .replay].compactMap { place in
+            tools.contains(place) ? place : companion(for: place)
+        }
     }
 
-    /// One glass capsule with a pill for each place that has an app; the active pill slides between them.
+    private func companion(for place: MainPlace) -> MainPlace? {
+        switch place {
+        case .radar: navigation.tools.contains(.chat) ? .chat : nil
+        case .studio: navigation.tools.contains(.snapshot) ? .snapshot : nil
+        case .replay: .settings
+        default: nil
+        }
+    }
+
     private var pills: some View {
         HStack(spacing: 2) {
-            ForEach(navigation.tools) { place in
-                GlassPlacePill(place: place, count: navigation.count(place), isOn: navigation.place == place, glide: glide) {
-                    navigation.open(place)
+            ForEach(primaryPlaces) { place in
+                let companion = companion(for: place)
+                let active = navigation.place == place || navigation.place == companion
+                HStack(spacing: 0) {
+                    GlassPlacePill(place: place, count: navigation.count(place), isOn: navigation.place == place) {
+                        navigation.open(place)
+                    }
+                    if let companion {
+                        GlassGhostButton(symbol: companion.railSymbol(isOn: navigation.place == companion),
+                                         name: companion.name, help: companion.name + " · " + companion.shortcutLabel,
+                                         dot: navigation.count(companion) > 0 ? MainGlassPalette.badgeAmberSRGB.color : nil,
+                                         isOn: navigation.place == companion) { navigation.open(companion) }
+                    }
+                }
+                .padding(.trailing, companion == nil ? 0 : 3)
+                .background {
+                    if active {
+                        Capsule().fill(MainGlassPalette.pillFill)
+                            .overlay(Capsule().strokeBorder(MainGlassPalette.pillRim, lineWidth: 0.75))
+                            .matchedGeometryEffect(id: "place", in: glide)
+                    }
                 }
             }
         }
@@ -235,7 +276,6 @@ private struct GlassPlacePill: View {
     let place: MainPlace
     let count: Int
     let isOn: Bool
-    let glide: Namespace.ID
     let action: () -> Void
     @State private var isHovering = false
 
@@ -273,12 +313,7 @@ private struct GlassPlacePill: View {
     }
 
     @ViewBuilder private var background: some View {
-        if isOn {
-            Capsule().fill(MainGlassPalette.pillFill)
-                .overlay(Capsule().strokeBorder(MainGlassPalette.pillRim, lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.22), radius: 4, y: 1)
-                .matchedGeometryEffect(id: "place", in: glide)
-        } else if isHovering {
+        if isHovering {
             Capsule().fill(MainGlassPalette.hover)
         }
     }
@@ -297,11 +332,11 @@ private struct GlassGhostButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: metrics.icon(14), weight: .medium))
+            Image(systemName: symbol).font(.system(size: metrics.icon(15), weight: .medium))
                 .foregroundStyle(isOn || isHovering ? MiniBoxTheme.Obsidian.ink : MainGlassPalette.quiet)
                 .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
                 .frame(width: metrics.controlHeight(30), height: metrics.controlHeight(30))
-                .background(Circle().fill(isOn ? MainGlassPalette.pillFill : isHovering ? MainGlassPalette.hover : .clear))
+                .background(Circle().fill(isOn ? MainGlassPalette.darkroom : isHovering ? MainGlassPalette.hover : .clear))
                 .overlay(alignment: .topTrailing) {
                     if let dot {
                         Circle().fill(dot).frame(width: 7, height: 7)

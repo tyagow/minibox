@@ -726,7 +726,6 @@ private struct TickerSurfaceContent: View {
 
     private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
         let inset = metrics.space(isGlass ? MiniBoxTheme.GlassShell.margin : 18)
-        let columnMaxWidth: CGFloat = item.visual?.visualMock != nil ? 1040 : (item.interaction?.decisionSheet != nil ? 880 : 760)
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -735,7 +734,7 @@ private struct TickerSurfaceContent: View {
                         TickerConversationView(controller: controller, palette: palette, item: item)
                             .padding(.bottom, metrics.space(4)).id(Self.talkEnd)
                     }
-                    .frame(maxWidth: columnMaxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(inset).frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -748,7 +747,7 @@ private struct TickerSurfaceContent: View {
             // Alone the dock is an elevated band with a lit top edge. On the glass shell it floats on the page,
             // with no band and no divider: the field itself is the glass capsule (Mock A).
             TickerDock(controller: controller, palette: palette, item: item, draft: draft)
-                .frame(maxWidth: isGlass ? MiniBoxTheme.GlassShell.composerWidth : 760, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, inset).padding(.vertical, metrics.space(12))
                 .frame(maxWidth: .infinity)
                 .background(MiniBoxGlassAwareFill(solid: palette.elevated))

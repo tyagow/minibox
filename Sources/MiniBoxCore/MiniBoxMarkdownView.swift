@@ -73,7 +73,7 @@ public struct MiniBoxMarkdownView: View {
                 .font(metrics.font(.body))
                 .foregroundStyle(MiniBoxTheme.Obsidian.ink.opacity(0.92))
                 .lineSpacing(metrics.space(3))
-                .frame(maxWidth: 540 * metrics.text, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
 

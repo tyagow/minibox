@@ -116,7 +116,7 @@ struct TickerRecapView: View {
                     }
                 }
             }
-            .padding(metrics.space(18)).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
+            .padding(metrics.space(18)).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -237,7 +237,7 @@ struct TickerFilterView: View {
                 if !items.isEmpty { TickerShareBar(counts: counts, palette: palette) }
                 ForEach(ordered) { item in entry(item) }
             }
-            .padding(metrics.space(18)).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
+            .padding(metrics.space(18)).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
