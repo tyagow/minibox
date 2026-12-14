@@ -170,7 +170,7 @@ final class TickerFluidCoordinator {
         let perspective = controller.handsFree.effectivePerspective(for: item)
         if isNewItem {
             controller.handsFree.cancelWhisper()
-            drawerOpen = false
+            drawerOpen = true
             originalExpanded = Self.opensOriginalExpanded(perspective, item: item)
             readingFrameBeforeMaximize = nil
         }

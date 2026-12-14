@@ -127,6 +127,7 @@ struct TickerTests {
                 "name": "ticker_post",
                 "arguments": [
                     "text": "PR #42 merged cleanly — staging deploy live",
+                    "full_content": radarPostContext,
                     "source": "Claude Code",
                     "priority": "breaking",
                     "url": "https://github.com/tyagow/minibox"
@@ -281,7 +282,7 @@ struct TickerTests {
 
         // 3. MCP ticker_post creates then upserts in place with dedupe_key
         let mcpPost1 = try callMCPTool(handler: handler, id: 11, name: "ticker_post", arguments: [
-            "text": "Deploy #412 canary at 25%",
+            "text": "Deploy #412 canary at 25%", "full_content": radarPostContext,
             "details": "Zero 5xx on us-east-1",
             "source": "Claude",
             "channel": "deploys",
@@ -293,7 +294,7 @@ struct TickerTests {
         #expect(mcpPost1.payload["updated"] as? Bool == false)
 
         let mcpPost2 = try callMCPTool(handler: handler, id: 12, name: "ticker_post", arguments: [
-            "text": "Deploy #412 live at 100%",
+            "text": "Deploy #412 live at 100%", "full_content": radarPostContext,
             "details": "Canary complete — p99 down 38%",
             "source": "Claude",
             "channel": "deploys",

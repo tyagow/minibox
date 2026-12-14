@@ -168,7 +168,7 @@ struct TickerReceiptAndReplyDraftTests {
             arguments: [
                 "text": "Approve staging deploy?",
                 "template": "approval",
-                "full_content": "Staging deploy build #418: 234 tests green, zero migrations, rollback tag v4.0.0-rc1 ready."
+                "full_content": "Staging deploy build #418: 234 tests green, zero migrations, rollback tag v4.0.0-rc1 ready.\n" + radarPostContext
             ],
             bearerToken: alpha.rawToken
         )
@@ -300,7 +300,7 @@ struct TickerReceiptAndReplyDraftTests {
             id: 11,
             name: "ticker_post_interactive",
             arguments: [
-                "text": "Review release notes",
+                "text": "Review release notes", "full_content": radarPostContext,
                 "template": "read_ack"
             ],
             bearerToken: agent.rawToken

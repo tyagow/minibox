@@ -3,7 +3,8 @@ import MiniBoxCore
 
 public enum TickerProtocolContract {
     public static let initializeInstructions = """
-    Read minibox_agent_instructions for standing rules (protocol generation \(MiniBoxCapabilityRegistry.currentGeneration)). \(MiniBoxCapabilityRegistry.discoveryRuleLine) Rich-Context Rule: keep text as a short human headline and ALWAYS dump full, un-abbreviated context in full_content (entities, metrics, tables, diffs, logs, risks, verification, rollback) on BOTH ticker_post updates and 2-way decisions — MiniBox's private AI reads everything before the human does and decides what reaches them, so say what changed, what it costs and what you need. Your own priority does not decide. Never send bare 1-liners with empty full_content. Decision Sheets: when asking Tiago for 1–12 structured decisions (plans, tradeoffs, approvals), NEVER send a passive card that only offers "Enviar dúvida" or asks him to confirm on an external webpage — use template="decision_sheet" + decision_sheet: { items: [{ id, title, recommendation, meaning?, if_accept?, if_opposite?, stakes: "normal"|"high", evidence? }] } and read structured decision_answers (accept | opposite | change + note) back in TickerUserResponse. Visual Mocks: Radar natively renders offline sandboxed HTML, SVG, and PNG/JPEG/WebP UI mocks inside the card via template="visual_review" + visual_mock (1-4 A/B/C/D variants) and returns selected_variant_id + numbered visual_pins (#1, #2, #3). Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for dialogue. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. If action_id is need_more_context, he wrote to you and approved nothing: answer his note first, in plain words, with ticker_reply, then wait again. He can write to you on any message, also on a plain update, so read ticker_inbox whenever a result shows pending_human_replies. Delivery alone confirms no action. Never fake execution.
+    Read minibox_agent_instructions for standing rules (protocol generation \(MiniBoxCapabilityRegistry.currentGeneration)). \(MiniBoxCapabilityRegistry.discoveryRuleLine) \(MiniBoxCapabilityRegistry.postingRule) \(MiniBoxCapabilityRegistry.replyRule)
+    Rich-Context Rule: keep text as a short human headline and ALWAYS dump full, un-abbreviated context in full_content (entities, metrics, tables, diffs, logs, risks, verification, rollback) on BOTH ticker_post updates and 2-way decisions — MiniBox's private AI reads everything before the human does and decides what reaches them, so say what changed, what it costs and what you need. Your own priority does not decide. Never send bare 1-liners with empty full_content. Decision Sheets: when asking Tiago for 1–12 structured decisions (plans, tradeoffs, approvals), NEVER send a passive card that only offers "Enviar dúvida" or asks him to confirm on an external webpage — use template="decision_sheet" + decision_sheet: { items: [{ id, title, recommendation, meaning?, if_accept?, if_opposite?, stakes: "normal"|"high", evidence? }] } and read structured decision_answers (accept | opposite | change + note) back in TickerUserResponse. Visual Mocks: Radar natively renders offline sandboxed HTML, SVG, and PNG/JPEG/WebP UI mocks inside the card via template="visual_review" + visual_mock (1-4 A/B/C/D variants) and returns selected_variant_id + numbered visual_pins (#1, #2, #3). Use ticker_ask to post and wait, or ticker_post_interactive to return immediately. Set multi_turn for follow-up decisions. Follow next with ticker_get_response on timeout. Check ticker_inbox at session start and before ending a turn. For each human response call ticker_update with id=item_id, response_id and agent_receipt_phase=received, then completed or failed with a truthful result. Use ticker_reply with response_id to continue a thread. Delivery alone confirms no action. Never fake execution.
     """
 
     // Use the same port-specific bytes as the installer and its on-disk hash.
@@ -20,7 +21,7 @@ public enum TickerProtocolContract {
         static let ask = "Ask and wait up to 25 seconds (15 by default). Put a short headline in text and dump full context/evidence (options, diff, risks, checks, rollback) in full_content. For 1–12 structured decisions use template='decision_sheet' + decision_sheet (returns decision_answers). Supports native offline HTML/SVG/PNG UI mock review via template='visual_review' + visual_mock (returns selected_variant_id & visual_pins). On timeout follow next without reposting."
         static let poll = "Poll your interaction for up to 25000 ms. Acknowledge the returned response_id with ticker_update."
         static let inbox = "Recover your unacknowledged human replies, oldest first. Reading leaves them pending. Use include_acknowledged for history and since for pagination."
-        static let reply = "Continue a multi_turn conversation using the current response_id and message. Set resolve=true to close after verified completion."
+        static let reply = "Answer need_more_context or continue a multi_turn conversation using the current response_id and message. Set resolve=true to close after verified completion."
         static let update = "Edit an item or confirm a human response. Supply id, response_id and agent_receipt_phase received, then completed or failed with agent_receipt_detail."
         static let cancel = "Withdraw an open question when you no longer need an answer."
         static let templates = "Choose a card template or save and delete custom templates."
@@ -33,6 +34,18 @@ public enum TickerProtocolContract {
         static let visible = "Show or hide the floating Veto Radar window when requested."
         static let layout = "Adjust the HUD layout when requested."
         static let status = "Check HUD state and board activity before changing settings."
+    }
+
+    static func acceptsContext(tool: String, arguments: [String: Any], headline: String) -> Bool {
+        guard let content = TickerInteractionRuntime.nonEmptyString(arguments["full_content"]) else {
+            let payload = ["details", "raw_dump", "actions", "blocks", "input", "decision_sheet", "decisionSheet",
+                           "visual", "visual_mock", "requires_evidence", "url"]
+            return tool == "ticker_post" && arguments["template"] as? String == "progress"
+                && headline.count <= 90 && !headline.contains(where: \.isNewline)
+                && !payload.contains { arguments[$0] != nil }
+        }
+        func length(_ value: String) -> Int { value.split(whereSeparator: \.isWhitespace).joined(separator: " ").count }
+        return length(content) >= max(280, length(headline) + 80) && !isInsufficientEvidence(content)
     }
 
     static let evidenceGuidance = """

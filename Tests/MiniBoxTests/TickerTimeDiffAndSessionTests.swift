@@ -19,7 +19,7 @@ struct TickerTimeDiffAndSessionTests {
         let broker = TickerResponseBroker()
         let handler = TickerMCPHandler(store: board, config: config, broker: broker)
         for session in ["alpha", nil] {
-            var args: [String: Any] = ["text": "Ready?", "actions": [["id": "ok", "label": "OK"]], "wait_ms": 0]
+            var args: [String: Any] = ["text": "Ready?", "full_content": radarPostContext, "actions": [["id": "ok", "label": "OK"]], "wait_ms": 0]
             args["session_id"] = session
             let rpc: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                       "params": ["name": "ticker_ask", "arguments": args]]

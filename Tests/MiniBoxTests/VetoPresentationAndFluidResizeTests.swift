@@ -279,7 +279,7 @@ struct VetoPresentationAndFluidResizeTests {
                 "arguments": [
                     "text": "Validar novo layout do card (A vs B)",
                     "template": "visual_review",
-                    "full_content": "Compare a variante A e B do card Obsidian e marque pins onde ajustar.",
+                    "full_content": "Compare a variante A e B do card Obsidian e marque pins onde ajustar.\n" + radarPostContext,
                     "visual_mock": [
                         "viewport": ["width": 840, "height": 520],
                         "variants": [

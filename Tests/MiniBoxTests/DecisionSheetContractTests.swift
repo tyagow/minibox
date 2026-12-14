@@ -132,21 +132,21 @@ struct DecisionSheetContractTests {
         ) == nil)
     }
 
-    @Test func gen3DeltaAndPublishedExample() throws {
+    @Test func gen4DeltaAndPublishedExample() throws {
         let tracker = MiniBoxProtocolDeltaTracker()
-        #expect(MiniBoxCapabilityRegistry.currentGeneration == 3)
-        for previous in [1, 2] {
+        #expect(MiniBoxCapabilityRegistry.currentGeneration == 4)
+        for previous in [1, 2, 3] {
             let key = "gen-\(previous)"
             let delta = try #require(tracker.consumeUpdate(for: key, clientKnownGeneration: previous))
-            #expect(delta.previousGeneration == previous && delta.protocolGeneration == 3)
-            #expect(delta.newCapabilities.map(\.id) == ["decision_sheet"])
+            #expect(delta.previousGeneration == previous && delta.protocolGeneration == 4)
+            #expect(delta.newCapabilities.map(\.id) == ["required_context_and_replies"])
             #expect(tracker.consumeUpdate(for: key, clientKnownGeneration: previous) == nil)
         }
-        #expect(tracker.consumeUpdate(for: "new", clientKnownGeneration: 3) == nil)
+        #expect(tracker.consumeUpdate(for: "new", clientKnownGeneration: 4) == nil)
         let skill = MiniBoxAgentSkillInstaller.canonicalSkillMarkdown()
         let block = try #require(skill.components(separatedBy: "```json\n").dropFirst()
             .map { $0.components(separatedBy: "\n```")[0] }.first { $0.contains("decision_sheet") })
-        #expect(MiniBoxCapabilityRegistry.latestHighlights().first?.examplePayload == block)
+        #expect(MiniBoxCapabilityRegistry.all.first { $0.id == "decision_sheet" }?.examplePayload == block)
         let payload = try #require(try JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any])
         #expect(payload["template"] as? String == "decision_sheet")
         let sheet = try Ingestion.parse(raw: payload["decision_sheet"])

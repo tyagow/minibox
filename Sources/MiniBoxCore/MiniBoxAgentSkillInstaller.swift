@@ -84,6 +84,8 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         # Talk to Tiago through MiniBox
 
         - “Fala comigo pelo MiniBox”, “me responde pelo Radar”, “manda no Radar” (antes: Ticker) or “ask me in MiniBox” means send the message now and keep using MiniBox for the rest of the conversation. Use HTTP if MCP is unavailable.
+        - \(MiniBoxCapabilityRegistry.postingRule)
+        - \(MiniBoxCapabilityRegistry.replyRule)
         - **Rich-Context Golden Rule (NEVER send empty 1-liners):** Keep `text` as a short human headline, and **dump rich, complete context into `full_content`** on EVERY update, incident, digest, and decision (affected entities/files/services, tables, metrics, logs, diffs, options, risks, checks, and rollback). Do NOT pre-summarize away evidence — MiniBox's local AI automatically cleans the noise and renders Layer-1 summaries and Layer-2 visuals/charts for Tiago. Omit secrets. Keep the same identity throughout.
         - Peça aprovação 2-way (`ticker_ask` / `/api/interactions`) antes de deploy arriscado, comando destrutivo, bloqueio ou escolha de arquitetura.
         - Envie um resumo completo ao concluir se Tiago estiver em outra tarefa (manchete em `text` + resultado verificado e evidências em `full_content`).
@@ -105,7 +107,7 @@ public struct MiniBoxAgentSkillInstaller: Sendable {
         {
           "text": "Revisar layout do card (A vs B)",
           "template": "visual_review",
-          "full_content": "Compare spacing and CTA emphasis between variants A and B; click the canvas to drop numbered pins (#1, #2, #3).",
+          "full_content": "A keeps the button below the title with 24 px of padding. B puts the title inside a dark card and drops the button to test how easily people find the next step. Both previews use the same 960 by 600 viewport. Restoring the button takes one layout change. Pick the clearer hierarchy and mark any missing cues with numbered pins (#1, #2, #3).",
           "visual_mock": {
             "viewport": {"width": 960, "height": 600},
             "variants": [
