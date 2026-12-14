@@ -39,15 +39,15 @@ struct MobileCardOverview: View {
                 }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            Text(reading.headline).lineLimit(2).minimumScaleFactor(0.68).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
+            Text(reading.headline).font(.system(size: titleSize, weight: .bold)).accessibilityAddTraits(.isHeader)
             if !reading.summary.isEmpty {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(Dusk.amber)
-                    Text(reading.summary).lineLimit(3).font(.subheadline).foregroundStyle(Dusk.secondary)
+                    Text(reading.summary).lineLimit(type.isAccessibilitySize ? nil : 3).font(.subheadline).foregroundStyle(Dusk.secondary)
                 }
             }
             if let warning = reading.warning {
-                Text(warning).lineLimit(2).foregroundStyle(Dusk.gold).font(.subheadline.bold())
+                Text(warning).foregroundStyle(Dusk.gold).font(.subheadline.bold())
             }
             if !reading.metrics.isEmpty {
                 MobileMetricStrip(facts: reading.metrics).padding(.vertical, 4)
@@ -71,7 +71,7 @@ struct MobileCardOverview: View {
                             Text(row.label).font(.footnote.weight(.semibold))
                         }
                         .frame(width: type.isAccessibilitySize ? nil : 122, alignment: .leading)
-                        Text(row.value).lineLimit(3).font(.caption).foregroundStyle(Dusk.secondary)
+                        Text(row.value).lineLimit(type.isAccessibilitySize ? nil : 3).font(.caption).foregroundStyle(Dusk.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, 10)

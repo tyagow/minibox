@@ -9,15 +9,15 @@ struct MobileDusk: View {
                 LinearGradient(stops: [
                     .init(color: Color(hex: 0x2E4772), location: 0),
                     .init(color: Color(hex: 0x485F8A), location: 0.29),
-                    .init(color: Color(hex: 0x826889), location: 0.47),
-                    .init(color: Color(hex: 0xEE9894), location: 0.56),
+                    .init(color: Color(hex: 0x604C6A), location: 0.47),
+                    .init(color: Color(hex: 0x935765), location: 0.56),
                     .init(color: Color(hex: 0x354F73), location: 0.7)
                 ], startPoint: .top, endPoint: .bottom)
                 EllipticalGradient(colors: [Color(hex: 0x344B6C), .clear], center: .init(x: 0, y: 0.41),
                                    startRadiusFraction: 0, endRadiusFraction: 0.61)
-                EllipticalGradient(colors: [Color(hex: 0xC983A1, opacity: 0.44), .clear],
+                EllipticalGradient(colors: [Color(hex: 0xC983A1, opacity: 0.24), .clear],
                                    center: .init(x: 1, y: 0.28), endRadiusFraction: 0.42)
-                Ellipse().fill(Color(hex: 0xE892A8, opacity: 0.28))
+                Ellipse().fill(Color(hex: 0xE892A8, opacity: 0.15))
                     .frame(width: size.width * 0.81, height: size.height * 0.045)
                     .rotationEffect(.degrees(-22)).blur(radius: 16)
                     .offset(x: size.width * 0.28, y: -size.height * 0.25)
@@ -72,7 +72,7 @@ private struct DuskGlass: ViewModifier {
             ZStack(alignment: .leading) {
                 shape.fill(.ultraThinMaterial).opacity(0.19)
                 shape.fill(tint)
-                shape.fill(LinearGradient(colors: [Color(hex: 0xC5DEFF, opacity: 0.18), .white.opacity(0.025), Color(hex: 0xD0D9FF, opacity: 0.14)],
+                shape.fill(LinearGradient(colors: [Color(hex: 0xC5DEFF, opacity: 0.12), .white.opacity(0.025), Color(hex: 0xD0D9FF, opacity: 0.09)],
                                           startPoint: .topLeading, endPoint: .bottomTrailing))
                 if urgent {
                     LinearGradient(stops: [.init(color: Dusk.amber, location: 0),
@@ -105,7 +105,7 @@ struct DuskButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(compact ? .caption.weight(.semibold) : .headline)
-            .foregroundStyle(enabled && primary ? Dusk.navy : .white)
+            .foregroundStyle(enabled ? (primary ? Dusk.navy : .white) : Dusk.muted)
             .multilineTextAlignment(.center)
             .padding(.horizontal, compact ? 5 : 12)
             .padding(.vertical, 5)
@@ -115,17 +115,17 @@ struct DuskButtonStyle: ButtonStyle {
                     Capsule().fill(Dusk.pearl)
                 } else {
                     Capsule().fill(.ultraThinMaterial).opacity(0.32)
-                    Capsule().fill(Dusk.navy.opacity(0.38))
+                    Capsule().fill(Dusk.navy.opacity(enabled ? 0.46 : 0.68))
                     Capsule().fill(LinearGradient(colors: [.white.opacity(0.19), .white.opacity(0.065)],
                                                    startPoint: .top, endPoint: .bottom))
                 }
             }
-            .overlay(Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 1 / scale))
+            .overlay(Capsule().strokeBorder(.white.opacity(enabled ? 0.65 : 0.16), lineWidth: 1 / scale))
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .opacity(!enabled ? 0.54 : configuration.isPressed ? 0.84 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

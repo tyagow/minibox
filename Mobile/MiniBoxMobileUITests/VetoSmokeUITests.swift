@@ -150,6 +150,25 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(publish.frame.height, 44, "Publicar is \(Int(publish.frame.height)) pt tall")
     }
 
+    func testSearchShowsOnlyMatchingSectionsAndOneField() {
+        launch()
+        app.textFields.firstMatch.tap()
+        app.typeText("Rascunho")
+        button("Buscar").tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.textFields.count, 1)
+        XCTAssertEqual(field.label, "Buscar no Radar")
+        field.tap()
+        field.typeText("legendas")
+        XCTAssertTrue(app.staticTexts["Filtradas"].waitForExistence(timeout: 3))
+        XCTAssertFalse(button("Precisa de você").exists)
+        XCTAssertFalse(button("Abrir conversa privada").exists)
+        button("Fechar busca").tap()
+        XCTAssertTrue(button("Abrir conversa privada").waitForExistence(timeout: 3))
+        XCTAssertEqual(app.textFields.firstMatch.value as? String, "Rascunho")
+    }
+
     // MARK: Pairing
 
     func testPairingTypedAddressPath() {

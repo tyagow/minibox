@@ -75,7 +75,7 @@ struct MobilePhoneRadarView: View {
     @State private var query = ""
 
     private var animation: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.38, bounce: 0.12)
+        reduceMotion ? .linear(duration: 0) : .spring(duration: 0.38, bounce: 0.12)
     }
 
     var body: some View {
@@ -103,7 +103,7 @@ struct MobilePhoneRadarView: View {
                     } else {
                         list(cards)
                         if let selected = store.selectedCard {
-                            MobileComposer(card: selected, brief: brief, compact: true)
+                            MobileComposer(card: selected, brief: brief, compact: true, searching: searching)
                                 .padding(.horizontal, 16)
                         }
                     }
@@ -145,6 +145,8 @@ struct MobilePhoneRadarView: View {
 
     private func list(_ cards: [MobileRadarCard]) -> some View {
         let matches = cards.filter { query.isEmpty || [$0.title, $0.source, $0.summary ?? ""].joined(separator: " ").localizedCaseInsensitiveContains(query) }
+        let pending = matches.filter(\.isPendingDecision)
+        let articles = matches.filter { !$0.isPendingDecision && !$0.isFiltered }
         let cut = matches.filter(\.isFiltered)
         return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
@@ -154,35 +156,40 @@ struct MobilePhoneRadarView: View {
                         Image(systemName: "magnifyingglass")
                         TextField("Buscar no Radar", text: $query,
                                   prompt: Text("Buscar no Radar").foregroundColor(Dusk.secondary))
+                            .accessibilityLabel("Buscar no Radar")
                             .focused($searchFocused)
                             .onAppear { searchFocused = true }
                     }
-                    .padding(12).duskGlass()
+                    .padding(.horizontal, 12).frame(minHeight: 44).duskGlass()
                 }
                 if cards.isEmpty {
                     MobileEmptyRadar()
                 } else if matches.isEmpty {
-                    Text("Nenhum resultado").foregroundStyle(Dusk.muted)
+                    Text("Nenhum resultado. Tente outro nome ou assunto.")
+                        .foregroundStyle(Dusk.muted).padding(.vertical, 12)
                 } else {
-                    section("Precisa de você", expanded: $decisions) {
-                        ForEach(matches.filter(\.isPendingDecision)) { card in
-                            MobileDecisionRow(card: card, open: { open(card) }, review: { review(card, $0) })
-                                .matchedGeometryEffect(id: card.id, in: geometry, properties: reduceMotion ? [] : .frame)
+                    if !pending.isEmpty {
+                        section("Precisa de você", expanded: $decisions) {
+                            ForEach(pending) { card in
+                                MobileDecisionRow(card: card, open: { open(card) }, review: { review(card, $0) })
+                                    .matchedGeometryEffect(id: card.id, in: geometry, properties: reduceMotion ? [] : .frame)
+                            }
                         }
                     }
-                    section("Vale saber", expanded: $news) {
-                        updates(matches.filter { !$0.isPendingDecision && !$0.isFiltered })
+                    if !articles.isEmpty {
+                        section("Vale saber", expanded: $news) { updates(articles) }
                     }
-                    section("Filtradas", expanded: $filtered, count: cut.count) {
-                        updates(cut)
+                    if !cut.isEmpty {
+                        section("Filtradas", expanded: $filtered, count: cut.count) { updates(cut) }
+                        if !filtered && query.isEmpty { DuskLine() }
                     }
-                    if !filtered && query.isEmpty { DuskLine() }
                 }
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 2)
         }
         .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.always)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { if store.connection == .live { store.requestRefresh() } else { store.activate() } }
     }
@@ -262,21 +269,24 @@ struct MobilePhoneRadarView: View {
                                        @ViewBuilder content: () -> Content) -> some View {
         let shown = expanded.wrappedValue || !query.isEmpty
         return VStack(alignment: .leading, spacing: 5) {
-            Button {
-                withAnimation(animation) { expanded.wrappedValue.toggle() }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold))
-                        .rotationEffect(.degrees(shown ? 90 : 0)).frame(width: 14)
-                    Text(title).font(.headline)
-                    if let count { badge(count) }
+            if !query.isEmpty {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            } else {
+                Button {
+                    withAnimation(animation) { expanded.wrappedValue.toggle() }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold))
+                            .rotationEffect(.degrees(shown ? 90 : 0)).frame(width: 14)
+                        Text(title).font(.headline)
+                        if let count { badge(count) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-                .contentShape(Rectangle())
+                .accessibilityValue(shown ? "Expandida" : "Recolhida")
             }
-            .disabled(!query.isEmpty)
-            .accessibilityValue(shown ? "Expandida" : "Recolhida")
             if shown {
                 content().transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
@@ -960,7 +970,7 @@ struct MobileBanner: View {
                         in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.md, style: .continuous))
             .padding(.horizontal, MobileObsidian.Spacing.md)
             .padding(.top, MobileObsidian.Spacing.xs)
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(.opacity)
             .accessibilityAddTraits(.isStaticText)
         }
     }

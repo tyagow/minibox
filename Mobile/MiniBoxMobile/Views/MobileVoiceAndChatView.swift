@@ -438,6 +438,7 @@ struct MobileComposer: View {
     let card: MobileRadarCard?
     let brief: MobileAudioBriefPlayer
     var compact = false
+    var searching = false
     @State private var draft = ""
     @State private var target: MobileRadarCard?
     @State private var voice = MobileVoiceController()
@@ -445,6 +446,11 @@ struct MobileComposer: View {
     @FocusState private var editing: Bool
 
     var body: some View {
+        // Keep the draft, but remove the field and its focus while searching.
+        if !searching { composer }
+    }
+
+    private var composer: some View {
         VStack(spacing: 4) {
             if case .unavailable(let reason) = voice.state {
                 Text(reason).font(.footnote).foregroundStyle(.white)
@@ -464,7 +470,7 @@ struct MobileComposer: View {
                 }.accessibilityLabel("Abrir conversa privada")
                 let prompt = "Pergunte à sua IA…"
                 TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(Dusk.muted))
-                    .font(.subheadline).focused($editing).submitLabel(.continue)
+                    .font(.subheadline).frame(minHeight: 44).focused($editing).submitLabel(.continue)
                     .onSubmit { target = card }
                 Button {
                     Task {
