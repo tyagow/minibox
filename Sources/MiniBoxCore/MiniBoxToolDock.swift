@@ -9,6 +9,10 @@ public struct MiniBoxDockItem: Identifiable {
     public let isOn: Bool
     /// One selected item per group. Its highlight glides from icon to icon.
     let isExclusive: Bool
+    var helpText: String {
+        let name = isSuggested ? "Usar \(title)?" : title
+        return hint.isEmpty ? name : "\(name) · \(hint)"
+    }
     let isSuggested: Bool
     let isDisabled: Bool
     let action: () -> Void
@@ -111,14 +115,7 @@ public struct MiniBoxToolDock: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(item.isDisabled).opacity(item.isDisabled ? 0.4 : 1)
-        .overlay(alignment: labelEdge == .top ? .top : .bottom) {
-            if isHot || (item.isSuggested && hovered == nil) {
-                label(item).offset(y: (labelEdge == .top ? -1 : 1) * (metrics.controlHeight(26) + metrics.space(8)))
-                    .transition(reduceMotion ? .opacity
-                        : .scale(scale: 0.6, anchor: labelEdge == .top ? .bottom : .top).combined(with: .opacity))
-            }
-        }
-        .zIndex(isHot ? 1 : 0)
+        .miniBoxTooltip(item.helpText, edge: labelEdge)
         .onHover { inside in
             if inside {
                 hovered = item.id
@@ -127,19 +124,6 @@ public struct MiniBoxToolDock: View {
         }
         .accessibilityLabel(item.title).accessibilityHint(item.hint)
         .accessibilityAddTraits(item.isOn ? .isSelected : [])
-    }
-
-    private func label(_ item: MiniBoxDockItem) -> some View {
-        HStack(spacing: metrics.space(6)) {
-            Text(item.isSuggested ? "Usar \(item.title)?" : item.title).fontWeight(.semibold).foregroundStyle(.white)
-            if !item.hint.isEmpty { Text(item.hint).foregroundStyle(.white.opacity(0.66)) }
-        }
-        .font(metrics.font(.caption)).lineLimit(1)
-        .padding(.horizontal, metrics.space(10)).frame(height: metrics.controlHeight(26))
-        .background(Color(red: 0.17, green: 0.18, blue: 0.22), in: shape())
-        .overlay(shape().strokeBorder(item.color.opacity(0.45)))
-        .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
-        .fixedSize().allowsHitTesting(false)
     }
 
     private func bounce(_ item: MiniBoxDockItem) {

@@ -251,6 +251,7 @@ struct PrismWorkspacePopover: View {
                                 .foregroundStyle(.white.opacity(0.45))
                         }
                         .buttonStyle(.plain)
+                        .help("Limpar filtro").accessibilityLabel("Limpar filtro")
                     }
                 }
                 .padding(.horizontal, metrics.space(7))

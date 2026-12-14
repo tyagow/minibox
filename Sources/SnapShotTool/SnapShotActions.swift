@@ -72,7 +72,7 @@ public enum SnapShotActions {
     }
 
     static func pin(_ image: CGImage) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let scale = screen?.backingScaleFactor ?? 2
         let size = NSSize(width: min(CGFloat(image.width) / scale, 800), height: min(CGFloat(image.height) / scale, 600))
         let visible = screen?.visibleFrame ?? NSRect(x: 100, y: 100, width: 1200, height: 800)

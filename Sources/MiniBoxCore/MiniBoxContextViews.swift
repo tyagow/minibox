@@ -131,7 +131,7 @@ public struct MiniBoxContextPanel: View {
                                     Spacer()
                                     Button { vault.setDirectories(vault.directories.filter { $0 != path }) } label: {
                                         Image(systemName: "minus.circle")
-                                    }.buttonStyle(.plain)
+                                    }.buttonStyle(.plain).help("Remover pasta da busca").accessibilityLabel("Remover pasta da busca")
                                 }
                             }
                             Button("Adicionar pasta…") {

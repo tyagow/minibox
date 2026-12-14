@@ -72,7 +72,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         windowCandidates = []
         guard pickerHost == nil || captureMode != mode else { return }
         captureMode = mode
-        let picker = CaptureModePicker(selection: .constant(mode), showsFloatingTooltip: false) { [weak self] mode in
+        let picker = CaptureModePicker(selection: .constant(mode)) { [weak self] mode in
             guard let self else { return }
             self.delegate?.canvas(self, didChoose: mode)
         }
@@ -132,7 +132,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var comparisonRect = CGRect.zero
     private var previewTransform = CGAffineTransform.identity
     private var isPeeking = false
-    private let tooltipHost = TooltipHost(rootView: CaptureTooltipPill(tip: .init("")))
     private var studioTask: Task<Void, Never>?
     private struct StudioTurnSnapshot {
         let history: AnnotationHistory
@@ -227,7 +226,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         studioRailState.voice.stopListening(commitFinal: false)
         studioRailState.isThinking = false
         studioRailState.isEditingPrompt = false
-        toolbarState.hoveredTooltip = nil
         isPeeking = false
     }
 
@@ -264,7 +262,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.ghostActive = false
         toolbarState.isAIDeckOpen = false
         toolbarState.tickerDraft = nil
-        toolbarState.hoveredTooltip = nil
         toolbarState.visionElementCount = 0
         toolbarState.probeSnapshot = nil
         activeProbePoint = nil
@@ -433,15 +430,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         self.toolbarHostView = host
 
         setupStudioRail()
-        tooltipHost.isHidden = true
-        addSubview(tooltipHost)
-        toolbarState.onHoverTooltip = { [weak self] tip in self?.showTooltip(tip) }
     }
 
     private func setupStudioRail() {
-        studioRailState.onHoverTooltip = { [weak self] tip in
-            self?.toolbarState.hoveredTooltip = tip
-        }
         studioRailState.onClose = { [weak self] in
             guard let self else { return }
             self.studioRailState.voice.stopListening(commitFinal: false)
@@ -631,7 +622,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard let studioHost = studioHostView else { return }
         guard toolbarState.isAIDeckOpen else {
             studioHost.isHidden = true
-            toolbarState.hoveredTooltip = nil
             return
         }
         studioHost.isHidden = false
@@ -665,19 +655,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let height = min(h, max(above, below))
         let top = above > below ? min(y, avoid.minY - height) : max(y, avoid.maxY)
         return CGRect(x: safe.maxX - w, y: top, width: w, height: height)
-    }
-
-    private func showTooltip(_ tip: CaptureHoverTooltip?) {
-        guard let tip else { tooltipHost.isHidden = true; return }
-        if let window { currentMousePoint = convert(window.mouseLocationOutsideOfEventStream, from: nil) }
-        tooltipHost.rootView = CaptureTooltipPill(tip: tip)
-        let size = tooltipHost.fittingSize
-        let safe = bounds.insetBy(dx: 8, dy: 8)
-        let x = min(safe.maxX - size.width, max(safe.minX, currentMousePoint.x - size.width / 2))
-        let above = currentMousePoint.y - 22 - size.height
-        let y = min(safe.maxY - size.height, max(safe.minY, above >= safe.minY ? above : currentMousePoint.y + 24))
-        tooltipHost.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
-        tooltipHost.isHidden = false
     }
 
     static func toolbarFrame(size: CGSize, selection: CGRect, bounds: CGRect) -> CGRect {
@@ -993,7 +970,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
     public override func mouseExited(with event: NSEvent) {
         hasPointer = false
-        toolbarState.hoveredTooltip = nil
     }
 
     public override func mouseMoved(with event: NSEvent) {
@@ -1051,7 +1027,6 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     public override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         guard controlHost(at: pt) == nil else { return }
-        toolbarState.hoveredTooltip = nil
         window?.makeFirstResponder(self)
         currentMousePoint = pt
         if comparisonRect.contains(pt), hasStudioChanges {
@@ -2108,7 +2083,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let w = sz.width + 18
         let h = sz.height + 8
         let x = min(max(12, anchor.x - w / 2), bounds.width - w - 12)
-        let y = min(max(12, anchor.y - h - 10), bounds.height - h - 12)
+        let above = anchor.y - h - 10
+        let y = min(above >= 12 ? above : anchor.y + 10, bounds.height - h - 12)
         let pill = CGRect(x: x, y: y, width: w, height: h)
         let path = CGPath(roundedRect: pill, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil)
         ctx.saveGState()
@@ -2227,8 +2203,8 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         )
         let cardW = ceil(bounding.width) + 22
         let cardH = ceil(bounding.height) + 18
-        let x = min(max(12, pt.x + 16), bounds.width - cardW - 12)
-        let y = min(max(12, pt.y + 16), bounds.height - cardH - 12)
+        let x = max(12, pt.x + 16 + cardW <= bounds.maxX - 12 ? pt.x + 16 : pt.x - cardW - 16)
+        let y = max(12, pt.y + 16 + cardH <= bounds.maxY - 12 ? pt.y + 16 : pt.y - cardH - 16)
         let cardRect = CGRect(x: x, y: y, width: cardW, height: cardH)
         let path = CGPath(roundedRect: cardRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
 
@@ -2932,10 +2908,12 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
 /// Ensures toolbar buttons and the inline IA Studio Rail respond on the very first click inside a non-activating `.screenSaver` overlay.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        // The hosting frame is the hit target. Let the toolbar, rail and picker cast shadows past it.
+        clipsToBounds = false
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-}
-
-private final class TooltipHost: NSHostingView<CaptureTooltipPill> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

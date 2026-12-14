@@ -23,6 +23,7 @@ public struct MiniBoxPopoverShell<Content: View>: View {
     private let size: MiniBoxPopoverSize
     private let content: Content
     @State private var measuredHeight: CGFloat = 0
+    @State private var screenSize: CGSize?
 
     public init(size: MiniBoxPopoverSize, @ViewBuilder content: () -> Content) {
         self.size = size
@@ -30,9 +31,9 @@ public struct MiniBoxPopoverShell<Content: View>: View {
     }
 
     public var body: some View {
-        let width = size.width(for: metrics)
-        let screenHeight = NSScreen.main?.visibleFrame.height ?? 900
-        let limit = min(640, max(360, screenHeight - 160))
+        let screen = screenSize ?? NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
+        let width = min(size.width(for: metrics), screen.width - 48)
+        let limit = min(640, max(120, screen.height - 160))
         let fittedHeight = measuredHeight > 0 ? min(measuredHeight, limit) : nil
 
         ScrollView(.vertical, showsIndicators: measuredHeight > limit + 1) {
@@ -52,6 +53,7 @@ public struct MiniBoxPopoverShell<Content: View>: View {
         .frame(width: width)
         .frame(height: fittedHeight)
         .frame(maxHeight: limit)
+        .background(PopoverScreen(size: $screenSize))
         .onPreferenceChange(MiniBoxPopoverHeightKey.self) { height in
             if abs(height - measuredHeight) > 1 {
                 measuredHeight = height
@@ -62,6 +64,18 @@ public struct MiniBoxPopoverShell<Content: View>: View {
         .buttonStyle(.automatic)
         .background(MiniBoxTheme.hudFill)
         .preferredColorScheme(.dark)
+    }
+}
+
+// The popover can be on a different display from the app's key window.
+private struct PopoverScreen: NSViewRepresentable {
+    @Binding var size: CGSize?
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { [weak view] in
+            if let visible = view?.window?.screen?.visibleFrame.size, visible != size { size = visible }
+        }
     }
 }
 

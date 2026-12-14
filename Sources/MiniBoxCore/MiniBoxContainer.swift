@@ -668,7 +668,7 @@ public struct MiniAppActionButton: View {
 public struct MiniAppIconButton: View {
     @Environment(\.miniboxScale) private var metrics
     public let symbolName: String
-    public let helpText: String?
+    public let helpText: String
     public let size: CGFloat
     public let tint: Color
     public let isDisabled: Bool
@@ -678,7 +678,7 @@ public struct MiniAppIconButton: View {
 
     public init(
         symbolName: String,
-        help: String? = nil,
+        help: String,
         size: CGFloat = 28,
         tint: Color = .primary,
         isDisabled: Bool = false,
@@ -693,7 +693,7 @@ public struct MiniAppIconButton: View {
     }
 
     public var body: some View {
-        let button = Button(action: action) {
+        Button(action: action) {
             Image(systemName: symbolName)
                 .font(.system(size: metrics.icon(size * 0.43), weight: .medium))
                 .foregroundStyle(isHovering ? tint : tint.opacity(0.78))
@@ -719,12 +719,8 @@ public struct MiniAppIconButton: View {
                 isHovering = hovering
             }
         }
-
-        if let helpText {
-            button.help(helpText)
-        } else {
-            button
-        }
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
 }
 

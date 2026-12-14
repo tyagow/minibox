@@ -848,7 +848,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         )
 
         let panel = TickerQuickPostPanel(
-            contentRect: NSRect(origin: origin, size: size),
+            contentRect: FluidSpatialLayout.clamp(NSRect(origin: origin, size: size), to: visible),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -1053,6 +1053,7 @@ private struct TickerQuickPostView: View {
                         .background(Circle().fill(palette.card))
                 }
                 .buttonStyle(.plain)
+                .miniBoxTooltip("Fechar").accessibilityLabel("Fechar")
             }
             .miniBoxWindowDragHandle()
 

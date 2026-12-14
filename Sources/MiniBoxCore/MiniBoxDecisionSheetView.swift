@@ -914,6 +914,7 @@ public struct MiniBoxDecisionSheetView: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.55)
+        .help(label)
         .accessibilityLabel(label)
     }
 
