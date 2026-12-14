@@ -1167,9 +1167,16 @@ struct ChatImageStudioView: View {
                     .offset(x: strip.minX, y: strip.minY)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            composer(width: layout.composer.width)
-                .frame(width: layout.composer.width, height: layout.composer.height)
-                .offset(x: layout.composer.minX, y: layout.composer.minY)
+            if state.cropRect != nil, layout.header.width < 600 {
+                cropAspects
+                    .frame(width: layout.composer.width, height: layout.composer.height)
+                    .offset(x: layout.composer.minX, y: layout.composer.minY)
+                    .transition(.opacity)
+            } else {
+                composer(width: layout.composer.width)
+                    .frame(width: layout.composer.width, height: layout.composer.height)
+                    .offset(x: layout.composer.minX, y: layout.composer.minY)
+            }
         }
         .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { ImageStudioDrop.accept($0, state: state) }
@@ -1192,7 +1199,7 @@ struct ChatImageStudioView: View {
                 .keyboardShortcut("b", modifiers: [.command, .control])
             }
             if state.cropRect != nil {
-                cropBar
+                cropBar(compact: layout.header.width < 600)
             } else if let version = state.selectedVersion {
                 titleChip(version)
                 Spacer(minLength: 8)
@@ -1300,7 +1307,8 @@ struct ChatImageStudioView: View {
         .accessibilityLabel("Zoom \(Int((state.zoom * 100).rounded()))%")
     }
 
-    private var cropBar: some View {
+    /// The seven aspects in one glass capsule that hugs them.
+    private var cropAspects: some View {
         let chips = HStack(spacing: 4) {
             ForEach(ImageStudioCropAspect.allCases) { aspect in
                 StudioChip(title: aspect.title, isOn: state.cropAspect == aspect, height: 30) {
@@ -1309,24 +1317,45 @@ struct ChatImageStudioView: View {
             }
         }
         .padding(4)
-        return HStack(spacing: 10) {
-            // The capsule hugs the seven aspects; only a narrow canvas makes them scroll.
-            ViewThatFits(in: .horizontal) {
-                chips
-                ScrollView(.horizontal, showsIndicators: false) { chips }
+        return ViewThatFits(in: .horizontal) {
+            chips
+            ScrollView(.horizontal, showsIndicators: false) { chips }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .studioGlass(Capsule(style: .circular))
+        .clipShape(Capsule(style: .circular))
+    }
+
+    private func cropBar(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            // A narrow canvas shows the aspects where the prompt bar was, so all seven stay in view.
+            if compact {
+                Text("Recortar").font(metrics.font(15, weight: .semibold)).foregroundStyle(StudioDusk.ink).lineLimit(1)
+            } else {
+                cropAspects.layoutPriority(-1)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .studioGlass(Capsule(style: .circular))
-            .clipShape(Capsule(style: .circular))
-            .layoutPriority(-1)
             Spacer(minLength: 0)
-            Button("Cancelar") { withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() } }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: false))
+            // A narrow canvas keeps all seven aspects in view: Cancelar and Aplicar become round icons.
+            if compact {
+                StudioToolButton(symbol: "xmark", name: "Cancelar · Esc", tooltipSide: .bottom) {
+                    withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() }
+                }
                 .keyboardShortcut(.cancelAction)
-            Button("Aplicar") { applyCrop() }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: true))
-                .keyboardShortcut(.defaultAction)
-                .disabled(state.isApplyingEdit)
+                Button { applyCrop() } label: { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)) }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(state.isApplyingEdit)
+                    .miniBoxTooltip("Aplicar · ↩", edge: .bottom)
+                    .accessibilityLabel("Aplicar")
+            } else {
+                Button("Cancelar") { withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() } }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: false))
+                    .keyboardShortcut(.cancelAction)
+                Button("Aplicar") { applyCrop() }
+                    .buttonStyle(StudioCapsuleButtonStyle(primary: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(state.isApplyingEdit)
+            }
         }
     }
 

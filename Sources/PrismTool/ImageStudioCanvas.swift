@@ -315,7 +315,8 @@ struct ImageStudioCropOverlay: View {
             Text(cropLabel(unit)).font(.system(size: 11, weight: .semibold)).monospacedDigit().foregroundStyle(StudioDusk.ink)
                 .padding(.horizontal, 9).frame(height: 22)
                 .background(Capsule(style: .circular).fill(StudioDusk.insetSRGB.color.opacity(0.88)))
-                .offset(x: rect.minX + 10, y: max(6, rect.maxY - 32))
+                // Right of the bottom-left handle, so the handle never covers the size.
+                .offset(x: rect.minX + 34, y: max(6, rect.maxY - 33))
                 .allowsHitTesting(false)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
