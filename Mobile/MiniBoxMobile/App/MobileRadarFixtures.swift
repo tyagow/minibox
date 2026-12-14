@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 
-/// Launch with -VetoFixtures and optionally -VetoScreen card|pair|focus. Pass -veto.radar.filtered YES for expanded.
+/// Launch with -VetoFixtures and optionally -VetoScreen card|update|decide|pair|focus. Pass -veto.radar.filtered YES for expanded.
 enum MobileRadarFixtures {
     static let screen = UserDefaults.standard.string(forKey: "VetoScreen") ?? "list"
 
@@ -19,7 +19,7 @@ enum MobileRadarFixtures {
             let digest = MobileDigest.sha256Hex(Data(content.utf8))
             let choices = actions.enumerated().map { index, label in
                 MobileRadarAction(id: String(index), label: label, role: index == 0 && actions.count > 1 ? .primary : .secondary,
-                                  requiresHold: false, requiresEvidence: false, requiresInput: actions.count == 1)
+                                  requiresHold: label == "Publicar", requiresEvidence: false, requiresInput: actions.count == 1)
             }
             cards.append(MobileRadarCard(id: id, revision: "1", source: source, title: title, summary: summary,
                 createdAt: updated, updatedAt: updated, isPendingDecision: pending,
@@ -82,7 +82,11 @@ enum MobileRadarFixtures {
         add("Estúdio", "Escolher a capa do filme?", "As quatro versões da foto estão prontas para comparar.",
             actions: ["Revisar", "Esperar"])
         add("Gemini", "O gasto com IA subiu 40% esta semana.")
-        add("Codex", "A galeria abre em menos de um segundo.", "Tempo: 820 ms")
+        add("Codex", "A galeria abre em menos de um segundo.", "Tempo: 820 ms", body: """
+            Mudou: A galeria abre direto na última pasta, sem tela de espera.
+            Risco: Nenhum. Só muda a ordem em que as fotos carregam.
+            Próximo passo: Medir a abertura em 3 iPhones antigos esta semana.
+            """)
         add("Claude Code", "As legendas em português estão sincronizadas.", read: true)
         add("Estúdio", "O roteiro do curta ganhou duas cenas ao amanhecer.", read: true)
         return (MobileBoard(active: cards, archived: [], activeAgents: 4, serverTime: now, cursor: "preview"), evidence)

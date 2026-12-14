@@ -51,6 +51,23 @@ public enum MobileThumbActions {
     }
 
     /// Why the archive slot is empty, said in words (STYLE_GUIDE §6.11).
+    /// What the open card's bottom band leads with (A · Manchete). The tools row always follows.
+    public enum Band: Equatable, Sendable {
+        /// The decision's choices on top; Arquivar stays in the tools, dimmed, and explains.
+        case decision
+        /// Nothing to decide: Arquivar is the main button on top.
+        case archive
+        /// Neither applies (an expired round, a card the Mac will not archive): tools only.
+        case tools
+    }
+
+    public static func band(for card: MobileRadarCard, now: Date = .now) -> Band {
+        if card.isAnswerable(at: now), card.visualMock == nil, card.decisionSheet != nil || !card.actions.isEmpty {
+            return .decision
+        }
+        return archive(for: card) == nil ? .tools : .archive
+    }
+
     public static func archiveRefusal(for card: MobileRadarCard) -> String {
         card.isPendingDecision ? "Decida antes de arquivar. Decisões abertas ficam no Radar." : "Este item não pode ser arquivado."
     }

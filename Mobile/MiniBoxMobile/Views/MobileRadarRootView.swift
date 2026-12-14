@@ -206,6 +206,15 @@ struct MobileDecisionSheetContainer: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        if card.decisionSheet == nil {
+            MobileDecisionChoiceSheet(card: card, choice: choice)
+        } else {
+            fullSheet
+        }
+    }
+
+    /// Several decisions in one card keep the full screen: one item at a time, then the list.
+    private var fullSheet: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Veto.Spacing.md) {
