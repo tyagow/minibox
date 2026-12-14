@@ -1,0 +1,140 @@
+{
+ "status": {
+  "seconds": 5.0,
+  "valid_json": true,
+  "usage": {
+   "prompt_tokens": 230,
+   "completion_tokens": 273,
+   "total_tokens": 503,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "prefix_tokens": 0,
+    "state_source": null,
+    "lost_state": false,
+    "reuse_end": "nothing_matched",
+    "reuse_end_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 161
+   }
+  },
+  "spec": {
+   "kind": "status",
+   "title": "Build 412 concluído",
+   "big": "38/40",
+   "items": [
+    {
+     "label": "Testes aprovados",
+     "value": "38/40",
+     "tone": "good"
+    },
+    {
+     "label": "Falhas Radar",
+     "value": "2 timeout",
+     "tone": "bad"
+    },
+    {
+     "label": "Rollback",
+     "value": "Não usado",
+     "tone": "good"
+    },
+    {
+     "label": "Horário",
+     "value": "14:05",
+     "tone": "neutral"
+    }
+   ],
+   "steps": [],
+   "next": "Subir timeout para 15s e rerodar amanhã"
+  }
+ },
+ "compare": {
+  "seconds": 3.9,
+  "valid_json": true,
+  "usage": {
+   "prompt_tokens": 233,
+   "completion_tokens": 271,
+   "total_tokens": 504,
+   "prompt_tokens_details": {
+    "cached_tokens": 128,
+    "prefix_tokens": 128,
+    "state_source": "disk",
+    "lost_state": false,
+    "reuse_end": "prefix_end",
+    "reuse_end_tokens": 128
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 205
+   }
+  },
+  "spec": {
+   "kind": "compare",
+   "title": "Cache dos cards: onde?",
+   "big": "SQLite",
+   "items": [
+    {
+     "label": "SQLite",
+     "value": "3 ms",
+     "tone": "good"
+    },
+    {
+     "label": "Postgres",
+     "value": "120 MB RAM",
+     "tone": "neutral"
+    }
+   ],
+   "steps": [],
+   "next": "Migrar só com segundo Mac"
+  }
+ },
+ "flow": {
+  "seconds": 7.4,
+  "valid_json": true,
+  "usage": {
+   "prompt_tokens": 214,
+   "completion_tokens": 550,
+   "total_tokens": 764,
+   "prompt_tokens_details": {
+    "cached_tokens": 128,
+    "prefix_tokens": 128,
+    "state_source": "disk",
+    "lost_state": false,
+    "reuse_end": "prefix_end",
+    "reuse_end_tokens": 128
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 430
+   }
+  },
+  "spec": {
+   "kind": "flow",
+   "title": "Fluxo de resumo em 5 etapas",
+   "big": "1 linha",
+   "items": [
+    {
+     "label": "Visível no Radar",
+     "value": "1 linha",
+     "tone": "good"
+    },
+    {
+     "label": "Detalhe sob toque",
+     "value": "números",
+     "tone": "neutral"
+    },
+    {
+     "label": "Retorno ao agente",
+     "value": "fechado",
+     "tone": "good"
+    }
+   ],
+   "steps": [
+    "Agente envia relatório completo",
+    "IA local limpa ruído",
+    "Radar mostra 1 linha",
+    "Toque abre detalhe",
+    "Resposta volta ao agente"
+   ],
+   "next": "Ativar no próximo relatório"
+  }
+ }
+}
