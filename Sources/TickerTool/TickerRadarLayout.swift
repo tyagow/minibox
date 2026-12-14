@@ -112,6 +112,28 @@ struct TickerRadarLayout: Codable, Equatable {
     /// A suggestion the user closed never comes back.
     var closedHints: Set<String> = []
 
+    // Optional so layouts saved before disclosure controls keep their view, sizes and grouping.
+    private var collapsed: Set<String>?
+
+    var railCollapsed: Bool {
+        get { collapsed?.contains("rail") == true }
+        set { setCollapsed(newValue, key: "rail") }
+    }
+
+    func isCollapsed(_ group: TickerRadarGroup) -> Bool {
+        collapsed?.contains(listGrouping.rawValue + "." + group.id) == true
+    }
+
+    mutating func toggle(_ group: TickerRadarGroup) {
+        setCollapsed(!isCollapsed(group), key: listGrouping.rawValue + "." + group.id)
+    }
+
+    private mutating func setCollapsed(_ value: Bool, key: String) {
+        var keys = collapsed ?? []
+        if value { keys.insert(key) } else { keys.remove(key) }
+        collapsed = keys.isEmpty ? nil : keys
+    }
+
     static func key(_ place: TickerRadarPlace) -> String { "minibox.ticker.radar." + place.rawValue }
 
     static func load(_ place: TickerRadarPlace, from defaults: UserDefaults) -> Self {

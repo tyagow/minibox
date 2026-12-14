@@ -41,6 +41,10 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     var commandUndo: TickerHUDUndo?
     var frozenItems: [TickerItem]?
     var incomingDecisionID: UUID?
+    var focusPreviewID: UUID?
+    var focusOrder: TickerFocusOrder {
+        TickerFocusOrder(displayItems.filter { reader.placement($0) == .needsYou }, selection: focusPreviewID)
+    }
     /// The item the user answered last. The bar shows its receipt for two minutes.
     var answeredID: UUID?
     /// The card that just sent the user's words. It says so for a moment, then leaves.
@@ -473,6 +477,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         guard userInitiated || !isProtected, place == .floating || presentation != .bar else { return }
         if userInitiated { wokeItself = false }
         if presentation != .bar {
+            if presentation != layout.view { focusPreviewID = nil }
             lens = nil
             if presentation != .list && presentation != .columns { channelFilter.clear() }
             layout.view = presentation
@@ -816,7 +821,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         // The user opened another card, or writes already.
         guard state.selectedItemID == id, !hasUnsavedUserDraft else { return }
         // One decision at a time: the next one comes without a click.
-        if [.focus, .paths].contains(presentation) { openNextDecision(after: id) } else { closeDetail() }
+        if presentation == .paths || (presentation == .focus && place == .floating) {
+            openNextDecision(after: id)
+        } else {
+            closeDetail()
+        }
     }
 
     /// Back to the thin bar, where the window is now.

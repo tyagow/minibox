@@ -91,17 +91,40 @@ struct TickerQuickAnswers: View {
     let item: TickerItem
     /// Inside a calm list row every quick answer is a ghost secondary.
     var calm = false
+    var glass: TickerRadarRow.Layout?
+    @Environment(\.miniboxScale) private var metrics
 
     var body: some View {
         if item.isAnswerablePendingInteraction {
             let actions = controller.quickActions(item)
             if actions.isEmpty {
-                TickerPill(title: "Responder", isPrimary: true, isGhost: calm) { controller.open(item) }
+                pill("Responder", primary: glass == nil) { controller.open(item) }
             } else {
                 ForEach(actions) { action in
-                    TickerPill(title: action.label, isPrimary: action.id == actions[0].id, isGhost: calm) { answer(action) }
+                    pill(action.label, primary: action.id == actions[0].id) { answer(action) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func pill(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        if let glass {
+            let token = MiniBoxTheme.actionToken(for: primary && glass != .wing ? .primaryMint : .secondary)
+            let large = glass == .front
+            let side = glass == .wing
+            let label = Text(title).font(metrics.font(large ? 21 : 16, weight: .semibold))
+                .foregroundStyle(token.foregroundColor).lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.horizontal, metrics.space(side ? 12 : 24))
+                .frame(minWidth: metrics.space(large ? 185 : side ? 114 : 172),
+                       minHeight: metrics.controlHeight(large ? 56 : side ? 40 : 44))
+                .background {
+                    Capsule().fill(primary && !side ? RadarGlass.pearl : RadarGlass.smoke)
+                        .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.composerRim, lineWidth: 0.75))
+                }.contentShape(Capsule())
+            if side { label }
+            else { Button(action: action) { label }.buttonStyle(.plain).help(title) }
+        } else {
+            TickerPill(title: title, isPrimary: primary, isGhost: calm, action: action)
         }
     }
 
@@ -145,6 +168,9 @@ struct TickerRadarRow: View {
     let item: TickerItem
     /// Inside a group of one AI, its name would only repeat the heading.
     var hidesSource = false
+    enum Layout: Equatable { case standard, list(wide: Bool), front, wing, chip }
+    var layout: Layout = .standard
+    @State private var showingTools = false
     @State private var isHovered = false
 
     private var store: TickerStore { controller.store }
@@ -156,6 +182,10 @@ struct TickerRadarRow: View {
     static let cornerRadius: CGFloat = 12
 
     var body: some View {
+        if layout == .standard { standardRow } else { glassRow }
+    }
+
+    @ViewBuilder private var standardRow: some View {
         let place = reader.placement(item)
         let current = store.items.first { $0.id == item.id } ?? item
         let isOpen = controller.state.selectedItemID == item.id
@@ -190,6 +220,7 @@ struct TickerRadarRow: View {
                         Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint).font(metrics.font(.caption))
                     } else if !isGlass, !isOpen, details.contains(.answers) { TickerQuickAnswers(controller: controller, item: item, calm: true) }
                     TickerCardSourceTools(controller: controller, item: item)
+                        .opacity(isGlass && controller.layout.view == .list && !showsTools ? 0 : 1)
                 }
             }
         }
@@ -231,6 +262,11 @@ struct TickerRadarRow: View {
         .contentShape(Rectangle())
         .onTapGesture { controller.open(item) }
         .accessibilityElement(children: .contain).accessibilityAction { controller.open(item) }
+        .accessibilityActions {
+            if isGlass && controller.layout.view == .list {
+                Button("Ferramentas da mensagem") { showingTools.toggle() }
+            }
+        }
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { isHovered = hovering }
         }
@@ -289,13 +325,16 @@ struct TickerRadarRow: View {
             }
             if current.isPinned { Image(systemName: "pin.fill").accessibilityLabel("Fixada") }
             Text((hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
-            if isUnread { Text("· nova").fontWeight(.medium).foregroundStyle(TickerTheme.radar) }
+            if isUnread {
+                Text("· nova").fontWeight(layout == .standard ? .medium : .semibold)
+                    .foregroundStyle(layout == .standard ? TickerTheme.radar : RadarGlass.orange)
+            }
             if reader.isReading(item) { Text("· lendo…") }
             else if current.interaction?.response != nil { Text("· " + TickerAILayerEngine.statusLabel(for: current)) }
         }
         .lineLimit(1)
-        .font(metrics.font(.caption))
-        .foregroundStyle(palette.tertiaryText)
+        .font(metrics.font(layout == .front ? 16 : layout == .standard ? 11 : 12))
+        .foregroundStyle(layout == .standard ? palette.tertiaryText : RadarGlass.secondary)
     }
 
     @ViewBuilder private func menu(_ current: TickerItem) -> some View {
@@ -310,5 +349,213 @@ struct TickerRadarRow: View {
         Divider()
         Button("Só de \(item.source)") { controller.changeFilters([.source(item.source)]) }
         Button("Só de #\(item.channel)") { controller.changeFilters([.channel(item.channel)]) }
+    }
+}
+
+enum RadarGlass {
+    static let secondary = Color(red: 0.90, green: 0.92, blue: 0.98)
+    static let orange = Color(red: 1, green: 0.76, blue: 0.49)
+    static let surface = LinearGradient(colors: [Color(red: 0.17, green: 0.22, blue: 0.34).opacity(0.87),
+                                                  Color(red: 0.090, green: 0.127, blue: 0.23).opacity(0.78)],
+                                        startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let smoke = LinearGradient(colors: [.white.opacity(0.13), .white.opacity(0.045)], startPoint: .top, endPoint: .bottom)
+    static let pearl = LinearGradient(colors: [.white, secondary.opacity(0.89), .white.opacity(0.87)], startPoint: .top, endPoint: .bottom)
+}
+
+extension TickerRadarRow {
+    private var front: Bool { layout == .front }
+    private var wing: Bool { layout == .wing }
+    private var decision: Bool { reader.placement(item) == .needsYou }
+    private var facts: [MiniBoxReading.Fact] { details.contains(.summary) ? reader.digest(for: item)?.metrics ?? [] : [] }
+    private var showsTools: Bool { !wing && (isHovered || showingTools) }
+    private var current: TickerItem { store.items.first { $0.id == item.id } ?? item }
+    private var glassRow: some View {
+        let entry = current
+        return Group {
+            if decision { decisionCard } else if layout == .chip { chip } else { brief }
+        }
+        .foregroundStyle(.white)
+        .contentShape(Rectangle())
+        .onTapGesture { controller.open(item) }
+        .overlay(alignment: decision ? .topTrailing : .trailing) {
+            HStack(spacing: 0) {
+                TickerCardSourceTools(controller: controller, item: item)
+                MiniBoxBarButton(icon: "archivebox", "Arquivar") { controller.archiveItem(item) }
+            }
+            .padding(.horizontal, 4).background(MiniBoxTheme.GlassShell.selected, in: Capsule())
+            .padding(.trailing, front ? 28 : 10).padding(.top, decision ? 5 : 0)
+            .opacity(showsTools ? 1 : 0).allowsHitTesting(showsTools).disabled(!showsTools)
+            .accessibilityHidden(!showsTools)
+        }
+        .focusable(!wing)
+        .onKeyPress(.return) { controller.open(item); return .handled }
+        .onKeyPress(.space) { showingTools.toggle(); return .handled }
+        .onKeyPress(.escape) {
+            guard showingTools else { return .ignored }
+            showingTools = false
+            return .handled
+        }
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.14), value: showsTools)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction { controller.open(item) }
+        .accessibilityHint("Pressione espaço para mostrar as ferramentas")
+        .accessibilityAction(named: "Ferramentas da mensagem") { showingTools.toggle() }
+        .accessibilityAction(named: "Arquivar") { controller.archiveItem(item) }
+        .contextMenu { menu(entry) }
+    }
+
+    private var decisionCard: some View {
+        let wide = layout == .list(wide: true)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(front ? 38 : wing ? 32 : 17), style: .continuous)
+        let highlighted = isHovered || controller.state.selectedItemID == item.id
+        return HStack(spacing: metrics.space(20)) {
+            VStack(alignment: .leading, spacing: front ? 18 : metrics.space(wing ? 14 : 4)) {
+                glassHeadline
+                summary
+                if !wing && !facts.isEmpty { numbers.padding(.vertical, front ? 11 : metrics.space(6)) }
+                if !wide { answers }
+                metadata.padding(.top, metrics.space(front ? 6 : 3))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if wide {
+                answers.frame(maxWidth: metrics.space(430), alignment: .trailing)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.top, facts.isEmpty ? 0 : metrics.space(28))
+            }
+        }
+        .padding(.leading, front ? 38 : metrics.space(wing ? 38 : 26))
+        .padding(.trailing, front ? 34 : metrics.space(wing ? 38 : 32))
+        .padding(.vertical, front ? 32 : metrics.space(wing ? 26 : 12))
+        .frame(minHeight: front ? 432 : wing ? 366 : metrics.space(100))
+        .background {
+            shape.fill(RadarGlass.surface)
+                .background(Color.black.opacity(front ? 0.1 : 0), in: shape)
+                .shadow(color: .black.opacity(front ? 0.42 : 0.12), radius: front ? 22 : 6, y: front ? 14 : 3)
+            if front || wing {
+                shape.fill(LinearGradient(stops: [.init(color: .white.opacity(front ? 0.23 : 0.12), location: 0),
+                                                   .init(color: .clear, location: 0.12),
+                                                   .init(color: .clear, location: 0.84),
+                                                   .init(color: RadarGlass.orange.opacity(0.12), location: 1)],
+                                          startPoint: .top, endPoint: .bottom))
+            } else {
+                shape.fill(LinearGradient(colors: [.white.opacity(0.15), .clear],
+                                          startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.2)))
+            }
+        }
+        .overlay(alignment: .leading) {
+            if front {
+                let rim = LinearGradient(colors: [RadarGlass.orange, .white.opacity(0.7), .white.opacity(0.32)],
+                                         startPoint: .leading, endPoint: .trailing)
+                shape.strokeBorder(rim, lineWidth: 1.4)
+                    .shadow(color: RadarGlass.orange.opacity(0.44), radius: 7)
+                shape.fill(LinearGradient(colors: [RadarGlass.orange.opacity(0.50), .clear],
+                                          startPoint: .leading, endPoint: UnitPoint(x: 0.035, y: 0.5)))
+                    .allowsHitTesting(false)
+            } else if !wing {
+                Rectangle().fill(Color(red: 1, green: 0.63, blue: 0.30)).frame(width: 6)
+                    .frame(maxWidth: .infinity, alignment: .leading).clipShape(shape)
+            }
+        }
+        .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: highlighted ? 1 : 0.5))
+        .padding(.bottom, front || wing ? 0 : 6)
+    }
+
+    private var glassHeadline: some View {
+        let line = controller.line(item)
+        let size: CGFloat = front ? 32 : wing ? 22 : layout == .chip ? 16 : decision ? 23 : 18
+        let dot = metrics.icon(front ? 15 : 8)
+        let baseline = dot / 2 + size * metrics.text * 0.34
+        return HStack(alignment: .firstTextBaseline, spacing: metrics.space(front ? 14 : 10)) {
+            Circle().fill(Color(red: 1, green: 0.61, blue: 0.26)).frame(width: dot, height: dot)
+                .alignmentGuide(.firstTextBaseline) { _ in baseline }
+                .opacity(!current.isRead || controller.incomingDecisionID == item.id ? 1 : 0)
+            Text(line.isEmpty ? item.text : line)
+                .font(metrics.font(size, weight: decision ? .bold : .semibold, design: controller.config.fontStyle.fontDesign))
+                .lineLimit(wing ? 3 : decision || layout == .chip ? 2 : 1).multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private var summary: some View {
+        let reading = reader.reading(for: item)
+        let news = controller.news(item)
+        let sentence = news ?? reading?.sentence ?? reader.digest(for: item)?.sentence
+        Group {
+            if let sentence, !sentence.isEmpty, sentence != controller.line(item), news != nil || details.contains(.summary) {
+                Text(sentence).font(metrics.font(front ? 21 : wing ? 16 : 15))
+                    .foregroundStyle(RadarGlass.secondary).lineLimit(front || wing ? 3 : 2)
+            }
+            if details.contains(.missing), let gaps = reading?.missing, !gaps.isEmpty {
+                Text("Falta: " + gaps.joined(separator: " · ")).foregroundStyle(RadarGlass.orange)
+                    .font(metrics.font(front ? 18 : 14, weight: .medium)).lineLimit(2)
+            }
+        }.padding(.leading, metrics.space(front ? 11 : 18))
+    }
+
+    private var numbers: some View {
+        TickerCardActionFlowLayout(spacing: front ? 34 : metrics.space(32)) {
+            ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                HStack(spacing: front ? 34 : metrics.space(32)) {
+                    if index > 0 {
+                        Rectangle().fill(.white.opacity(0.42)).frame(width: 0.7, height: metrics.space(front ? 55 : 36))
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(fact.value).font(metrics.font(front ? 30 : 20, weight: .bold)).foregroundStyle(MiniBoxTheme.GlassShell.send)
+                        Text(fact.name).font(metrics.font(front ? 18 : 14)).foregroundStyle(RadarGlass.secondary)
+                    }.lineLimit(1)
+                }
+            }
+        }.padding(.leading, metrics.space(front ? 11 : 18))
+    }
+
+    @ViewBuilder private var answers: some View {
+        if details.contains(.answers), item.isAnswerablePendingInteraction, controller.state.selectedItemID != item.id {
+            TickerCardActionFlowLayout(spacing: metrics.space(16)) {
+                TickerQuickAnswers(controller: controller, item: item, glass: layout)
+            }
+        }
+    }
+
+    @ViewBuilder private var metadata: some View {
+        if details.contains(.origin) || !current.isRead {
+            origin(reader.placement(item), current, isUnread: !current.isRead)
+                .padding(.leading, metrics.space(decision && !front ? 18 : 0))
+        }
+    }
+
+    @ViewBuilder private var singleMetric: some View {
+        if let fact = facts.first {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(fact.value).font(metrics.font(20, weight: .bold)).foregroundStyle(MiniBoxTheme.GlassShell.send)
+                Text(fact.name).font(metrics.font(15)).foregroundStyle(RadarGlass.secondary)
+            }.lineLimit(1)
+        }
+    }
+
+    private var brief: some View {
+        HStack(spacing: metrics.space(20)) {
+            glassHeadline
+            if layout == .list(wide: true) { singleMetric }
+            metadata.frame(minWidth: layout == .list(wide: true) ? metrics.space(188) : nil, alignment: .trailing)
+        }
+        .padding(.horizontal, metrics.space(24))
+        .frame(minHeight: metrics.controlHeight(46))
+        .background(Color(red: 0.075, green: 0.135, blue: 0.215).opacity(0.78))
+        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.12)).frame(height: 0.5) }
+        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.38)).frame(height: 0.5) }
+    }
+
+    private var chip: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(22), style: .continuous)
+        return VStack(alignment: .leading, spacing: 4) {
+            glassHeadline
+            singleMetric.padding(.leading, metrics.space(18))
+            Spacer(minLength: 0)
+            metadata.padding(.leading, metrics.space(18))
+        }
+        .padding(.horizontal, metrics.space(18)).padding(.vertical, 14).frame(height: max(126, 112 * metrics.text))
+        .background(RadarGlass.surface, in: shape)
+        .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.composerRim, lineWidth: 0.5))
     }
 }

@@ -22,9 +22,10 @@ enum TickerRadarChrome {
     static let hairline: CGFloat = 1
 
     @MainActor static func backButton(_ controller: TickerHUDController) -> MiniBoxBarButton {
-        MiniBoxBarButton(icon: "chevron.backward", "Voltar à lista", tooltipAlignment: .bottomLeading) {
+        let deck = controller.layout.view == .focus && controller.place == .main
+        return MiniBoxBarButton(icon: "chevron.backward", deck ? "Voltar ao Foco" : "Voltar à lista", tooltipAlignment: .bottomLeading) {
             controller.closeDetail()
-            if controller.layout.view == .focus || controller.layout.view == .paths { controller.present(.list) }
+            if controller.layout.view == .paths || (controller.layout.view == .focus && controller.place == .floating) { controller.present(.list) }
         }
     }
 
@@ -45,7 +46,7 @@ private struct TickerSurfaceContent: View {
     @Bindable var controller: TickerHUDController
     let floatingRadar: TickerHUDController?
     @State private var showArchive = false
-    @State private var feedWidth: CGFloat = 0
+    @State private var showSources = false
     @State private var showOptions = false
     @State private var restoreFailed = false
     @State private var copiedInstruction = false
@@ -71,8 +72,12 @@ private struct TickerSurfaceContent: View {
     }
 
     private var view: TickerHUDPresentation { controller.layout.view }
-    /// Focus and Paths show one decision. The other views show many messages.
-    private var isStage: Bool { view == .focus || view == .paths }
+    // A preview does not open a conversation, freeze the inbox or send a read receipt.
+    private var deck: Bool { inShell && view == .focus }
+    private var isStage: Bool { (view == .focus && !deck) || view == .paths }
+    private var usesGlassRows: Bool { inShell && (view == .list || deck) }
+    private var collapsed: Bool { controller.layout.railCollapsed }
+    private var motion: Animation { reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86) }
     /// Changes when the stage needs a new decision to show.
     private var stageKey: [String] {
         isStage ? [view.rawValue, controller.visibleItems.first { reader.placement($0) == .needsYou }?.id.uuidString ?? ""] : []
@@ -81,19 +86,20 @@ private struct TickerSurfaceContent: View {
     var body: some View {
         GeometryReader { proxy in
             let compact = floating && proxy.size.height <= TickerHUDPresentation.maxBarHeight
-            let shelfWidth = metrics.space(212)
-            let width = proxy.size.width - (inShell ? shelfWidth : 0)
-            let split = selected != nil && !isStage && width >= (inShell ? 770 * metrics.text : (view == .list ? 640 : 900))
+            let railWidth = metrics.space(collapsed ? 38 : 64)
+            let width = proxy.size.width - (inShell ? railWidth : 0)
+            let split = selected != nil && !isStage && !deck && width >= (inShell ? 770 * metrics.text : (view == .list ? 640 : 900))
             VStack(spacing: 0) {
                 if compact { bar } else {
                     if inShell {
                         HStack(spacing: 0) {
-                            shelf.frame(width: shelfWidth)
+                            rail.frame(width: railWidth)
                             VStack(spacing: 0) {
                                 content(split: split, width: width)
-                                if selected == nil || controller.commandOpen { commandBar }
+                                if !deck && (selected == nil || controller.commandOpen) { commandBar }
                             }
                         }
+                        if deck && (selected == nil || controller.commandOpen) { commandBar.padding(.horizontal, metrics.space(24)) }
                     } else {
                         header(split: split, width: proxy.size.width)
                         if floating { Rectangle().fill(palette.line).frame(height: 1) }
@@ -424,51 +430,65 @@ private struct TickerSurfaceContent: View {
         }
     }
 
-    /// Controls live with their objects. No full-width toolbar between the places and the first message.
-    private var shelf: some View {
-        ScrollView {
-            VStack(spacing: metrics.space(16)) {
-                VStack(spacing: 6) {
-                    HStack {
-                        Text(view.title).font(metrics.font(.headline))
-                        Spacer()
-                        optionsButton
+    private var rail: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(20), style: .continuous)
+        return VStack(spacing: metrics.space(8)) {
+            MiniBoxBarButton(icon: "sidebar.left", collapsed ? "Mostrar ferramentas" : "Recolher ferramentas") {
+                withAnimation(motion) { controller.layout.railCollapsed.toggle() }
+            }
+            if !collapsed {
+                ScrollView {
+                    VStack(spacing: metrics.space(9)) {
                         floatButton
-                    }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
                         ForEach(TickerHUDPresentation.allCases.filter { $0 != .bar }) { mode in
                             MiniBoxBarButton(icon: mode.symbolName, mode.title + " · " + mode.question,
-                                             color: TickerTheme.radar, isOn: mode == view) {
+                                             color: RadarGlass.orange, isOn: mode == view) {
                                 controller.closeDetail()
                                 controller.present(mode)
                             }
                         }
-                    }
-                }.miniBoxGlassTile(accent: .clear)
-                VStack(alignment: .leading, spacing: metrics.space(8)) {
-                    HStack(spacing: 2) {
-                        Text("Fontes").font(metrics.font(.headline))
-                        Spacer(minLength: 0)
+                        Divider()
+                        MiniBoxBarButton(icon: "person.2", "Fontes e filtros", color: RadarGlass.orange,
+                                         isOn: showSources || controller.browsing) { showSources.toggle() }
+                            .popover(isPresented: $showSources, arrowEdge: .trailing) { sources }
+                        optionsButton
                         connectButton
-                        TickerAIChannelFilterButton(filter: $controller.channelFilter, palette: palette)
-                    }
-                    TickerAIChannelTabs(controller: controller, channels: controller.channelSummaries, palette: palette, vertical: true)
-                    TickerCardActionFlowLayout(spacing: 3) {
                         pendingButton
                         storyButton
                         if selected == nil { TickerHistoryButton(controller: controller) }
                         if selected == nil, !items.isEmpty { whisperButton(for: nil) }
                         notices
+                        Divider()
+                        archiveTools
                     }
-                }.miniBoxGlassTile(accent: .clear)
-                HStack(spacing: metrics.space(8)) { archiveTools }
-                    .padding(6).background(MiniBoxTheme.GlassShell.card, in: Capsule())
-                if let hint = controller.hint, selected == nil { hintLine(hint) }
+                }.scrollIndicators(.hidden)
             }
-            .foregroundStyle(palette.primaryText)
-            .padding(.leading, metrics.space(16)).padding(.vertical, metrics.space(16))
         }
-        .scrollIndicators(.hidden)
+        .brightness(0.16)
+        .padding(.vertical, metrics.space(collapsed ? 3 : 10))
+        .padding(.horizontal, metrics.space(collapsed ? 0 : 6))
+        .background(RadarGlass.surface, in: shape)
+        .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.5))
+        .padding(.leading, metrics.space(collapsed ? 5 : 12))
+        .padding(.vertical, metrics.space(14))
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var sources: some View {
+        VStack(alignment: .leading, spacing: metrics.space(10)) {
+            HStack {
+                Text("Fontes").font(metrics.font(.headline))
+                Spacer()
+                TickerAIChannelFilterButton(filter: $controller.channelFilter, palette: palette)
+            }
+            ScrollView {
+                TickerAIChannelTabs(controller: controller, channels: controller.channelSummaries, palette: palette, vertical: true)
+            }.frame(maxHeight: 360)
+            if let hint = controller.hint, selected == nil { hintLine(hint) }
+        }
+        .padding(metrics.space(16)).frame(width: 260 * metrics.text)
+        .foregroundStyle(palette.primaryText)
+        .background(.ultraThinMaterial).environment(\.colorScheme, .dark)
     }
 
     private var optionsButton: some View {
@@ -665,8 +685,9 @@ private struct TickerSurfaceContent: View {
                     controller.openCommand()
                     commandFocused = true
                 }
-                TextField("Pergunta ou comando…", text: $controller.command)
-                    .textFieldStyle(.plain).font(metrics.font(.body)).focused($commandFocused)
+                TextField("Pergunta ou comando…", text: $controller.command,
+                          prompt: usesGlassRows ? Text("Pergunta ou comando…").foregroundColor(RadarGlass.secondary) : nil)
+                    .textFieldStyle(.plain).font(metrics.font(usesGlassRows ? 16 : 13)).focused($commandFocused)
                     .onSubmit(controller.sendCommand)
                     .onChange(of: commandFocused) { _, active in
                         if active, !controller.commandOpen { controller.openCommand() }
@@ -690,11 +711,15 @@ private struct TickerSurfaceContent: View {
                 }.help("Enviar").accessibilityLabel("Enviar")
             }
             .foregroundStyle(palette.primaryText)
-            .padding(8).padding(.leading, 5)
-            .background(MiniBoxTheme.GlassShell.composer, in: Capsule())
+            .padding(usesGlassRows ? 13 : 8).padding(.leading, usesGlassRows ? 10 : 5)
+            .background {
+                if usesGlassRows { Capsule().fill(RadarGlass.surface) }
+                else { Capsule().fill(MiniBoxTheme.GlassShell.composer) }
+            }
             .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.composerRim))
             .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
         }.padding(metrics.space(16))
+            .padding(.bottom, usesGlassRows ? (deck ? 8 : 24) : 0)
     }
 
     private var standaloneCommand: some View {
@@ -720,7 +745,7 @@ private struct TickerSurfaceContent: View {
         Group {
             if split, let item = selected {
                 HStack(spacing: 0) {
-                    overview.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.frame(width: queueWidth)
+                    overview(width: queueWidth).safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.frame(width: queueWidth)
                     MiniBoxSplitDivider(state: state, available: available, minimum: queueMin, otherMinimum: detailMin)
                     opened(item)
                 }
@@ -728,7 +753,7 @@ private struct TickerSurfaceContent: View {
                 // The card rises over the list, and goes back up to where its answer stays.
                 ZStack {
                     if isStage || selected == nil {
-                        overview.safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.transition(.opacity)
+                        overview(width: width).safeAreaInset(edge: .bottom, spacing: 0) { undoPill }.transition(.opacity)
                     }
                     if let item = selected, !isStage {
                         opened(item).safeAreaInset(edge: .bottom, spacing: 0) { undoPill }
@@ -745,8 +770,9 @@ private struct TickerSurfaceContent: View {
         .clipped()
     }
 
-    @ViewBuilder private var overview: some View {
-        if isStage { stage }
+    @ViewBuilder private func overview(width: CGFloat) -> some View {
+        if deck { TickerFocusDeck(controller: controller, palette: palette, items: items) }
+        else if isStage { stage }
         else if items.isEmpty { empty }
         else {
             ScrollViewReader { proxy in
@@ -754,30 +780,34 @@ private struct TickerSurfaceContent: View {
                 case .columns: TickerColumnsView(controller: controller, palette: palette, items: items)
                 case .recap: TickerRecapView(controller: controller, palette: palette)
                 case .filter: TickerFilterView(controller: controller, palette: palette, items: items)
-                default: feed.onChange(of: state.selectedItemID) { _, id in if let id { proxy.scrollTo(id) } }
+                default: feed(width: width).onChange(of: state.selectedItemID) { _, id in if let id { proxy.scrollTo(id) } }
                 }
             }
         }
     }
 
-    private var feed: some View {
+    private func feed(width: CGFloat) -> some View {
         let rows = controller.feedRows(items)
         let cut = rows.cut
         let grouping = controller.layout.listGrouping
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: metrics.space(isGlass ? MiniBoxTheme.GlassShell.gap : 2)) {
+            LazyVStack(alignment: .leading, spacing: metrics.space(inShell ? 0 : 2)) {
                 ForEach(rows.groups) { group in
-                    // Group titles start on the same edge as the row titles (4 pt inset + 14 pt gutter).
-                    Text(group.title).font(metrics.font(.caption).weight(isGlass ? .medium : .semibold)).foregroundStyle(palette.tertiaryText).miniBoxGlassLabel()
-                        .padding(.horizontal, metrics.space(4 + TickerRadarRow.gutterWidth)).padding(.top, metrics.space(10))
-                    let cards = ForEach(group.items) { row($0, hidesSource: grouping == .agent && group.id != "requests") }
                     if inShell {
-                        let gap = metrics.space(MiniBoxTheme.GlassShell.gap)
-                        let capacity = max(1, Int((feedWidth + gap) / (325 * metrics.text + gap)))
-                        let count = min(capacity, max(1, group.items.count))
-                        let column = GridItem(.flexible(), spacing: gap, alignment: .top)
-                        LazyVGrid(columns: Array(repeating: column, count: count), spacing: gap) { cards }
-                    } else { cards }
+                        sectionHeader(group)
+                    } else {
+                        Text(group.title).font(metrics.font(.caption).weight(.semibold)).foregroundStyle(palette.tertiaryText)
+                            .padding(.horizontal, metrics.space(4 + TickerRadarRow.gutterWidth)).padding(.top, metrics.space(10))
+                    }
+                    if !controller.layout.isCollapsed(group) {
+                        ForEach(group.items) { item in
+                            let hides = grouping == .agent && group.id != "requests"
+                            if inShell && reader.placement(item) != .filtered {
+                                TickerRadarRow(controller: controller, palette: palette, item: item, hidesSource: hides,
+                                               layout: .list(wide: width >= 760 * metrics.text)).id(item.id)
+                            } else { row(item, hidesSource: hides) }
+                        }
+                    }
                 }
                 ForEach(rows.daily) { group in
                     DisclosureGroup {
@@ -793,9 +823,26 @@ private struct TickerSurfaceContent: View {
                 if !cut.isEmpty { TickerCutLine(controller: controller, palette: palette, items: cut) }
                 if controller.showFiltered { ForEach(cut) { row($0) } }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if inShell { feedWidth = $0 } }
-            .padding(metrics.space(isGlass ? MiniBoxTheme.GlassShell.inset : 9))
+            .padding(.horizontal, metrics.space(inShell ? 24 : 9))
+            .padding(.vertical, metrics.space(inShell ? 14 : 9))
         }
+    }
+
+    private func sectionHeader(_ group: TickerRadarGroup) -> some View {
+        let closed = controller.layout.isCollapsed(group)
+        return Button {
+            withAnimation(motion) { controller.layout.toggle(group) }
+        } label: {
+            HStack(spacing: metrics.space(16)) {
+                Image(systemName: "chevron.right").font(metrics.font(14, weight: .bold))
+                    .rotationEffect(.degrees(closed ? 0 : 90))
+                Text(group.title).font(metrics.font(21, weight: .bold))
+            }
+            .foregroundStyle(.white).shadow(color: .black.opacity(0.85), radius: 3, y: 1)
+            .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(60), alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityValue(closed ? "Recolhida" : "Expandida")
     }
 
     private func row(_ item: TickerItem, hidesSource: Bool = false) -> some View {

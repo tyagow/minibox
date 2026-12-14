@@ -23,7 +23,7 @@ extension TickerHUDController {
         case .bar: return items.filter(shown)
         case .list:
             let feed = feedRows(items)
-            return feed.groups.flatMap(\.items) + (showFiltered ? feed.cut : [])
+            return feed.groups.filter { !layout.isCollapsed($0) }.flatMap(\.items) + (showFiltered ? feed.cut : [])
         case .columns: return groups(by: columnGrouping, items.filter(shown)).flatMap(\.items)
         case .focus, .paths: return decisions
         case .recap: return recap.lanes.flatMap(\.items)
@@ -249,7 +249,8 @@ extension TickerHUDController {
             return
         }
         let items = frozenItems ?? visibleItems
-        let item = items.first { $0.id == state.selectedItemID } ?? items.first(where: \.hasPendingInteraction)
+        let preview = place == .main && presentation == .focus ? focusOrder.item(at: 0) : nil
+        let item = items.first { $0.id == state.selectedItemID } ?? preview ?? items.first(where: \.hasPendingInteraction)
         guard let routeCommand else {
             returnCommand(text, reason: "O Chat está desligado. Ligue em Ajustes")
             return

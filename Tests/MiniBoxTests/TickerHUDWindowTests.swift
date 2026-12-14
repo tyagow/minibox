@@ -109,6 +109,55 @@ struct TickerHUDWindowTests {
         }
     }
 
+    @Test func glassRailAndSectionsRememberIndependentChoices() throws {
+        try isolated { hud, defaults in
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            let news = try #require(hud.store.post(text: "Atualização"))
+            let waiting = try #require(hud.store.post(text: "Decidir?", interaction: .init(actions: [.init(id: "ok", label: "OK")])))
+            let groups = main.feedRows(main.displayItems).groups
+            let first = try #require(groups.first)
+            let last = try #require(groups.last)
+            main.layout.railCollapsed = true
+            main.layout.toggle(first)
+            #expect(main.queue.map(\.id) == [news.id])
+            main.layout.toggle(last)
+            let saved = TickerRadarLayout.load(.main, from: defaults)
+            #expect(saved.railCollapsed && saved.isCollapsed(first) && saved.isCollapsed(last))
+            main.layout.toggle(first)
+            #expect(main.queue.map(\.id) == [waiting.id])
+            #expect(!TickerRadarLayout.load(.floating, from: defaults).railCollapsed)
+        }
+    }
+
+    @Test func glassFocusOrdersByUrgencyAndMovesWithoutMarkingViewed() throws {
+        try isolated { hud, defaults in
+            let main = TickerHUDController(store: hud.store, config: hud.config, place: .main, defaults: defaults)
+            let action = TickerCardAction(id: "ok", label: "OK")
+            let urgent = try #require(hud.store.post(text: "Urgente?", priority: .breaking, interaction: .init(actions: [action])))
+            let normal = try #require(hud.store.post(text: "Outra?", interaction: .init(actions: [action])))
+            main.present(.focus)
+            #expect(main.focusOrder.layers.map(\.id) == [urgent.id, normal.id])
+            main.focusPreviewID = main.focusOrder.item(at: 1)?.id
+            #expect(main.focusOrder.layers.map(\.id) == [normal.id, urgent.id])
+            #expect(main.focusOrder.item(at: -1)?.id == urgent.id)
+            #expect(hud.store.items.allSatisfy { !$0.isRead && $0.interaction?.status == .pending })
+        }
+    }
+
+    @Test func restingGlassRowHasNoToolIcons() throws {
+        try isolated { hud, _ in
+            let item = try #require(hud.store.post(text: "Informe"))
+            hud.store.markRead(id: item.id)
+            hud.layout.details = []
+            let row = TickerRadarRow(controller: hud, palette: .init(accent: TickerTheme.radar), item: item, layout: .list(wide: true))
+                .frame(width: 1000).environment(\.miniboxIsGlassShell, true)
+            let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: row).cgImage))
+            // No metadata or metric in this fixture. Only the row background should be here.
+            let hasInk = (840..<990).contains { (bitmap.colorAt(x: $0, y: bitmap.pixelsHigh / 2)?.alphaComponent ?? 1) > 0.8 }
+            #expect(!hasInk)
+        }
+    }
+
     @Test func focusShowsTheNextDecisionWithoutAClickAndNeverMarksItSeen() throws {
         try isolated { hud, _ in
             let action = TickerCardAction(id: "ok", label: "OK")
