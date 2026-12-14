@@ -58,4 +58,21 @@ struct RadarTwinContractTests {
         }
         #expect(literals.isEmpty, "Empty-state text written inline: \(literals)")
     }
+
+    @Test("A narrow Foco draws the front card alone, with no empty side card behind it")
+    func narrowFocusHasNoGhostCard() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("minibox.test.focus.\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = TickerStore(storageURL: url)
+        for title in ["Primeira decisão inventada?", "Segunda decisão inventada?", "Terceira decisão inventada?"] {
+            store.post(text: title, source: "Teste")
+        }
+        let order = TickerFocusOrder(store.activeItems, selection: nil, placement: { _ in .needsYou })
+        #expect(order.layers.count == 3)
+        // Detached 480 pt and 360 pt windows leave about 392 pt and 272 pt for the deck.
+        #expect(TickerFocusDeck.shownLayers(order, width: 392, text: 1).count == 1)
+        #expect(TickerFocusDeck.shownLayers(order, width: 272, text: 1).count == 1)
+        #expect(TickerFocusDeck.shownLayers(order, width: 1036, text: 1).count == 3)
+        #expect(TickerFocusDeck.shownLayers(order, width: 392, text: 1).first?.id == order.item(at: 0)?.id)
+    }
 }

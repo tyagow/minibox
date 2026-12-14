@@ -417,7 +417,7 @@ public struct DiskSweepMainView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isSelected ? "Desmarcar \(result.target.title)" : "Marcar \(result.target.title)")
+                    .miniBoxIconLabel(name: isSelected ? "Desmarcar \(result.target.title)" : "Marcar \(result.target.title)", side: .bottom)
                 } else {
                     Image(systemName: result.target.symbolName)
                         .font(.system(size: metrics.icon(15), weight: .medium))
@@ -484,7 +484,7 @@ public struct DiskSweepMainView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isExpanded ? "Recolher detalhes" : "Ver pastas encontradas")
+                    .miniBoxIconLabel(name: isExpanded ? "Recolher detalhes" : "Ver pastas encontradas", side: .bottom)
                 }
             }
             .padding(.horizontal, metrics.space(MiniBoxTheme.Space.s3))
