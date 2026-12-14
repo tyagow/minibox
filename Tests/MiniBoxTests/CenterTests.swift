@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
+@testable import MiniBoxApp
 @testable import MiniBoxCatalog
 @testable import MiniBoxCore
 @testable import PrismTool
@@ -37,6 +38,24 @@ struct CenterTests {
         #expect(Set(all.map(\.key)).count == all.count)
         registry.setEnabled(false, for: "prism")
         #expect(MiniBoxCatalog.centerActions(in: registry).map(\.id) == ["ticker", "snapshot"])
+    }
+
+    @Test("The dot opens the Estúdio and the Replay, with their own letters, only when their apps are on")
+    @MainActor
+    func placesInTheDot() {
+        let registry = Self.registry(Self.defaults())
+        var opened: [String] = []
+        let all = MiniBoxCatalog.centerActions(in: registry) { opened.append($0) }
+        let ids = all.map(\.id)
+        #expect(ids.suffix(2) == [MiniBoxCatalog.studioPlaceID, MiniBoxCatalog.replayPlaceID])
+        #expect(Set(all.map(\.key)).count == all.count)
+        all.first { $0.id == MiniBoxCatalog.studioPlaceID }?.perform()
+        all.first { $0.id == MiniBoxCatalog.replayPlaceID }?.perform()
+        #expect(opened == ["studio", "replay"])
+        #expect(opened.allSatisfy { MainPlace(rawValue: $0) != nil })
+        registry.setEnabled(false, for: "snapshot")
+        #expect(!MiniBoxCatalog.centerActions(in: registry) { _ in }.map(\.id).contains(MiniBoxCatalog.replayPlaceID))
+        #expect(MiniBoxCatalog.centerActions(in: registry).map(\.id).allSatisfy { !$0.hasPrefix("place.") })
     }
 
     private static let screen = CGRect(x: 100, y: 50, width: 1600, height: 1000)

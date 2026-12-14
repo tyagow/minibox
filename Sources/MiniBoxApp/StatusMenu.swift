@@ -83,6 +83,8 @@ struct MenuEntry {
         let hotkey = registry.hotkey(forActionID: MiniAppRegistry.openHubActionID, defaultHotkey: MiniAppRegistry.defaultOpenHubHotkey)
         return [
             MenuEntry(title: "Abrir o Veto", symbol: "macwindow", hotkey: hotkey) { commands.open(nil) },
+            MenuEntry(title: MainPlace.studio.name, symbol: MainPlace.studio.symbol) { commands.open(.studio) },
+            MenuEntry(title: MainPlace.replay.name, symbol: MainPlace.replay.symbol) { commands.open(.replay) },
             MenuEntry(title: "Organizar janelas", symbol: "square.grid.2x2", perform: commands.arrange),
             MenuEntry(title: "Ajustes…", symbol: MainPlace.settings.symbol, key: ",") { commands.open(.settings) },
             MenuEntry(title: "Versão \(version) · procurar outra", symbol: "arrow.triangle.2.circlepath", perform: commands.checkForUpdates),

@@ -11,7 +11,9 @@ import TickerTool
 final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     private let registry = MiniAppRegistry()
     private let palette = CommandPaletteController()
-    private lazy var center = MiniBoxCenterController { [registry] in MiniBoxCatalog.centerActions(in: registry) }
+    private lazy var center: MiniBoxCenterController = MiniBoxCenterController { [unowned self] in
+        MiniBoxCatalog.centerActions(in: self.registry) { [unowned self] place in self.main.show(MainPlace(rawValue: place)) }
+    }
     private lazy var settingsNavigation = SettingsNavigationModel(registry: registry, center: center)
     private lazy var navigation = MainNavigation(
         registry: registry,
