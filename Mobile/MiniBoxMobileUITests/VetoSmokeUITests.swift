@@ -19,6 +19,14 @@ final class VetoSmokeUITests: XCTestCase {
 
     private func button(_ label: String) -> XCUIElement { app.buttons[label].firstMatch }
 
+    /// The first button with this label that a finger can reach (the list stays in the tree under sheets).
+    private func reachable(_ label: String) -> XCUIElement? {
+        app.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.first { $0.isHittable }
+    }
+
+    /// The decision sheet that rises to the thumb (A · Manchete): its "Sua decisão" chip.
+    private var decisionSheet: XCUIElement { app.staticTexts["Sua decisão"].firstMatch }
+
     private var topBar: [XCUIElement] {
         [button("Veto, fila e ajustes"), button("Buscar"), button("Lista"), button("Foco")]
     }
@@ -77,14 +85,17 @@ final class VetoSmokeUITests: XCTestCase {
         let publish = button("Publicar")
         XCTAssertTrue(publish.waitForExistence(timeout: 5))
         publish.tap()                                                   // tap 1
-        XCTAssertTrue(app.navigationBars["Decidir"].waitForExistence(timeout: 3), "Review sheet did not open")
-        // The list stays in the tree under the sheet, so count only what a finger can reach.
-        let reachable = { (label: String) in
-            self.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", label)).allElementsBoundByIndex
-                .filter { $0.isHittable }
-        }
-        XCTAssertEqual(reachable("Publicar").count, 1, "Expected one reachable confirm button")  // tap 2 target
-        XCTAssertEqual(reachable("Esperar").count, 0, "The sheet must show only the chosen action")
+        XCTAssertTrue(decisionSheet.waitForExistence(timeout: 3), "Review sheet did not open")
+        // The hold bar is the one confirm control (tap 2 target), labeled with the chosen action.
+        let confirm = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Publicar'"))
+            .allElementsBoundByIndex.filter { $0.isHittable && $0.frame.height >= 56 }
+        XCTAssertEqual(confirm.count, 1, "Expected one reachable confirm control")
+        // The other choice only switches the sheet; it sends nothing and the sheet stays open.
+        guard let other = reachable("Esperar") else { return XCTFail("The other choice is not reachable") }
+        other.tap()
+        XCTAssertTrue(app.staticTexts["Esperar"].waitForExistence(timeout: 2), "The other choice did not switch the sheet")
+        XCTAssertTrue(decisionSheet.exists)
+        XCTAssertNotNil(reachable("Publicar"), "Switching back must stay one tap away")
     }
 
     func testOpenCardShowsTheDecisionAtTheBottom() {
@@ -175,7 +186,7 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertTrue(choice.waitForExistence(timeout: 4))
         XCTAssertGreaterThanOrEqual(choice.frame.height, 44)
         choice.tap()
-        XCTAssertTrue(app.navigationBars["Decidir"].waitForExistence(timeout: 3))
+        XCTAssertTrue(decisionSheet.waitForExistence(timeout: 3))
         XCTAssertFalse(button("Serra").exists && button("Serra").isHittable)
     }
 
@@ -189,13 +200,13 @@ final class VetoSmokeUITests: XCTestCase {
 
     func testReplyKeyboardDismissesWithoutSendingOrLosingText() {
         launch(["-VetoScreen", "reply"])
-        XCTAssertTrue(app.navigationBars["Decidir"].waitForExistence(timeout: 3))
+        XCTAssertTrue(decisionSheet.waitForExistence(timeout: 3))
         let hide = button("Ocultar teclado")
         XCTAssertTrue(hide.waitForExistence(timeout: 5))
         app.typeText("Revisar o arquivo")
         hide.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.navigationBars["Decidir"].exists)
+        XCTAssertTrue(decisionSheet.exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "Revisar o arquivo")).firstMatch.exists)
     }
 
@@ -231,11 +242,11 @@ final class VetoSmokeUITests: XCTestCase {
         XCTAssertFalse(button("Prova").exists, "A swipe must not open the card")
         let choice = app.buttons.matching(NSPredicate(format: "label == 'Publicar'")).allElementsBoundByIndex
             .first { $0.frame.minX < 120 && $0.isHittable }
-        if !app.navigationBars["Decidir"].exists {
+        if !decisionSheet.exists {
             XCTAssertNotNil(choice, "Swipe right must reveal the main choice at the leading edge")
             choice?.tap()
         }
-        XCTAssertTrue(app.navigationBars["Decidir"].waitForExistence(timeout: 3), "Swipe right must open the review")
+        XCTAssertTrue(decisionSheet.waitForExistence(timeout: 3), "Swipe right must open the review")
     }
 
     func testOpenCardKeepsArquivarUnderTheThumbAndPagesSideways() {
