@@ -317,8 +317,10 @@ struct FloatingToolbarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(MiniBoxTheme.VetoGlass.popover,
-                    in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+        .background {
+            MiniBoxGlassBackdrop(.popover, blurs: false)
+                .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+        }
         .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous)
             .strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 0.85).opacity(0.55))
         .environment(\.colorScheme, .dark)

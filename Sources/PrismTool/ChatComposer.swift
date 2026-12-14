@@ -356,8 +356,10 @@ extension ChatView {
             }
         }
         .frame(maxWidth: readingWidth)
-        .background(MiniBoxTheme.VetoGlass.popover,
-                    in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous))
+        .background {
+            MiniBoxGlassBackdrop(.popover, blurs: false)
+                .clipShape(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous))
+        }
         .overlay(RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.panel, style: .continuous)
             .strokeBorder(MiniBoxTheme.VetoGlass.hairline))
         .shadow(color: .black.opacity(0.42), radius: 16, y: 6)

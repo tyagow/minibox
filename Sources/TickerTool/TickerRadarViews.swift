@@ -24,7 +24,7 @@ extension View {
     @ViewBuilder func radarPane(_ enabled: Bool) -> some View {
         if enabled {
             let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
-            background(RadarGlass.pane, in: shape).clipShape(shape)
+            background { MiniBoxGlassBackdrop(.window, blurs: false).clipShape(shape) }.clipShape(shape)
                 .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.5).allowsHitTesting(false))
         } else { self }
     }

@@ -461,14 +461,7 @@ public struct SnapshotStudioChatView: View {
     // MARK: - Obsidian Floating Surface
 
     private var obsidianCardBackground: some View {
-        ZStack {
-            VisualEffectBlur(
-                material: .hudWindow,
-                blendingMode: .behindWindow,
-                state: .active
-            )
-            StudioPalette.canvas.opacity(0.97)
-        }
+        MiniBoxGlassBackdrop(.popover)
     }
 
     // MARK: - Header Bar (Segmented Tab Switch + Close)
