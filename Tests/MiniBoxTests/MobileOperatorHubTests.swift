@@ -226,9 +226,20 @@ struct MobileOperatorHubTests {
     func socket() async throws {
         defer { cleanup() }
         let token = try await pair()
-        let port = Int.random(in: 50000...62000)
-        hub.start(port: port)
-        for _ in 0..<250 where !hub.status.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        var port = 0
+        for _ in 0..<6 {
+            let candidate = Int.random(in: 50000...62000)
+            hub.start(port: candidate)
+            for _ in 0..<150 where !hub.status.isRunning {
+                if case .failed = hub.status { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            if hub.status == .running(port: candidate, external: false) {
+                port = candidate
+                break
+            }
+            hub.stop()
+        }
         try #require(hub.status == .running(port: port, external: false))
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 25
