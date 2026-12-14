@@ -287,8 +287,10 @@ struct ImageStudioSlimLibrary: View {
                     withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id) }
                 }
             }
+            if state.librarySelection.isMultiple { selectionActions.transition(.move(edge: .bottom).combined(with: .opacity)) }
             }
         }
+        .animation(StudioDusk.spring(reduceMotion), value: state.librarySelection.isMultiple)
         .padding(.vertical, 10)
         // With no pictures the strip hugs its two buttons instead of standing as an empty glass column.
         .frame(maxWidth: .infinity, maxHeight: library.items.isEmpty ? nil : .infinity, alignment: .top)
@@ -307,6 +309,27 @@ struct ImageStudioSlimLibrary: View {
         .onAppear { library.loadIfNeeded() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Biblioteca, \(library.items.count) imagens")
+    }
+
+    /// The selection bar of the full library, stacked: how many, export, delete, deselect.
+    private var selectionActions: some View {
+        let ids = Array(state.librarySelection.ids)
+        return VStack(spacing: 6) {
+            Capsule(style: .circular).fill(StudioDusk.hairline).frame(width: 26, height: 1).padding(.bottom, 2)
+            Text("\(ids.count)").font(.system(size: 12, weight: .bold)).monospacedDigit().foregroundStyle(StudioDusk.pearlInk)
+                .frame(minWidth: 26, minHeight: 22).padding(.horizontal, 4)
+                .background(Capsule(style: .circular).fill(StudioDusk.accent))
+                .accessibilityLabel("\(ids.count) selecionadas")
+            StudioToolButton(symbol: "square.and.arrow.up", name: "Exportar as selecionadas", tooltipSide: .trailing, size: 36) {
+                state.export(ids)
+            }
+            StudioToolButton(symbol: "trash", name: "Apagar as selecionadas", tooltipSide: .trailing, tint: StudioDusk.danger, size: 36) {
+                state.delete(ids)
+            }
+            StudioToolButton(symbol: "xmark", name: "Desmarcar", tooltipSide: .trailing, size: 36) {
+                state.librarySelection = ImageStudioLibrarySelection()
+            }
+        }
     }
 }
 
