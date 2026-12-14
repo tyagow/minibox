@@ -160,6 +160,9 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             panel.isOpaque = true
             panel.backgroundColor = .black
             panel.hasShadow = false
+            // minibox-audit:ignore APPKIT-004 -- Full-screen capture overlay locks position so dragging draws annotations
+            panel.isMovable = false
+            panel.isMovableByWindowBackground = false
             panel.ignoresMouseEvents = false
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -470,6 +473,18 @@ enum SnapShotHandoff {
 
 // minibox-audit:ignore APPKIT-004 -- Full-screen capture overlay reserves dragging for region selection
 final class OverlayPanel: NSPanel {
+    override init(
+        contentRect: NSRect,
+        styleMask style: NSWindow.StyleMask,
+        backing backingStoreType: NSWindow.BackingStoreType,
+        defer flag: Bool
+    ) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        // minibox-audit:ignore APPKIT-004 -- Full-screen capture overlay locks position so dragging draws annotations
+        isMovable = false
+        isMovableByWindowBackground = false
+    }
+
     override func cancelOperation(_ sender: Any?) {
         (contentView as? CaptureCanvasView)?.handleEscape()
     }

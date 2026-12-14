@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 
 actor ReplayRingBufferStore {
     static let cache = URL.cachesDirectory.appending(path: "Veto/Replay", directoryHint: .isDirectory)
@@ -32,10 +32,10 @@ actor ReplayRingBufferStore {
             guard flags.isDirectory == true, flags.isSymbolicLink != true else { continue }
             for url in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where url.pathExtension == "mov" {
                 let parts = url.deletingPathExtension().lastPathComponent.split(separator: "_")
-                let tracks = url.lastPathComponent.hasSuffix(".partial.mov") ? nil :
-                    try? await AVURLAsset(url: url).loadTracks(withMediaType: .video)
+                let hasVideo = url.lastPathComponent.hasSuffix(".partial.mov") ? false :
+                    await Self.hasVideoTrack(at: url)
                 guard epoch == generation else { return }
-                guard tracks?.isEmpty == false, parts.count == 3, let id = UUID(uuidString: String(parts[0])),
+                guard hasVideo, parts.count == 3, let id = UUID(uuidString: String(parts[0])),
                       let start = Double(parts[1]), let end = Double(parts[2]), start.isFinite, end.isFinite, end >= start,
                       let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
                     try files.removeItem(at: url)
@@ -47,6 +47,11 @@ actor ReplayRingBufferStore {
             }
         }
         try evict(retentionMinutes: minutes)
+    }
+
+    private nonisolated static func hasVideoTrack(at url: URL) async -> Bool {
+        let tracks = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video)
+        return tracks?.isEmpty == false
     }
 
     private func insert(_ segment: ReplaySegment) {

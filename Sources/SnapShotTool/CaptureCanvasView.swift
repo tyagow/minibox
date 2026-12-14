@@ -131,6 +131,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     public override var isFlipped: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
+    public override var mouseDownCanMoveWindow: Bool { false }
 
     public init(frame: NSRect, capturedDisplay: CapturedDisplay, preselectFullScreen: Bool = false) {
         self.capturedDisplay = capturedDisplay
@@ -1036,13 +1037,16 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        if studioState.showOriginalComparison || isPeeking { return }
+        if isPeeking { return }
+        if studioState.showOriginalComparison {
+            studioState.showOriginalComparison = false
+        }
         // A frame or an override can inset the image inside the selection.
         let inkPoint = pt.applying(previewTransform.inverted())
         guard sel.contains(inkPoint) || toolbarState.activeTool == .select else { return }
-        // 2j · Arraste a Correção: ⌘⇧ + drag (or active Relocate Mode) grabs the element under pointer
-        let isCommandShift = event.modifierFlags.contains(.command) && event.modifierFlags.contains(.shift)
-        if isCommandShift || toolbarState.isRelocateMode {
+        // 2j · Arraste a Correção only runs when explicitly enabled via the UI toggle
+        // (never hijacks drawing on residual ⌘⇧ modifiers from the ⌘⇧X capture shortcut).
+        if toolbarState.isRelocateMode {
             let grabbed = pickRelocationSourceRect(at: inkPoint, within: sel)
             let grabOffset = CGPoint(x: inkPoint.x - grabbed.rect.minX, y: inkPoint.y - grabbed.rect.minY)
             dragMode = .relocatingElement(sourceRect: grabbed.rect, grabOffset: grabOffset, elementLabel: grabbed.label)
@@ -1508,7 +1512,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private var hasStudioChanges: Bool {
-        studioState.hasActiveEffects || studioState.overrideImage != nil || !history.items.isEmpty || !relocations.isEmpty
+        studioState.hasActiveEffects || studioState.overrideImage != nil || !relocations.isEmpty
     }
 
     private func studioComposite(for sel: CGRect) -> CGImage? {
@@ -2853,6 +2857,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 /// Ensures toolbar buttons and the inline IA Studio Rail respond on the very first click inside a non-activating `.screenSaver` overlay.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 }
 
 private final class TooltipHost: NSHostingView<CaptureTooltipPill> {

@@ -440,10 +440,16 @@ private struct HUDToolButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive || isHovering ? StudioPalette.secondaryToken.foregroundColor : MiniBoxTheme.Obsidian.muted)
+                .foregroundStyle(isActive ? .white : (isHovering ? StudioPalette.secondaryToken.foregroundColor : MiniBoxTheme.Obsidian.muted))
                 .frame(width: 28, height: 28)
-                .background(Color.white.opacity(isActive ? 0.14 : (isHovering ? 0.05 : 0)),
-                            in: RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM))
+                .background(
+                    isActive ? swatch.opacity(0.24) : Color.white.opacity(isHovering ? 0.07 : 0),
+                    in: RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: MiniBoxTheme.radiusSM)
+                        .strokeBorder(isActive ? swatch.opacity(0.62) : .clear, lineWidth: 1)
+                )
                 .overlay(alignment: .bottom) {
                     if isActive { Capsule().fill(swatch).frame(width: 14, height: 2).padding(.bottom, 2) }
                 }
