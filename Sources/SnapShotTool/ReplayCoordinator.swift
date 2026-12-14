@@ -130,9 +130,10 @@ public final class ReplayCoordinator {
         privacy.blockedBundleIDs = settings.blockedBundleIDs
         privacy.changed = { [weak self] name in self?.handle(name) }
         privacy.observe()
+        // A failed launch scan must not fail every later restart: recording works without old movies.
         startup = Task {
-            try await store.evict(retentionMinutes: settings.minutes)
-            try await store.restore()
+            try? await store.evict(retentionMinutes: settings.minutes)
+            try? await store.restore()
             bytesOnDisk = await store.bytesOnDisk
             scheduleMaintenanceIfNeeded()
         }
@@ -189,6 +190,8 @@ public final class ReplayCoordinator {
     private func trim() async {
         let token = revision
         do {
+            // Reconcile with the disk: drop movies removed behind our back, discard orphan partials.
+            try? await store.restore()
             try await store.evict(retentionMinutes: settings.minutes)
             cursor.trim(before: Date().addingTimeInterval(-Double(settings.minutes * 60)))
             bytesOnDisk = await store.bytesOnDisk

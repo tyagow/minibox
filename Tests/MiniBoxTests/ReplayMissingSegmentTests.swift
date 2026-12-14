@@ -87,3 +87,82 @@ extension ReplayMissingSegmentTests {
         #expect(FileManager.default.fileExists(atPath: segment.url.path))
     }
 }
+
+// MARK: - Launch reconcile: the index matches the disk, and running it twice changes nothing
+
+extension ReplayMissingSegmentTests {
+    /// Records one real HEVC segment per display through the live pipeline.
+    static func recordSegment(_ store: ReplayRingBufferStore, display id: String, at base: Date) async throws {
+        let display = ReplayDisplay(id: id, displayID: 1, name: "Tela", width: 320, height: 180)
+        let folder = try await store.prepare(id)
+        let pipeline = ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: await store.generation,
+            segmentDuration: 30, scheduleWallClockRotation: false, failed: { Issue.record($0) })
+        try await feed(pipeline, luma: 70, pts: .zero, now: base)
+        try await feed(pipeline, luma: 170, pts: CMTime(value: 1, timescale: 2), now: base.addingTimeInterval(0.5))
+        try await pipeline.seal(now: base.addingTimeInterval(1), releaseEncoder: true)
+    }
+
+    static func setModified(_ url: URL, _ date: Date) throws {
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+
+    @Test func restoreKeepsAnotherProcesssLivePartialAndDiscardsStaleOrphans() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("minibox.test.replay.\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let live = ReplayRingBufferStore(baseURL: root)
+        let folder = try await live.prepare("screen-1")
+        let writing = folder.appendingPathComponent("\(UUID()).partial.mov")
+        let orphan = folder.appendingPathComponent("\(UUID()).partial.mov")
+        for file in [writing, orphan] { try Data([0, 0, 0, 8]).write(to: file) }
+        try Self.setModified(orphan, Date().addingTimeInterval(-600))
+
+        // A second MiniBox (reinstall overlap) reconciles the same cache.
+        let relaunched = ReplayRingBufferStore(baseURL: root)
+        try await relaunched.restore()
+        #expect(FileManager.default.fileExists(atPath: writing.path), "a partial still being written must survive")
+        #expect(!FileManager.default.fileExists(atPath: orphan.path), "an orphan partial can never be finalized")
+        #expect(await relaunched.segmentCount == 0)
+    }
+
+    @Test func restoreIsIdempotentAndDropsSegmentsWhoseFilesLeftTheDisk() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("minibox.test.replay.\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let recorder = ReplayRingBufferStore(baseURL: root)
+        let base = Date().addingTimeInterval(-30)
+        try await Self.recordSegment(recorder, display: "left", at: base)
+        try await Self.recordSegment(recorder, display: "right", at: base.addingTimeInterval(2))
+        #expect(await recorder.segmentCount == 2)
+
+        let store = ReplayRingBufferStore(baseURL: root)
+        try await store.restore()
+        try await store.restore()
+        #expect(await store.segmentCount == 2, "a second reconcile must not index the same movies again")
+        let bytes = await store.bytesOnDisk
+        #expect(bytes > 0)
+
+        let gone = try #require(await store.segments().first)
+        try FileManager.default.removeItem(at: gone.url)
+        try await store.restore()
+        let left = await store.segments()
+        #expect(left.count == 1 && !left.contains { $0.url == gone.url })
+        #expect(await store.bytesOnDisk == bytes - gone.bytes)
+        #expect(left.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
+    }
+
+    @Test func oneUnreadableDisplayFolderDoesNotBreakTheLaunchRestore() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent("minibox.test.replay.\(UUID().uuidString)")
+        let locked = root.appendingPathComponent("locked")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let recorder = ReplayRingBufferStore(baseURL: root)
+        try await Self.recordSegment(recorder, display: "ok", at: Date().addingTimeInterval(-20))
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+
+        let store = ReplayRingBufferStore(baseURL: root)
+        await #expect(throws: Never.self) { try await store.restore() }
+        #expect(await store.segmentCount == 1)
+    }
+}

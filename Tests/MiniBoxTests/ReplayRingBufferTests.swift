@@ -12,6 +12,8 @@ struct ReplayRingBufferTests {
         let orphan = folder.appendingPathComponent("lost.partial.mov")
         let corrupt = folder.appendingPathComponent("broken.mov")
         for file in [orphan, corrupt] { try Data([1]).write(to: file) }
+        // A crash orphan is older than one rotation; a fresh partial may belong to a live process.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-600)], ofItemAtPath: orphan.path)
         try await store.restore()
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
         let now = Date()
