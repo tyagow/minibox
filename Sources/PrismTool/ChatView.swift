@@ -468,7 +468,7 @@ struct ChatView: View {
             Label(sourceLabel, systemImage: session.ingested.hasImage ? "photo" : "doc.text").font(metrics.font(.callout))
         }
         .padding(.horizontal, metrics.space(12)).frame(height: metrics.controlHeight(30))
-        .background(.white.opacity(0.06), in: Capsule())
+        .background(isGlassShell ? MiniBoxTheme.GlassShell.card : .white.opacity(0.06), in: Capsule())
         .padding(.vertical, metrics.space(8))
     }
 
@@ -500,7 +500,7 @@ struct ChatView: View {
                     .buttonStyle(ChatActionButton(role: .destructive))
             }
         }
-        .font(metrics.font(.callout)).padding(.horizontal, metrics.space(18)).padding(.bottom, metrics.space(6))
+        .font(metrics.font(.callout)).miniBoxGlassLabel().padding(.horizontal, metrics.space(18)).padding(.bottom, metrics.space(6))
     }
 
     private var contentWithEvents: some View {

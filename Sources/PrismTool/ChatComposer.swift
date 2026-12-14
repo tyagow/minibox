@@ -197,14 +197,16 @@ extension ChatView {
                             composerTrailingControls(listening: listening, hasText: hasText)
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            commandField
-                            ScrollView(.horizontal) {
-                                HStack {
-                                    ChatGhostActionBar(groups: actions + [groups[0]], hovered: $window.hoveredTool, iconSize: 30)
-                                    modelPill
-                                    composerTrailingControls(listening: listening, hasText: hasText)
-                                }
-                            }.fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                commandField
+                                composerTrailingControls(listening: listening, hasText: hasText)
+                            }
+                            HStack {
+                                ScrollView(.horizontal) {
+                                    ChatGhostActionBar(groups: actions + [groups[0]], hovered: $window.hoveredTool, iconSize: 28)
+                                }.fixedSize(horizontal: false, vertical: true)
+                                modelPill
+                            }
                         }
                     }
                     .popover(isPresented: .init(get: { panel == .shortcuts || (!showsInlineList && panel != nil) },

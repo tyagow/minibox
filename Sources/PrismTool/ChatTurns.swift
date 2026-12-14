@@ -92,7 +92,7 @@ extension ChatView {
     var sourceDrawer: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.space(10)) {
-                Text(sourceLabel).font(metrics.font(.caption)).foregroundStyle(.white.opacity(0.6))
+                Text(sourceLabel).font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 if let data = session.ingested.imagePNGData, let image = NSImage(data: data) {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                         .frame(maxHeight: metrics.space(130)).clipShape(RoundedRectangle(cornerRadius: metrics.corner(7)))
@@ -107,7 +107,7 @@ extension ChatView {
             .frame(maxWidth: .infinity)
         }
         .frame(maxHeight: metrics.space(170))
-        .background(Color.black.opacity(0.24))
+        .background(isGlassShell ? MiniBoxTheme.GlassShell.card : Color.black.opacity(0.24))
     }
 
     // MARK: - Conversation
@@ -121,7 +121,7 @@ extension ChatView {
                 VStack(spacing: metrics.space(12)) {
                     Text("Pronto para ler: " + sourceLabel).foregroundStyle(.white.opacity(0.75))
                     Button("Resumir") { session.run(tier: .quickSummary, includeVault: true) }.buttonStyle(ChatPrimaryButton())
-                }.font(metrics.font(.body))
+                }.font(metrics.font(.body)).miniBoxGlassTile(accent: prismAccent)
             }
         } else {
             PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count) {
@@ -324,7 +324,7 @@ extension ChatView {
         var seen = Set<String>()
         let sites = sources.filter { seen.insert($0.domain).inserted }
         return FlowWrapRow(spacing: metrics.space(10)) {
-            Text("Fontes").foregroundStyle(.white.opacity(0.55))
+            Text("Fontes").foregroundStyle(MiniBoxTheme.Obsidian.muted)
             ForEach(sites) { source in
                 Button(source.domain) { if let url = URL(string: source.url) { NSWorkspace.shared.open(url) } }
                     .buttonStyle(.plain).underline().foregroundStyle(.white.opacity(0.8)).help(source.title + "\n" + source.url)
@@ -341,8 +341,9 @@ extension ChatView {
         if isGlassShell {
             actions.append(ChatActionItem(id: id + ".detach", symbol: "rectangle.portrait.and.arrow.right",
                                           title: "Destacar resposta na mesa") {
-                MiniBoxDesktopCard.show(id: turn.id, key: "minibox.prism.answerFrame",
-                                        title: turn.displayPrompt ?? turn.prompt ?? "Chat", scale: metrics) {
+                MiniBoxDesktopCard.show(id: turn.id, key: session.isEphemeral ? nil : "minibox.prism.answerFrame",
+                                        title: session.isEphemeral ? "Conversa anônima" : turn.displayPrompt ?? turn.prompt ?? "Chat",
+                                        scale: metrics) {
                     if let report = turn.deSlopReport {
                         PrismDeSlopView(report: report)
                     } else {
@@ -402,7 +403,7 @@ extension ChatView {
                 ChatGhostActionBar(
                     groups: [actions, reading].filter { !$0.isEmpty },
                     hovered: $window.hoveredTool,
-                    iconSize: 28,
+                    iconSize: isGlassShell && sideBySideTurn ? 32 : 28,
                     dividerHeight: 0,
                     dividerPadding: 5,
                     restingForeground: restingColor

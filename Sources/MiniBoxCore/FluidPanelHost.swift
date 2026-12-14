@@ -98,8 +98,10 @@ public enum MiniBoxDesktopCard {
         min(screenWidth, max(480 * scale.text, screenWidth * 0.38))
     }
 
+    public static func close(id: UUID) { open[id]?.close() }
+
     @discardableResult
-    public static func show<Content: View>(id: UUID, key: String, title: String, scale: MiniBoxScaleMetrics,
+    public static func show<Content: View>(id: UUID, key: String?, title: String, scale: MiniBoxScaleMetrics,
                                            @ViewBuilder content: () -> Content) -> FluidPanel {
         if let panel = open[id] {
             panel.orderFrontRegardless()
@@ -110,8 +112,8 @@ public enum MiniBoxDesktopCard {
         let area = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let anchor = parent?.frame ?? area
         let width = initialWidth(on: area.width, scale: scale)
-        let placement = key + "." + id.uuidString
-        let restored = MiniBoxWindowPolicy.shared.savedFrame(for: placement) != nil
+        let placement = key.map { $0 + "." + id.uuidString }
+        let restored = placement.flatMap { MiniBoxWindowPolicy.shared.savedFrame(for: $0) } != nil
         let shift = CGFloat(open.count % 6) * 28
         let initial = CGRect(x: min(area.maxX - width - 16, anchor.maxX - width * 0.66) - shift,
                              y: anchor.maxY - 360 - shift, width: width, height: 300)
