@@ -83,7 +83,7 @@ struct ImageStudioSidebar: View {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(StudioDusk.faint)
                         .frame(width: 24, height: 24).contentShape(Circle())
                 }
-                .buttonStyle(.plain).miniBoxTooltip("Limpar a busca").accessibilityLabel("Limpar a busca")
+                .buttonStyle(.plain).miniBoxIconLabel(name: "Limpar a busca", side: .bottom)
             }
         }
         .padding(.leading, 12).padding(.trailing, 6)
@@ -380,8 +380,8 @@ private struct LibraryThumb<Menu: View>: View {
         .animation(StudioDusk.spring(reduceMotion), value: lit)
         .onDrag { NSItemProvider(contentsOf: library.imageURL(item)) ?? NSItemProvider() }
         .contextMenu { menu() }
-        .miniBoxTooltip(item.title, side: .trailing)
-        .accessibilityLabel("\(item.title), \(item.label)")
+        .miniBoxIconLabel(name: item.title, side: .trailing)
+        .accessibilityValue(item.label)
         .accessibilityAddTraits(lit ? .isSelected : [])
     }
 }

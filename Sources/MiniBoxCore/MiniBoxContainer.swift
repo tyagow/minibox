@@ -719,8 +719,7 @@ public struct MiniAppIconButton: View {
                 isHovering = hovering
             }
         }
-        .help(helpText)
-        .accessibilityLabel(helpText)
+        .miniBoxIconLabel(name: helpText, side: .bottom)
     }
 }
 

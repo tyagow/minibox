@@ -238,7 +238,7 @@ struct PrismModelCommandOverlay: View {
             Button(action: dismiss) {
                 Image(systemName: "xmark").frame(width: 24, height: 24)
                     .background(.white.opacity(0.08), in: Circle())
-            }.help("Fechar (Esc)").accessibilityLabel("Fechar")
+            }.miniBoxIconLabel(name: "Fechar", shortcut: "Esc", side: .bottom)
         }
         .padding(.horizontal, metrics.space(15)).padding(.vertical, metrics.space(12))
     }
@@ -393,7 +393,7 @@ struct PrismModelCommandOverlay: View {
                 }
                 .frame(width: metrics.controlHeight(24), height: metrics.controlHeight(24))
                 .disabled(loading)
-                .help("Atualizar modelos de \(backend.shortName)")
+                .miniBoxIconLabel(name: "Atualizar modelos de \(backend.shortName)", side: .bottom)
             }
         }
         .padding(.horizontal, metrics.space(9))
@@ -512,7 +512,7 @@ struct PrismModelCommandOverlay: View {
                                      symbolName: "checkmark.circle.fill", accent: prismAccent)
             } label: { Image(systemName: "star") }
             .disabled(custom != nil)
-            .help("Salvar como padrão para \(session.chatMode.routingTier.shortLabel)")
+            .miniBoxIconLabel(name: "Salvar como padrão para \(session.chatMode.routingTier.shortLabel)")
             Button("Concluído", action: finish).buttonStyle(ChatPrimaryButton()).help("Concluído (⌘M / Esc)")
         }
         .font(metrics.font(12, weight: .medium))

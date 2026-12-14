@@ -169,7 +169,7 @@ struct TickerDock: View {
                                     .foregroundStyle(palette.tertiaryText)
                                     .frame(width: metrics.controlHeight(22), height: metrics.controlHeight(22))
                             }
-                            .miniBoxTooltip("Recolher conversa").accessibilityLabel("Recolher conversa")
+                            .miniBoxIconLabel(name: "Recolher conversa")
                         }
                     }
                     if !privateQuestion {
@@ -376,7 +376,7 @@ struct TickerDock: View {
             }
             round(
                 isWorker ? "paperplane.fill" : "arrow.up",
-                isWorker ? "Enviar direto para \(item.source) (Enter)" : "Conversar com sua IA (Enter)",
+                isWorker ? "Enviar para \(item.source)" : "Conversar com sua IA", shortcut: "Enter",
                 isOn: !text.isEmpty,
                 color: isWorker ? RadarGlass.amber : RadarGlass.metric,
                 action: submit
@@ -548,13 +548,10 @@ struct TickerDock: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel("Modelo: \(info.label)")
-        .miniBoxTooltip(info.isCloud
-              ? "Nuvem · \(info.label). Escolha qual IA responde neste card"
-              : "\(info.label). Escolha qual IA responde neste card")
+        .miniBoxIconLabel(name: info.isCloud ? "Trocar IA na nuvem · \(info.label)" : "Trocar IA · \(info.label)")
     }
 
-    private func round(_ symbol: String, _ help: String, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
+    private func round(_ symbol: String, _ help: String, shortcut: String? = nil, isOn: Bool, color: Color, action: @escaping () -> Void) -> some View {
         let send = isGlass && symbol == "arrow.up"
         let size = metrics.controlHeight(isGlass ? 34 : 28)
         return Button(action: action) {
@@ -562,7 +559,7 @@ struct TickerDock: View {
                 .foregroundStyle(isOn || send ? .black : palette.secondaryText)
                 .frame(width: size, height: size)
                 .background(isOn ? color : send ? MiniBoxTheme.GlassShell.send : .white.opacity(0.08), in: Circle()).contentShape(Circle())
-        }.buttonStyle(.plain).miniBoxTooltip(help).accessibilityLabel(help)
+        }.buttonStyle(.plain).miniBoxIconLabel(name: help, shortcut: shortcut)
     }
 
     private func submit() {

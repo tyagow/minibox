@@ -113,7 +113,7 @@ struct TickerFluidStripView: View {
                     Text(controller.archiveNoticeCount == 1 ? "Arquivado" : "\(controller.archiveNoticeCount) arquivadas")
                         .font(metrics.font(13, weight: .semibold))
                         .lineLimit(1)
-                    MiniBoxBarButton(icon: "arrow.uturn.backward", "Desfazer arquivamento") {
+                    MiniBoxBarButton(icon: "arrow.uturn.backward", "Desfazer arquivamento", keycap: "⌘Z") {
                         _ = controller.undoArchive()
                     }
                 }
@@ -526,14 +526,14 @@ struct TickerFluidReadingView: View {
             if queue.count > 1, let idx = currentIndex {
                 fluidDivider
                 HStack(spacing: metrics.space(2)) {
-                    MiniBoxBarButton(icon: "chevron.left", "Card anterior", keycap: "K") {
+                    MiniBoxBarButton(icon: "chevron.left", "Mensagem anterior", keycap: "K") {
                         controller.moveSelection(by: -1)
                     }
                     Text("\(idx + 1)/\(queue.count)").lineLimit(1)
                         .font(metrics.font(11, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(palette.tertiaryText)
-                    MiniBoxBarButton(icon: "chevron.right", "Próximo card", keycap: "J") {
+                    MiniBoxBarButton(icon: "chevron.right", "Próxima mensagem", keycap: "J") {
                         controller.moveSelection(by: 1)
                     }
                 }
@@ -546,28 +546,28 @@ struct TickerFluidReadingView: View {
                                  keycap: TickerWhisperChrome.keycap, color: TickerTheme.radar, isOn: whisperOn) {
                     controller.toggleAudioWhisper(for: item)
                 }
-                MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", keycap: "⌘⇧T") {
+                MiniBoxBarButton(icon: "rectangle.expand.vertical", "Expandir no Teatro", keycap: "⌘⇧T") {
                     TickerTheaterWindowController.shared.open(item: item, controller: controller)
                 }
             }
             MiniBoxBarButton(icon: isMaximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                             isMaximized ? "Restaurar tamanho do card" : "Maximizar card", keycap: "⌘⇧F", action: onToggleMaximize)
+                             isMaximized ? "Restaurar tamanho" : "Maximizar", keycap: "⌘⇧F", action: onToggleMaximize)
             if canDetachLens {
                 MiniBoxBarButton(icon: detachedLensKind != nil ? "rectangle.inset.filled" : "rectangle.split.2x1",
                                  detachedLensKind != nil ? "Acoplar lente ao card" : "Abrir lente em outra janela",
                                  color: MiniBoxTheme.signalGreen, isOn: detachedLensKind != nil, action: onToggleLens)
             }
-            MiniBoxBarButton(icon: kept ? "pin.fill" : "pin", kept ? "Desafixar card" : "Fixar card após responder",
+            MiniBoxBarButton(icon: kept ? "pin.fill" : "pin", kept ? "Desafixar" : "Fixar após responder",
                              color: MiniBoxTheme.signalGreen, isOn: kept) {
                 controller.toggleKeepOpen(itemID)
             }
             fluidDivider
             if let item {
-                MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
+                MiniBoxBarButton(icon: "archivebox", "Arquivar", keycap: "E") {
                     controller.archiveItem(item)
                 }
             }
-            MiniBoxBarButton(icon: "xmark", "Recolher card", keycap: "Esc", action: onClose)
+            MiniBoxBarButton(icon: "xmark", "Recolher", keycap: "Esc", action: onClose)
         }
         .padding(.leading, metrics.space(TickerFluidChrome.horizontalInset))
         .padding(.trailing, metrics.space(TickerFluidChrome.trailingInset))
@@ -679,7 +679,7 @@ struct TickerFluidLensView: View {
             if let controller,
                let itemID,
                let liveItem = controller.store.items.first(where: { $0.id == itemID }) {
-                MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
+                MiniBoxBarButton(icon: "archivebox", "Arquivar", keycap: "E") {
                     controller.archiveItem(liveItem)
                 }
             }

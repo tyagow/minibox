@@ -310,18 +310,18 @@ private struct TickerSurfaceContent: View {
     @ViewBuilder private var cardTools: some View {
         if let selected {
             if inShell {
-                MiniBoxBarButton(icon: "rectangle.portrait.and.arrow.right", "Destacar card na mesa") {
+                MiniBoxBarButton(icon: "rectangle.portrait.and.arrow.right", "Destacar na mesa") {
                     TickerDesktopReading.show(item: selected, controller: controller, palette: palette, scale: metrics)
                 }
             }
-            MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
+            MiniBoxBarButton(icon: "archivebox", "Arquivar", keycap: "E") {
                 controller.archiveItem(selected)
             }
-            MiniBoxBarButton(icon: "sparkles", "Perguntar ao Chat sobre esta mensagem", color: RadarGlass.amber) {
+            MiniBoxBarButton(icon: "sparkles", "Perguntar ao Chat", color: RadarGlass.amber) {
                 openTickerItemInPiQuickChat(selected)
             }
             whisperButton(for: selected)
-            MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", keycap: "⌘⇧T") {
+            MiniBoxBarButton(icon: "rectangle.expand.vertical", "Expandir no Teatro", keycap: "⌘⇧T") {
                 TickerTheaterWindowController.shared.open(item: selected, controller: controller)
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
@@ -448,14 +448,14 @@ private struct TickerSurfaceContent: View {
             if !collapsed {
                 ScrollView {
                     VStack(spacing: metrics.space(9)) {
-                        ForEach(TickerHUDPresentation.allCases.filter { $0 != .bar }) { mode in
-                            MiniBoxBarButton(icon: mode.symbolName, mode.title + " · " + mode.question,
+                        ForEach(Array(TickerHUDPresentation.allCases.filter { $0 != .bar }.enumerated()), id: \.element) { index, mode in
+                            MiniBoxBarButton(icon: mode.symbolName, mode.title + " · " + mode.question, keycap: String(index + 1),
                                              color: RadarGlass.orange, isOn: mode == view && (!deck || selected == nil)) {
                                 controller.present(mode)
                             }
                         }
                         railDivider
-                        MiniBoxBarButton(icon: "person.2", "Fontes e filtros", color: RadarGlass.orange,
+                        MiniBoxBarButton(icon: "person.2", "Ver fontes e filtros", color: RadarGlass.orange,
                                          isOn: showSources || controller.browsing) { showSources.toggle() }
                             .popover(isPresented: $showSources, arrowEdge: .trailing) { sources.environment(\.miniBoxBarTooltipSide, .bottom) }
                         connectButton
@@ -586,7 +586,7 @@ private struct TickerSurfaceContent: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .miniBoxTooltip("\(item.question) (\(index + 1))", edge: .bottom).accessibilityLabel(item.title).accessibilityHint(item.question)
+                .miniBoxIconLabel(name: item.title, shortcut: String(index + 1), side: .bottom).accessibilityHint(item.question)
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
@@ -717,8 +717,9 @@ private struct TickerSurfaceContent: View {
                         .foregroundStyle(MiniBoxTheme.Obsidian.darkInk)
                         .frame(width: metrics.controlHeight(34), height: metrics.controlHeight(34))
                         .background(MiniBoxTheme.GlassShell.send, in: Circle())
-                }.miniBoxTooltip("Enviar").accessibilityLabel("Enviar")
+                }.miniBoxIconLabel(name: "Enviar", shortcut: "Enter")
             }
+            .environment(\.miniBoxBarTooltipSide, .top)
             .foregroundStyle(palette.primaryText)
             .padding(13).padding(.leading, 10)
             .background(RadarGlass.surface, in: Capsule())
@@ -734,11 +735,12 @@ private struct TickerSurfaceContent: View {
                 TextField("Um comando para o Radar, ou uma pergunta para o Chat…", text: $controller.command)
                     .textFieldStyle(.plain).focused($commandFocused).onSubmit(controller.sendCommand)
                     .onAppear { commandFocused = true }
-                MiniBoxBarButton(icon: "arrow.up.circle.fill", "Enviar comando", action: controller.sendCommand)
+                MiniBoxBarButton(icon: "arrow.up.circle.fill", "Enviar comando", keycap: "Enter", action: controller.sendCommand)
                 MiniBoxBarButton(icon: "xmark", "Fechar comando", action: controller.closeCommand)
             }
             if let message = controller.voice.state.errorMessage { Text(message).foregroundStyle(RadarGlass.amber) }
-        }.padding(metrics.space(12)).background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: RadarGlass.row))
+        }.environment(\.miniBoxBarTooltipSide, .top)
+            .padding(metrics.space(12)).background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: RadarGlass.row))
     }
 
     // MARK: - List and detail

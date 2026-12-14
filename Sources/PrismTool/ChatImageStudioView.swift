@@ -1331,7 +1331,7 @@ struct ChatImageStudioView: View {
     private func header(_ layout: ImageStudioCanvasLayout) -> some View {
         HStack(spacing: 10) {
             if state.library != nil, drawer == nil || !state.isChatDrawerOpen {
-                StudioToolButton(symbol: "sidebar.left", name: state.isSidebarCollapsed ? "Mostrar a biblioteca · ⌃⌘B" : "Esconder a biblioteca · ⌃⌘B",
+                StudioToolButton(symbol: "sidebar.left", name: state.isSidebarCollapsed ? "Mostrar a biblioteca" : "Esconder a biblioteca", shortcut: "⌃⌘B",
                                  tooltipSide: .bottom, isOn: !state.isSidebarCollapsed) {
                     withAnimation(StudioDusk.spring(reduceMotion, response: 0.38)) { state.isSidebarCollapsed.toggle() }
                 }
@@ -1428,14 +1428,14 @@ struct ChatImageStudioView: View {
     private var zoomPill: some View {
         HStack(spacing: 0) {
             Button { state.zoomOut() } label: { Image(systemName: "minus").frame(width: 30, height: 30).contentShape(Rectangle()) }
-                .miniBoxTooltip("Diminuir", edge: .bottom)
+                .miniBoxIconLabel(name: "Diminuir", shortcut: "⌘−", side: .bottom)
             Button { state.zoomToFit() } label: {
                 Text("\(Int((state.zoom * 100).rounded()))%").font(.system(size: 12.5, weight: .semibold, design: .rounded)).monospacedDigit()
                     .frame(minWidth: 44, minHeight: 30).contentShape(Rectangle())
             }
             .miniBoxTooltip("Ajustar à tela", edge: .bottom)
             Button { state.zoomIn() } label: { Image(systemName: "plus").frame(width: 30, height: 30).contentShape(Rectangle()) }
-                .miniBoxTooltip("Aumentar", edge: .bottom)
+                .miniBoxIconLabel(name: "Aumentar", shortcut: "⌘=", side: .bottom)
         }
         .buttonStyle(.plain)
         .font(.system(size: 12.5, weight: .bold))
@@ -1476,7 +1476,7 @@ struct ChatImageStudioView: View {
             Spacer(minLength: 0)
             // A narrow canvas keeps all seven aspects in view: Cancelar and Aplicar become round icons.
             if compact {
-                StudioToolButton(symbol: "xmark", name: "Cancelar · Esc", tooltipSide: .bottom) {
+                StudioToolButton(symbol: "xmark", name: "Cancelar", shortcut: "Esc", tooltipSide: .bottom) {
                     withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() }
                 }
                 .keyboardShortcut(.cancelAction)
@@ -1484,8 +1484,7 @@ struct ChatImageStudioView: View {
                     .buttonStyle(StudioCapsuleButtonStyle(primary: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(state.isApplyingEdit)
-                    .miniBoxTooltip("Aplicar · ↩", edge: .bottom)
-                    .accessibilityLabel("Aplicar")
+                    .miniBoxIconLabel(name: "Aplicar", shortcut: "Enter", side: .bottom)
             } else {
                 Button("Cancelar") { withAnimation(StudioDusk.spring(reduceMotion)) { state.cancelCrop() } }
                     .buttonStyle(StudioCapsuleButtonStyle(primary: false))
@@ -1507,11 +1506,11 @@ struct ChatImageStudioView: View {
 
     private func toolRail(height: CGFloat) -> some View {
         let rail = VStack(spacing: 6) {
-            StudioToolButton(symbol: "crop", name: "Recortar · ⌘K", isOn: state.cropRect != nil) {
+            StudioToolButton(symbol: "crop", name: "Recortar", shortcut: "⌘K", isOn: state.cropRect != nil) {
                 withAnimation(StudioDusk.spring(reduceMotion)) { if state.cropRect == nil { state.beginCrop() } else { state.cancelCrop() } }
             }
             .keyboardShortcut("k", modifiers: [.command])
-            StudioToolButton(symbol: "rotate.right", name: "Girar 90° · ⌘R") { run(.rotate(clockwise: true)) }
+            StudioToolButton(symbol: "rotate.right", name: "Girar 90°", shortcut: "⌘R") { run(.rotate(clockwise: true)) }
                 .keyboardShortcut("r", modifiers: [.command])
             StudioToolButton(symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", name: "Espelhar",
                              isOn: pop == .flip) { toggle(.flip) }
@@ -1533,17 +1532,17 @@ struct ChatImageStudioView: View {
             StudioToolButton(symbol: state.isSelectedFavorite ? "star.fill" : "star", name: state.isSelectedFavorite ? "Tirar das favoritas" : "Favoritar",
                              isOn: state.isSelectedFavorite, tint: StudioDusk.star) { state.toggleFavorite() }
             StudioToolButton(symbol: "pencil", name: "Renomear", isOn: isRenaming) { startRename() }
-            StudioToolButton(symbol: "plus.square.on.square", name: "Duplicar como nova versão · ⌘D") { run(.duplicate) }
+            StudioToolButton(symbol: "plus.square.on.square", name: "Duplicar como nova versão", shortcut: "⌘D") { run(.duplicate) }
                 .keyboardShortcut("d", modifiers: [.command])
             railDivider
             StudioToolButton(symbol: "doc.on.doc", name: "Copiar a imagem") { state.copyCurrentToClipboard() }
-            StudioToolButton(symbol: "square.and.arrow.up", name: "Salvar e exportar · ⌘E", isOn: pop == .export) { toggle(.export) }
+            StudioToolButton(symbol: "square.and.arrow.up", name: "Salvar e exportar", shortcut: "⌘E", isOn: pop == .export) { toggle(.export) }
                 .keyboardShortcut("e", modifiers: [.command])
                 .popover(isPresented: popBinding(.export), arrowEdge: .leading) { exportPopover }
             StudioToolButton(symbol: "folder", name: "Mostrar no Finder") { state.revealSelectedInFinder() }
                 .disabled(state.library == nil)
             railDivider
-            StudioToolButton(symbol: "trash", name: "Apagar · ⌘⌫", tint: StudioDusk.danger) {
+            StudioToolButton(symbol: "trash", name: "Apagar", shortcut: "⌘⌫", tint: StudioDusk.danger) {
                 withAnimation(StudioDusk.spring(reduceMotion)) { state.deleteSelected() }
             }
             .keyboardShortcut(promptFocused || isRenaming ? nil : KeyboardShortcut(.delete, modifiers: [.command]))
@@ -1857,8 +1856,7 @@ struct ChatImageStudioView: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .miniBoxTooltip(listening ? "Parar o ditado" : voice.state.errorMessage ?? "Ditar o pedido")
-        .accessibilityLabel("Voz")
+        .miniBoxIconLabel(name: listening ? "Parar o ditado" : voice.state.errorMessage ?? "Ditar o pedido")
     }
 
     private var engineOptions: some View {

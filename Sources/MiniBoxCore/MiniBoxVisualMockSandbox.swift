@@ -519,7 +519,7 @@ public struct MiniBoxVisualMockReviewView: View {
                 .background(active ? selection : Color.clear, in: Capsule())
                 .contentShape(Capsule())
         }
-        .miniBoxTooltip(title, edge: .bottom).accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
+        .miniBoxIconLabel(name: title, side: .bottom).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     @ViewBuilder private var subtitle: some View {
@@ -766,7 +766,7 @@ public struct MiniBoxVisualMockReviewView: View {
                     .shadow(color: .black.opacity(0.32), radius: 4, y: 2)
                     .animation(reduceMotion ? nil : MiniBoxTheme.hoverAnimation, value: active)
             }
-            .help(pin.note.isEmpty ? "Editar comentário" : pin.note).accessibilityLabel("Comentário \(pin.number), \(pin.note)")
+            .miniBoxIconLabel(name: "Editar comentário \(pin.number)").accessibilityValue(pin.note)
             .focused($focusedBadge, equals: pin.id)
             .onHover { hover(pin, $0) }
             .popover(isPresented: Binding(
@@ -877,7 +877,7 @@ public struct MiniBoxVisualMockReviewView: View {
             Image(systemName: "trash").frame(width: 28, height: 28)
                 .foregroundStyle(coral.foregroundColor).contentShape(Rectangle())
         }
-        .accessibilityLabel("Excluir comentário \(pin.number)").miniBoxTooltip("Excluir comentário")
+        .miniBoxIconLabel(name: "Excluir comentário \(pin.number)")
     }
 
     private func composer(_ pin: MiniBoxVisualPin) -> some View {

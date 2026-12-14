@@ -645,7 +645,7 @@ public struct TickerFaixaSpatialSlotsView: View {
 
 /// One name, icon and keycap for the `⌘⇧A` AudioBrief Whisper button in the Faixa, the Radar header and Leitura.
 enum TickerWhisperChrome {
-    static let playTitle = "Ouvir resumo de 6s"
+    static let playTitle = "Ouvir resumo"
     static let stopTitle = "Parar resumo"
     static let keycap = "⌘⇧A"
 

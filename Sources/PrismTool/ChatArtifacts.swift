@@ -120,7 +120,7 @@ struct ChatArtifactPane: View {
                 ChatIconButton(isWide.wrappedValue ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                                isWide.wrappedValue ? "Painel menor" : "Painel maior") { isWide.wrappedValue.toggle() }
             }
-            ChatIconButton("xmark", "Fechar (Esc)") { select(nil) }
+            ChatIconButton("xmark", "Fechar", shortcut: "Esc") { select(nil) }
         }
         .miniBoxWindowDragHandle()
     }

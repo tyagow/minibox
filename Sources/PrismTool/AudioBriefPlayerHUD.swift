@@ -625,7 +625,7 @@ private struct AudioBriefPlayerHUDView: View {
                     .background(Circle().fill(Color.white.opacity(0.08)))
             }
             .buttonStyle(.plain)
-            .help("Stop & close (Esc)")
+            .miniBoxIconLabel(name: "Parar e fechar", shortcut: "Esc", side: .bottom)
         }
     }
 
@@ -869,9 +869,9 @@ private struct AudioBriefPlayerHUDView: View {
             .disabled(!canPlay)
             .help("Play or Pause briefing")
 
-            hudControlButton(symbol: "gobackward", help: "Restart from beginning", action: onRestart)
+            hudControlButton(symbol: "gobackward", help: "Ouvir desde o início", action: onRestart)
                 .disabled(!canPlay)
-            hudControlButton(symbol: "stop.fill", help: "Stop playback", action: onStop)
+            hudControlButton(symbol: "stop.fill", help: "Parar", action: onStop)
                 .disabled(!canPlay)
 
             Spacer(minLength: 6)
@@ -894,14 +894,14 @@ private struct AudioBriefPlayerHUDView: View {
             hudControlButton(
                 symbol: "square.and.arrow.up",
                 tint: state.record?.audioFileURL != nil ? AudioBriefTheme.accent : .white.opacity(0.82),
-                help: "Copy MP3 audio file to clipboard (⌘V in Slack, WhatsApp, Finder)",
+                help: "Copiar áudio em MP3",
                 action: onCopyAudio
             )
 
             // Copy Script
             hudControlButton(
                 symbol: "doc.on.doc",
-                help: "Copy spoken script text",
+                help: "Copiar texto",
                 action: onCopyScript
             )
 
@@ -909,7 +909,7 @@ private struct AudioBriefPlayerHUDView: View {
             hudControlButton(
                 symbol: state.showTranscript ? "chevron.up" : "text.alignleft",
                 tint: state.showTranscript ? AudioBriefTheme.accent : .white.opacity(0.80),
-                help: state.showTranscript ? "Hide script transcript" : "Show script transcript",
+                help: state.showTranscript ? "Ocultar transcrição" : "Mostrar transcrição",
                 action: onToggleTranscript
             )
         }
@@ -930,7 +930,7 @@ private struct AudioBriefPlayerHUDView: View {
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
         }
         .buttonStyle(.plain)
-        .help(help)
+        .miniBoxIconLabel(name: help)
     }
 
     // MARK: - Collapsible Transcript Drawer

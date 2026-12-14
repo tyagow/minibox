@@ -152,8 +152,7 @@ private struct PinnedImageView: View {
     private func action(_ symbol: String, _ title: String, _ perform: @escaping () -> Void) -> some View {
         Button(action: perform) { icon(symbol) }
             .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .miniBoxTooltip(title)
+            .miniBoxIconLabel(name: title)
     }
 
     private func icon(_ symbol: String) -> some View {

@@ -3,6 +3,12 @@ import OSLog
 import SwiftUI
 
 public extension View {
+    /// Apply to the sized control, outside its label. Use .bottom in headers and .trailing in left rails.
+    func miniBoxIconLabel(name: String, shortcut: String? = nil, side: Edge = .top) -> some View {
+        let tip = [name, shortcut].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return accessibilityLabel(Text(verbatim: name)).miniBoxTooltip(tip, side: side)
+    }
+
     /// A tooltip outside the SwiftUI clip hierarchy, including on nonactivating capture panels.
     func miniBoxTooltip(_ text: String, edge: VerticalEdge = .top) -> some View {
         modifier(TooltipModifier(text: text, side: edge == .top ? .top : .bottom))
@@ -65,7 +71,9 @@ enum MiniBoxTooltipPlacement {
         case .leading: [left, right, above, below]
         }
         let frames = candidates.map { FluidSpatialLayout.clamp(CGRect(origin: $0, size: size), to: visible, margin: 6) }
-        return (frames.first { !$0.intersects(anchor.insetBy(dx: -4, dy: -4)) } ?? frames[0]).origin
+        // clamp rounds to whole points. Flip sides if it would squeeze the gap beyond rounding.
+        let clearance = anchor.insetBy(dx: 0.5 - gap, dy: 0.5 - gap)
+        return (frames.first { !$0.intersects(clearance) } ?? frames[0]).origin
     }
 }
 

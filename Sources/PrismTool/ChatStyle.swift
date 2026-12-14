@@ -48,10 +48,7 @@ struct ChatActionItem: Identifiable {
     var calmWhenOn: Bool = false
     let action: () -> Void
 
-    var helpText: String {
-        let name = isSuggested ? "Usar \(title)?" : title
-        return hint.isEmpty ? name : "\(name) · \(hint)"
-    }
+    var helpText: String { isSuggested ? "Usar \(title)?" : title }
 }
 
 /// Quiet Obsidian ghost icon row with crisp `1 × 16` `white 0.07` dividers between logical groups.
@@ -124,8 +121,7 @@ struct ChatGhostActionBar: View {
         .buttonStyle(.plain)
         .disabled(item.isDisabled)
         .opacity(item.isDisabled ? 0.38 : 1)
-        .miniBoxTooltip(item.helpText)
-        .accessibilityLabel(item.title)
+        .miniBoxIconLabel(name: item.helpText, shortcut: item.hint)
         .accessibilityHint(item.hint)
         .accessibilityAddTraits(item.isOn ? .isSelected : [])
         .onHover { inside in
@@ -212,6 +208,7 @@ struct ChatIconButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let symbol: String
     private let help: String
+    private let shortcut: String?
     private let title: String?
     private let color: Color
     private let isOn: Bool
@@ -219,9 +216,10 @@ struct ChatIconButton: View {
     @State private var isHovering = false
     @State private var bounces = 0
 
-    init(_ symbol: String, _ help: String, title: String? = nil, color: Color = prismAccent, isOn: Bool = false, action: @escaping () -> Void) {
+    init(_ symbol: String, _ help: String, shortcut: String? = nil, title: String? = nil, color: Color = prismAccent, isOn: Bool = false, action: @escaping () -> Void) {
         self.symbol = symbol
         self.help = help
+        self.shortcut = shortcut
         self.title = title
         self.color = color
         self.isOn = isOn
@@ -244,7 +242,9 @@ struct ChatIconButton: View {
             .background(isOn ? color.opacity(0.17) : .white.opacity(isHovering ? 0.1 : title == nil ? 0 : 0.07), in: shape)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).fixedSize().help(help).accessibilityLabel(help).accessibilityAddTraits(isOn ? .isSelected : [])
+        .buttonStyle(.plain).fixedSize()
+        .miniBoxIconLabel(name: help, shortcut: shortcut, side: .bottom)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
         .onHover { inside in
             isHovering = inside
             if inside, !reduceMotion { bounces += 1 }

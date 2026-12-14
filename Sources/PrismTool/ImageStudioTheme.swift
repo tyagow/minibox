@@ -150,6 +150,7 @@ struct StudioToolButton: View {
     @Environment(\.isEnabled) private var isEnabled
     let symbol: String
     let name: String
+    var shortcut: String? = nil
     var tooltipSide: Edge = .leading
     var isOn = false
     var tint: Color = StudioDusk.accent
@@ -174,8 +175,7 @@ struct StudioToolButton: View {
         .onHover { isHovering = $0 }
         .animation(StudioDusk.spring(reduceMotion, response: 0.26), value: isHovering)
         .animation(StudioDusk.spring(reduceMotion, response: 0.3), value: isOn)
-        .miniBoxTooltip(name, side: tooltipSide)
-        .accessibilityLabel(name)
+        .miniBoxIconLabel(name: name, shortcut: shortcut, side: tooltipSide)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

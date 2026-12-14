@@ -736,9 +736,8 @@ public struct ReplayScrubberStageView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canNavigate && !viewModel.isLive)
-            .accessibilityLabel(viewModel.isPlaying || viewModel.isLive ? "Pausar reprodução" : "Reproduzir")
             .keyboardShortcut(.space, modifiers: [])
-            .miniBoxTooltip(viewModel.isPlaying || viewModel.isLive ? "Pausar reprodução (Espaço)" : "Reproduzir (Espaço)", side: .top)
+            .miniBoxIconLabel(name: viewModel.isPlaying || viewModel.isLive ? "Pausar" : "Reproduzir", shortcut: "Espaço")
 
             transportButton(
                 symbol: "chevron.right",
@@ -802,7 +801,7 @@ public struct ReplayScrubberStageView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .miniBoxTooltip(help, side: .top)
+        .miniBoxIconLabel(name: help, shortcut: symbol == "chevron.left" ? "←" : "→")
     }
 
     private var actionControls: some View {

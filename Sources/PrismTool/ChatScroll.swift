@@ -70,7 +70,7 @@ struct PrismStickyScroll<Content: View>: View {
                                 .foregroundStyle(.white.opacity(0.72))
                                 .frame(width: metrics.controlHeight(20), height: metrics.controlHeight(22))
                         }
-                        .help(autoScrollOnFinish ? "Pausar rolagem automática" : "Seguir novas respostas")
+                        .miniBoxIconLabel(name: autoScrollOnFinish ? "Pausar rolagem automática" : "Seguir novas respostas")
                     }
                     .buttonStyle(.plain)
                     .font(metrics.font(11, weight: .medium))

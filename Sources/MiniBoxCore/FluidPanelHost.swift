@@ -169,7 +169,7 @@ struct DesktopCardSheet<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
         VStack(spacing: 0) {
             HStack {
-                MiniBoxBarButton(icon: "xmark", "Fechar", action: close)
+                MiniBoxBarButton(icon: "xmark", "Fechar", keycap: "Esc", action: close)
                 Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
                 MiniBoxBarButton(icon: "arrow.up.left.and.down.right.magnifyingglass", "Ajustar ao conteúdo") { fit(idealHeight) }

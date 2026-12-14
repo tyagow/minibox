@@ -79,7 +79,7 @@ struct PrismSystemContextPopover: View {
                                             .frame(width: metrics.controlHeight(20), height: metrics.controlHeight(20))
                                     }
                                     .buttonStyle(.plain)
-                                    .help("Tirar das recentes")
+                                    .miniBoxIconLabel(name: "Tirar das recentes")
                                 }
                             }
                         }
@@ -332,7 +332,7 @@ struct PrismItemMemoryPopover: View {
                                             .background(Circle().fill(Color.white.opacity(0.07)))
                                     }
                                     .buttonStyle(.plain)
-                                    .help("Apagar")
+                                    .miniBoxIconLabel(name: "Apagar")
                                 }
                                 .padding(.horizontal, metrics.space(8))
                                 .padding(.vertical, metrics.space(6))
@@ -438,8 +438,8 @@ struct PrismShortcutsHelperPopover: View {
                 HStack(spacing: metrics.space(8)) {
                     Text("Tamanho do texto").font(metrics.font(12, weight: .medium)).foregroundStyle(.white.opacity(0.88))
                     Spacer(minLength: 6)
-                    ChatIconButton("textformat.size.smaller", "Texto menor (⌘−)") { resize(-0.1) }
-                    ChatIconButton("textformat.size.larger", "Texto maior (⌘+)") { resize(0.1) }
+                    ChatIconButton("textformat.size.smaller", "Texto menor", shortcut: "⌘−") { resize(-0.1) }
+                    ChatIconButton("textformat.size.larger", "Texto maior", shortcut: "⌘+") { resize(0.1) }
                 }
                 if window.place == .floating {
                     Toggle("Fundo transparente", isOn: $window.isTranslucent).toggleStyle(.switch).controlSize(.small)

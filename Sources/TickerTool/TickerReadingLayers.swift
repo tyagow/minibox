@@ -114,8 +114,7 @@ struct TickerReadingLayers: View {
                     .contentShape(Capsule())
                 }
                 .onHover { hoveringMode = $0 ? choice : nil }
-                .miniBoxTooltip("\(choice.title)  ·  \(choice.rawValue)", side: .bottom)
-                .accessibilityLabel(choice.title)
+                .miniBoxIconLabel(name: choice.title, shortcut: String(choice.rawValue), side: .bottom)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -381,7 +380,7 @@ struct TickerReadingLayers: View {
                 .frame(width: 36, height: 36).background(RadarGlass.smoke, in: Circle())
         }
         .disabled(!index.chapters.indices.contains(position + direction))
-        .miniBoxTooltip(direction == 1 ? "Avançar · → ou espaço" : "Voltar · ←", side: .bottom)
+        .miniBoxIconLabel(name: direction == 1 ? "Avançar" : "Voltar", shortcut: direction == 1 ? "→ ou Espaço" : "←", side: .bottom)
     }
 
     @ViewBuilder private var decision: some View {
@@ -490,7 +489,7 @@ struct TickerReadingLayers: View {
                 Spacer()
                 Button { withAnimation(motion) { proof = nil; proxy?.scrollTo("reader-modes", anchor: .top) } } label: {
                     Image(systemName: "xmark").frame(width: 30, height: 30)
-                }.miniBoxTooltip("Fechar trecho", side: .top)
+                }.miniBoxIconLabel(name: "Fechar trecho")
             }
             TickerReadingPassage(markdown: index.passage(line, in: chapter))
         }
@@ -531,11 +530,11 @@ struct TickerPrivateQuestion: View {
                 voice.toggleListening()
             } label: {
                 Image(systemName: listening ? "stop.fill" : "mic.fill").frame(width: 34, height: 34)
-            }.miniBoxTooltip("Falar em privado", side: .top)
+            }.miniBoxIconLabel(name: listening ? "Parar de ditar" : "Falar em privado")
             Button(action: submit) {
                 Image(systemName: "arrow.up").frame(width: 34, height: 34)
                     .foregroundStyle(MiniBoxTheme.Obsidian.darkInk).background(RadarGlass.metric, in: Circle())
-            }.miniBoxTooltip("Perguntar · Enter", side: .top).disabled(listening || words.isEmpty)
+            }.miniBoxIconLabel(name: "Perguntar", shortcut: "Enter").disabled(listening || words.isEmpty)
         }
         .disabled(busy)
         .buttonStyle(.plain).font(metrics.font(14))

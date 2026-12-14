@@ -914,8 +914,7 @@ public struct MiniBoxDecisionSheetView: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.55)
-        .help(label)
-        .accessibilityLabel(label)
+        .miniBoxIconLabel(name: label, shortcut: symbol == "chevron.left" ? "←" : "→")
     }
 
     private func dotStrip(current: Int) -> some View {
@@ -944,8 +943,8 @@ public struct MiniBoxDecisionSheetView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("\(item.id): \(item.title)")
-                .accessibilityLabel("\(item.id), \(P.stateChip(for: answer).label)")
+                .miniBoxIconLabel(name: "\(item.id) · \(item.title)")
+                .accessibilityValue(P.stateChip(for: answer).label)
                 .accessibilityAddTraits(offset == current ? .isSelected : [])
             }
         }

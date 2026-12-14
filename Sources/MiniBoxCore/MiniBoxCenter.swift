@@ -323,9 +323,7 @@ struct MiniBoxCenterDot: View {
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: active)
         .animation(.easeOut(duration: 0.2), value: success)
-        .miniBoxTooltip("Central do Veto")
-        .accessibilityLabel("Central do Veto")
-        .help(model.warning ?? "Central do Veto")
+        .miniBoxIconLabel(name: model.warning ?? "Abrir a Central do Veto")
         .accessibilityValue([model.warning ?? "", model.badge > 0 ? "\(model.badge) esperando você" : "", model.working ? "Pensando" : "", success ? "Concluído" : ""]
             .filter { !$0.isEmpty }.joined(separator: ", "))
     }
@@ -513,9 +511,11 @@ struct MiniBoxCenterBloom: View {
                 .scaleEffect(max(0.01, drop.size))
         }
         .buttonStyle(.plain)
+        .miniBoxIconLabel(name: action.isWaiting ? "Pensando" : action.title,
+                          shortcut: action.isWaiting ? nil : String(action.key).uppercased())
         .position(point)
         .zIndex(isHot ? 2 : 0)
-        .accessibilityLabel(action.isWaiting ? "Pensando" : action.title).accessibilityHint(action.detail)
+        .accessibilityHint(action.detail)
         .accessibilityHidden(model.gone.contains(index))
         Color.clear.frame(width: 0, height: 0)
             .overlay(alignment: side.alignment) {

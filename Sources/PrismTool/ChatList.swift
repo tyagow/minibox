@@ -109,9 +109,9 @@ struct ChatList: View {
                 Label("Nova", systemImage: "plus").frame(maxWidth: .infinity)
             }
             .buttonStyle(ChatPrimaryButton()).help("Nova conversa (⌘N)")
-            ChatIconButton("theatermasks", "Conversa anônima (⌘⇧N)", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: onAnonymous)
+            ChatIconButton("theatermasks", "Conversa anônima", shortcut: "⌘⇧N", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: onAnonymous)
             if let onMove { ChatIconButton("pip.exit", "Abrir em janela flutuante", action: onMove) }
-            ChatIconButton("sidebar.left", "Esconder a lista (⌃⌘S)", action: onToggleList)
+            ChatIconButton("sidebar.left", "Esconder a lista", shortcut: "⌃⌘S", action: onToggleList)
         }
         .padding(.horizontal, metrics.space(10))
     }
@@ -126,7 +126,7 @@ struct ChatList: View {
                 Button { window.query = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.6))
                         .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Limpar (Esc)").accessibilityLabel("Limpar a busca")
+                }.buttonStyle(.plain).miniBoxIconLabel(name: "Limpar a busca", shortcut: "Esc", side: .bottom)
             }
         }
         .font(metrics.font(.callout))
@@ -267,7 +267,7 @@ struct ChatRowView: View {
             if showsTools {
                 HStack(spacing: 0) {
                     ChatIconButton(row.isPinned ? "pin.slash" : "pin", row.isPinned ? "Soltar" : "Fixar no topo", action: onPin)
-                    ChatIconButton("trash", "Apagar (⌘⌫)", color: MiniBoxTheme.actionToken(for: .destructive).foregroundColor, action: onDelete)
+                    ChatIconButton("trash", "Apagar", shortcut: "⌘⌫", color: MiniBoxTheme.actionToken(for: .destructive).foregroundColor, action: onDelete)
                 }
                 .padding(.trailing, metrics.space(5)).transition(.opacity)
             }
@@ -307,9 +307,9 @@ struct ChatRail: View {
 
     var body: some View {
         VStack(spacing: metrics.space(4)) {
-            ChatIconButton("sidebar.left", "Mostrar as conversas (⌃⌘S)", isOn: window.isDrawerOpen, action: onToggleList)
-            ChatIconButton("plus", "Nova conversa (⌘N)", action: onNew)
-            ChatIconButton("theatermasks", "Conversa anônima (⌘⇧N)", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: onAnonymous)
+            ChatIconButton("sidebar.left", "Mostrar as conversas", shortcut: "⌃⌘S", isOn: window.isDrawerOpen, action: onToggleList)
+            ChatIconButton("plus", "Nova conversa", shortcut: "⌘N", action: onNew)
+            ChatIconButton("theatermasks", "Conversa anônima", shortcut: "⌘⇧N", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: onAnonymous)
             if let onMove { ChatIconButton("pip.exit", "Abrir em janela flutuante", action: onMove) }
             Spacer(minLength: 0)
         }

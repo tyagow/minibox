@@ -751,7 +751,7 @@ public struct MiniBoxModelPicker: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .help("Back to model dropdown")
+                    .miniBoxIconLabel(name: "Voltar à lista de modelos")
                 }
             } else {
                 HStack(spacing: 6) {
@@ -785,7 +785,7 @@ public struct MiniBoxModelPicker: View {
                         }
                         .buttonStyle(.borderless)
                         .disabled(catalogState.isLoading)
-                        .help(refreshTooltip)
+                        .miniBoxIconLabel(name: catalogState.isLoading ? "Atualizando modelos" : "Atualizar modelos de \(backend.shortName)")
                     }
                 }
             }
@@ -815,16 +815,6 @@ public struct MiniBoxModelPicker: View {
                 }
             }
         )
-    }
-
-    private var refreshTooltip: String {
-        if catalogState.isLoading {
-            return "Fetching latest models from \(backend.shortName)…"
-        }
-        if catalogState.source == .live {
-            return "Live models loaded from \(backend.shortName) (\(catalogState.models.count)) — click to refresh"
-        }
-        return "Fetch latest available models from \(backend.shortName)"
     }
 
     @ViewBuilder

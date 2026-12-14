@@ -109,14 +109,14 @@ extension ChatView {
         }.buttonStyle(.plain).help(help)
     }
 
-    func roundButton(_ symbol: String, _ help: String, foreground: Color, fill: Color, border: Color = .clear, action: @escaping () -> Void) -> some View {
+    func roundButton(_ symbol: String, _ help: String, shortcut: String? = nil, foreground: Color, fill: Color, border: Color = .clear, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: metrics.icon(12), weight: .bold)).foregroundStyle(foreground)
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28))
                 .background(fill, in: Circle())
                 .overlay(Circle().strokeBorder(border, lineWidth: 1))
                 .contentShape(Circle())
-        }.buttonStyle(.plain).help(help).accessibilityLabel(help)
+        }.buttonStyle(.plain).miniBoxIconLabel(name: help, shortcut: shortcut)
     }
 
     /// A clean gap between groups: no vertical rule, just space.
@@ -137,7 +137,7 @@ extension ChatView {
                 ComposerMicButton(isListening: listening, action: toggleVoiceDictation)
                 roundButton(
                     "arrow.up",
-                    "Enviar (Return)",
+                    "Enviar", shortcut: "Enter",
                     foreground: hasText || isGlassShell ? ChatStyle.ink : MiniBoxTheme.Obsidian.faint.opacity(0.55),
                     fill: hasText ? session.chatMode.color : isGlassShell ? MiniBoxTheme.GlassShell.send : ChatStyle.raised,
                     border: hasText ? .clear : ChatStyle.hairline,
@@ -592,7 +592,7 @@ struct ComposerMicButton: View {
     @State private var isHovering = false
 
     var body: some View {
-        let help = isListening ? "Parar o ditado" : "Ditar (⌥⇧V)"
+        let help = isListening ? "Parar o ditado" : "Ditar"
         let primaryToken = MiniBoxTheme.actionToken(for: .primary)
         Button(action: action) {
             Image(systemName: isListening ? "stop.fill" : "mic.fill")
@@ -603,8 +603,7 @@ struct ComposerMicButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+        .miniBoxIconLabel(name: help, shortcut: "⌥⇧V")
         .onHover { isHovering = $0 }
     }
 }

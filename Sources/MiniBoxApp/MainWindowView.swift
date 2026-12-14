@@ -195,7 +195,7 @@ struct MainGlassBar: View {
                     GlassUpdatePill(update: update, action: onUpdate)
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
-                GlassGhostButton(symbol: "magnifyingglass", name: "Buscar", help: "Buscar em tudo · ⌘K", action: onSearch)
+                GlassGhostButton(symbol: "magnifyingglass", name: "Buscar em tudo", shortcut: "⌘K", action: onSearch)
                     .background(MainGlassPalette.groupFill, in: Circle())
             }
         }
@@ -237,7 +237,7 @@ struct MainGlassBar: View {
                     }
                     if let companion {
                         GlassGhostButton(symbol: companion.railSymbol(isOn: navigation.place == companion),
-                                         name: companion.name, help: companion.name + " · " + companion.shortcutLabel,
+                                         name: companion.name, shortcut: companion.shortcutLabel,
                                          dot: navigation.count(companion) > 0 ? MainGlassPalette.badgeAmberSRGB.color : nil,
                                          isOn: navigation.place == companion) { navigation.open(companion) }
                     }
@@ -326,7 +326,7 @@ private struct GlassGhostButton: View {
     @Environment(\.miniboxScale) private var metrics
     let symbol: String
     let name: String
-    let help: String
+    let shortcut: String
     var dot: Color?
     var isOn = false
     let action: () -> Void
@@ -348,8 +348,8 @@ private struct GlassGhostButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(dot == nil ? name : "\(name), precisa de atenção")
+        .miniBoxIconLabel(name: name, shortcut: shortcut, side: .bottom)
+        .accessibilityValue(dot == nil ? "" : "Precisa de atenção")
         .onHover { isHovering = $0 }
     }
 }

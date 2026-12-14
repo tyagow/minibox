@@ -400,13 +400,13 @@ struct ImageStudioVersionStrip: View {
                     withAnimation(StudioDusk.spring(reduceMotion)) { state.isComparingBeforeAfter.toggle() }
                 } label: {
                     if compact {
-                        Image(systemName: "rectangle.split.2x1").accessibilityLabel("Antes / Depois")
+                        Image(systemName: "rectangle.split.2x1")
                     } else {
                         Label("Antes / Depois", systemImage: "rectangle.split.2x1")
                     }
                 }
                 .buttonStyle(StudioCapsuleButtonStyle(primary: state.isComparingBeforeAfter, height: 32))
-                .miniBoxTooltip("Comparar com a versão anterior")
+                .miniBoxIconLabel(name: "Comparar com a versão anterior")
             }
         }
         .padding(.leading, 4).padding(.trailing, 14).padding(.vertical, 3)

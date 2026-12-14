@@ -165,7 +165,7 @@ public struct MiniBoxScaleButton: View {
             .font(metrics.font(.callout).weight(.semibold)).buttonStyle(.plain)
             .padding(.horizontal, metrics.space(6)).frame(minHeight: metrics.controlHeight(24))
             .background(.primary.opacity(0.08), in: Capsule())
-            .help("Tamanho do texto e dos controles (⌘+ / ⌘− / ⌘0)")
+            .miniBoxIconLabel(name: "Ajustar tamanho", shortcut: "⌘+ / ⌘− / ⌘0", side: .bottom)
             .popover(isPresented: $open) { controls }
     }
 

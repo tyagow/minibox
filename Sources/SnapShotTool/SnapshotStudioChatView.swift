@@ -1380,7 +1380,7 @@ public struct SnapshotStudioChatView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .miniBoxTooltip("Fechar aviso de voz").accessibilityLabel("Fechar aviso de voz")
+                    .miniBoxIconLabel(name: "Fechar aviso de voz")
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -1449,8 +1449,7 @@ public struct SnapshotStudioChatView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .miniBoxTooltip(CaptureHoverTooltip(isListening ? "Parar ditado por voz" : "Ditar por voz (\(state.voice.language.shortLabel))", detail: "Transcreve ao vivo direto no campo de prompt").text)
-                .accessibilityLabel(isListening ? "Parar ditado por voz" : "Iniciar ditado por voz")
+                .miniBoxIconLabel(name: isListening ? "Parar de ditar" : "Ditar em \(state.voice.language.shortLabel)")
 
                 // Send prompt button
                 Button {
@@ -1467,8 +1466,7 @@ public struct SnapshotStudioChatView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!state.canSubmitDraft)
-                .miniBoxTooltip(CaptureHoverTooltip("Enviar ao Estúdio IA", keycap: "Enter").text)
-                .accessibilityLabel("Enviar instrução ao Estúdio IA")
+                .miniBoxIconLabel(name: "Enviar ao Estúdio", shortcut: "Enter")
             }
         }
     }
@@ -1954,8 +1952,7 @@ private struct StudioIconButton: View {
                 isHovering = hovering
             }
         }
-        .miniBoxTooltip(tooltip.text)
-        .accessibilityLabel(tooltip.title)
+        .miniBoxIconLabel(name: tooltip.title, shortcut: tooltip.keycap, side: .bottom)
     }
 }
 
