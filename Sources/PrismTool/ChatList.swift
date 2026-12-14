@@ -77,7 +77,8 @@ struct ChatList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chat: ChatCoordinator
     @Bindable var window: ChatWindowState
-    let isSearchFocused: FocusState<Bool>.Binding
+    /// Opens "buscar nas conversas" over the window, from this list's field.
+    let onSearch: () -> Void
     /// The floating window has these tools in its header.
     let showsTools: Bool
     let onToggleList: () -> Void
@@ -85,14 +86,11 @@ struct ChatList: View {
     let onNew: () -> Void
     let onAnonymous: () -> Void
 
-    private var isFiltering: Bool { isSearchFocused.wrappedValue || !window.query.isEmpty || window.filter != .all }
-
     var body: some View {
         let groups = ChatGroup.make(from: chat, window: window)
         VStack(spacing: metrics.space(8)) {
             if showsTools { tools }
             search
-            if isFiltering { filters }
             rows(groups)
         }
         .padding(.top, metrics.space(12))
@@ -100,7 +98,6 @@ struct ChatList: View {
         .background(showsTools ? AnyShapeStyle(ChatStyle.column) : AnyShapeStyle(Color.black.opacity(0.22)))
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: chat.removed?.id)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: groups.flatMap(\.rows).map(\.id))
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFiltering)
     }
 
     private var tools: some View {
@@ -116,39 +113,28 @@ struct ChatList: View {
         .padding(.horizontal, metrics.space(10))
     }
 
+    /// The field opens the search panel in its own place: the panel's field lands exactly here and grows from it.
     private var search: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
-        return HStack(spacing: metrics.space(7)) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.55))
-            TextField("Buscar conversas", text: $window.query).textFieldStyle(.plain).foregroundStyle(.white)
-                .focused(isSearchFocused)
-            if !window.query.isEmpty {
-                Button { window.query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.6))
-                        .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
-                }.buttonStyle(.plain).miniBoxIconLabel(name: "Limpar a busca", shortcut: "Esc", side: .bottom)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+        return Button(action: onSearch) {
+            HStack(spacing: metrics.space(7)) {
+                Image(systemName: "magnifyingglass").foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                Text("Buscar conversas").foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                Spacer(minLength: metrics.space(4))
+                Text("⌘F").font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.faint)
             }
+            .font(metrics.font(.callout))
+            .padding(.horizontal, metrics.space(10))
+            .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(32), maxHeight: metrics.controlHeight(32))
+            .background(MiniBoxTheme.Obsidian.hover, in: shape)
+            .contentShape(shape)
         }
-        .font(metrics.font(.callout))
-        .padding(.leading, metrics.space(10)).padding(.trailing, metrics.space(2))
-        .frame(height: metrics.controlHeight(32))
-        .background(.white.opacity(0.055), in: shape)
-        // Clean inset fill at rest; the accent stroke shows only while the field has focus.
-        .overlay(shape.strokeBorder(isSearchFocused.wrappedValue ? prismAccent.opacity(0.55) : .clear))
+        .buttonStyle(.plain)
+        .opacity(window.isSearchOpen ? 0 : 1)
+        .chatSearchAnchor(.over)
+        .help("Buscar em todas as conversas (⌘F)")
+        .accessibilityLabel("Buscar em todas as conversas")
         .padding(.horizontal, metrics.space(10))
-    }
-
-    /// Kinds of conversation. They show only during a search.
-    private var filters: some View {
-        HStack(spacing: metrics.space(2)) {
-            ForEach(PrismSessionFilter.allCases) { option in
-                ChatIconButton(option.symbolName, option.title, isOn: window.filter == option) {
-                    window.filter = window.filter == option ? .all : option
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, metrics.space(10)).transition(.opacity)
     }
 
     private func rows(_ groups: [ChatGroup]) -> some View {
@@ -190,7 +176,7 @@ struct ChatList: View {
 
     private func anonymousRow(_ session: PrismCardSession) -> some View {
         let color = PrismChatMode.web.color
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         let isSelected = window.session === session
         return HStack(spacing: metrics.space(4)) {
             Button(action: onAnonymous) {
@@ -212,7 +198,7 @@ struct ChatList: View {
 
     @ViewBuilder private var undoBar: some View {
         if let removed = chat.removed {
-            let shape = RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
             HStack(spacing: metrics.space(8)) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Apagada").foregroundStyle(.white)
@@ -247,7 +233,7 @@ struct ChatRowView: View {
     private var showsTools: Bool { (isHovering || isHighlighted) && !row.isDraft }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: metrics.space(2)) {
                 Text(row.title).font(metrics.font(.body).weight(isSelected ? .semibold : .medium))
@@ -304,11 +290,14 @@ struct ChatRail: View {
     let onMove: (() -> Void)?
     let onNew: () -> Void
     let onAnonymous: () -> Void
+    let onSearch: () -> Void
 
     var body: some View {
         VStack(spacing: metrics.space(4)) {
             ChatIconButton("sidebar.left", "Mostrar as conversas", shortcut: "⌃⌘S", isOn: window.isDrawerOpen, action: onToggleList)
             ChatIconButton("plus", "Nova conversa", shortcut: "⌘N", action: onNew)
+            ChatIconButton("magnifyingglass", "Buscar em todas as conversas", shortcut: "⌘F", isOn: window.isSearchOpen, action: onSearch)
+                .chatSearchAnchor(.beside)
             ChatIconButton("theatermasks", "Conversa anônima", shortcut: "⌘⇧N", color: PrismChatMode.web.color, isOn: chat.anonymous != nil, action: onAnonymous)
             if let onMove { ChatIconButton("pip.exit", "Abrir em janela flutuante", action: onMove) }
             Spacer(minLength: 0)

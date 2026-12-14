@@ -281,7 +281,7 @@ struct ChatView: View {
                 Button("") { window.showModelSwitcherPopover.toggle() }.keyboardShortcut("m", modifiers: .command)
                 Button("", action: newChat).keyboardShortcut("n", modifiers: .command)
                 Button("", action: openAnonymous).keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("", action: focusSearch).keyboardShortcut("f", modifiers: .command)
+                Button("", action: openSearch).keyboardShortcut("f", modifiers: .command)
                 Button("", action: toggleList).keyboardShortcut("s", modifiers: [.command, .control])
                 Button("") { panel = panel == .folder ? nil : .folder }.keyboardShortcut("o", modifiers: .command)
             }
@@ -338,12 +338,14 @@ struct ChatView: View {
                         list.transition(.move(edge: .leading).combined(with: .opacity))
                     }
                 } else if isMain, !isStudioFullBleed {
-                    ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
+                    ChatRail(chat: chat, window: window, onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous,
+                             onSearch: openSearch)
                 }
                 if !isGlassShell && (showsInlineList || (isMain && !isStudioFullBleed)) { Rectangle().fill(ChatStyle.columnLine).frame(width: 1) }
                 workspace
             }
             .overlay(alignment: .leading) { drawer }
+            .overlayPreferenceValue(ChatSearchAnchorKey.self) { anchor in searchLayer(anchor) }
             .animation(spring, value: showsInlineList)
             .animation(spring, value: window.isDrawerOpen)
             .animation(spring, value: session.isImageStudioVisible)
@@ -371,7 +373,7 @@ struct ChatView: View {
     }
 
     private var list: some View {
-        ChatList(chat: chat, window: window, isSearchFocused: $isSearchFocused, showsTools: isMain,
+        ChatList(chat: chat, window: window, onSearch: openSearch, showsTools: isMain,
                  onToggleList: toggleList, onMove: onMove, onNew: newChat, onAnonymous: openAnonymous)
             .frame(width: listWidth)
     }
@@ -549,11 +551,51 @@ struct ChatView: View {
         if fitsList { window.showsList.toggle() } else { window.isDrawerOpen.toggle() }
     }
 
-    private func focusSearch() {
-        if fitsList { window.showsList = true } else { window.isDrawerOpen = true }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(40))
-            isSearchFocused = true
+    // MARK: - Search in every conversation
+
+    /// The panel's preferred width. It is capped by `MiniBoxFloatingPanelLayout` to a share of the window.
+    var searchWidth: CGFloat { (460 + 120 * metrics.text).rounded() }
+
+    /// Opens the search where it was asked: over the list's field, beside the rail's magnifier, or at the top-left.
+    func openSearch() {
+        if window.isSearchOpen { window.search.focusTrigger += 1; return }
+        window.search.reset()
+        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.settle) { window.isSearchOpen = true }
+    }
+
+    /// Closes the search. Unless a result was opened, the writing field gets the keyboard back.
+    func closeSearch(restoresFocus: Bool = true) {
+        withAnimation(reduceMotion ? nil : MiniBoxTheme.Motion.fade) { window.isSearchOpen = false }
+        if restoresFocus { scheduleCommandFocus() }
+    }
+
+    /// Opens the conversation of a result at the matching turn.
+    func openSearchResult(_ target: ChatSearchModel.Target) {
+        closeSearch(restoresFocus: false)
+        _ = chat.open(target.conversation, in: window)
+        window.focusTurn = target.turn.map { ChatTurnFocus(turn: $0) }
+        scheduleCommandFocus()
+    }
+
+    @ViewBuilder private func searchLayer(_ anchor: ChatSearchAnchor?) -> some View {
+        if window.isSearchOpen {
+            GeometryReader { proxy in
+                let attachment = anchor?.attachment ?? .over
+                let inset = metrics.space(ChatSearchPanel.inset)
+                let start = anchor.map { attachment == .over ? proxy[$0.bounds].insetBy(dx: -inset, dy: -inset) : proxy[$0.bounds] }
+                let frame = MiniBoxFloatingPanelLayout.frame(anchor: start, in: proxy.size, preferredWidth: searchWidth, attachment: attachment)
+                ZStack(alignment: .topLeading) {
+                    // A click outside closes the panel. Nothing dims: the conversation stays readable.
+                    Color.clear.contentShape(Rectangle()).onTapGesture { closeSearch() }
+                        .accessibilityHidden(true)
+                    ChatSearchPanel(model: window.search, maxHeight: frame.height, onOpen: openSearchResult, onClose: { closeSearch() })
+                        .frame(width: frame.width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .offset(x: frame.minX, y: frame.minY)
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .topLeading)))
         }
     }
 

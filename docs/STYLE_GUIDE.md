@@ -49,6 +49,10 @@ Avoid stacking heavy opaque cards inside cards. Prefer subtle dividers (`rgba(25
 
 ## 4. Layout, Typography & Fluid Scale Discipline
 
+> The tokens to use in code, the components, the floating-panel size rules and the review checklist are in
+> [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md). New code uses `MiniBoxTheme.Space` and `MiniBoxTheme.Radius`; the scales
+> below are the older ones still in use (see DESIGN_SYSTEM.md §8).
+
 - **Spacing scale:** `4` (`XXS`) · `6` (`XS`) · `10` (`SM`) · `16` (`MD`) · `22` (`LG`) · `28` (`XL`).
 - **Corner radii:** `5` (`XS` keycaps) · `7` (`SM` buttons) · `10` (`MD` inputs/cards) · `14` (`LG` panels/HUD).
 - **Scale invariant:** Every interactive surface MUST honor `@Environment(\.miniboxScale)` and remain unclipped and usable at **both `1.0×` and `1.44× / XL`** (Tiago's daily setting).

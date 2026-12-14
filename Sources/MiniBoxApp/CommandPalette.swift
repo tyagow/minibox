@@ -122,7 +122,7 @@ final class CommandPaletteModel {
 
 @MainActor
 final class CommandPaletteController: NSObject, NSWindowDelegate {
-    private static let size = NSSize(width: 624, height: 464)
+    nonisolated static let size = NSSize(width: 624, height: 464)
     private let model = CommandPaletteModel()
     private var panel: NSWindow?
     private var keyMonitor: Any?
@@ -132,6 +132,11 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     func show() {
         let panel = panel ?? makePanel()
         self.panel = panel
+        // Each open starts at its own place: under the magnifier of the main window, or centered on the screen.
+        let screen = MiniBoxWindowPolicy.currentScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let metrics = MiniBoxDisplayScale.shared.metrics
+        let host = Self.hostWindow.map { $0.frame }
+        panel.setFrame(Self.frame(text: metrics.text, screen: screen, host: host, barHeight: MainGlassPalette.barHeight(metrics)), display: false)
         model.isPresented = true
         model.reset()
         if keyMonitor == nil {
@@ -156,11 +161,35 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) { dismiss() }
 
+    /// The main window when it is in front: its glass bar holds the magnifier that opened the search.
+    private static var hostWindow: NSWindow? {
+        guard let window = NSApp.keyWindow, window.isVisible, window.title == "Veto",
+              window.frame.width >= minimum.width else { return nil }
+        return window
+    }
+
+    nonisolated static let minimum = CGSize(width: 420, height: 300)
+
+    /// The search's frame in screen points. It grows a little with large text, never past 1.15×, half the screen,
+    /// or 62% of the window it hangs from. Under the main window's bar its right edge meets the magnifier.
+    nonisolated static func frame(text: CGFloat, screen: CGRect, host: CGRect?, barHeight: CGFloat) -> CGRect {
+        let scale = min(max(1, text), 1.15)
+        var size = CGSize(width: min(MiniBoxWindowLayout.grid(Self.size.width * scale), screen.width * 0.5),
+                          height: min(MiniBoxWindowLayout.grid(Self.size.height * scale), screen.height * 0.6))
+        guard let host else { return MiniBoxWindowLayout.centered(size, in: screen) }
+        let margin = MiniBoxFloatingPanelLayout.margin
+        size.width = max(minimum.width, min(size.width, host.width * MiniBoxFloatingPanelLayout.maxWidthFraction))
+        size.height = max(minimum.height, min(size.height, (host.height - barHeight) * MiniBoxFloatingPanelLayout.maxHeightFraction))
+        // AppKit counts y from the bottom: the top edge sits just under the bar.
+        var origin = CGPoint(x: host.maxX - margin - size.width, y: host.maxY - barHeight - 4 - size.height)
+        origin.x = min(max(origin.x, screen.minX), screen.maxX - size.width)
+        origin.y = min(max(origin.y, screen.minY), screen.maxY - size.height)
+        return CGRect(origin: origin, size: size)
+    }
+
     private func makePanel() -> NSWindow {
         let screen = MiniBoxWindowPolicy.currentScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let scale = max(1, MiniBoxDisplayScale.shared.metrics.text)
-        let size = NSSize(width: MiniBoxWindowLayout.grid(Self.size.width * scale), height: MiniBoxWindowLayout.grid(Self.size.height * scale))
-        let panel = NSWindow(contentRect: MiniBoxWindowLayout.centered(size, in: screen),
+        let panel = NSWindow(contentRect: Self.frame(text: MiniBoxDisplayScale.shared.metrics.text, screen: screen, host: nil, barHeight: 0),
                              styleMask: MiniBoxWindowPolicy.style.subtracting(.fullSizeContentView), backing: .buffered, defer: false)
         panel.title = "Buscar em tudo"
         panel.delegate = self
@@ -169,7 +198,8 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         host.sizingOptions = []
         panel.contentView = host
         MiniBoxWindowDragInstaller.install(on: panel)
-        MiniBoxWindowPolicy.shared.install(panel, key: "minibox.shell.palette", minimum: CGSize(width: 480, height: 320))
+        // No saved frame: a size the user once dragged larger must not make every later search open giant.
+        MiniBoxWindowPolicy.shared.install(panel, key: nil, minimum: Self.minimum)
         return panel
     }
 

@@ -325,11 +325,11 @@ public final class PrismMiniApp: MiniApp {
                         MiniBoxSearchResult(
                             id: "prism.session.\(sid.uuidString)",
                             title: item.title,
-                            subtitle: "\(item.sourceAppName) · \(item.turnCount) turn\(item.turnCount == 1 ? "" : "s")\(item.memorySummary.isEmpty ? "" : " · \(item.memorySummary)")",
+                            subtitle: "\(item.sourceAppName) · \(item.turnCount) \(item.turnCount == 1 ? "pergunta" : "perguntas")\(item.memorySummary.isEmpty ? "" : " · \(item.memorySummary)")",
                             category: .prism,
                             symbolName: item.hasImage ? "photo.fill" : (item.hasVisual ? "wand.and.stars" : "diamond.fill"),
                             accent: accent,
-                            badge: item.isPinned ? "Pinned" : nil,
+                            badge: item.isPinned ? "Fixada" : nil,
                             score: score + (item.isPinned ? 6 : 0)
                         ) { [weak self] in
                             self?.openSavedSession(id: sid)
@@ -355,6 +355,21 @@ public final class PrismMiniApp: MiniApp {
                         score: trimmedQuery.hasSuffix("?") ? 120 : (trimmedQuery.count < 3 ? 79 : 18)
                     ) { [weak self] in
                         self?.openQuickChat(initialPrompt: trimmedQuery, mode: .fast)
+                    }
+                )
+                // The titles above are only the newest 30. This row searches every line of every conversation.
+                results.append(
+                    MiniBoxSearchResult(
+                        id: "prism.search.all",
+                        title: "Buscar “\(preview)” nas conversas",
+                        subtitle: "Todas as conversas, com o trecho que achou",
+                        category: .prism,
+                        symbolName: "text.magnifyingglass",
+                        accent: accent,
+                        badge: "⌘F",
+                        score: 16
+                    ) { [weak self] in
+                        self?.searchConversations(trimmedQuery)
                     }
                 )
                 results.append(
@@ -921,6 +936,15 @@ public final class PrismMiniApp: MiniApp {
     }
 
     // MARK: - Saved Sessions
+
+    /// Opens the main window on the Chat with "buscar nas conversas" already holding the words.
+    public func searchConversations(_ query: String) {
+        onOpenMainWindow?()
+        let window = chat.main
+        window.search.reset()
+        window.isSearchOpen = true
+        window.search.query = query
+    }
 
     public func openSavedSession(id: UUID) {
         launchToken &+= 1

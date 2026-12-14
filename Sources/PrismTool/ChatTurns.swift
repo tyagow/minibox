@@ -124,10 +124,12 @@ extension ChatView {
                 }.font(metrics.font(.body)).miniBoxGlassTile(accent: prismAccent)
             }
         } else {
-            PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count) {
+            PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count, focus: window.focusTurn) {
                 VStack(alignment: .leading, spacing: metrics.space(28)) {
                     ForEach(session.turns) { turn in
                         turnCard(turn, isLatest: turn.id == session.turns.last?.id)
+                            .overlay { ChatTurnFocusRing(focus: window.focusTurn, turn: turn.id) }
+                            .id(turn.id)
                     }
                 }
                 .frame(maxWidth: readingWidth, alignment: .leading)
@@ -538,5 +540,27 @@ struct FlowWrapRow: Layout {
             }
             y += rowMaxHeight + spacing
         }
+    }
+}
+
+/// The turn a search opened glows for a moment, so the eye finds the words.
+struct ChatTurnFocusRing: View {
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let focus: ChatTurnFocus?
+    let turn: UUID
+    @State private var isLit = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.card), style: .continuous)
+            .strokeBorder(prismAccent.opacity(isLit ? 0.7 : 0), lineWidth: 1.5)
+            .padding(-metrics.space(8))
+            .allowsHitTesting(false)
+            .task(id: focus?.token) {
+                guard focus?.turn == turn else { isLit = false; return }
+                isLit = true
+                try? await Task.sleep(for: .milliseconds(1600))
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.6)) { isLit = false }
+            }
     }
 }

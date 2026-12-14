@@ -423,7 +423,7 @@ struct PrismShortcutsHelperPopover: View {
         ShortcutRow(id: "l.model", keys: ["⌘M"], label: "Trocar modelo"),
         ShortcutRow(id: "l.new", keys: ["⌘N"], label: "Nova conversa"),
         ShortcutRow(id: "l.anonymous", keys: ["⌘⇧N"], label: "Conversa anônima"),
-        ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar conversas"),
+        ShortcutRow(id: "l.search", keys: ["⌘F"], label: "Buscar em todas as conversas"),
         ShortcutRow(id: "l.list", keys: ["⌃⌘S"], label: "Mostrar ou esconder a lista"),
         ShortcutRow(id: "l.step", keys: ["⌥⌘↑", "⌥⌘↓"], label: "Conversa anterior / próxima"),
         ShortcutRow(id: "l.esc", keys: ["Esc"], label: "Limpar / Fechar"),

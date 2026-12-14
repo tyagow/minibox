@@ -2,17 +2,18 @@ import MiniBoxCore
 import SwiftUI
 
 /// Chat is violet everywhere: the rail, the selected row, the question bubble.
-let prismAccent = Color(red: 0.733, green: 0.667, blue: 1)
+let prismAccent = MiniBoxTheme.PlaceAccent.chat.color
 
 enum ChatStyle {
-    static let voidSRGB = MiniBoxTheme.SRGB(r: 7 / 255, g: 8 / 255, b: 11 / 255)
-    static let canvasSRGB = MiniBoxTheme.SRGB(r: 11 / 255, g: 13 / 255, b: 18 / 255)
-    static let elevatedSRGB = MiniBoxTheme.SRGB(r: 18 / 255, g: 21 / 255, b: 28 / 255)
-    static let raisedSRGB = MiniBoxTheme.SRGB(r: 25 / 255, g: 29 / 255, b: 38 / 255)
-    static let inkSRGB = MiniBoxTheme.SRGB(r: 237 / 255, g: 241 / 255, b: 247 / 255)
-    static let mutedSRGB = MiniBoxTheme.SRGB(r: 182 / 255, g: 190 / 255, b: 203 / 255)
-    static let faintSRGB = MiniBoxTheme.SRGB(r: 154 / 255, g: 163 / 255, b: 178 / 255)
-    static let darkInkSRGB = MiniBoxTheme.SRGB(r: 7 / 255, g: 16 / 255, b: 19 / 255)
+    // The Obsidian values themselves, not copies: one change in MiniBoxTheme reaches the Chat.
+    static let voidSRGB = MiniBoxTheme.Obsidian.RGB.void
+    static let canvasSRGB = MiniBoxTheme.Obsidian.RGB.canvas
+    static let elevatedSRGB = MiniBoxTheme.Obsidian.RGB.elevated
+    static let raisedSRGB = MiniBoxTheme.Obsidian.RGB.raised
+    static let inkSRGB = MiniBoxTheme.Obsidian.RGB.ink
+    static let mutedSRGB = MiniBoxTheme.Obsidian.RGB.muted
+    static let faintSRGB = MiniBoxTheme.Obsidian.RGB.faint
+    static let darkInkSRGB = MiniBoxTheme.Obsidian.RGB.darkInk
 
     static let void = voidSRGB.color
     static let canvas = MiniBoxTheme.Obsidian.canvas
@@ -26,8 +27,8 @@ enum ChatStyle {
     /// A raised control inside the composer: solid alone, a lighter glass pill on the main window's glass.
     static let raisedOnGlass = MiniBoxGlassAwareFill(solid: raisedSRGB.color, glass: MiniBoxTheme.GlassShell.selected)
     static let control = Color(red: 0.102, green: 0.118, blue: 0.157)
-    static let hairline = Color.white.opacity(0.07)
-    static let hover = Color.white.opacity(0.05)
+    static let hairline = MiniBoxTheme.Obsidian.line
+    static let hover = MiniBoxTheme.Obsidian.hover
     static let specularTop = Color.white.opacity(0.09)
     static let specularBottom = Color.white.opacity(0.03)
     /// Dark text on bright accents (#071013): >9:1 on violet, amber, coral, and mint.
@@ -88,7 +89,7 @@ struct ChatGhostActionBar: View {
 
     private func button(_ item: ChatActionItem, groupIndex: Int) -> some View {
         let isHot = hovered == item.id && !item.isDisabled
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(7), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
         let activeInk = item.calmWhenOn ? MiniBoxTheme.Obsidian.ink : item.color
         let foreground: Color = {
             if item.isOn { return activeInk }
@@ -182,7 +183,7 @@ struct ChatPrimaryButton: ButtonStyle {
         configuration.label
             .font(metrics.font(.callout).weight(.semibold)).foregroundStyle(ChatStyle.ink).lineLimit(1)
             .padding(.horizontal, metrics.space(13)).frame(minHeight: metrics.controlHeight(30))
-            .background(prismAccent.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: metrics.corner(9)))
+            .background(prismAccent.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control)))
             .contentShape(Rectangle())
     }
 }
@@ -192,7 +193,7 @@ struct ChatActionButton: ButtonStyle {
     var role = MiniBoxTheme.ActionRole.secondary
     func makeBody(configuration: Configuration) -> some View {
         let token = MiniBoxTheme.actionToken(for: role)
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(9))
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control))
         configuration.label
             .font(metrics.font(.callout).weight(.semibold)).foregroundStyle(token.foregroundColor).lineLimit(1)
             .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(30))
