@@ -1449,6 +1449,7 @@ public final class TickerMCPHandler {
         case "ticker_ask":
             broker.noteHeartbeat(principalID: principal.id)
             let creation = createInteractiveCard(
+                mcpTool: name,
                 arguments: arguments,
                 principal: principal,
                 defaultSource: principal.displayName,
@@ -1551,9 +1552,10 @@ public final class TickerMCPHandler {
 
         case "ticker_post":
             let postResult = executeTickerPost(
+                mcpTool: name,
                 arguments: arguments,
                 principal: principal,
-                defaultSource: "MCP Agent",
+                defaultSource: principal.displayName,
                 remoteTailscalePeerIP: verifiedTailscaleSenderIP(for: request)
             )
             switch postResult {
@@ -1591,6 +1593,7 @@ public final class TickerMCPHandler {
         case "ticker_post_interactive":
             broker.noteHeartbeat(principalID: principal.id)
             let creation = createInteractiveCard(
+                mcpTool: name,
                 arguments: arguments,
                 principal: principal,
                 defaultSource: principal.displayName,
@@ -2052,14 +2055,18 @@ public final class TickerMCPHandler {
         guard let item, let state = item.interaction else {
             if let pending = (payload["pending_human_replies"] as? [[String: Any]])?.first,
                let id = pending["item_id"] as? String, let responseID = pending["response_id"] as? String {
-                result["next"] = ["tool": "ticker_update", "arguments": [
-                    "id": id, "response_id": responseID, "agent_receipt_phase": "received"
-                ]] as [String: Any]
+                if pending["action_id"] as? String == TickerCardAction.needMoreContext.id {
+                    result["next"] = ["tool": "ticker_inbox", "arguments": [:] as [String: Any]] as [String: Any]
+                } else {
+                    result["next"] = ["tool": "ticker_update", "arguments": [
+                        "id": id, "response_id": responseID, "agent_receipt_phase": "received"
+                    ]] as [String: Any]
+                }
                 result["guidance"] = payload["protocol_warning"]
                 return result
             }
             result["next"] = NSNull()
-            result["guidance"] = "No reply required."
+            result["guidance"] = "Check ticker_inbox before ending your turn. He can write back on plain updates."
             return result
         }
         result["interaction_id"] = state.interactionID
@@ -2132,7 +2139,7 @@ public final class TickerMCPHandler {
             let pending = entries.filter { $0.acknowledgedAt == nil }
             if !pending.isEmpty {
                 result["pending_human_replies"] = pending.map(Self.waitingRow)
-                result["protocol_warning"] = "You have \(pending.count) unacknowledged human reply(ies) from Tiago. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'|'completed')."
+                result["protocol_warning"] = "You have \(pending.count) unacknowledged human reply(ies) from Tiago. Read ticker_inbox. Confirm receipt with ticker_update(id, response_id, agent_receipt_phase: 'received'). For need_more_context, answer with ticker_reply. Nothing was approved by that message."
             }
         } else {
             result["protocol_warning"] = "Cannot read pending human replies. Check ticker_inbox before continuing."
@@ -2199,6 +2206,16 @@ public final class TickerMCPHandler {
         mcpToolJSONResponse(["error": message, "next": NSNull(), "guidance": message], isError: true)
     }
 
+    private func contextError(tool: String?, arguments: [String: Any], headline: String, content: String?,
+                              principal: TickerAuthenticatedPrincipal) -> CardCreationError? {
+        guard let tool else { return nil } // REST keeps its existing evidence contract.
+        if (content?.utf8.count ?? 0) > TickerItem.maxFullContentLength { return .overflow }
+        guard !TickerProtocolContract.acceptsContext(tool: tool, arguments: arguments, headline: headline) else { return nil }
+        metrics[principal.id, default: .init()].rejectedMissingEvidence += 1
+        return CardCreationError(message: "Post rejected. Resend with full context. " + MiniBoxCapabilityRegistry.contextRule,
+                                 summary: "FULL_CONTENT_REQUIRED", httpStatusCode: 422, httpStatusText: "Unprocessable Entity")
+    }
+
     private func evidenceError(_ template: String?, principal: TickerAuthenticatedPrincipal) -> CardCreationError {
         metrics[principal.id, default: .init()].rejectedMissingEvidence += 1
         let code = TickerProtocolContract.isDecision(template) ? "DECISION_REQUIRES_EVIDENCE" : "APPROVAL_REQUIRES_EVIDENCE"
@@ -2261,6 +2278,7 @@ public final class TickerMCPHandler {
     }
 
     private func executeTickerPost(
+        mcpTool: String? = nil,
         arguments: [String: Any],
         principal: TickerAuthenticatedPrincipal,
         defaultSource: String,
@@ -2286,6 +2304,9 @@ public final class TickerMCPHandler {
         )
         let details = rewrittenFields.details
         let fullContent = rewrittenFields.fullContent
+        if let error = contextError(tool: mcpTool, arguments: arguments, headline: rawText, content: fullContent, principal: principal) {
+            return .failure(error)
+        }
         let url = rewrittenFields.url
         let rewrittenCount = rewrittenFields.rewrittenCount
         let multiTurn = (arguments["multi_turn"] as? Bool) ?? false
@@ -2573,6 +2594,7 @@ public final class TickerMCPHandler {
     }
 
     private func createInteractiveCard(
+        mcpTool: String? = nil,
         arguments: [String: Any],
         principal: TickerAuthenticatedPrincipal,
         defaultSource: String,
@@ -2600,6 +2622,9 @@ public final class TickerMCPHandler {
         )
         let details = rewrittenFields.details
         let fullContent = rewrittenFields.fullContent
+        if let error = contextError(tool: mcpTool, arguments: arguments, headline: rawText, content: fullContent, principal: principal) {
+            return .failure(error)
+        }
         let url = rewrittenFields.url
         let rewrittenCount = rewrittenFields.rewrittenCount
         let multiTurn = (arguments["multi_turn"] as? Bool) ?? false
@@ -3934,7 +3959,7 @@ public final class TickerMCPHandler {
                     ],
                     "full_content": [
                         "type": "string",
-                        "description": "Layer 2 rich full dump (full Markdown plan, raw logs, diffs, JSON payload — up to 64 KB) compiled dynamically with disk cache when the user opens Detail."
+                        "description": MiniBoxCapabilityRegistry.postingRule
                     ],
                     "source": [
                         "type": "string",
@@ -4027,7 +4052,7 @@ public final class TickerMCPHandler {
                     "requires_evidence": ["type": "boolean", "description": "Require substantive full_content before requesting approval."],
                     "text": ["type": "string", "description": "Action-first 1-line human headline shown on Layer 1 (avoid cryptic IDs/slugs here; put raw IDs & full payload in full_content)."],
                     "details": ["type": "string", "description": "Optional 1–2 sentence Layer 1 executive context."],
-                    "full_content": ["type": "string", "description": "Layer 2 rich full dump (complete Markdown plan, raw logs, diffs, JSON evidence — up to 64 KB). Whenever an action asks the human to approve a plan/diff/change, include the complete content here so Layer 2 compiles a dynamic cached view for it."],
+                    "full_content": ["type": "string", "description": MiniBoxCapabilityRegistry.contextRule],
                     "multi_turn": ["type": "boolean", "description": "When true, marks this card as a live multi-turn conversation thread that can be continued via ticker_reply."],
                     "source": ["type": "string", "description": "Display badge name (display-only; provenance is derived from auth principal)."],
                     "channel": ["type": "string", "description": "Logical channel (default 'general')."],
@@ -4072,7 +4097,7 @@ public final class TickerMCPHandler {
                     "ttl_minutes": ["type": "integer", "description": "Optional board TTL in minutes."],
                     "url": ["type": "string", "description": "Optional http/https reference link."]
                 ],
-                "required": ["text"]
+                "required": ["text", "full_content"]
             ]
         ],
         [
@@ -4150,7 +4175,7 @@ public final class TickerMCPHandler {
                     "requires_evidence": ["type": "boolean", "description": "Require substantive full_content before requesting approval."],
                     "text": ["type": "string", "description": "Concise human question or decision headline (Layer 1 — avoid raw cryptic IDs)."],
                     "details": ["type": "string", "description": "Optional 1–2 sentence summary."],
-                    "full_content": ["type": "string", "description": "Layer 2 complete Markdown context/plan/diff/evidence (up to 64 KB) rendered dynamically with disk cache when opened."],
+                    "full_content": ["type": "string", "description": MiniBoxCapabilityRegistry.contextRule],
                     "multi_turn": ["type": "boolean", "description": "Enable multi-turn thread continuity via ticker_reply."],
                     "source": ["type": "string", "description": "Display badge name."],
                     "channel": ["type": "string", "description": "Logical channel (default 'general')."],
@@ -4182,7 +4207,7 @@ public final class TickerMCPHandler {
                         "description": "How long to wait for the user's answer in milliseconds (0–25000, default 15000)."
                     ]
                 ],
-                "required": ["text"]
+                "required": ["text", "full_content"]
             ]
         ],
         [

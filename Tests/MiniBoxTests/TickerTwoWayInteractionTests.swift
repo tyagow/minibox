@@ -597,7 +597,7 @@ struct TickerTwoWayInteractionTests {
         let interactiveArgs: [String: Any] = [
             "text": "Approve staging migration #88?",
             "details": "Adds index on events(created_at)",
-            "full_content": "Migration #88 creates CONCURRENTLY index on events(created_at); estimated 4s lock-free run, reversible via DROP INDEX.",
+            "full_content": "Migration #88 creates CONCURRENTLY index on events(created_at); estimated 4s lock-free run, reversible via DROP INDEX.\n" + radarPostContext,
             "channel": "deploys",
             "template": "approval",
             "idempotency_key": "mig-88-key",
@@ -730,7 +730,7 @@ struct TickerTwoWayInteractionTests {
             id: 7,
             name: "ticker_post_interactive",
             arguments: [
-                "text": "Cancellable request",
+                "text": "Cancellable request", "full_content": radarPostContext,
                 "template": "read_ack"
             ],
             headers: ownerHeaders
@@ -853,7 +853,7 @@ struct TickerTwoWayInteractionTests {
                     ],
                     "tags": ["api", "us-east-1"]
                 ],
-                "full_content": "API us-east-1 latency spiked from 210ms to 842ms p99 after release #412; rollback reverts image tag safely in 30s.",
+                "full_content": "API us-east-1 latency spiked from 210ms to 842ms p99 after release #412; rollback reverts image tag safely in 30s.\n" + radarPostContext,
                 "actions": [
                     ["id": "rollback", "label": "Rollback", "style": "destructive"],
                     ["id": "investigate", "label": "Investigate", "style": "primary"]
@@ -909,7 +909,7 @@ struct TickerTwoWayInteractionTests {
             arguments: [
                 "text": "Which rollout plan should we execute?",
                 "template": "decision",
-                "full_content": "Option A rolls out to 100% immediately. Option B runs a 15-minute 10% canary with automatic rollback if 5xx exceeds 0.5%.",
+                "full_content": "Option A rolls out to 100% immediately. Option B runs a 15-minute 10% canary with automatic rollback if 5xx exceeds 0.5%.\n" + radarPostContext,
                 "wait_ms": 5_000
             ]
         )
@@ -1114,7 +1114,7 @@ struct TickerTwoWayInteractionTests {
                 "text": "Remote approval gate",
                 "source": "Spoofed Root Admin",
                 "template": "approval",
-                "full_content": "Remote ops verification: all pre-flight health checks passed with zero downtime impact."
+                "full_content": "Remote ops verification: all pre-flight health checks passed with zero downtime impact.\n" + radarPostContext
             ],
             headers: tickerOnlyHeaders,
             isLoopback: false

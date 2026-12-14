@@ -239,7 +239,7 @@ struct TickerLayered2WayTests {
                 "name": "ticker_post_interactive",
                 "arguments": [
                     "text": "Plano v3 pronto para revisão",
-                    "full_content": "## Fase 1\nEntrega honesta\n\n## Fase 2\nUI Dinâmica com Cache",
+                    "full_content": "## Fase 1\nEntrega honesta\n\n## Fase 2\nUI Dinâmica com Cache\n" + radarPostContext,
                     "multi_turn": true,
                     "actions": [
                         ["id": "ask", "label": "Pedir ajuste", "requires_input": true]

@@ -2530,13 +2530,13 @@ public final class TickerResponseBroker {
                 state.threadMessages = Array(state.threadMessages.suffix(40))
             }
         }
-        guard persisted != nil else {
+        guard let savedInteraction = persisted?.interaction else {
             return .persistenceFailed(store.lastPersistenceError ?? "Falha ao salvar resposta no disco.")
         }
         if item.streamID == nil {
             do {
                 try TickerResponseInboxStore(board: store).record(
-                    .init(itemID: item.id, interaction: interaction, response: response)
+                    .init(itemID: item.id, interaction: savedInteraction, response: response)
                 )
             } catch {
                 store.updateInteraction(interactionID: interactionID) { $0 = interaction }
@@ -2628,7 +2628,7 @@ public final class TickerResponseBroker {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, let item = store.items.first(where: { $0.id == itemID }), item.canReachSender else { return .notFound }
         if let state = item.interaction, state.status == .responded, state.deliveredToAgentAt == nil, state.agentReceipt == nil,
-           let earlier = state.response {
+           let earlier = state.response, earlier.asksForContext {
             return amend(earlier, with: words, in: item, state: state, store: store)
         }
         if item.interaction?.effectiveStatus.isOpen != true {
@@ -2642,7 +2642,7 @@ public final class TickerResponseBroker {
         return result
     }
 
-    /// The agent has not read the first answer yet, so both travel together under the same ID.
+    /// Combine unread messages only. A separate decision must keep its own action and response ID.
     private func amend(_ earlier: TickerUserResponse, with words: String, in item: TickerItem,
                        state: TickerInteractionState, store: TickerStore) -> TickerCommitResult {
         let both = TickerUserResponse(

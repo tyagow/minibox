@@ -14,13 +14,13 @@ struct TickerDock: View {
     let palette: TickerHUDPalette
     let item: TickerItem
     @Bindable var draft: TickerDecisionSession.Draft
-    /// Modo Livre calm progressive footer: hides the composer until hover/click on "Conversar" (unless draft/reply requires input).
+    /// Modo Livre opens with the field visible. The user can collapse it for this card.
     var progressiveHoverComposer: Bool = false
     var onDrawerExpandedChange: ((Bool) -> Void)? = nil
     @State private var host = TickerHostWindowBox()
     @State private var copied = false
     @State private var drawerRevealed = false
-    @State private var drawerPinnedOpen = false
+    @State private var drawerPinnedOpen = true
     @FocusState private var focused: TickerDecisionSession.Draft.Field?
 
     private var store: TickerStore { controller.store }
@@ -34,7 +34,7 @@ struct TickerDock: View {
         return current
     }
     private var actions: [TickerCardAction] { isOpen ? item.interaction?.actions ?? [] : [] }
-    /// The sender asked for words, so Return is the answer.
+    /// A template may also offer a separate, explicit submit action.
     private var replyAction: TickerCardAction? { TickerDecisionSession.Draft.replyAction(in: actions) }
     private var prepared: TickerCardAction? { actions.first { $0.id == draft.preparedActionID } }
 
@@ -77,7 +77,7 @@ struct TickerDock: View {
             // Always default back to private AI on card change so messages never accidentally route to a worker.
             controller.talkTarget = .localAI
             drawerRevealed = false
-            drawerPinnedOpen = false
+            drawerPinnedOpen = true
         }
         .onChange(of: shouldShowComposerDrawer) { _, open in
             if progressiveHoverComposer {
@@ -113,7 +113,7 @@ struct TickerDock: View {
         let error = voice.state.errorMessage ?? draft.commitFeedback
         if isOpen {
             // The buttons view also carries ⌘Return, so it stays mounted even with no visible decision.
-            let trailing = !shownActions.isEmpty
+            let trailing = !actions.isEmpty
             suggestions
             if trailing {
                 // The caption trails the decisions when both fit on one line; otherwise it sits under them, never squeezed.
@@ -282,6 +282,15 @@ struct TickerDock: View {
 
     @ViewBuilder
     private func statusContent(state: TickerInteractionState?, now: Date) -> some View {
+        if !item.canReachSender {
+            Text("Sem sessão para enviar mensagens ao remetente. Você pode conversar com sua IA.")
+                .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if (state?.ownerPrincipalID ?? item.authenticatedPrincipalID) == "local", state?.response == nil {
+            Text("Sem sessão individual. A resposta vai para a caixa local compartilhada.")
+                .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if let line = TickerReceiptLine.evaluate(for: state, sender: item.source, isListening: isListening(state), now: now) {
             HStack(spacing: metrics.space(7)) {
                 Circle().fill(line.tone.color).frame(width: 7, height: 7)
@@ -363,7 +372,7 @@ struct TickerDock: View {
         if voice.state.isListening { return "Ouvindo…" }
         if let id = draft.pendingInputActionID, let action = actions.first(where: { $0.id == id }) { return "Escreva e tecle Enter: “\(action.label)”" }
         if prepared != nil { return "Motivo ou recado junto (opcional)…" }
-        if replyAction != nil {
+        if effectiveTarget == .worker, replyAction != nil {
             let own = item.interaction?.input?.placeholder ?? ""
             return own.isEmpty ? "Responda para \(item.source)…" : own
         }
@@ -430,7 +439,7 @@ struct TickerDock: View {
                 controller.talkTarget = .localAI
                 focused = .note
             }
-            targetSegment(shortWorkerLabel, symbol: "paperplane.fill", selected: isWorker, color: TickerTheme.radar) {
+            targetSegment(isWorker ? shortWorkerLabel : "Responder", symbol: "paperplane.fill", selected: isWorker, color: TickerTheme.radar) {
                 controller.talkTarget = .worker
                 focused = .note
             }
@@ -594,13 +603,11 @@ struct TickerDock: View {
         if prepared != nil {
             draft.commitFeedback = "Clique em Enviar para confirmar."
         } else if item.streamID == nil,
-                  draft.pendingInputActionID != nil || effectiveTarget == .worker,
+                  draft.pendingInputActionID != nil,
                   let action = draft.keyboardAction(in: actions, command: false) {
             send(action)
         } else if effectiveTarget == .worker, item.canReachSender {
-            let words = text
-            draft.inputText = ""
-            _ = controller.askSender(words, about: item)
+            if controller.askSender(text, about: item) { draft.inputText = "" }
         } else if effectiveTarget != .worker, draft.pendingInputActionID == nil,
                   controller.applyVoiceLens(draft.inputText, to: item) {
             return
@@ -637,11 +644,6 @@ struct TickerDock: View {
         return (n == 1 ? "Enviar 1 resposta" : "Enviar \(n) respostas", false)
     }
 
-    /// The field and its arrow already are the "reply" button.
-    private var shownActions: [TickerCardAction] {
-        actions.filter { $0.id != replyAction?.id || $0.id == draft.pendingInputActionID }
-    }
-
     /// Solid mint is kept for one decision: the first non-secondary, non-destructive action.
     private var primaryActionID: String? {
         actions.first { $0.style == .primary }?.id ?? actions.first { $0.style != .destructive }?.id
@@ -654,9 +656,8 @@ struct TickerDock: View {
     }
 
     private var buttons: some View {
-        let shown = shownActions
-        return TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
-            ForEach(shown) { action in
+        TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(8)) {
+            ForEach(actions) { action in
                 let sheetMeta = decisionSheetLabel(for: action)
                 let token = MiniBoxTheme.actionToken(for: action.style == .destructive ? .destructive : (sheetMeta.isIncomplete ? .warning : .primaryMint))
                 let isPlain = action.id != primaryActionID && action.style != .destructive
@@ -676,7 +677,7 @@ struct TickerDock: View {
         }
         .background {
             Button("") {
-                if item.streamID == nil, let action = draft.keyboardAction(in: actions, command: true) {
+                if item.streamID == nil, text.isEmpty, let action = draft.keyboardAction(in: actions, command: true) {
                     send(action)
                 } else {
                     submit()

@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import MiniBoxCore
 import Testing
 @testable import TickerTool
@@ -150,18 +151,55 @@ struct TwoWayTalkTests {
         }
     }
 
+    @Test func replyFieldOpensOnEveryTemplateAndPlainUpdates() async throws {
+        try await world { w in
+            _ = NSApplication.shared
+            @MainActor func hasEditor(_ view: NSView) -> Bool {
+                guard !view.isHidden else { return false }
+                if let field = view as? NSTextField { return field.isEditable && field.bounds.width > 0 }
+                if let editor = view as? NSTextView { return editor.isEditable && editor.bounds.width > 0 }
+                return view.subviews.contains { hasEditor($0) }
+            }
+            let templates: [TickerCardTemplate?] = TickerCardTemplate.builtInTemplates + [nil]
+            for template in templates {
+                let state = template.map {
+                    TickerInteractionState(templateID: $0.id, ownerPrincipalID: w.codex.id,
+                                           actions: $0.actions, blocks: $0.blocks, input: $0.input)
+                }
+                let item = try w.post(template?.name ?? "Update", state)
+                let dock = TickerDock(controller: w.hud, palette: .init(accent: .mint), item: item,
+                                      draft: w.store.decisions.draft(for: item), progressiveHoverComposer: true)
+                let host = NSHostingView(rootView: dock.frame(width: 640))
+                host.setFrameSize(host.fittingSize)
+                host.layoutSubtreeIfNeeded()
+                #expect(item.canReachSender && hasEditor(host), "Missing field on \(item.text)")
+            }
+        }
+    }
+
     @Test("He can write first on a plain update, and the agent hears it on its next call")
     func speakFirst() async throws {
-        try await world(answer: "PERGUNTAR") { w in
-            let item = try w.post("Migração terminada")
+        try await world { w in
+            _ = try await w.call("ticker_post", ["text": "Migração terminada", "full_content": radarPostContext])
+            let item = try #require(w.store.items.first)
+            #expect(item.interaction == nil)
             w.hud.open(item)
-            await w.hud.talk("refaz no outro banco também", about: item)?.value
-            #expect(try w.item(item.id).interaction?.response?.inputText == "refaz no outro banco também")
+            #expect(w.hud.askSender("refaz no outro banco também", about: item))
+            let response = try #require(try w.item(item.id).interaction?.response)
+            #expect(response.asksForContext && response.inputText == "refaz no outro banco também")
             let beat = try await w.call("ticker_heartbeat", [:])
             let waiting = try #require((beat["pending_human_replies"] as? [JSON])?.first)
             #expect(waiting["input_text"] as? String == "refaz no outro banco também")
             let inbox = try await w.call("ticker_inbox", [:])
+            let row = try #require((inbox["responses"] as? [JSON])?.first)
+            #expect(row["note"] as? String == response.inputText)
+            for entry in [waiting, row] {
+                #expect(entry["action_id"] as? String == "need_more_context")
+                #expect(entry["response_id"] as? String == response.id.uuidString)
+                #expect(entry["item_id"] as? String == item.id.uuidString)
+            }
             var reply = try #require((inbox["next"] as? JSON)?["arguments"] as? JSON)
+            #expect(reply["response_id"] as? String == response.id.uuidString)
             reply["message"] = "Feito nos dois."
             reply["resolve"] = true
             var heard: [UUID] = []
@@ -176,7 +214,7 @@ struct TwoWayTalkTests {
         }
     }
 
-    @Test("Words added before the agent reads the answer travel with it. Old buttons do not come back later")
+    @Test("Words after an unread approval get their own response and do not bring back old buttons")
     func afterTheAnswer() async throws {
         try await world { w in
             let item = try w.ask("Apagar a tabela?", [yes, no])
@@ -185,10 +223,12 @@ struct TwoWayTalkTests {
                 Issue.record("Expected an answer"); return
             }
             #expect(w.hud.askSender("faz uma cópia antes", about: item))
-            let both = try #require(try w.item(item.id).interaction?.response)
-            #expect(both.id == answer.id && both.actionID == "approve" && both.inputText == "faz uma cópia antes")
+            let note = try #require(try w.item(item.id).interaction?.response)
+            #expect(note.id != answer.id && note.asksForContext && note.inputText == "faz uma cópia antes")
             let inbox = try await w.call("ticker_inbox", [:])
-            #expect((inbox["responses"] as? [JSON])?.compactMap { $0["note"] as? String } == ["faz uma cópia antes"])
+            let rows = try #require(inbox["responses"] as? [JSON])
+            #expect(rows.compactMap { $0["action_id"] as? String } == ["approve", "need_more_context"])
+            #expect(rows.compactMap { $0["note"] as? String } == ["faz uma cópia antes"])
             _ = try await w.call("ticker_update", ["id": item.id.uuidString, "response_id": answer.id.uuidString, "agent_receipt_phase": "completed"])
 
             #expect(w.hud.askSender("quanto liberou?", about: item))

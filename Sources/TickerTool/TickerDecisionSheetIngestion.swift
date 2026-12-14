@@ -1,4 +1,5 @@
 import Foundation
+import MiniBoxCore
 
 public enum TickerDecisionStakes: String, Codable, Equatable, Sendable {
     case normal, high
@@ -234,7 +235,7 @@ public enum TickerDecisionSheetIngestion {
             Read decision_answers by ID (accept, opposite or change with a note).
             """,
             capabilityID: "decision_sheet",
-            examplePayload: #"{"text":"Approve the plan?","template":"decision_sheet","full_content":"Pilot passed. Rollback is available.","decision_sheet":{"items":[{"id":"D1","title":"Proceed?","recommendation":"Start the rollout."}]}}"#
+            examplePayload: MiniBoxCapabilityRegistry.decisionSheetExample
         )
     }
 
