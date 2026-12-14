@@ -512,9 +512,13 @@ extension TickerReader {
     }
 
     func hasChosenMode(_ item: TickerItem) -> Bool { saved.modes[preference(item)] != nil }
-    func mode(_ item: TickerItem) -> TickerReadingMode { saved.modes[preference(item)] ?? .summary }
+    func mode(_ item: TickerItem) -> TickerReadingMode {
+        guard let choice = saved.modes[preference(item)], choice.available(for: item) else { return .summary }
+        return choice
+    }
 
     func select(_ mode: TickerReadingMode, for item: TickerItem) {
+        guard mode.available(for: item) else { return }
         saved.modes[preference(item)] = mode
         save()
     }

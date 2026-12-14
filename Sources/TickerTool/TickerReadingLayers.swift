@@ -94,7 +94,7 @@ struct TickerReadingLayers: View {
 
     private func modes(labels: Bool, compact: Bool = false) -> some View {
         HStack(spacing: 2) {
-            ForEach(TickerReadingMode.allCases, id: \.self) { choice in
+            ForEach(TickerReadingMode.allCases.filter { $0.available(for: item) }, id: \.self) { choice in
                 let selected = choice == mode
                 Button { select(choice) } label: {
                     HStack(spacing: 6) {
@@ -123,6 +123,7 @@ struct TickerReadingLayers: View {
     }
 
     private func select(_ choice: TickerReadingMode) {
+        guard choice.available(for: item) else { return }
         withAnimation(motion) {
             reader.select(choice, for: item)
             proxy?.scrollTo("reader-modes")
@@ -328,38 +329,34 @@ struct TickerReadingLayers: View {
     }
 
     @ViewBuilder private var decision: some View {
-        if item.hasPendingInteraction {
-            let paths = TickerPathReader.shared
-            let path = paths.path(for: item)
-            section("O que cada opção muda", note: path.isFromSender ? "Da mensagem" : "Sua IA")
-            if let risk = index.risk {
-                Button { reveal(risk) } label: {
-                    Label(index.excerpt(risk), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(RadarGlass.amber).font(metrics.font(14)).frame(minHeight: 32)
-                }
+        let paths = TickerPathReader.shared
+        let path = paths.path(for: item)
+        section("O que cada opção muda", note: path.isFromSender ? "Da mensagem" : "Sua IA")
+        if let risk = index.risk {
+            Button { reveal(risk) } label: {
+                Label(index.excerpt(risk), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(RadarGlass.amber).font(metrics.font(14)).frame(minHeight: 32)
             }
-            if path.isFromSender, TickerPathReader.ownDiagram(item) != nil {
-                TickerDiagram(source: path.source, accent: RadarGlass.amber)
-            } else {
-                let diagram = MiniBoxDiagram(mermaid: path.source)
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(item.interaction?.actions ?? []) { action in
-                        let effect = consequence(action.label, diagram: diagram)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(action.label).font(metrics.font(15, weight: .semibold)).foregroundStyle(RadarGlass.metric)
-                            Text(effect).font(metrics.font(14)).foregroundStyle(RadarGlass.secondary)
-                                .lineLimit(2, reservesSpace: true)
-                                .contentTransition(.opacity).animation(motion, value: effect)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                }
-                .task(id: key) { await paths.draw(item) }
-            }
+        }
+        if path.isFromSender, TickerPathReader.ownDiagram(item) != nil {
+            TickerDiagram(source: path.source, accent: RadarGlass.amber)
         } else {
-            Label("Nenhuma decisão pendente", systemImage: "checkmark.circle").foregroundStyle(RadarGlass.metric)
+            let diagram = MiniBoxDiagram(mermaid: path.source)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(item.interaction?.actions ?? []) { action in
+                    let effect = consequence(action.label, diagram: diagram)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(action.label).font(metrics.font(15, weight: .semibold)).foregroundStyle(RadarGlass.metric)
+                        Text(effect).font(metrics.font(14)).foregroundStyle(RadarGlass.secondary)
+                            .lineLimit(2, reservesSpace: true)
+                            .contentTransition(.opacity).animation(motion, value: effect)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(RadarGlass.smoke, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+            .task(id: key) { await paths.draw(item) }
         }
     }
 

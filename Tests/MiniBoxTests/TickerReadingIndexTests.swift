@@ -43,6 +43,12 @@ struct TickerReadingIndexTests {
         #expect(restored.mode(item) == .guided && restored.progress(item).cursor == 1)
         #expect(restored.mode(.init(text: "Outro", source: "B", messageType: "report")) == .summary)
         #expect(restored.mode(.init(text: "Outro", source: "A", messageType: "note")) == .summary)
+        var pending = item
+        pending.interaction = .init(actions: [.init(id: "ok", label: "Aceitar")])
+        restored.select(.decision, for: pending)
+        #expect(restored.mode(pending) == .decision && restored.mode(item) == .summary)
+        let note = TickerItem(text: "Concluído", source: "A", messageType: "report")
+        #expect(!TickerReadingMode.allCases.contains { $0.available(for: note) })
         item.fullContent = "## Testes\nPassaram\n## Risco\nNovo prazo"
         restored.visit(item)
         let progress = restored.progress(item)

@@ -5,6 +5,11 @@ import MiniBoxCore
 enum TickerReadingMode: Int, CaseIterable, Codable {
     case summary = 1, guided, decision, ask, original
 
+    func available(for item: TickerItem) -> Bool {
+        if self == .decision { return item.hasPendingInteraction }
+        return !item.reportBody.isEmpty || (item.hasPendingInteraction && (self == .summary || self == .ask))
+    }
+
     var title: String {
         switch self {
         case .summary: "Resumo"

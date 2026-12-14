@@ -573,12 +573,14 @@ struct TickerReadingView: View {
                 .contentShape(Rectangle())
                 .onHover { hoveringSummary = $0 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveringSummary)
-            TickerReadingLayers(item: item, controller: controller, proxy: scrollProxy, desktop: desktop)
-                .id(TickerReader.key(item))
+            if TickerReadingMode.summary.available(for: item) {
+                TickerReadingLayers(item: item, controller: controller, proxy: scrollProxy, desktop: desktop)
+                    .id(TickerReader.key(item))
+            }
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 missingRemote2WayNotice
                 if canAnswer { missing }
-                if richBody.isEmpty, mode == .summary {
+                if richBody.isEmpty, mode == .summary, item.interaction != nil || item.visual != nil {
                     if calmAntiSlop, item.interaction?.decisionSheet == nil, let presentation = effectivePresentation {
                         VetoPresentationView(presentation: presentation, palette: palette)
                     } else if let facts = reading?.facts, !facts.isEmpty {
@@ -743,10 +745,10 @@ struct TickerReadingView: View {
 
     // MARK: - What matters
 
-    /// Keep the sender's headline whenever there is a real body or a decision; use the AI reading for bare updates.
+    /// For a bare note the original headline is the entire message.
     private var headlineText: String {
-        let title = controller.engine.cleanLayer1Title(for: item, followsThread: false)
-        return (item.requestedByUser || item.interaction != nil || !richBody.isEmpty) ? title : (reading?.sentence ?? title)
+        if richBody.isEmpty, item.interaction == nil { return item.text }
+        return controller.engine.cleanLayer1Title(for: item, followsThread: false)
     }
 
     private var summary: some View {
@@ -811,7 +813,7 @@ struct TickerReadingView: View {
                 Text(headline)
                     .font(metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
                     .tracking(-0.4)
-                    .lineLimit(2).minimumScaleFactor(0.78)
+                    .lineLimit(richBody.isEmpty && item.interaction == nil ? nil : 2).minimumScaleFactor(0.78)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Spacer(minLength: 0)
                 if !isGlass { TickerCardSourceTools(controller: controller, item: item) }
