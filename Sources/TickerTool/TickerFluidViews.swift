@@ -84,9 +84,18 @@ struct TickerFluidStripView: View {
     var onResizeEnd: (CGRect) -> Void = { _ in }
     @State private var isHovered = false
     @State private var pulseTick = 0
+    @State private var contentWidth: CGFloat = 0
 
     private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
     private var items: [TickerItem] { controller.frozenItems ?? controller.visibleItems }
+
+    /// The narrowest slot that still shows a readable source name.
+    static let minimumSlotWidth: CGFloat = 60
+
+    /// Z0 spatial slots replace the single lead line once two or more messages are live and every slot keeps 60 pt.
+    static func showsSpatialSlots(liveCount: Int, resolvedSlotWidth: CGFloat) -> Bool {
+        liveCount >= 2 && resolvedSlotWidth >= minimumSlotWidth
+    }
 
     var body: some View {
         let waiting = items.filter { controller.reader.placement($0) == .needsYou }
@@ -110,6 +119,12 @@ struct TickerFluidStripView: View {
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
+            } else if let slots = spatialSlotsLayout(lead: lead) {
+                slots
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .background(widthReader)
+                    .clipped()
+                    .layoutPriority(1)
             } else {
                 // Progressive ViewThatFits guarantees trailing icons (Clássico + ×) NEVER clip offscreen,
                 // even with long quick-answer labels or when resizing down to 340pt at 1.44× XL.
@@ -126,6 +141,7 @@ struct TickerFluidStripView: View {
                               showQuickAnswers: false, showSource: false, showExtraCount: false)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .background(widthReader)
                 .clipped()
                 .layoutPriority(1)
             }
@@ -169,6 +185,9 @@ struct TickerFluidStripView: View {
             }
         }
         .onChange(of: controller.incomingDecisionID) { _, _ in pulseTick += 1 }
+        .onChange(of: controller.visibleItems, initial: true) { _, live in
+            controller.handsFree.reconcileFaixaSlots(items: live, reader: controller.reader)
+        }
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
         .miniBoxPinch(store: controller.config.displayScale)
@@ -256,6 +275,64 @@ struct TickerFluidStripView: View {
         }
     }
 
+    /// Width the strip gives its content, measured so the slots shrink instead of widening the pill.
+    private var widthReader: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { contentWidth = proxy.size.width }
+                .onChange(of: proxy.size.width) { _, width in contentWidth = width }
+        }
+    }
+
+    /// Calm Z0 spatial slots: every live message keeps its address, `+N` holds the rest, `⌘⇧A` reads the lead.
+    /// Returns `nil` for one message or a strip too narrow for 60 pt slots, so the single-line tiers apply.
+    private func spatialSlotsLayout(lead: TickerItem?) -> AnyView? {
+        let handsFree = controller.handsFree
+        let snapshot = handsFree.faixaSnapshot
+        let visible = TickerFaixaSpatialSlotsView.visibleSlots(snapshot, trimTrailingEmpty: true)
+        let live = visible.compactMap { $0 }.count + snapshot.overflowCount
+        let width = contentWidth > 0 ? contentWidth : 532
+        let reserved = (snapshot.overflowCount > 0 ? metrics.controlHeight(34) + metrics.space(6) : 0)
+            + metrics.controlHeight(28) + metrics.space(6)
+        let slotWidth = TickerFaixaSpatialSlotsView.resolvedSlotWidth(
+            base: TickerFaixaSpatialSlotsView.compactSlotWidth, textScale: metrics.text, slotCount: visible.count,
+            maxWidth: width, reservedWidth: reserved, spacing: metrics.space(5)
+        )
+        guard Self.showsSpatialSlots(liveCount: live, resolvedSlotWidth: slotWidth) else { return nil }
+        let player = handsFree.whisperPlayer
+        let slots = { (maxWidth: CGFloat?) in
+            TickerFaixaSpatialSlotsView(
+                snapshot: snapshot,
+                itemsByID: handsFree.slotItemsByID,
+                selectedItemID: controller.state.selectedItemID,
+                whisperActiveItemID: player.activeItemID,
+                isWhisperActive: player.isActive,
+                maxWidth: maxWidth,
+                embedded: true,
+                onSelect: { controller.open($0) },
+                onToggleWhisper: { controller.toggleAudioWhisper(for: $0) },
+                onOverflowTap: {
+                    if let id = snapshot.overflowItemIDs.first, let item = handsFree.slotItemsByID[id] {
+                        controller.open(item)
+                    }
+                }
+            )
+        }
+        return AnyView(
+            ViewThatFits(in: .horizontal) {
+                // Wide strip: natural slot width plus the lead's quick answers.
+                if let lead, lead.hasPendingInteraction {
+                    HStack(spacing: metrics.space(8)) {
+                        slots(nil).fixedSize()
+                        TickerQuickAnswers(controller: controller, item: lead).fixedSize()
+                    }
+                }
+                slots(nil).fixedSize()
+                slots(width)
+            }
+        )
+    }
+
     /// The pill shows no "novo" badge; VoiceOver still hears that the message is new.
     static func accessibilityLabel(lead: TickerItem?, answered: TickerItem?, incomingID: UUID?) -> String {
         guard let item = lead ?? answered else { return "Abrir o Radar" }
@@ -287,8 +364,14 @@ struct TickerFluidReadingView: View {
 
     @State private var isHovered = false
     @State private var appeared = false
+    @State private var cardHeight: CGFloat = 0
 
     private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
+
+    /// Below this card height the sentence playhead would squeeze the headline and the welded footer.
+    static func isHeightConstrained(cardHeight: CGFloat, textScale: CGFloat) -> Bool {
+        cardHeight > 0 && cardHeight < 400 * max(1.0, textScale)
+    }
     private var item: TickerItem? {
         (controller.frozenItems ?? controller.visibleItems).first { $0.id == itemID }
             ?? controller.store.items.first { $0.id == itemID }
@@ -324,7 +407,8 @@ struct TickerFluidReadingView: View {
                                 palette: palette,
                                 suppressDetachedLens: detachedLensKind,
                                 calmAntiSlop: true,
-                                onOriginalExpandedChange: onOriginalExpandedChange
+                                onOriginalExpandedChange: onOriginalExpandedChange,
+                                isHeightConstrained: Self.isHeightConstrained(cardHeight: cardHeight, textScale: metrics.text)
                             )
                             TickerConversationView(controller: controller, palette: palette, item: item)
                                 .padding(.bottom, metrics.space(4))
@@ -369,6 +453,13 @@ struct TickerFluidReadingView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { cardHeight = proxy.size.height }
+                    .onChange(of: proxy.size.height) { _, height in cardHeight = height }
+            }
+        }
         .background(palette.canvas, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(isHovered ? 0.12 : 0.07), lineWidth: 1).allowsHitTesting(false))
@@ -450,6 +541,12 @@ struct TickerFluidReadingView: View {
             }
             fluidDivider
             if let item {
+                let whisperOn = controller.handsFree.whisperPlayer.isActive
+                MiniBoxBarButton(icon: TickerWhisperChrome.symbol(isActive: whisperOn),
+                                 TickerWhisperChrome.title(isActive: whisperOn),
+                                 keycap: TickerWhisperChrome.keycap, color: TickerTheme.radar, isOn: whisperOn) {
+                    controller.toggleAudioWhisper(for: item)
+                }
                 MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", keycap: "⌘⇧T") {
                     TickerTheaterWindowController.shared.open(item: item, controller: controller)
                 }

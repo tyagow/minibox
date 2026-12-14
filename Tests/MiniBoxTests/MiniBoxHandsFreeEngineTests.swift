@@ -103,6 +103,32 @@ struct MiniBoxHandsFreeEngineTests {
         #expect(VoiceLensParser.parse("") == nil)
     }
 
+    @Test func conversationalParseNeedsAnExplicitLensVerb() {
+        // Bare words are ordinary replies in the reply field and in dictation.
+        for reply in ["original", "Completo", "a e b", "riscos", "o que mudou?", "tabela", "diagrama", "teatro",
+                      "Concordo com o deploy", "Pode publicar a tabela com os riscos", "mostra o log"] {
+            #expect(VoiceLensParser.parseConversational(reply) == nil, "\(reply) must stay a reply")
+        }
+        let commands: [(String, VisualLensPerspective)] = [
+            ("mostra como tabela", .table), ("Ver diagrama", .diagram), ("abre no teatro", .theater),
+            ("modo frases", .sentences), ("muda para tabela", .table), ("Só o que mudou", .diff),
+            ("ver o original", .original), ("ver como comparação", .compare), ("show me as a table", .table),
+            ("lente riscos", .risks), ("tela cheia", .theater)
+        ]
+        for (phrase, lens) in commands {
+            let command = VoiceLensParser.parseConversational(phrase)
+            #expect(command?.perspective == lens, "\(phrase)")
+            #expect(command?.shouldRemember == false)
+        }
+        let remembered = VoiceLensParser.parseConversational("original, sempre assim")
+        #expect(remembered?.perspective == .original)
+        #expect(remembered?.shouldRemember == true)
+        #expect(VoiceLensParser.parseConversational("sempre assim")?.shouldRemember == true)
+        // The lenient parser keeps its old contract.
+        #expect(VoiceLensParser.parse("original")?.perspective == .original)
+        #expect(VoiceLensParser.parse("o que mudou?")?.perspective == .diff)
+    }
+
     @Test func normalizedMemoryRoundTrip() throws {
         var store = PerspectiveMemoryStore()
         store.remember(.bars, for: .init(source: "  MÉTRICAS "))

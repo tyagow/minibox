@@ -190,12 +190,38 @@ extension TickerHUDController {
         return true
     }
 
+    /// Voice-to-Lens: an explicit lens command ("mostra como tabela", "ver diagrama", "abre no teatro",
+    /// "original, sempre assim") changes how the card is shown and is never sent to the AI or the worker.
+    /// Returns `false` for an ordinary reply, which then follows its normal route.
+    @discardableResult
+    func applyVoiceLens(_ text: String, to item: TickerItem) -> Bool {
+        guard let resolution = handsFree.handleVoiceCommand(text, for: item, requireExplicitIntent: true) else { return false }
+        store.decisions.draft(for: item).inputText = ""
+        if resolution.target == .theater {
+            TickerTheaterWindowController.shared.open(item: item, controller: self)
+        } else if place == .floating && presentationMode.isFluid {
+            fluid?.applyPerspective(for: item)
+        }
+        ToastHUD.shared.show(
+            title: Self.voiceLensToastTitle(resolution),
+            symbolName: resolution.symbolName,
+            accent: TickerTheme.radar
+        )
+        return true
+    }
+
+    static func voiceLensToastTitle(_ resolution: VoiceLensResolution) -> String {
+        "Lente: \(resolution.displayLabel)" + (resolution.didRemember ? " · lembrada" : "")
+    }
+
     func dictate(about item: TickerItem) {
         decisionVoice.onTranscript = { [weak self] text, isFinal in
             guard isFinal, let self else { return }
             let draft = store.decisions.draft(for: item)
             // After "Pedir ajustes" the voice fills the note of that button.
-            if draft.pendingInputActionID != nil { draft.inputText = text } else { talk(text, about: item) }
+            if draft.pendingInputActionID != nil { draft.inputText = text; return }
+            if applyVoiceLens(text, to: item) { return }
+            talk(text, about: item)
         }
         decisionVoice.toggleListening()
     }

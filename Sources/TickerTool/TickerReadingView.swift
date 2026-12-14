@@ -14,6 +14,8 @@ struct TickerReadingView: View {
     /// Modo Livre calm anti-slop mode: renders the compiled `VetoPresentation` first and collapses raw sender prose behind "Original".
     var calmAntiSlop: Bool = false
     var onOriginalExpandedChange: ((Bool) -> Void)? = nil
+    /// Compact Modo Livre card with little height: the sentence playhead is hidden so its dots never clip.
+    var isHeightConstrained: Bool = false
     @State private var delta: MiniBoxStoryDiff?
     @State private var showUnchanged = false
     @State private var segments: [SentencePlayheadSegment] = []
@@ -416,15 +418,26 @@ struct TickerReadingView: View {
 
     @ViewBuilder private var storyHeader: some View {
         let stories = controller.storyController
-        if let story = stories.story(for: item.id), story.substantiveEventIDs.count > 1 {
-            let branches = stories.pendingBranches(for: story.id)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: metrics.space(6)) {
-                    ForEach(branches) { branch in
-                        storyButton(branch.eventID, title: branch.title)
+        if let story = stories.story(for: item.id) {
+            let showsSwitcher = story.substantiveEventIDs.count > 1
+            // The ×N fold badge shows even when the story has one branch, so Leitura matches the Radar row.
+            if showsSwitcher || story.noiseFoldBadge != nil {
+                HStack(spacing: metrics.space(8)) {
+                    if let badge = story.noiseFoldBadge {
+                        noiseFoldBadge(badge, folded: story.foldedEventIDs.count)
                     }
-                    ForEach(story.events.filter { !$0.hasPendingDecision && !story.foldedEventIDs.contains($0.id) }) { event in
-                        storyButton(event.id, title: event.title)
+                    if showsSwitcher {
+                        let branches = stories.pendingBranches(for: story.id)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: metrics.space(6)) {
+                                ForEach(branches) { branch in
+                                    storyButton(branch.eventID, title: branch.title)
+                                }
+                                ForEach(story.events.filter { !$0.hasPendingDecision && !story.foldedEventIDs.contains($0.id) }) { event in
+                                    storyButton(event.id, title: event.title)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -447,6 +460,20 @@ struct TickerReadingView: View {
         }
     }
 
+    private func noiseFoldBadge(_ badge: String, folded: Int) -> some View {
+        let label = folded == 1 ? "1 aviso repetido agrupado" : "\(folded) avisos repetidos agrupados"
+        return Text(badge)
+            .font(metrics.font(11.5, weight: .semibold, design: .monospaced))
+            .monospacedDigit()
+            .foregroundStyle(palette.secondaryText)
+            .padding(.horizontal, metrics.space(8))
+            .frame(minHeight: metrics.controlHeight(24))
+            .background(palette.line, in: Capsule())
+            .fixedSize()
+            .help(label)
+            .accessibilityLabel(label)
+    }
+
     @ViewBuilder private func storyButton(_ eventID: String, title: String) -> some View {
         if let id = UUID(uuidString: eventID), let target = store.activeItems.first(where: { $0.id == id }) {
             Button { controller.open(target) } label: {
@@ -462,9 +489,16 @@ struct TickerReadingView: View {
         VStack(alignment: .leading, spacing: metrics.space(calmAntiSlop ? 16 : 14)) {
             storyHeader
             summary
-            if showFullReport, segments.count >= 4 {
+            if Self.showsSentencePlayhead(segmentCount: segments.count, perspective: perspective,
+                                          showFullReport: showFullReport, isHeightConstrained: isHeightConstrained) {
                 TickerSentencePlayheadView(segments: segments, highlightedProof: proof) { proof = $0 }
                     .id(TickerReader.key(item))
+                if let proof {
+                    proofStrip(proof)
+                }
+            }
+            if perspective == .sentences, !segments.isEmpty {
+                sentencesLens
             }
             missingRemote2WayNotice
             if calmAntiSlop {
@@ -523,6 +557,7 @@ struct TickerReadingView: View {
             }
         }
         .foregroundStyle(palette.primaryText)
+        .onChange(of: perspective) { _, lens in applyPerspective(lens) }
         .task(id: TickerReader.key(item)) {
             let stories = controller.storyController
             stories.update(controller.visibleItems)
@@ -544,6 +579,115 @@ struct TickerReadingView: View {
                 compiledSceneKey = key
                 sceneHistory = VisualSceneReframeHistory(current: initial)
             }
+            applyPerspective(perspective)
+        }
+    }
+
+    // MARK: - Voice-to-Lens perspective
+
+    /// The live voice lens, or the remembered one for this sender and report kind.
+    private var perspective: VisualLensPerspective? { controller.handsFree.effectivePerspective(for: item) }
+
+    /// The dots need 4 sentences to mean something, add nothing when "Frases" already lists them,
+    /// and clip when a compact card has no height to spare.
+    static func showsSentencePlayhead(segmentCount: Int, perspective: VisualLensPerspective?,
+                                      showFullReport: Bool, isHeightConstrained: Bool) -> Bool {
+        showFullReport && segmentCount >= 4 && perspective != .sentences && !isHeightConstrained
+    }
+
+    /// The canvas lens for a voice lens, used only when the compiled scene offers it.
+    static func canvasLens(for perspective: VisualLensPerspective) -> VisualLensID? {
+        switch perspective {
+        case .table, .compare: .compare
+        case .bars: .bars
+        case .timeline, .diagram: .spine
+        case .risks: .matrix
+        case .diff, .sentences, .theater, .original: nil
+        }
+    }
+
+    /// Applies a voice or remembered lens; a lens the card cannot show leaves the automatic view in place.
+    private func applyPerspective(_ lens: VisualLensPerspective?) {
+        guard let lens else { return }
+        switch lens {
+        case .original:
+            if calmAntiSlop {
+                if !richBody.isEmpty, !showOriginalMarkdown {
+                    showOriginalMarkdown = true
+                    onOriginalExpandedChange?(true)
+                }
+            } else {
+                showRawSource = true
+            }
+        case .diff:
+            showUnchanged = false
+        default:
+            guard let target = Self.canvasLens(for: lens), let current = compiledVisualScene,
+                  current.spec.suggestedLenses.contains(where: { $0.id == target }),
+                  current.activeLens != target else { return }
+            var history = sceneHistory ?? VisualSceneReframeHistory(current: current)
+            history.selectLens(target)
+            sceneHistory = history
+        }
+    }
+
+    /// "Frases" lens: the sender's own sentences, one per line, in reading order.
+    private var sentencesLens: some View {
+        VStack(alignment: .leading, spacing: metrics.space(8)) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                HStack(alignment: .firstTextBaseline, spacing: metrics.space(10)) {
+                    Text("\(index + 1)")
+                        .font(metrics.font(11.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.tertiaryText)
+                        .frame(minWidth: metrics.space(16), alignment: .trailing)
+                    Text(segment.sentence)
+                        .font(metrics.font(14, weight: .regular))
+                        .foregroundStyle(palette.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Frases do relatório")
+    }
+
+    /// The exact source sentence under the playhead, tinted so the eye finds the proof at once.
+    private func proofStrip(_ anchor: SentenceProofAnchor) -> some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
+        return HStack(alignment: .top, spacing: metrics.space(10)) {
+            Rectangle()
+                .fill(TickerTheme.radar)
+                .frame(width: 2)
+            VStack(alignment: .leading, spacing: metrics.space(4)) {
+                Text(Self.proofFieldLabel(anchor.field))
+                    .font(metrics.font(11, weight: .semibold))
+                    .foregroundStyle(palette.tertiaryText)
+                Text(verbatim: anchor.quote)
+                    .font(metrics.font(13.5, weight: .medium))
+                    .foregroundStyle(palette.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, metrics.space(8))
+        .padding(.trailing, metrics.space(10))
+        .background(TickerTheme.radar.opacity(0.10), in: shape)
+        .clipShape(shape)
+        .transition(.opacity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Trecho de origem: \(anchor.quote)")
+    }
+
+    static func proofFieldLabel(_ field: SentenceProofAnchor.Field) -> String {
+        switch field {
+        case .title: "Título"
+        case .summary: "Resumo"
+        case .details: "Detalhes"
+        case .fullContent: "Relatório completo"
         }
     }
 

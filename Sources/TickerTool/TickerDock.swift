@@ -596,6 +596,9 @@ struct TickerDock: View {
             let words = text
             draft.inputText = ""
             _ = controller.askSender(words, about: item)
+        } else if effectiveTarget != .worker, draft.pendingInputActionID == nil,
+                  controller.applyVoiceLens(draft.inputText, to: item) {
+            return
         } else {
             controller.chatWithAI(draft.inputText, about: item)
         }

@@ -4,7 +4,7 @@ import MiniBoxCore
 import MiniBoxSharedCore
 import SwiftUI
 import Testing
-import TickerTool
+@testable import TickerTool
 
 @MainActor
 @Suite("TickerHandsFreeIntegration")
@@ -472,6 +472,146 @@ struct TickerHandsFreeIntegrationTests {
             window.contentView = nil
             window.close()
         }
+    }
+
+    // MARK: - 5. Live Wiring: explicit Voice-to-Lens, whisper cancel, slot sizing, remembered lens on open
+
+    private func makeLiveController() throws -> (TickerHUDController, TickerStore, cleanup: () -> Void) {
+        let (defaults, suite) = try makeIsolatedDefaults()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".json")
+        let store = TickerStore(storageURL: url)
+        let hud = TickerHUDController(store: store, config: .init(defaults: defaults), urgency: .init(defaults: defaults), defaults: defaults)
+        return (hud, store, {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: url)
+        })
+    }
+
+    @Test func explicitIntentKeepsBareWordsAsReplies() throws {
+        let (defaults, suite) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = TickerHandsFreeCoordinator(
+            defaults: defaults,
+            whisperPlayer: TickerAudioBriefWhisperPlayer(engine: SilentWhisperSpeechEngine())
+        )
+        let item = makeItem(source: "Codex", text: "Relatório de build")
+        for reply in ["original", "completo", "a e b", "riscos", "o que mudou?"] {
+            #expect(coordinator.handleVoiceCommand(reply, for: item, requireExplicitIntent: true) == nil)
+        }
+        #expect(coordinator.activePerspectives[item.id] == nil)
+        // The lenient default keeps its contract for direct voice commands.
+        #expect(coordinator.handleVoiceCommand("original", for: item)?.perspective == .original)
+        coordinator.clearActivePerspective(for: item.id)
+
+        let table = try #require(coordinator.handleVoiceCommand("mostra como tabela", for: item, requireExplicitIntent: true))
+        #expect(table.target == .table)
+        #expect(table.didRemember == false)
+        let theater = try #require(coordinator.handleVoiceCommand("abre no teatro", for: item, requireExplicitIntent: true))
+        #expect(theater.target == .theater)
+        let remembered = try #require(coordinator.handleVoiceCommand("ver o original, sempre assim", for: item, requireExplicitIntent: true))
+        #expect(remembered.perspective == .original)
+        #expect(remembered.didRemember)
+        #expect(TickerHUDController.voiceLensToastTitle(remembered) == "Lente: Original · lembrada")
+        #expect(TickerHUDController.voiceLensToastTitle(table) == "Lente: Tabela")
+
+        // A new card from the same sender opens with the remembered lens.
+        let next = makeItem(source: "Codex", text: "Novo relatório", details: "Linha 1 do corpo.\nLinha 2 do corpo.")
+        #expect(coordinator.effectivePerspective(for: next) == .original)
+        #expect(TickerFluidCoordinator.opensOriginalExpanded(.original, item: next))
+        #expect(!TickerFluidCoordinator.opensOriginalExpanded(.original, item: makeItem(source: "Codex", text: "Sem corpo")))
+        #expect(!TickerFluidCoordinator.opensOriginalExpanded(.table, item: next))
+        #expect(!TickerFluidCoordinator.allowsDetachedLens(.original))
+        #expect(!TickerFluidCoordinator.allowsDetachedLens(.sentences))
+        #expect(TickerFluidCoordinator.allowsDetachedLens(.diagram))
+        #expect(TickerFluidCoordinator.allowsDetachedLens(nil))
+    }
+
+    @Test func controllerAppliesLensWithoutSendingAndLeavesRepliesAlone() throws {
+        let (hud, store, cleanup) = try makeLiveController()
+        defer { cleanup() }
+        let item = try #require(store.post(text: "Deploy da 5.3 pronto", details: "Canário estável.", source: "Claude Code"))
+        let draft = store.decisions.draft(for: item)
+
+        draft.inputText = "Concordo com o deploy"
+        #expect(hud.applyVoiceLens(draft.inputText, to: item) == false)
+        #expect(draft.inputText == "Concordo com o deploy")
+        #expect(hud.handsFree.activePerspectives[item.id] == nil)
+
+        draft.inputText = "original"
+        #expect(hud.applyVoiceLens(draft.inputText, to: item) == false)
+        #expect(draft.inputText == "original")
+
+        draft.inputText = "Mostra como tabela"
+        #expect(hud.applyVoiceLens(draft.inputText, to: item))
+        #expect(draft.inputText.isEmpty)
+        #expect(hud.handsFree.activePerspectives[item.id] == .table)
+        #expect(hud.engine.thinking.contains(item.id) == false)
+        #expect(hud.handsFree.lastVoiceResolution?.displayLabel == "Tabela")
+    }
+
+    @Test func whisperStopsOnCardSwitchAndDetailClose() throws {
+        let (hud, store, cleanup) = try makeLiveController()
+        defer { cleanup() }
+        let first = try #require(store.post(text: "Primeiro aviso com contexto suficiente", source: "Midas"))
+        let second = try #require(store.post(text: "Segundo aviso com contexto suficiente", source: "Vita"))
+        let player = hud.handsFree.whisperPlayer
+
+        hud.open(first)
+        hud.toggleAudioWhisper(for: first)
+        #expect(player.isActive)
+        hud.open(first)
+        #expect(player.isActive, "Reopening the same card keeps the whisper")
+        hud.open(second)
+        #expect(!player.isActive, "Switching cards stops the whisper")
+
+        hud.toggleAudioWhisper(for: second)
+        #expect(player.isActive)
+        hud.closeDetail()
+        #expect(!player.isActive, "Closing the card stops the whisper")
+    }
+
+    @Test func faixaSlotSizingCapsWidthAndTrimsTrailingAddresses() {
+        // 88 pt at 1.0×, scaled at 1.44×, never wider than the strip allows.
+        #expect(TickerFaixaSpatialSlotsView.resolvedSlotWidth(base: 88, textScale: 1.0, slotCount: 3, maxWidth: nil,
+                                                              reservedWidth: 0, spacing: 5) == 88)
+        #expect(TickerFaixaSpatialSlotsView.resolvedSlotWidth(base: 88, textScale: 1.44, slotCount: 3, maxWidth: nil,
+                                                              reservedWidth: 0, spacing: 5) == 127)
+        let capped = TickerFaixaSpatialSlotsView.resolvedSlotWidth(base: 88, textScale: 1.44, slotCount: 5, maxWidth: 460,
+                                                                   reservedWidth: 80, spacing: 6)
+        #expect(capped * 5 + 6 * 4 + 80 <= 460)
+        #expect(TickerFaixaSpatialSlotsView.resolvedSlotWidth(base: 88, textScale: 1.0, slotCount: 5, maxWidth: 100,
+                                                              reservedWidth: 80, spacing: 6) == 44)
+
+        var ledger = FaixaSlotLedger(maxSlots: 5, cooldownSeconds: 8)
+        let entries = ["a", "b", "c"].enumerated().map { FaixaSlotEntry(itemID: $1, createdAt: baseNow.addingTimeInterval(Double($0))) }
+        _ = ledger.update(entries, now: baseNow)
+        // "b" leaves: its address stays as a tombstone between the two live slots.
+        let snapshot = ledger.update([entries[0], entries[2]], now: baseNow.addingTimeInterval(1))
+        #expect(snapshot.slots.map { $0?.itemID } == ["c", nil, "a", nil, nil])
+        #expect(TickerFaixaSpatialSlotsView.visibleSlots(snapshot, trimTrailingEmpty: true).count == 3)
+        #expect(TickerFaixaSpatialSlotsView.visibleSlots(snapshot, trimTrailingEmpty: false).count == 5)
+        var emptyLedger = FaixaSlotLedger(maxSlots: 2)
+        let empty = emptyLedger.update([], now: baseNow)
+        #expect(TickerFaixaSpatialSlotsView.visibleSlots(empty, trimTrailingEmpty: true).isEmpty)
+
+        #expect(!TickerFluidStripView.showsSpatialSlots(liveCount: 1, resolvedSlotWidth: 88))
+        #expect(TickerFluidStripView.showsSpatialSlots(liveCount: 2, resolvedSlotWidth: 88))
+        #expect(!TickerFluidStripView.showsSpatialSlots(liveCount: 4, resolvedSlotWidth: 44))
+    }
+
+    @Test func readingPlayheadAndLensRules() {
+        #expect(TickerReadingView.showsSentencePlayhead(segmentCount: 4, perspective: nil, showFullReport: true, isHeightConstrained: false))
+        #expect(!TickerReadingView.showsSentencePlayhead(segmentCount: 3, perspective: nil, showFullReport: true, isHeightConstrained: false))
+        #expect(!TickerReadingView.showsSentencePlayhead(segmentCount: 6, perspective: .sentences, showFullReport: true, isHeightConstrained: false))
+        #expect(!TickerReadingView.showsSentencePlayhead(segmentCount: 6, perspective: nil, showFullReport: true, isHeightConstrained: true))
+        #expect(!TickerReadingView.showsSentencePlayhead(segmentCount: 6, perspective: nil, showFullReport: false, isHeightConstrained: false))
+        #expect(TickerReadingView.canvasLens(for: .table) == .compare)
+        #expect(TickerReadingView.canvasLens(for: .bars) == .bars)
+        #expect(TickerReadingView.canvasLens(for: .risks) == .matrix)
+        #expect(TickerReadingView.canvasLens(for: .original) == nil)
+        #expect(TickerFluidReadingView.isHeightConstrained(cardHeight: 320, textScale: 1.0))
+        #expect(!TickerFluidReadingView.isHeightConstrained(cardHeight: 560, textScale: 1.25))
+        #expect(!TickerFluidReadingView.isHeightConstrained(cardHeight: 0, textScale: 1.0))
     }
 
     private func sampleStripItems() -> [TickerItem] {

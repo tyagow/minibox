@@ -247,13 +247,19 @@ public final class TickerHandsFreeCoordinator {
     /// Parses a PT-BR or EN voice command for `item`, maps it to a Radar/Veto presentation lens,
     /// and persists it to `UserDefaults` (`minibox.ticker.preferredPerspectives`) when `shouldRemember == true`.
     /// Regular conversational replies (e.g. `"concordo com o deploy"`) cleanly return `nil`.
+    /// Pass `requireExplicitIntent: true` from the reply field and dictation, so a bare word such as
+    /// `"original"` or `"riscos"` stays a reply and only an explicit lens verb changes the view.
     @discardableResult
     public func handleVoiceCommand(
         _ utterance: String,
         for item: TickerItem,
-        reportKind: String? = nil
+        reportKind: String? = nil,
+        requireExplicitIntent: Bool = false
     ) -> VoiceLensResolution? {
-        guard let command = Self.parseVoiceLensCommand(utterance) else {
+        let parsed = requireExplicitIntent
+            ? VoiceLensParser.parseConversational(utterance)
+            : Self.parseVoiceLensCommand(utterance)
+        guard let command = parsed else {
             return nil
         }
 
@@ -301,6 +307,11 @@ public final class TickerHandsFreeCoordinator {
     ) -> VisualLensPerspective? {
         let key = Self.preferenceKey(for: item, reportKind: reportKind)
         return perspectiveStore.preferred(for: key)
+    }
+
+    /// Clears the live override for `item`, so the remembered preference (or automatic extraction) applies again.
+    public func clearActivePerspective(for itemID: UUID) {
+        activePerspectives[itemID] = nil
     }
 
     /// Returns the live override for `item`, or its remembered preferred perspective if none was toggled in this session.
@@ -398,6 +409,11 @@ public struct TickerFaixaSpatialSlotsView: View {
     public var selectedItemID: UUID?
     public var whisperActiveItemID: UUID?
     public var slotWidth: CGFloat
+    /// Total width the strip can give the slots; each slot shrinks to fit so `+N` never pushes the strip wider.
+    public var maxWidth: CGFloat?
+    /// Inside the Faixa pill: no second glass background, and empty slots after the last live one are not drawn.
+    public var embedded: Bool
+    public var isWhisperActive: Bool
     public var onSelect: ((TickerItem) -> Void)?
     public var onToggleWhisper: ((TickerItem) -> Void)?
     public var onOverflowTap: (() -> Void)?
@@ -407,7 +423,10 @@ public struct TickerFaixaSpatialSlotsView: View {
         itemsByID: [String: TickerItem],
         selectedItemID: UUID? = nil,
         whisperActiveItemID: UUID? = nil,
-        slotWidth: CGFloat = 104,
+        isWhisperActive: Bool? = nil,
+        slotWidth: CGFloat = Self.compactSlotWidth,
+        maxWidth: CGFloat? = nil,
+        embedded: Bool = false,
         onSelect: ((TickerItem) -> Void)? = nil,
         onToggleWhisper: ((TickerItem) -> Void)? = nil,
         onOverflowTap: (() -> Void)? = nil
@@ -416,7 +435,10 @@ public struct TickerFaixaSpatialSlotsView: View {
         self.itemsByID = itemsByID
         self.selectedItemID = selectedItemID
         self.whisperActiveItemID = whisperActiveItemID
+        self.isWhisperActive = isWhisperActive ?? (whisperActiveItemID != nil)
         self.slotWidth = slotWidth
+        self.maxWidth = maxWidth
+        self.embedded = embedded
         self.onSelect = onSelect
         self.onToggleWhisper = onToggleWhisper
         self.onOverflowTap = onOverflowTap
@@ -425,7 +447,9 @@ public struct TickerFaixaSpatialSlotsView: View {
     public init(
         coordinator: TickerHandsFreeCoordinator,
         selectedItemID: UUID? = nil,
-        slotWidth: CGFloat = 104,
+        slotWidth: CGFloat = Self.compactSlotWidth,
+        maxWidth: CGFloat? = nil,
+        embedded: Bool = false,
         onSelect: ((TickerItem) -> Void)? = nil,
         onOverflowTap: (() -> Void)? = nil
     ) {
@@ -433,7 +457,10 @@ public struct TickerFaixaSpatialSlotsView: View {
         self.itemsByID = coordinator.slotItemsByID
         self.selectedItemID = selectedItemID
         self.whisperActiveItemID = coordinator.whisperPlayer.activeItemID
+        self.isWhisperActive = coordinator.whisperPlayer.isActive
         self.slotWidth = slotWidth
+        self.maxWidth = maxWidth
+        self.embedded = embedded
         self.onSelect = onSelect
         self.onToggleWhisper = { item in
             coordinator.triggerWhisper(for: item)
@@ -441,15 +468,44 @@ public struct TickerFaixaSpatialSlotsView: View {
         self.onOverflowTap = onOverflowTap
     }
 
+    /// Compact slot width at 1.0×. It grows with the reading scale and is capped by `maxWidth`.
+    public static let compactSlotWidth: CGFloat = 88
+
+    /// Slots to draw: every fixed address up to the last live one, so a later arrival never shifts a neighbor.
+    public static func visibleSlots(_ snapshot: FaixaSlotSnapshot, trimTrailingEmpty: Bool) -> [FaixaSlotEntry?] {
+        guard trimTrailingEmpty else { return snapshot.slots }
+        guard let last = snapshot.slots.lastIndex(where: { $0 != nil }) else { return [] }
+        return Array(snapshot.slots.prefix(through: last))
+    }
+
+    /// Slot width at the current scale, shrunk so slots + `+N` + the whisper button fit inside `maxWidth`.
+    public static func resolvedSlotWidth(
+        base: CGFloat, textScale: CGFloat, slotCount: Int, maxWidth: CGFloat?,
+        reservedWidth: CGFloat, spacing: CGFloat, minimum: CGFloat = 44
+    ) -> CGFloat {
+        let scaled = (base * max(1.0, textScale)).rounded()
+        guard let maxWidth, slotCount > 0 else { return scaled }
+        let room = maxWidth - reservedWidth - spacing * CGFloat(max(0, slotCount - 1))
+        return max(minimum, min(scaled, (room / CGFloat(slotCount)).rounded(.down)))
+    }
+
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.panel), style: .continuous)
-        let scaledSlotWidth = (slotWidth * max(1.0, metrics.text)).rounded()
         let leadItem = activeLeadItem
+        let slots = Self.visibleSlots(snapshot, trimTrailingEmpty: embedded)
+        let spacing = metrics.space(5)
+        let reserved = (snapshot.overflowCount > 0 ? metrics.controlHeight(34) + metrics.space(6) : 0)
+            + (onToggleWhisper != nil && leadItem != nil ? metrics.controlHeight(28) + metrics.space(6) : 0)
+            + (embedded ? 0 : metrics.space(20))
+        let width = Self.resolvedSlotWidth(
+            base: slotWidth, textScale: metrics.text, slotCount: slots.count, maxWidth: maxWidth,
+            reservedWidth: reserved, spacing: spacing
+        )
 
         HStack(spacing: metrics.space(6)) {
-            HStack(spacing: metrics.space(5)) {
-                ForEach(Array(snapshot.slots.enumerated()), id: \.offset) { index, entry in
-                    slotCell(index: index, entry: entry, width: scaledSlotWidth)
+            HStack(spacing: spacing) {
+                ForEach(Array(slots.enumerated()), id: \.offset) { index, entry in
+                    slotCell(index: index, entry: entry, width: width)
                 }
             }
 
@@ -461,13 +517,15 @@ public struct TickerFaixaSpatialSlotsView: View {
                 whisperButton(for: leadItem, action: onToggleWhisper)
             }
         }
-        .padding(.horizontal, metrics.space(10))
-        .frame(height: metrics.controlHeight(40))
-        .background(MiniBoxTheme.Obsidian.glass.opacity(0.94), in: shape)
-        .overlay(shape.strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 1).allowsHitTesting(false))
-        .overlay(alignment: .top) {
-            shape.strokeBorder(MiniBoxTheme.Obsidian.rimGradient, lineWidth: 0.75)
-                .allowsHitTesting(false)
+        .padding(.horizontal, embedded ? 0 : metrics.space(10))
+        .frame(height: metrics.controlHeight(embedded ? 32 : 40))
+        .background {
+            if !embedded {
+                shape.fill(MiniBoxTheme.Obsidian.glass.opacity(0.94))
+                    .overlay(shape.strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 1))
+                    .overlay(alignment: .top) { shape.strokeBorder(MiniBoxTheme.Obsidian.rimGradient, lineWidth: 0.75) }
+                    .allowsHitTesting(false)
+            }
         }
         .environment(\.colorScheme, .dark)
         .buttonStyle(.plain)
@@ -527,11 +585,10 @@ public struct TickerFaixaSpatialSlotsView: View {
                     (isSelected ? MiniBoxTheme.Obsidian.raised : MiniBoxTheme.Obsidian.elevated),
                     in: cellShape
                 )
+                // Urgency is the crisp radar dot alone; the outline stays neutral.
                 .overlay(
                     cellShape.strokeBorder(
-                        isSelected
-                            ? MiniBoxTheme.Obsidian.lineStrong
-                            : (isNeedsYou ? TickerTheme.radar.opacity(0.38) : MiniBoxTheme.Obsidian.line),
+                        isSelected ? MiniBoxTheme.Obsidian.lineStrong : MiniBoxTheme.Obsidian.line,
                         lineWidth: 1
                     )
                 )
@@ -541,17 +598,11 @@ public struct TickerFaixaSpatialSlotsView: View {
             .accessibilityLabel("\(item.source), \(isNeedsYou ? "precisa da sua decisão" : "atualização"), posição \(index + 1)")
         } else {
             // Fixed-width ghost tombstone slot — preserves spatial coordinates for every neighboring pill.
-            HStack {
-                Circle()
-                    .fill(MiniBoxTheme.Obsidian.lineStrong)
-                    .frame(width: metrics.icon(4), height: metrics.icon(4))
-            }
-            .frame(width: width, height: cellHeight)
-            .background(MiniBoxTheme.Obsidian.void.opacity(0.45), in: cellShape)
-            .overlay(
-                cellShape.strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 0.75)
-            )
-            .accessibilityHidden(true)
+            // A faint outline only: no fill and no dot, so an empty address never reads as a message.
+            cellShape
+                .strokeBorder(MiniBoxTheme.Obsidian.line.opacity(0.5), lineWidth: 0.75)
+                .frame(width: width, height: cellHeight)
+                .accessibilityHidden(true)
         }
     }
 
@@ -576,29 +627,28 @@ public struct TickerFaixaSpatialSlotsView: View {
     }
 
     private func whisperButton(for item: TickerItem, action: @escaping (TickerItem) -> Void) -> some View {
-        let isSpeaking = whisperActiveItemID != nil
-        let buttonShape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
-        return Button {
+        MiniBoxBarButton(
+            icon: isWhisperActive ? "stop.circle" : "waveform",
+            isWhisperActive ? TickerWhisperChrome.stopTitle : TickerWhisperChrome.playTitle,
+            keycap: TickerWhisperChrome.keycap,
+            color: TickerTheme.radar,
+            isOn: isWhisperActive
+        ) {
             action(item)
-        } label: {
-            Image(systemName: isSpeaking ? "stop.fill" : "waveform")
-                .font(.system(size: metrics.icon(11), weight: .semibold))
-                .foregroundStyle(isSpeaking ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
-                .frame(width: metrics.controlHeight(26), height: metrics.controlHeight(26))
-                .background(
-                    isSpeaking ? MiniBoxTheme.Obsidian.raised : MiniBoxTheme.Obsidian.elevated,
-                    in: buttonShape
-                )
-                .overlay(
-                    buttonShape.strokeBorder(
-                        isSpeaking ? MiniBoxTheme.Obsidian.lineStrong : MiniBoxTheme.Obsidian.line,
-                        lineWidth: 1
-                    )
-                )
-                .contentShape(Rectangle())
         }
         .fixedSize()
-        .help(isSpeaking ? "Parar resumo em voz (Esc)" : "Ouvir resumo de 6s (⌘⇧A)")
-        .accessibilityLabel(isSpeaking ? "Parar resumo em voz" : "Ouvir resumo de 6 segundos")
+        .accessibilityLabel(isWhisperActive ? "Parar resumo em voz" : "Ouvir resumo de 6 segundos")
     }
+}
+
+// MARK: - Shared Whisper Button Chrome
+
+/// One name, icon and keycap for the `⌘⇧A` AudioBrief Whisper button in the Faixa, the Radar header and Leitura.
+enum TickerWhisperChrome {
+    static let playTitle = "Ouvir resumo de 6s"
+    static let stopTitle = "Parar resumo"
+    static let keycap = "⌘⇧A"
+
+    static func symbol(isActive: Bool) -> String { isActive ? "stop.circle" : "waveform" }
+    static func title(isActive: Bool) -> String { isActive ? stopTitle : playTitle }
 }

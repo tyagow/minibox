@@ -175,11 +175,36 @@ private func normalizedLensText(_ text: String) -> String {
 }
 
 public enum VoiceLensParser {
+    private static let punctuation = CharacterSet(charactersIn: " ,.!?:;")
+    private static let rememberPhrases = ["sempre assim", "sempre usar", "lembra disso", "always use"]
+    private static let directPrefixes = ["mostra como ", "mostre como ", "mostra em ", "mostra ", "foca nos ",
+                                         "show me as ", "show as ", "show me ", "focus on "]
+    /// Verbs that only a lens command uses. A reply that starts with one of them and names a lens is a command.
+    private static let explicitPrefixes = directPrefixes + [
+        "mostre em ", "mostre ", "abre no ", "abra no ", "abrir no ", "abre em ", "abra em ", "abrir em ",
+        "abre como ", "abra como ", "abrir como ", "ver como ", "ver em ", "ver no ", "ver ",
+        "muda para ", "mude para ", "mudar para ", "muda pra ", "mude pra ", "troca para ", "troque para ",
+        "trocar para ", "troca pra ", "modo ", "lente ", "open in ", "open as ", "switch to ", "view as ", "view "
+    ]
+    /// Phrases that cannot be a normal reply on their own.
+    private static let explicitWholePhrases: Set<String> = ["so o que mudou", "tela cheia", "texto bruto", "linha do tempo"]
+
+    /// Lenient parse: the whole utterance names a lens, with or without a verb ("tabela", "mostra como tabela").
     public static func parse(_ utterance: String) -> VoiceLensCommand? {
-        let punctuation = CharacterSet(charactersIn: " ,.!?:;")
+        parse(utterance, requireExplicitIntent: false)
+    }
+
+    /// Conversational parse for the reply field and dictation: a bare word such as "original", "completo",
+    /// "riscos" or "o que mudou?" stays a reply. Only an explicit lens verb ("mostra como tabela", "ver diagrama",
+    /// "abre no teatro", "modo frases", "muda para tabela"), "só o que mudou", or a "sempre assim" memory request counts.
+    public static func parseConversational(_ utterance: String) -> VoiceLensCommand? {
+        parse(utterance, requireExplicitIntent: true)
+    }
+
+    public static func parse(_ utterance: String, requireExplicitIntent: Bool) -> VoiceLensCommand? {
         var text = normalizedLensText(utterance).trimmingCharacters(in: punctuation)
         var remember = false
-        for phrase in ["sempre assim", "sempre usar", "lembra disso", "always use"] {
+        for phrase in rememberPhrases {
             if text == phrase { return VoiceLensCommand(perspective: nil, shouldRemember: true) }
             if text.hasPrefix(phrase + " ") || text.hasPrefix(phrase + ",") || text.hasPrefix(phrase + ":") {
                 text.removeFirst(phrase.count)
@@ -190,27 +215,40 @@ public enum VoiceLensParser {
             text = text.trimmingCharacters(in: punctuation)
             break
         }
-        for prefix in ["mostra como ", "mostre como ", "mostra em ", "mostra ", "foca nos ",
-                       "show me as ", "show as ", "show me ", "focus on "] where text.hasPrefix(prefix) {
+        var explicit = remember || explicitWholePhrases.contains(text)
+        for prefix in (requireExplicitIntent ? explicitPrefixes : directPrefixes) where text.hasPrefix(prefix) {
             text.removeFirst(prefix.count)
+            text = text.trimmingCharacters(in: punctuation)
+            explicit = true
             break
         }
+        if requireExplicitIntent && !explicit { return nil }
         // Match the entire remaining utterance so a reply mentioning a lens stays a reply.
-        let lens: VisualLensPerspective
-        switch text {
-        case "tabela", "table", "a table": lens = .table
-        case "so o que mudou", "o que mudou", "diff", "diferenca", "what changed", "changes": lens = .diff
-        case "compara", "comparacao", "a e b", "compare", "comparison": lens = .compare
-        case "diagrama", "arquitetura", "fluxo", "diagram", "architecture", "flow": lens = .diagram
-        case "frases", "playhead", "resumo curto", "sentences", "short summary": lens = .sentences
-        case "riscos", "excecoes", "risks", "exceptions": lens = .risks
-        case "teatro", "tela cheia", "abrir grande", "theater", "full screen": lens = .theater
-        case "original", "texto bruto", "completo", "raw text", "full text": lens = .original
-        case "linha do tempo", "timeline", "etapas", "steps": lens = .timeline
-        case "grafico", "barras", "metricas", "chart", "bars", "metrics": lens = .bars
-        default: return nil
+        if let lens = lens(named: text) { return VoiceLensCommand(perspective: lens, shouldRemember: remember) }
+        // After a lens verb, one article may come first: "ver o original", "mostra a tabela".
+        guard explicit else { return nil }
+        for article in ["o ", "a ", "os ", "as ", "um ", "uma ", "the "] where text.hasPrefix(article) {
+            if let lens = lens(named: String(text.dropFirst(article.count))) {
+                return VoiceLensCommand(perspective: lens, shouldRemember: remember)
+            }
         }
-        return VoiceLensCommand(perspective: lens, shouldRemember: remember)
+        return nil
+    }
+
+    private static func lens(named text: String) -> VisualLensPerspective? {
+        switch text {
+        case "tabela", "table", "a table": .table
+        case "so o que mudou", "o que mudou", "diff", "diferenca", "what changed", "changes": .diff
+        case "compara", "comparacao", "a e b", "compare", "comparison": .compare
+        case "diagrama", "arquitetura", "fluxo", "diagram", "architecture", "flow": .diagram
+        case "frases", "playhead", "resumo curto", "sentences", "short summary": .sentences
+        case "riscos", "excecoes", "risks", "exceptions": .risks
+        case "teatro", "tela cheia", "abrir grande", "theater", "full screen": .theater
+        case "original", "texto bruto", "completo", "raw text", "full text": .original
+        case "linha do tempo", "timeline", "etapas", "steps": .timeline
+        case "grafico", "barras", "metricas", "chart", "bars", "metrics": .bars
+        default: nil
+        }
     }
 }
 

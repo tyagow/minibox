@@ -77,6 +77,8 @@ extension TickerHUDController {
     /// A card the app opened by itself is not "read": the sender would see a false "viewed" and habits would be wrong.
     func open(_ item: TickerItem, byUser: Bool = true) {
         guard let current = store.activeItems.first(where: { $0.id == item.id }) else { closeDetail(); return }
+        // A whisper about one card never keeps talking over another.
+        if state.selectedItemID != item.id { handsFree.cancelWhisper() }
         if incomingDecisionID == item.id { incomingDecisionID = nil }
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)
@@ -126,6 +128,7 @@ extension TickerHUDController {
     }
 
     func closeDetail() {
+        handsFree.cancelWhisper()
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)
         state.select(nil, userInitiated: true)

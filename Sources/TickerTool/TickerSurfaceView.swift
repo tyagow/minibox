@@ -109,13 +109,12 @@ private struct TickerSurfaceContent: View {
         }
         .background(TickerHostWindowBinder(box: host))
         .background {
-            Group {
-                if floating {
-                    Button("", action: controller.toggleMaximize).keyboardShortcut("f", modifiers: [.command, .shift])
-                }
-                Button("") { controller.toggleAudioWhisper() }.keyboardShortcut("a", modifiers: [.command, .shift])
+            // ⌘⇧A has one path per surface: the floating panel's performKeyEquivalent, Modo Livre's
+            // reading handler, and the visible whisper button of the main window.
+            if floating {
+                Button("", action: controller.toggleMaximize).keyboardShortcut("f", modifiers: [.command, .shift])
+                    .opacity(0).accessibilityHidden(true)
             }
-            .opacity(0).accessibilityHidden(true)
         }
         .onAppear { if controller.focusedDecision != nil { state.isUserEditing = true } }
         .task(id: stageKey) { if isStage, selected == nil { controller.openNextDecision() } }
@@ -283,10 +282,25 @@ private struct TickerSurfaceContent: View {
             MiniBoxBarButton(icon: "sparkles", "Perguntar ao Chat sobre esta mensagem", color: TickerTheme.radar) {
                 openTickerItemInPiQuickChat(selected)
             }
+            whisperButton(for: selected)
             MiniBoxBarButton(icon: "rectangle.expand.vertical", "Abrir no Teatro", keycap: "⌘⇧T") {
                 TickerTheaterWindowController.shared.open(item: selected, controller: controller)
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
+        }
+    }
+
+    /// The visible `⌘⇧A` AudioBrief Whisper button. With no card open it reads the lead waiting message.
+    @ViewBuilder private func whisperButton(for item: TickerItem?) -> some View {
+        let isOn = controller.handsFree.whisperPlayer.isActive
+        let button = MiniBoxBarButton(icon: TickerWhisperChrome.symbol(isActive: isOn), TickerWhisperChrome.title(isActive: isOn),
+                                      keycap: TickerWhisperChrome.keycap, color: TickerTheme.radar, isOn: isOn) {
+            controller.toggleAudioWhisper(for: item)
+        }
+        if floating {
+            button
+        } else {
+            button.keyboardShortcut("a", modifiers: [.command, .shift])
         }
     }
 
@@ -334,6 +348,9 @@ private struct TickerSurfaceContent: View {
         let archived = store.archivedItems.count
         let done = store.activeItems.filter { !$0.hasPendingInteraction }.count
         HStack(spacing: 2) {
+            if selected == nil, !items.isEmpty {
+                whisperButton(for: nil)
+            }
             if !items.isEmpty || !state.pinnedFilters.isEmpty {
                 MiniBoxBarButton(icon: copiedInstruction ? "checkmark" : "person.wave.2",
                                  copiedInstruction ? connectTitle : "Copiar instrução para conectar uma IA",
