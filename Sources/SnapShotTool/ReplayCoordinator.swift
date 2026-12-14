@@ -11,6 +11,21 @@ public final class ReplayCoordinator {
 
     private let privacy = ReplayPrivacyGuard()
     private let store: ReplayRingBufferStore
+    var cursor: ReplayCursorTimeline { store.cursor }
+    private(set) var liveFrames: [UInt32: ReplayLiveFrames] = [:]
+
+    private func connect(_ pipelines: [ReplayDisplayPipeline]) {
+        displays = pipelines.map(\.display)
+        liveFrames = Dictionary(uniqueKeysWithValues: pipelines.map { ($0.display.displayID, $0.liveFrames) })
+    }
+
+    func snapshot(after revision: Int) async -> (revision: Int, segments: [ReplaySegment])? {
+        guard let update = await store.snapshot(after: revision) else { return nil }
+        indexRevision = update.revision
+        bytesOnDisk = update.bytes
+        return (update.revision, update.segments)
+    }
+
     private let isIsolatedForTesting: Bool
     private var recorder: ScreenReplayRecorder?
     private var startup: Task<Void, Error>?
@@ -30,17 +45,21 @@ public final class ReplayCoordinator {
 
     /// Isolated coordinator bound to a temporary store for deterministic lifecycle & privacy tests.
     /// Never writes UserDefaults, never registers system observers, and never opens ScreenCaptureKit streams.
-    init(isolatedStore: ReplayRingBufferStore, initialSettings: ReplaySettings = ReplaySettings(enabled: true)) {
+    init(isolatedStore: ReplayRingBufferStore, initialSettings: ReplaySettings = ReplaySettings(enabled: true),
+         pipelines: [ReplayDisplayPipeline] = []) {
         self.store = isolatedStore
         self.settings = initialSettings
         self.isIsolatedForTesting = true
         self.bootstrapped = true
+        connect(pipelines)
         self.state = initialSettings.enabled ? .recording : .off
         self.privacy.blockedBundleIDs = initialSettings.blockedBundleIDs
         self.privacy.changed = { [weak self] name in self?.handle(name) }
     }
 
     private func purgeInMemoryScrubCaches() {
+        cursor.clear()
+        for frames in liveFrames.values { frames.halt() }
         ReplayKeyframeIndex.shared.removeAll(under: store.baseURL)
         ReplayHardwareKeyframeDecoder.shared.purge()
     }
@@ -132,6 +151,7 @@ public final class ReplayCoordinator {
         let token = revision
         do {
             try await store.evict(retentionMinutes: settings.minutes)
+            cursor.trim(before: Date().addingTimeInterval(-Double(settings.minutes * 60)))
             bytesOnDisk = await store.bytesOnDisk
             indexRevision = await store.indexRevision
         } catch {
@@ -241,6 +261,8 @@ public final class ReplayCoordinator {
         paused = privacy.pauseReason
         state = settings.enabled ? .starting : .off
         displays = []
+        liveFrames = [:]
+        cursor.clear()
         let next = Task<Void, Error> { [self, transition] in
             _ = try? await transition?.value
             // A later wake, settings edit or display change must not skip an outstanding wipe.
@@ -286,7 +308,7 @@ public final class ReplayCoordinator {
                 activeFPS = initialFPS
                 let engine = ScreenReplayRecorder()
                 recorder = engine
-                let screens = try await engine.start(store: store, blocked: settings.blockedBundleIDs,
+                try await engine.start(store: store, blocked: settings.blockedBundleIDs,
                                                      retentionMinutes: settings.minutes, fps: initialFPS) { [weak self] error in
                     Task { @MainActor in
                         guard let self, self.revision == token else { return }
@@ -294,7 +316,7 @@ public final class ReplayCoordinator {
                     }
                 }
                 guard token == revision else { return }
-                displays = screens
+                connect(engine.pipelines)
                 state = .recording
                 scheduleMaintenanceIfNeeded()
                 scheduleIdleMonitorIfNeeded()

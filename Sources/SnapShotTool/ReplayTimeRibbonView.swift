@@ -7,14 +7,9 @@ import SwiftUI
 // MARK: - Direction D Cinema Darkroom Palette
 
 private enum CinemaDarkroomPalette {
-    /// Pure OLED `#050507` darkroom stage background.
-    static let oledBackground = Color(red: 5.0 / 255.0, green: 5.0 / 255.0, blue: 7.0 / 255.0)
-    /// Ultra-dark translucent ribbon capsule backing.
-    static let ribbonGlass = Color(red: 12.0 / 255.0, green: 13.0 / 255.0, blue: 17.0 / 255.0).opacity(0.94)
-    /// Elevated control surface (`#14171F`).
-    static let controlSurface = Color(red: 20.0 / 255.0, green: 23.0 / 255.0, blue: 31.0 / 255.0)
-    /// Active segment fill (`#1D212C`).
-    static let activeSegmentSurface = Color(red: 29.0 / 255.0, green: 33.0 / 255.0, blue: 44.0 / 255.0)
+    static let ribbonGlass = Color(red: 0.055, green: 0.095, blue: 0.16).opacity(0.58)
+    static let controlSurface = Color.white.opacity(0.09)
+    static let activeSegmentSurface = Color.white.opacity(0.15)
     /// Warm white playhead core (`#FFFDF6`).
     static let playheadCore = Color(red: 1.0, green: 0.992, blue: 0.965)
     /// Luminous cinema amber-gold highlight (`#F3C87B`).
@@ -283,43 +278,23 @@ public struct ReplayCompactTimeRibbonView: View {
     public var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: metrics.space(6)) {
-                Text("VETO REPLAY")
-                    .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
-                    .tracking(1.1)
-                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
-
-                Text("·")
-                    .font(metrics.font(10.5, weight: .medium))
-                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
-
-                Text(relativeLabel)
-                    .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-
-                if !displayName.isEmpty {
-                    Text("·")
-                        .font(metrics.font(10.5, weight: .medium))
-                        .foregroundStyle(MiniBoxTheme.Obsidian.faint)
-
-                    Text(displayName.uppercased())
-                        .font(metrics.font(10.5, weight: .medium, design: .monospaced))
-                        .tracking(0.9)
-                        .foregroundStyle(MiniBoxTheme.Obsidian.muted)
-                        .lineLimit(1)
+                if let bounds {
+                    Text(ReplayTimelineMath.formatRelativeOffset(timestamp: bounds.earliest, referenceNow: referenceNow))
+                    Spacer(minLength: 4)
                 }
-
-                if isPrivacyGap {
+                if !displayName.isEmpty {
+                    Text(displayName)
                     Text("·")
-                        .font(metrics.font(10.5, weight: .medium))
-                        .foregroundStyle(MiniBoxTheme.Obsidian.faint)
-
-                    Text("PRIVACIDADE")
-                        .font(metrics.font(10, weight: .semibold, design: .monospaced))
-                        .tracking(0.8)
-                        .foregroundStyle(MiniBoxTheme.actionToken(for: .warning).foregroundColor)
+                }
+                Text(isPrivacyGap ? "Pausa por privacidade" : relativeLabel)
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                if bounds != nil {
+                    Spacer(minLength: 4)
+                    Text(referenceNow, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
                 }
             }
+            .font(metrics.font(12, weight: .medium, design: .monospaced))
+            .foregroundStyle(MiniBoxTheme.Obsidian.ink)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
 
@@ -343,223 +318,19 @@ public struct ReplayCompactTimeRibbonView: View {
         .padding(.top, metrics.space(8))
         .padding(.bottom, metrics.space(7))
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .fill(CinemaDarkroomPalette.ribbonGlass)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .strokeBorder(CinemaDarkroomPalette.glassRim, lineWidth: 1)
                 .allowsHitTesting(false)
         )
-        .shadow(color: Color.black.opacity(0.45), radius: 14, x: 0, y: 6)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Veto Replay, \(relativeLabel), \(displayName)")
     }
 }
 
-// MARK: - Full Time-Machine Scrubber ViewModel
-
-/// Lightweight `@Observable` state adapter for `ReplayScrubberStageView`.
-/// Connects in ~10 lines to Track 2's `ReplayCoordinator` while working 100% standalone
-/// for offline tests and previews.
-@MainActor
-@Observable
-public final class ReplayScrubberViewModel {
-    public var isReplayEnabled: Bool
-    public var isRecording: Bool
-    public var recordingStatusLabel: String
-    public var displays: [ReplayTimelineDisplay]
-    public var selectedDisplayID: CGDirectDisplayID?
-    public var segmentsByDisplay: [CGDirectDisplayID: [ReplayTimelineSegment]]
-    public var selectedTimestamp: Date
-    public var referenceNow: Date
-    public var isPlaying: Bool = false
-    public var previewImage: CGImage?
-    public var isLoadingFrame: Bool = false
-
-    public let frameReader: ReplayFrameReader
-
-    @ObservationIgnored private var playbackTask: Task<Void, Never>?
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
-
-    public init(
-        isReplayEnabled: Bool = true,
-        isRecording: Bool = true,
-        recordingStatusLabel: String = "Gravando 2 fps HEVC",
-        displays: [ReplayTimelineDisplay] = [],
-        selectedDisplayID: CGDirectDisplayID? = nil,
-        segmentsByDisplay: [CGDirectDisplayID: [ReplayTimelineSegment]] = [:],
-        selectedTimestamp: Date = Date(),
-        referenceNow: Date = Date(),
-        previewImage: CGImage? = nil,
-        frameReader: ReplayFrameReader = ReplayFrameReader()
-    ) {
-        self.isReplayEnabled = isReplayEnabled
-        self.isRecording = isRecording
-        self.recordingStatusLabel = recordingStatusLabel
-        self.displays = displays
-        self.selectedDisplayID = selectedDisplayID ?? displays.first?.id
-        self.segmentsByDisplay = segmentsByDisplay
-        self.selectedTimestamp = selectedTimestamp
-        self.referenceNow = referenceNow
-        self.previewImage = previewImage
-        self.frameReader = frameReader
-    }
-
-    public var currentDisplay: ReplayTimelineDisplay? {
-        if let selectedDisplayID, let match = displays.first(where: { $0.id == selectedDisplayID }) {
-            return match
-        }
-        return displays.first
-    }
-
-    public var currentSegments: [ReplayTimelineSegment] {
-        guard let id = currentDisplay?.id else { return [] }
-        return segmentsByDisplay[id] ?? []
-    }
-
-    public var timelineBounds: (earliest: Date, latest: Date)? {
-        ReplayTimelineMath.timelineBounds(segments: currentSegments)
-    }
-
-    public var privacyGaps: [ReplayTimelineGap] {
-        ReplayTimelineMath.privacyGaps(in: currentSegments)
-    }
-
-    public var isAtPrivacyGap: Bool {
-        ReplayTimelineMath.isPrivacyGap(timestamp: selectedTimestamp, in: currentSegments)
-    }
-
-    public var relativeTimestampLabel: String {
-        ReplayTimelineMath.formatRelativeOffset(timestamp: selectedTimestamp, referenceNow: referenceNow)
-    }
-
-    public var normalizedProgress: Double {
-        guard let bounds = timelineBounds else { return 1.0 }
-        return ReplayTimelineMath.normalizedPosition(for: selectedTimestamp, in: bounds)
-    }
-
-    public var canExportCurrentFrame: Bool {
-        isReplayEnabled && !isAtPrivacyGap && previewImage != nil && currentDisplay != nil
-    }
-
-    /// Switches monitors while preserving the exact selected timestamp (`ReplayTimelineMath.preserveTimestampOnDisplaySwitch`).
-    public func selectDisplay(_ displayID: CGDirectDisplayID) {
-        guard displays.contains(where: { $0.id == displayID }) else { return }
-        selectedDisplayID = displayID
-        let targetSegments = segmentsByDisplay[displayID] ?? []
-        selectedTimestamp = ReplayTimelineMath.preserveTimestampOnDisplaySwitch(
-            currentTimestamp: selectedTimestamp,
-            targetSegments: targetSegments
-        )
-        loadCurrentFrame(quality: .scrub)
-    }
-
-    /// Updates `selectedTimestamp` during scrubbing and schedules a latest-wins frame decode.
-    /// Clears `previewImage` immediately on privacy gaps so a previous frame is NEVER leaked.
-    public func scrub(to timestamp: Date, quality: ReplayFrameQuality = .scrub) {
-        if let bounds = timelineBounds {
-            selectedTimestamp = min(bounds.latest, max(bounds.earliest, timestamp))
-        } else {
-            selectedTimestamp = timestamp
-        }
-        loadCurrentFrame(quality: quality)
-    }
-
-    /// Steps backward or forward (typically `-0.5` or `+0.5` seconds for 2fps replay frames).
-    public func step(by delta: TimeInterval) {
-        stopPlayback()
-        scrub(to: selectedTimestamp.addingTimeInterval(delta), quality: .fullResolution)
-    }
-
-    /// Toggles smooth 2fps replay playback (`Space`).
-    public func togglePlayback() {
-        if isPlaying {
-            stopPlayback()
-        } else {
-            startPlayback()
-        }
-    }
-
-    public func stopPlayback() {
-        isPlaying = false
-        playbackTask?.cancel()
-        playbackTask = nil
-    }
-
-    private func startPlayback() {
-        guard isReplayEnabled, let bounds = timelineBounds else { return }
-        if selectedTimestamp >= bounds.latest.addingTimeInterval(-0.25) {
-            selectedTimestamp = bounds.earliest
-        }
-        isPlaying = true
-        playbackTask?.cancel()
-        playbackTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled, let self, self.isPlaying else { break }
-                guard let currentBounds = self.timelineBounds else {
-                    self.stopPlayback()
-                    break
-                }
-                let next = self.selectedTimestamp.addingTimeInterval(0.5)
-                if next >= currentBounds.latest {
-                    self.scrub(to: currentBounds.latest, quality: .fullResolution)
-                    self.stopPlayback()
-                    break
-                }
-                self.scrub(to: next, quality: .scrub)
-            }
-        }
-    }
-
-    /// Triggers an asynchronous decode for the current display & timestamp.
-    public func loadCurrentFrame(quality: ReplayFrameQuality = .scrub) {
-        loadTask?.cancel()
-        let segments = currentSegments
-        let targetTimestamp = selectedTimestamp
-
-        if !isReplayEnabled || ReplayTimelineMath.isPrivacyGap(timestamp: targetTimestamp, in: segments) {
-            previewImage = nil
-            isLoadingFrame = false
-            let reader = frameReader
-            Task { await reader.cancelPendingScrub() }
-            return
-        }
-
-        guard ReplayTimelineMath.segment(containing: targetTimestamp, in: segments) != nil else {
-            previewImage = nil
-            isLoadingFrame = false
-            return
-        }
-
-        isLoadingFrame = true
-        let reader = frameReader
-        loadTask = Task { @MainActor [weak self] in
-            do {
-                let decoded = try await reader.loadLatestFrame(at: targetTimestamp, in: segments, quality: quality)
-                guard !Task.isCancelled, let self else { return }
-                if let decoded {
-                    self.previewImage = decoded.image
-                } else if self.isAtPrivacyGap {
-                    self.previewImage = nil
-                }
-                self.isLoadingFrame = false
-            } catch {
-                guard !Task.isCancelled, let self else { return }
-                self.isLoadingFrame = false
-            }
-        }
-    }
-}
-
-// MARK: - 2. Full Time-Machine Scrubber Stage (Direction D Cinema Darkroom)
-
-/// Full-bleed OLED `#050507` Cinema Darkroom Replay Scrubber Stage:
-/// - Top bar: compact time ribbon with privacy cutouts, recording status and monitor switcher
-/// - Center 80%: crisp preview frame, honest privacy-gap curtain, or 1-click `Ativar Replay` empty state
-/// - Bottom actions: `‹` / `▶⏸` / `›` transport,
-///   `Recortar este frame` (ghost) + `Abrir no Estúdio IA` (crisp white primary pill)
 public struct ReplayScrubberStageView: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -585,36 +356,120 @@ public struct ReplayScrubberStageView: View {
     }
 
     public var body: some View {
-        GeometryReader { proxy in
-            VStack(spacing: metrics.space(14)) {
-                topBar(width: proxy.size.width)
-                centerStage
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: metrics.space(14)) {
+            if viewModel.isReplayEnabled { topBar }
+            centerStage.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if viewModel.isReplayEnabled {
+                timeRibbon
                 bottomActions
             }
-            .padding(.horizontal, metrics.space(20))
-            .padding(.vertical, metrics.space(14))
         }
-        .background(CinemaDarkroomPalette.oledBackground)
+        .padding(.horizontal, metrics.space(20))
+        .padding(.vertical, metrics.space(14))
+        .background {
+            // The host shares the Studio's opaque dark backdrop. Tint it here
+            // so the translucent controls stay legible in either host.
+            LinearGradient(colors: [
+                Color(red: 0.15, green: 0.25, blue: 0.40),
+                Color(red: 0.38, green: 0.35, blue: 0.47),
+                Color(red: 0.09, green: 0.16, blue: 0.23)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - Top Bar
+    private var spring: Animation? {
+        reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)
+    }
 
-    private func topBar(width: CGFloat) -> some View {
-        let ribbonWidth = width * 0.45
-        let side = max(0, (width - ribbonWidth) / 2 - metrics.space(30))
-        return HStack(spacing: metrics.space(10)) {
-            recordingStatusPill.frame(width: side, alignment: .leading)
-            timeRibbon.frame(width: ribbonWidth)
-            ViewThatFits(in: .horizontal) {
-                if !viewModel.displays.isEmpty {
-                    monitorSwitcher(showNames: true).fixedSize()
-                    monitorSwitcher(showNames: false)
+    private var topBar: some View {
+        HStack(spacing: metrics.space(12)) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: metrics.space(5)) {
+                    mode("Todas", "rectangle.grid.2x2", selected: viewModel.showsAll) {
+                        viewModel.selectDisplay(nil)
+                    }
+                    ForEach(viewModel.displays) { display in
+                        mode(display.name, "display", display: display, selected: viewModel.selectedDisplayID == display.id) {
+                            viewModel.selectDisplay(display.id)
+                        }
+                    }
+                    mode("Onde está o cursor", "cursorarrow.motionlines", selected: viewModel.followsCursor) {
+                        viewModel.selectCursor()
+                    }
                 }
             }
-            .frame(width: side, alignment: .trailing)
+            .fixedSize(horizontal: false, vertical: true)
+            if viewModel.followsCursor {
+                Button {
+                    withAnimation(spring) { viewModel.zoomCursor.toggle() }
+                } label: {
+                    Label(viewModel.zoomCursor ? "Zoom no cursor" : "Tela inteira",
+                          systemImage: viewModel.zoomCursor ? "plus.magnifyingglass" : "rectangle.expand.vertical")
+                        .font(metrics.font(12, weight: .semibold))
+                        .padding(.horizontal, metrics.space(12))
+                        .frame(minHeight: metrics.space(36))
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help(viewModel.zoomCursor ? "Mostrar tela inteira" : "Aplicar zoom no cursor")
+            }
+            recordingStatus
         }
+        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+        .padding(metrics.space(8))
+        .background(glassPanel)
+        .miniBoxWindowDragHandle(zoomOnDoubleClick: true)
+    }
+
+    private var glassPanel: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(CinemaDarkroomPalette.ribbonGlass)
+            .overlay(MiniBoxTheme.GlassShell.sheen.clipShape(RoundedRectangle(cornerRadius: 18)))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 1))
+    }
+
+    private var recordingStatus: some View {
+        let count = viewModel.displays.count
+        let title = count == 1 ? "Gravando 1 tela" : "Gravando \(count) telas"
+        return Label(viewModel.isRecording ? title : "Pausado", systemImage: viewModel.isRecording ? "record.circle" : "pause.circle")
+            .font(metrics.font(12, weight: .semibold))
+            .foregroundStyle(MiniBoxTheme.actionToken(for: viewModel.isRecording ? .positive : .warning).foregroundColor)
+            .padding(.horizontal, metrics.space(10))
+            .fixedSize()
+            .help("A seleção muda apenas o que você vê. Todas as telas continuam sendo gravadas.")
+    }
+
+    private func mode(_ title: String, _ symbol: String, display: ReplayTimelineDisplay? = nil,
+                      selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(spring) { action() }
+        } label: {
+            HStack(spacing: metrics.space(6)) {
+                if let display, let image = viewModel.liveImages[display.id] {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                        .frame(width: metrics.space(54), height: metrics.space(34))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                } else {
+                    Image(systemName: symbol).font(metrics.font(16, weight: .medium))
+                        .frame(width: display == nil ? nil : metrics.space(54))
+                }
+                if display != nil {
+                    Circle().fill(viewModel.isRecording ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
+                        .frame(width: 7, height: 7)
+                }
+                Text(title).font(metrics.font(12.5, weight: .semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, metrics.space(9))
+            .frame(minHeight: metrics.space(48))
+            .background(.white.opacity(selected ? 0.18 : 0.035), in: RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(selected ? SnapShotPage.color : .white.opacity(0.1)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(display.map { "Ver \($0.name) · \($0.resolutionLabel)" } ?? title)
     }
 
     var timeRibbon: ReplayCompactTimeRibbonView {
@@ -622,7 +477,7 @@ public struct ReplayScrubberStageView: View {
             timestamp: viewModel.selectedTimestamp,
             bounds: viewModel.isReplayEnabled ? viewModel.timelineBounds : nil,
             referenceNow: viewModel.referenceNow,
-            displayName: viewModel.currentDisplay?.name ?? "",
+            displayName: viewModel.showsAll ? "Todas as telas" : viewModel.currentDisplay?.name ?? "",
             privacyGaps: viewModel.privacyGaps,
             isPrivacyGap: viewModel.isAtPrivacyGap,
             onScrub: { timestamp in
@@ -633,131 +488,66 @@ public struct ReplayScrubberStageView: View {
         )
     }
 
-    private var recordingStatusPill: some View {
-        let positive = MiniBoxTheme.actionToken(for: .positive)
-        let warning = MiniBoxTheme.actionToken(for: .warning)
-        let secondary = MiniBoxTheme.actionToken(for: .secondary)
-
-        let dotColor: Color
-        let labelText: String
-        let textColor: Color
-        let bgColor: Color
-        let borderColor: Color
-
-        if !viewModel.isReplayEnabled {
-            dotColor = MiniBoxTheme.Obsidian.faint
-            labelText = "Replay desativado"
-            textColor = secondary.foregroundColor
-            bgColor = secondary.backgroundColor
-            borderColor = secondary.borderColor
-        } else if viewModel.isRecording {
-            dotColor = MiniBoxTheme.signalGreen
-            labelText = viewModel.recordingStatusLabel
-            textColor = positive.foregroundColor
-            bgColor = positive.backgroundColor
-            borderColor = positive.borderColor
-        } else {
-            dotColor = warning.foregroundColor
-            labelText = "Pausado"
-            textColor = warning.foregroundColor
-            bgColor = warning.backgroundColor
-            borderColor = warning.borderColor
-        }
-
-        return HStack(spacing: metrics.space(7)) {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 7, height: 7)
-                .shadow(color: viewModel.isReplayEnabled && viewModel.isRecording ? dotColor.opacity(0.65) : .clear, radius: 4)
-
-            ViewThatFits(in: .horizontal) {
-                Text(labelText).fixedSize()
-                if viewModel.isRecording { Text("Gravando") }
-            }
-            .font(metrics.font(11.5, weight: .semibold))
-            .foregroundStyle(textColor)
-            .lineLimit(1)
-            .help(labelText)
-        }
-        .padding(.horizontal, metrics.space(11))
-        .frame(minHeight: metrics.space(28))
-        .background(Capsule(style: .continuous).fill(bgColor))
-        .overlay(Capsule(style: .continuous).strokeBorder(borderColor, lineWidth: 1))
-    }
-
-    private func monitorSwitcher(showNames: Bool) -> some View {
-        HStack(spacing: metrics.space(3)) {
-            ForEach(viewModel.displays) { display in
-                let isSelected = viewModel.currentDisplay?.id == display.id
-                Button {
-                    viewModel.selectDisplay(display.id)
-                } label: {
-                    HStack(spacing: metrics.space(5)) {
-                        Image(systemName: "display")
-                            .font(metrics.font(11, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? CinemaDarkroomPalette.warmAmberGlow : MiniBoxTheme.Obsidian.faint)
-
-                        if showNames {
-                            Text(display.name)
-                                .font(metrics.font(12, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, metrics.space(11))
-                    .frame(minHeight: metrics.space(28))
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isSelected ? CinemaDarkroomPalette.activeSegmentSurface : Color.clear)
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(
-                                isSelected ? Color.white.opacity(0.16) : Color.clear,
-                                lineWidth: 1
-                            )
-                    )
-                    .contentShape(Capsule(style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(display.name)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .help("\(display.name) (\(display.resolutionLabel))")
-            }
-        }
-        .padding(metrics.space(3))
-        .background(
-            Capsule(style: .continuous)
-                .fill(CinemaDarkroomPalette.ribbonGlass)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(CinemaDarkroomPalette.glassRim, lineWidth: 1)
-                .allowsHitTesting(false)
-        )
-    }
-
-    // MARK: - Center 80% Darkroom Stage
-
     @ViewBuilder
     private var centerStage: some View {
         if !viewModel.isReplayEnabled {
             replayDisabledEmptyState
+        } else if viewModel.followsCursor && viewModel.pointer == nil {
+            Label("Sem posição do cursor neste instante", systemImage: "cursorarrow")
         } else if viewModel.isAtPrivacyGap {
             privacyGapCurtain
+        } else if viewModel.showsAll && viewModel.displays.count > 1 {
+            mosaic
         } else if let image = viewModel.previewImage {
-            Image(decorative: image, scale: 1.0)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(CinemaDarkroomPalette.hairline, lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.65), radius: 22, y: 10)
-        } else if viewModel.currentSegments.isEmpty {
+            ReplayCamera(image: image, point: viewModel.followsCursor ? viewModel.pointer?.location : nil,
+                         zoom: viewModel.followsCursor && viewModel.zoomCursor)
+        } else if viewModel.isLoadingFrame {
+            loadingFrameState
+        } else if viewModel.isLive {
             waitingForFramesEmptyState
         } else {
-            loadingFrameState
+            Label("Sem quadro neste instante", systemImage: "film")
+        }
+    }
+
+    private var mosaic: some View {
+        // Give a lone ultrawide the full row when there is an odd display count.
+        let screens = viewModel.displays.sorted { Double($0.width) / Double(max($0.height, 1)) < Double($1.width) / Double(max($1.height, 1)) }
+        let split = (screens.count + 1) / 2
+        return GeometryReader { proxy in
+            let gap = metrics.space(16)
+            let height = (proxy.size.height - gap) / 2
+            VStack(spacing: gap) {
+                screenRow(screens.prefix(split)).frame(height: height)
+                screenRow(screens.dropFirst(split)).frame(height: height)
+            }
+            .frame(width: proxy.size.width)
+        }
+    }
+
+    private func screenRow(_ screens: ArraySlice<ReplayTimelineDisplay>) -> some View {
+        HStack(spacing: metrics.space(16)) {
+            ForEach(screens) { display in
+                Button {
+                    withAnimation(spring) { viewModel.selectDisplay(display.id) }
+                } label: {
+                    VStack(spacing: metrics.space(7)) {
+                        if let image = viewModel.image(for: display.id) {
+                            ReplayCamera(image: image, point: nil, zoom: false)
+                        } else {
+                            Label("Sem quadro", systemImage: "display")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        Text(display.name).font(metrics.font(12, weight: .semibold))
+                            .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.space(26))
+                            .background(CinemaDarkroomPalette.ribbonGlass, in: Capsule())
+                    }
+                    .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Ampliar \(display.name)")
+            }
         }
     }
 
@@ -806,7 +596,7 @@ public struct ReplayScrubberStageView: View {
                     .font(metrics.font(16, weight: .semibold))
                     .foregroundStyle(MiniBoxTheme.Obsidian.ink)
 
-                Text(retentionMinutes.map { "Gravação local a 2 fps, sem áudio, por até \($0) min." } ?? "Gravação local a 2 fps, sem áudio. Nada sai do seu Mac.")
+                Text(retentionMinutes.map { "Gravação local em todas as telas, sem áudio, por até \($0) min." } ?? "Gravação local em todas as telas, sem áudio. Nada sai do seu Mac.")
                     .font(metrics.font(12.5, weight: .regular))
                     .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                     .multilineTextAlignment(.center)
@@ -848,7 +638,7 @@ public struct ReplayScrubberStageView: View {
                 .font(metrics.font(14.5, weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.Obsidian.ink)
 
-            Text("Assim que o Replay gravar o primeiro segmento deste monitor, você poderá voltar no tempo aqui.")
+            Text("A prévia aparecerá assim que a tela enviar o primeiro quadro.")
                 .font(metrics.font(12, weight: .regular))
                 .foregroundStyle(MiniBoxTheme.Obsidian.muted)
                 .multilineTextAlignment(.center)
@@ -874,9 +664,18 @@ public struct ReplayScrubberStageView: View {
         HStack(spacing: metrics.space(12)) {
             transportControls
             Spacer(minLength: metrics.space(12))
-            actionControls
+            if viewModel.showsAll && viewModel.displays.count > 1 {
+                Text("Clique em uma tela para ampliá-la")
+                    .font(metrics.font(12, weight: .medium))
+                    .lineLimit(1)
+            } else {
+                actionControls
+            }
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.1) : .easeOut(duration: 0.16), value: viewModel.isPlaying)
+        .foregroundStyle(MiniBoxTheme.Obsidian.ink)
+        .padding(metrics.space(10))
+        .background(glassPanel)
+        .animation(spring, value: viewModel.isPlaying)
     }
 
     private var transportControls: some View {
@@ -889,27 +688,28 @@ public struct ReplayScrubberStageView: View {
             ) {
                 viewModel.step(by: -0.5)
             }
+            .keyboardShortcut(.leftArrow, modifiers: [])
 
             Button {
                 viewModel.togglePlayback()
             } label: {
-                Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: viewModel.isPlaying || viewModel.isLive ? "pause.fill" : "play.fill")
                     .font(metrics.font(12, weight: .semibold))
                     .foregroundStyle(canNavigate ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint)
                     .frame(width: metrics.space(34), height: metrics.space(32))
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(CinemaDarkroomPalette.activeSegmentSurface)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                     )
             }
             .buttonStyle(.plain)
             .disabled(!canNavigate)
             .keyboardShortcut(.space, modifiers: [])
-            .help(viewModel.isPlaying ? "Pausar (Espaço)" : "Reproduzir (Espaço)")
+            .help(viewModel.isPlaying || viewModel.isLive ? "Pausar (Espaço)" : "Reproduzir (Espaço)")
 
             transportButton(
                 symbol: "chevron.right",
@@ -918,13 +718,36 @@ public struct ReplayScrubberStageView: View {
             ) {
                 viewModel.step(by: 0.5)
             }
+            .keyboardShortcut(.rightArrow, modifiers: [])
 
             Text(formattedWallClock(viewModel.selectedTimestamp))
                 .font(metrics.font(11.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
                 .padding(.leading, metrics.space(6))
+
+            if viewModel.isRecording {
+                liveButton
+            }
         }
+    }
+
+    private var liveButton: some View {
+        let live = viewModel.isLive
+        let token = MiniBoxTheme.actionToken(for: live ? .positive : .primaryMint)
+        return Button { viewModel.returnToLive() } label: {
+            Label(live ? "AO VIVO" : "Voltar ao vivo", systemImage: "dot.radiowaves.left.and.right")
+                .font(metrics.font(12, weight: .semibold))
+                .foregroundStyle(token.foregroundColor)
+                .padding(.horizontal, metrics.space(12))
+                .frame(minHeight: metrics.space(32))
+                .background(token.backgroundColor, in: Capsule())
+                .overlay(Capsule().strokeBorder(token.borderColor))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .keyboardShortcut("l", modifiers: [])
+        .help("Voltar ao vivo (L)")
     }
 
     private func transportButton(symbol: String, help: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -934,11 +757,11 @@ public struct ReplayScrubberStageView: View {
                 .foregroundStyle(enabled ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.faint)
                 .frame(width: metrics.space(30), height: metrics.space(32))
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(CinemaDarkroomPalette.controlSurface)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(CinemaDarkroomPalette.hairline, lineWidth: 1)
                 )
         }
@@ -960,7 +783,7 @@ public struct ReplayScrubberStageView: View {
                 HStack(spacing: metrics.space(6)) {
                     Image(systemName: "crop")
                         .font(metrics.font(12, weight: .medium))
-                    Text("Recortar este frame")
+                    Text("Recortar")
                         .font(metrics.font(12.5, weight: .medium))
                         .lineLimit(1)
                 }
@@ -988,7 +811,7 @@ public struct ReplayScrubberStageView: View {
                 HStack(spacing: metrics.space(6)) {
                     Image(systemName: "sparkles")
                         .font(metrics.font(12, weight: .semibold))
-                    Text("Abrir no Estúdio IA")
+                    Text("Abrir no Estúdio")
                         .font(metrics.font(12.5, weight: .semibold))
                         .lineLimit(1)
                 }
@@ -1020,4 +843,44 @@ public struct ReplayScrubberStageView: View {
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
+}
+
+/// Transform the fitted image, so the camera never reveals a margin at screen edges.
+private struct ReplayCamera: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let image: CGImage
+    let point: CGPoint?
+    let zoom: Bool
+
+    var body: some View {
+        let ratio = CGFloat(image.width) / CGFloat(image.height)
+        GeometryReader { proxy in
+            let size = proxy.size
+            let factor: CGFloat = zoom ? 2 : 1
+            let target = point ?? CGPoint(x: 0.5, y: 0.5)
+            let x = offset(target.x, factor: factor) * size.width
+            let y = offset(target.y, factor: factor) * size.height
+            ZStack(alignment: .topLeading) {
+                Image(decorative: image, scale: 1).resizable()
+                    .frame(width: size.width * factor, height: size.height * factor)
+                    .offset(x: x, y: y)
+                if let point {
+                    Image(systemName: "cursorarrow")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black, radius: 2)
+                        .offset(x: point.x * size.width * factor + x, y: point.y * size.height * factor + y)
+                }
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.94), value: target)
+            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.9), value: zoom)
+        }
+        .aspectRatio(ratio, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(MiniBoxTheme.GlassShell.cardRim))
+    }
+
+    private func offset(_ value: CGFloat, factor: CGFloat) -> CGFloat {
+        min(0, max(1 - factor, 0.5 - value * factor))
+    }
 }

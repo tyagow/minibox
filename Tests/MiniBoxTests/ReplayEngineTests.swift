@@ -6,6 +6,74 @@ import Testing
 @testable import SnapShotTool
 
 struct ReplayEngineTests {
+    @MainActor @Test func liveReplayTracksThreeDisplaysAcrossRollovers() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReplayRingBufferStore(baseURL: root)
+        var pipelines: [ReplayDisplayPipeline] = []
+        for id in UInt32(1)...3 {
+            let display = ReplayDisplay(id: "screen-\(id)", displayID: id, name: "Tela \(id)", width: 640, height: 360)
+            let folder = try await store.prepare(display.id)
+            pipelines.append(ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: 0,
+                segmentDuration: 5, scheduleWallClockRotation: false, failed: { Issue.record($0) }))
+        }
+        let coordinator = ReplayCoordinator(isolatedStore: store, pipelines: pipelines)
+        let model = ReplayScrubberViewModel()
+        let session = Task { await model.follow(coordinator) }
+        defer { session.cancel(); model.disconnect() }
+        let base = Date().addingTimeInterval(-20)
+        var edge = Date.distantPast
+        for tick in 0...3 {
+            let time = base.addingTimeInterval(Double(tick * 5))
+            let screen = UInt32(tick % 3 + 1)
+            coordinator.cursor.record(.init(displayID: screen, location: .init(x: 0.4, y: 0.5)), at: time)
+            if tick == 1 { model.selectDisplay(2) }
+            let previous = model.liveImages[2]
+            for pipeline in pipelines {
+                let pb = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: UInt8(50 + tick * 30), cb: 90, cr: 180)
+                let box = try SendableSampleBox(sample: Self.makeSample(pb, pts: CMTime(value: Int64(tick * 5), timescale: 1), status: .complete))
+                let next = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: 200, cb: 80, cr: 90)
+                let pts = CMTime(value: Int64(tick * 10 + 1), timescale: 2)
+                let second = try SendableSampleBox(sample: Self.makeSample(next, pts: pts, status: .complete))
+                pipeline.queue.async {
+                    pipeline.processSampleBuffer(box.sample, of: .screen, now: time)
+                    pipeline.processSampleBuffer(second.sample, of: .screen, now: time.addingTimeInterval(0.5))
+                }
+            }
+            for _ in 0..<150 {
+                if coordinator.indexRevision == tick * 3, model.liveImages.count == 3,
+                   model.referenceNow > edge, model.liveImages[2] !== previous { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(await store.segmentCount == tick * 3)
+            #expect(coordinator.indexRevision == tick * 3)
+            #expect(model.liveImages.count == 3)
+            #expect(model.liveImages[2] !== previous)
+            #expect(model.isLive && model.selectedTimestamp == model.referenceNow)
+            #expect(model.timelineBounds?.latest == model.referenceNow)
+            #expect(model.referenceNow > edge)
+            edge = model.referenceNow
+            for id in UInt32(1)...3 { #expect((model.segmentsByDisplay[id]?.count ?? 0) == tick) }
+            if tick == 0 { #expect(model.showsAll) } else { #expect(model.currentDisplay?.id == 2) }
+        }
+        model.selectCursor()
+        for tick in 0...2 {
+            model.scrub(to: base.addingTimeInterval(Double(tick * 5 + 1)))
+            #expect(!model.isLive)
+            #expect(model.currentDisplay?.id == UInt32(tick + 1))
+        }
+        model.returnToLive()
+        #expect(model.isLive && model.selectedTimestamp == model.referenceNow)
+        #expect(model.currentDisplay?.id == 1 && model.previewImage != nil)
+        await coordinator.receiveNotificationForTesting(Notification(name: ReplayPrivacyGuard.screenLockedNotification))
+        #expect(coordinator.cursor.point(at: Date()) == nil)
+        #expect(pipelines.allSatisfy { $0.liveFrames.firstTime == nil })
+        session.cancel()
+        await session.value
+        for pipeline in pipelines { try await pipeline.seal(releaseEncoder: true) }
+        try await store.clear()
+    }
+
     @Test func removingDefaultsCannotExposePrivateWindows() {
         for id in ["com.1Password.1Password", "com.agilebits.onepassword7", "com.apple.KeychainAccess",
                    "com.apple.Passwords", "com.bitwarden.desktop.helper", "com.tiago.minibox", "com.tiago.veto", ""] {

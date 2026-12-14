@@ -24,6 +24,7 @@ final class ReplaySegmentWriter: @unchecked Sendable {
     let id: Int
     let start: Date
     let url: URL
+    private let liveFrames: ReplayLiveFrames
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
     private var firstPTS: CMTime?
@@ -36,7 +37,8 @@ final class ReplaySegmentWriter: @unchecked Sendable {
     var hasFrames: Bool { frameCount > 0 }
     var effectiveEnd: Date { lastFrameDate }
 
-    init(id: Int = 0, folder: URL, start: Date = Date()) throws {
+    init(id: Int = 0, folder: URL, start: Date = Date(), liveFrames: ReplayLiveFrames) throws {
+        self.liveFrames = liveFrames
         self.id = id
         self.start = start
         self.lastFrameDate = start
@@ -92,11 +94,13 @@ final class ReplaySegmentWriter: @unchecked Sendable {
             writeFailed = err
             throw err
         }
-        if let firstPTS, Self.isSyncSample(sample) {
+        if let firstPTS {
             let rawOffset = (pts - firstPTS).seconds
             let offset = rawOffset.isFinite ? max(0, rawOffset) : 0
+            let sync = Self.isSyncSample(sample)
+            liveFrames.append(sample, time: start.addingTimeInterval(offset), sync: sync)
             // Keep keyframe index compact: always index t=0 and keyframes spaced >= 3s apart.
-            if keyframes.isEmpty || (offset - keyframes[keyframes.count - 1].offsetSeconds) >= 3.0 {
+            if sync, keyframes.isEmpty || (offset - keyframes[keyframes.count - 1].offsetSeconds) >= 3.0 {
                 let sampleBytes = CMSampleBufferGetTotalSampleSize(sample)
                 keyframes.append(ReplayIndexedKeyframe(
                     offsetSeconds: offset,

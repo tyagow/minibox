@@ -4,6 +4,8 @@ import AppKit
 @MainActor
 final class ScreenReplayRecorder {
     private var streams: [(stream: SCStream, display: SCDisplay, pipeline: ReplayDisplayPipeline)] = []
+    private var cursorTask: Task<Void, Never>?
+    var pipelines: [ReplayDisplayPipeline] { streams.map { $0.pipeline } }
     private var halted = false
     private var targetFPS = 2
 
@@ -27,7 +29,7 @@ final class ScreenReplayRecorder {
     }
 
     func start(store: ReplayRingBufferStore, blocked: Set<String>, retentionMinutes: Int = 5, fps: Int = 2,
-               failed: @escaping @Sendable (Error) -> Void) async throws -> [ReplayDisplay] {
+               failed: @escaping @Sendable (Error) -> Void) async throws {
         guard CGPreflightScreenCaptureAccess() else { throw ReplayError.permission }
         targetFPS = max(1, fps)
         let segmentDuration = ReplayDisplayPipeline.segmentDuration(forRetentionMinutes: retentionMinutes)
@@ -58,7 +60,25 @@ final class ScreenReplayRecorder {
             guard !halted else { throw CancellationError() }
         }
         guard !streams.isEmpty else { throw ReplayError.displays }
-        return streams.map { $0.pipeline.display }
+        let screens = pipelines.map(\.display)
+        // AppKit coordinates are in points with a bottom-left origin. The coordinator
+        // recreates this mapping when display parameters change.
+        let bounds = screens.compactMap { display -> (UInt32, CGRect)? in
+            guard let screen = NSScreen.screens.first(where: {
+                ($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) == display.displayID
+            }) else { return nil }
+            return (display.displayID, screen.frame)
+        }
+        cursorTask = Task { [cursor = store.cursor] in
+            while !Task.isCancelled {
+                let mouse = NSEvent.mouseLocation
+                if let (id, rect) = bounds.first(where: { $0.1.contains(mouse) }) {
+                    let location = CGPoint(x: (mouse.x - rect.minX) / rect.width, y: (rect.maxY - mouse.y) / rect.height)
+                    cursor.record(.init(displayID: id, location: location), at: Date())
+                }
+                try? await Task.sleep(for: .milliseconds(100), tolerance: .milliseconds(10))
+            }
+        }
     }
 
     func updateTargetFrameRate(_ fps: Int) async {
@@ -92,6 +112,7 @@ final class ScreenReplayRecorder {
 
     func halt() {
         halted = true
+        cursorTask?.cancel()
         for entry in streams { entry.pipeline.halt() }
     }
 

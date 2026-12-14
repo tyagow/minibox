@@ -4,6 +4,7 @@ import Darwin
 actor ReplayRingBufferStore {
     static let cache = URL.cachesDirectory.appending(path: "Veto/Replay", directoryHint: .isDirectory)
     nonisolated let baseURL: URL
+    nonisolated let cursor = ReplayCursorTimeline()
     private let files = FileManager.default
 
     // Head-indexed FIFO ring buffer maintained sorted ascending by `end` for O(1) amortized eviction.
@@ -115,6 +116,11 @@ actor ReplayRingBufferStore {
         }
         ring.insert(segment, at: lo)
         ringCount += 1
+    }
+
+    func snapshot(after revision: Int) -> (revision: Int, segments: [ReplaySegment], bytes: Int64)? {
+        guard revision != indexRevision else { return nil }
+        return (indexRevision, segments(), bytesOnDisk)
     }
 
     // Earlier recordings used a mutable exclusion list. Age them out normally, but never preview them.
