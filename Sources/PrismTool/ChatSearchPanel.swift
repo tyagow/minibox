@@ -90,7 +90,7 @@ struct ChatSearchPanel: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(MiniBoxTheme.Obsidian.faint)
                         .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help("Limpar").accessibilityLabel("Limpar a busca")
+                .buttonStyle(.plain).miniBoxIconLabel(name: "Limpar a busca", side: .bottom)
             }
         }
         .font(metrics.font(.callout))

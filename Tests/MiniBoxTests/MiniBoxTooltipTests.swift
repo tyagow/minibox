@@ -191,6 +191,7 @@ struct MiniBoxTooltipTests {
         case "MiniBoxMarkdownView.swift": return body.hasPrefix("{inlineText(")
         case "MiniBoxVisualCanvasView.swift": return body.contains("track(bar,peak:")
         case "TickerRadarRow.swift": return body == "{label}"
+        case "ChatSearchPanel.swift": return body.hasPrefix("{label.lineLimit(")
         case "ChatView.swift": return body.contains("label().lineLimit(") || body.hasPrefix("{Color.black.opacity(")
         case "TickerFocusDeck.swift": return body.hasPrefix("{rim.strokeBorder(")
         case "SettingRow.swift": return body.hasPrefix("{Capsule().fill(configuration.isOn") || body == "{configuration.label}"
