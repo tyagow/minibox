@@ -168,6 +168,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         self.store = store
         storyController = TickerStoryController(defaults: defaults)
         handsFree = TickerHandsFreeCoordinator(defaults: defaults)
+        handsFree.whisperPlayer.briefSource = reader
         self.defaults = defaults
         self.reader = reader
         self.config = config
@@ -636,7 +637,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                              accent: copied ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
     }
 
-    /// Opt-in 6-second offline AudioBrief Whisper (`⌘⇧A`) for the open card or lead waiting card.
+    /// "Ouvir resumo" (`⌘⇧A`) for the open card or the lead waiting card.
     public func toggleAudioWhisper(for item: TickerItem? = nil) {
         let target = item
             ?? state.selectedItemID.flatMap { id in
