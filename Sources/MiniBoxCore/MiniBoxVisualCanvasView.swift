@@ -1607,7 +1607,7 @@ public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDeleg
                 host.sizingOptions = []
                 existing.contentView = host
             }
-            MiniBoxWindowPolicy.shared.show(existing, on: existing.isVisible ? nil : screen)
+            MiniBoxWindowPolicy.shared.show(existing, on: screen)
             return
         }
 

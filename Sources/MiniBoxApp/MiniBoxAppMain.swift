@@ -180,6 +180,6 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
             return window
         }()
         otherWindows[id] = window
-        MiniBoxWindowPolicy.shared.show(window)
+        MiniBoxWindowPolicy.shared.show(window, on: MiniBoxWindowPolicy.currentScreen)
     }
 }

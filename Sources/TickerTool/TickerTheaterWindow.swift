@@ -49,7 +49,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
                 host.sizingOptions = []
                 existing.contentView = host
             }
-            MiniBoxWindowPolicy.shared.show(existing, on: existing.isVisible ? nil : screen)
+            MiniBoxWindowPolicy.shared.show(existing, on: screen)
             return
         }
 

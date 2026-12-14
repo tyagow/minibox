@@ -23,10 +23,11 @@ final class MainWindowController {
 
     func show(_ place: MainPlace? = nil) {
         if let place { navigation.open(place) }
-        let wasVisible = window?.isVisible == true
         let window = window ?? makeWindow()
         self.window = window
-        MiniBoxWindowPolicy.shared.show(window, on: wasVisible ? nil : MiniBoxWindowPolicy.currentScreen)
+        // Always the monitor under the pointer, at the place last left there. An open window on another
+        // monitor used to come forward over there, out of sight.
+        MiniBoxWindowPolicy.shared.show(window, on: MiniBoxWindowPolicy.currentScreen)
         Self.centerTrafficLights(in: window)
     }
 
