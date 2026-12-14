@@ -15,23 +15,15 @@ struct ReplayLiveStageView: View {
     var body: some View {
         Group {
             if !coordinator.settings.enabled {
-                VStack(spacing: 16) {
-                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 36, weight: .light))
-                    Text("Volte no tempo em qualquer monitor").font(.headline)
-                    Text("Gravação local, sem áudio, por até \(coordinator.settings.minutes) min.")
-                        .foregroundStyle(.secondary)
-                    Button {
+                ReplayScrubberStageView(
+                    viewModel: ReplayScrubberViewModel(isReplayEnabled: false, isRecording: false),
+                    retentionMinutes: coordinator.settings.minutes,
+                    onEnableReplay: {
                         var settings = coordinator.settings
                         settings.enabled = true
                         coordinator.apply(settings)
-                    } label: {
-                        Label("Ligar Replay (2 fps HEVC)", systemImage: "record.circle")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.black).padding(.horizontal, 18).frame(height: 36)
-                            .background(.white, in: Capsule())
                     }
-                    .buttonStyle(.plain)
-                }
+                )
             } else {
                 switch coordinator.state {
                 case .recording:

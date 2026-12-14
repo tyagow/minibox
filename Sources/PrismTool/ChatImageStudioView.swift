@@ -714,23 +714,32 @@ struct ImageStudioSpatialLayout: Equatable {
     var branches: [CGRect]
 
     /// Room kept free for the floating header, the capsule and the dial.
-    static let insets = (top: CGFloat(94), bottom: CGFloat(112), leading: CGFloat(28), trailing: CGFloat(150))
+    static let insets = (top: CGFloat(94), bottom: CGFloat(112), leading: CGFloat(28))
 
     /// Branches show only when the canvas has room for them next to the hero.
     static let minimumBranchWidth: CGFloat = 1040
 
-    /// With branches, the lane stops before the cinema dial and its labels.
-    static let dialReserve = ImageStudioCinemaDial.diameter + ImageStudioCinemaDial.labelWidth + 24
+    /// Leave a gutter between the image and the open dial, including its labels.
+    static func dialReserve(_ width: CGFloat) -> CGFloat {
+        ImageStudioCinemaDial.diameter(for: width) + ImageStudioCinemaDial.labelWidth + 28
+    }
 
     static func make(canvas: CGSize, heroAspect: CGFloat, branchAspects: [CGFloat]) -> ImageStudioSpatialLayout {
-        let box = CGRect(x: insets.leading, y: insets.top,
-                         width: max(1, canvas.width - insets.leading - insets.trailing),
-                         height: max(1, canvas.height - insets.top - insets.bottom))
+        let reserve = dialReserve(canvas.width)
+        let rightEdge = canvas.width - reserve
+        let spaced = CGRect(x: insets.leading, y: insets.top, width: max(1, rightEdge - insets.leading),
+                            height: max(1, canvas.height - insets.top - insets.bottom))
         let aspect = heroAspect.isFinite && heroAspect > 0 ? heroAspect : 1.6
         guard !branchAspects.isEmpty, canvas.width >= minimumBranchWidth else {
-            return ImageStudioSpatialLayout(hero: fit(aspect, in: box), branches: [])
+            var box = spaced
+            // Center whenever possible. On small canvases give up the left margin before shrinking below 60%.
+            let centeredWidth = canvas.width - 2 * reserve
+            box.size.width = min(canvas.width * 0.65, max(centeredWidth, canvas.width * 0.60), spaced.width)
+            box.origin.x = (canvas.width - box.width) / 2
+            var hero = fit(aspect, in: box)
+            hero.origin.x = min(hero.minX, rightEdge - hero.width)
+            return ImageStudioSpatialLayout(hero: hero, branches: [])
         }
-        let spaced = CGRect(x: box.minX, y: box.minY, width: max(1, canvas.width - insets.leading - dialReserve), height: box.height)
         let heroBox = CGRect(x: spaced.minX, y: spaced.minY, width: (spaced.width * 0.68).rounded(), height: spaced.height)
         let hero = fit(aspect, in: heroBox.insetBy(dx: 12, dy: 18))
         let lane = CGRect(x: heroBox.maxX + 56, y: spaced.minY, width: max(1, spaced.maxX - heroBox.maxX - 56), height: spaced.height)
@@ -772,11 +781,13 @@ struct ImageStudioSpatialLayout: Equatable {
 /// The Image Studio as a spatial darkroom: the hero picture floats in OLED black with its branches, a 2×2 contact sheet,
 /// a cinema dial and one director capsule. The conversation slides in as a glass drawer only when asked.
 struct ChatImageStudioView: View {
+    @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var state: ChatImageStudioState
     let session: PrismCardSession?
     var drawer: AnyView? = nil
     var onClose: () -> Void = {}
+    var onOpenChat: () -> Void = {}
     var onAskChat: (String, String) -> Void = { _, _ in }
     var onConfigure: () -> Void = { MiniBoxImageStudioBus.openImageSettings() }
 
@@ -791,12 +802,14 @@ struct ChatImageStudioView: View {
             let canvas = CGSize(width: proxy.size.width - drawerWidth, height: proxy.size.height)
             HStack(spacing: 0) {
                 ZStack {
-                    RadialGradient(colors: [Darkroom.violet.opacity(0.065), Darkroom.oled],
-                                   center: .center, startRadius: 0, endRadius: max(canvas.width, canvas.height) * 0.56)
+                    if drawer != nil {
+                        RadialGradient(colors: [Darkroom.violet.opacity(0.065), Darkroom.oled],
+                                       center: .center, startRadius: 0, endRadius: max(canvas.width, canvas.height) * 0.56)
+                    }
                     if state.selectedVersion == nil {
                         createStage.padding(.trailing, canvas.width >= 760 ? 120 : 0)
                     } else {
-                        ImageStudioSpatialStage(state: state, canvas: canvas)
+                        ImageStudioSpatialStage(state: state, canvas: canvas, embedded: drawer == nil)
                     }
                     overlays(canvas)
                 }
@@ -829,10 +842,10 @@ struct ChatImageStudioView: View {
             if state.selectedVersion != nil || canvas.width >= 760 {
                 HStack {
                     Spacer(minLength: 0)
-                    ImageStudioCinemaDial(state: state, onConfigure: onConfigure)
+                    ImageStudioCinemaDial(state: state, diameter: ImageStudioCinemaDial.diameter(for: canvas.width), onConfigure: onConfigure)
                 }
                 .padding(.trailing, 16)
-                .padding(.bottom, 40)
+                .padding(.bottom, ImageStudioSpatialLayout.insets.bottom - ImageStudioSpatialLayout.insets.top)
             }
 
             VStack {
@@ -852,7 +865,7 @@ struct ChatImageStudioView: View {
                 else if let error = state.lastError { errorPill(error).transition(.opacity) }
                 if state.isMaskBrushActive { brushRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
                 if showsPresets { presetRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
-                capsule.frame(maxWidth: min(700, canvas.width - (canvas.width >= 760 && state.selectedVersion != nil ? 2 * 236 : 32)))
+                capsule.frame(maxWidth: min(700, max(480, canvas.width * 0.52), canvas.width - 32))
             }
             .padding(.bottom, 18)
         }
@@ -866,7 +879,7 @@ struct ChatImageStudioView: View {
                 .font(.system(size: 40, weight: .light)).foregroundStyle(Darkroom.violet)
                 .shadow(color: Darkroom.violet.opacity(0.48), radius: 24)
             Text("Crie uma imagem").font(.system(size: 26, weight: .medium)).foregroundStyle(Darkroom.ink)
-            Text("Descreva sua ideia abaixo ou comece com uma foto.")
+            Text(drawer == nil ? "Descreva sua ideia abaixo ou solte uma imagem aqui." : "Descreva sua ideia abaixo ou comece com uma foto.")
                 .font(.system(size: 14)).foregroundStyle(Darkroom.muted)
             HStack(spacing: 10) {
                 Button { Task { await state.openLatestCapture() } } label: {
@@ -902,9 +915,11 @@ struct ChatImageStudioView: View {
                 StudioGhostPill("dot.radiowaves.left.and.right", help: "Mandar ao Radar") { state.sendCurrentToRadar() }
                 separator
             }
-            StudioGhostPill("bubble.left.and.text.bubble.right", title: "Chat / HTML", help: "Abrir a conversa e o HTML ao lado",
-                            isOn: state.isChatDrawerOpen, isDisabled: drawer == nil) { state.isChatDrawerOpen.toggle() }
-            StudioGhostPill("xmark", help: "Fechar o Estúdio", action: onClose)
+            StudioGhostPill("bubble.left.and.text.bubble.right", title: drawer == nil ? nil : "Chat / HTML",
+                            help: "Abrir Chat / HTML", isOn: drawer != nil && state.isChatDrawerOpen) {
+                if drawer == nil { onOpenChat() } else { state.isChatDrawerOpen.toggle() }
+            }
+            if drawer != nil { StudioGhostPill("xmark", help: "Fechar o Estúdio", action: onClose) }
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
         .darkGlass(Capsule(), opacity: 0.74)
@@ -916,14 +931,14 @@ struct ChatImageStudioView: View {
 
     private var zoomPill: some View {
         HStack(spacing: 0) {
-            Button { state.zoomOut() } label: { Image(systemName: "minus").frame(width: 22, height: 26) }
+            Button { state.zoomOut() } label: { Image(systemName: "minus").frame(width: 28, height: 28) }
                 .help("Diminuir")
             Button { state.zoomToFit() } label: {
                 Text("\(Int((state.zoom * 100).rounded()))%").font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .frame(minWidth: 40, minHeight: 26)
+                    .frame(minWidth: 40, minHeight: 28)
             }
             .help("Ajustar à tela")
-            Button { state.zoomIn() } label: { Image(systemName: "plus").frame(width: 22, height: 26) }
+            Button { state.zoomIn() } label: { Image(systemName: "plus").frame(width: 28, height: 28) }
                 .help("Aumentar")
         }
         .buttonStyle(.plain)
@@ -941,12 +956,13 @@ struct ChatImageStudioView: View {
     private var capsule: some View {
         HStack(spacing: 8) {
             voiceButton
-            TextField(promptPlaceholder, text: $state.prompt)
-                .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Darkroom.ink)
+            TextField("", text: $state.prompt, prompt: Text(promptPlaceholder).foregroundColor(Darkroom.faint))
+                .accessibilityLabel("Pedido para o Estúdio")
+                .textFieldStyle(.plain).font(metrics.font(12)).foregroundStyle(Darkroom.ink)
                 .focused($promptFocused)
                 .onSubmit(send)
                 .padding(.horizontal, 12).frame(height: 34)
-                .background(Color.white.opacity(0.045), in: Capsule())
+                .background(Darkroom.oled.opacity(0.66), in: Capsule())
                 .overlay(Capsule().strokeBorder(promptFocused ? Darkroom.violet.opacity(0.5) : Darkroom.line, lineWidth: 0.75))
             if state.selectedVersion != nil {
                 CapsuleIconButton(symbol: state.isMaskBrushActive ? "paintbrush.pointed.fill" : "paintbrush.pointed",
@@ -958,18 +974,27 @@ struct ChatImageStudioView: View {
             CapsuleIconButton(symbol: "sparkles", help: "Atalhos criativos", color: Darkroom.violet, isOn: showsPresets) {
                 showsPresets.toggle()
             }
-            Button(action: send) {
-                Text("Criar").font(.system(size: 13, weight: .semibold)).foregroundStyle(Darkroom.createInk)
-                    .padding(.horizontal, 16).frame(height: 34)
-                    .background(Darkroom.createFill, in: Capsule())
-                    .shadow(color: .white.opacity(canSend ? 0.18 : 0), radius: 8)
-            }
-            .buttonStyle(.plain).disabled(!canSend).opacity(canSend ? 1 : 0.6)
-            .keyboardShortcut(.return, modifiers: .command)
-            .help("Criar com \(ImageStudioCatalog.dialName(state.selectedModel)) (⌘↩)")
+            Button("Criar", action: send)
+                .buttonStyle(CreatePillStyle())
+                .disabled(!canSend)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Criar com \(ImageStudioCatalog.dialName(state.selectedModel)) (⌘↩)")
         }
-        .padding(.horizontal, 8).frame(height: 52)
+        .padding(.horizontal, 8).frame(height: 50)
         .darkGlass(Capsule(), opacity: 0.9)
+    }
+
+    private struct CreatePillStyle: ButtonStyle {
+        @Environment(\.miniboxScale) private var metrics
+        @Environment(\.isEnabled) private var isEnabled
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.font(metrics.font(12, weight: .semibold))
+                .foregroundStyle(Darkroom.createInk.opacity(isEnabled ? 1 : 0.74))
+                .padding(.horizontal, 16).frame(height: 34)
+                .background(Darkroom.createFill.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
+                .shadow(color: .white.opacity(isEnabled ? 0.18 : 0), radius: 8)
+        }
     }
 
     private var voiceButton: some View {
@@ -1058,7 +1083,7 @@ struct ChatImageStudioView: View {
         if state.selectedVersion == nil { return "Descreva a imagem que você quer criar…" }
         if state.hasMask { return "Diga o que muda na área pintada" }
         if state.isMaskBrushActive { return "Pinte a área e diga o que muda" }
-        return "Iluminação de cinema 85mm, fundo urbano chuvoso…"
+        return "Descreva a edição…"
     }
 
     private func send() {
@@ -1141,11 +1166,13 @@ struct ChatImageStudioView: View {
 struct ImageStudioSpatialStage: View {
     @Bindable var state: ChatImageStudioState
     let canvas: CGSize
+    let embedded: Bool
 
     var body: some View {
         let selected = state.selectedVersion
         let image = selected.flatMap { NSImage(data: $0.imageData) }
-        let branches = state.branchVersions
+        // Compare in the darkroom. Turning the curtain off brings back the branching artboards.
+        let branches = embedded && state.isComparingBeforeAfter ? [] : state.branchVersions
         let branchImages = branches.map { NSImage(data: $0.imageData) }
         let layout = ImageStudioSpatialLayout.make(
             canvas: canvas,
@@ -1153,7 +1180,7 @@ struct ImageStudioSpatialStage: View {
             branchAspects: branchImages.map { $0.map(Self.aspect) ?? 1.6 }
         )
         return ZStack(alignment: .topLeading) {
-            if let selected {
+            if !embedded, let selected {
                 // Ambient halo: the left and right colors of the picture, glowing softly behind it.
                 let tones = Self.ambientTones(selected.imageData)
                 ForEach(0..<2, id: \.self) { side in
@@ -1470,23 +1497,12 @@ struct ImageStudioContactSheet: View {
 
     var body: some View {
         let items = state.contactSheetVersions
-        let columns = [GridItem(.fixed(Self.thumb.width), spacing: 6), GridItem(.fixed(Self.thumb.width), spacing: 6)]
-        LazyVGrid(columns: columns, spacing: 6) {
-            ForEach(0..<4, id: \.self) { slot in
-                if slot < items.count {
-                    let version = items[slot]
-                    ContactThumb(version: version, isSelected: version.id == state.selectedVersion?.id,
-                                 isCompare: state.isComparingBeforeAfter && version.id == state.compareVersion?.id) {
-                        state.select(version.id)
-                    }
-                } else if slot == items.count, state.isGenerating {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.04))
-                        .overlay(ProgressView().controlSize(.small))
-                        .frame(width: Self.thumb.width, height: Self.thumb.height)
-                } else {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.07), style: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
-                        .frame(width: Self.thumb.width, height: Self.thumb.height)
+        let column = GridItem(.fixed(Self.thumb.width), spacing: 6)
+        LazyVGrid(columns: Array(repeating: column, count: min(items.count, 2)), spacing: 6) {
+            ForEach(items) { version in
+                ContactThumb(version: version, isSelected: version.id == state.selectedVersion?.id,
+                             isCompare: state.isComparingBeforeAfter && version.id == state.compareVersion?.id) {
+                    state.select(version.id)
                 }
             }
         }
@@ -1553,11 +1569,15 @@ struct ImageStudioCinemaDial: View {
     }
 
     @Bindable var state: ChatImageStudioState
+    let diameter: CGFloat
     var onConfigure: () -> Void
     @State private var isOpen = true
     @State private var picking: Segment?
-    nonisolated static let diameter: CGFloat = 132
-    nonisolated static let labelWidth: CGFloat = 136
+    nonisolated static let labelWidth: CGFloat = 100
+
+    nonisolated static func diameter(for width: CGFloat) -> CGFloat {
+        min(132, max(108, (width * 0.175).rounded() - labelWidth - 28))
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1565,11 +1585,11 @@ struct ImageStudioCinemaDial: View {
                 if isOpen { ring.transition(.scale(scale: 0.6).combined(with: .opacity)) }
                 knob
             }
-            .frame(width: Self.diameter, height: Self.diameter)
+            .frame(width: diameter, height: diameter)
             if isOpen {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Segment.allCases) { segment in
-                        label(segment).frame(height: Self.diameter / 3, alignment: .leading)
+                        label(segment).frame(height: 46, alignment: .leading)
                     }
                 }
                 .frame(width: Self.labelWidth, alignment: .leading)
@@ -1580,7 +1600,7 @@ struct ImageStudioCinemaDial: View {
     }
 
     private var ring: some View {
-        let radius = Self.diameter / 2
+        let radius = diameter / 2
         return ZStack {
             Circle().fill(RadialGradient(colors: [Color(white: 0.13), Color(white: 0.05)], center: .center, startRadius: 4, endRadius: radius))
                 .overlay(Circle().fill(.ultraThinMaterial).opacity(0.25))
@@ -1640,7 +1660,7 @@ struct ImageStudioCinemaDial: View {
                     Image(systemName: "camera.aperture").font(.system(size: 15, weight: .medium)).foregroundStyle(Darkroom.muted)
                 }
             }
-            .frame(width: isOpen ? 62 : 46, height: isOpen ? 62 : 46)
+            .frame(width: isOpen ? diameter * 0.47 : 46, height: isOpen ? diameter * 0.47 : 46)
             .shadow(color: .black.opacity(0.6), radius: 8, y: 4)
             .contentShape(Circle())
         }
@@ -1753,16 +1773,14 @@ private struct StudioGhostPill: View {
     let title: String?
     let help: String
     var isOn = false
-    var isDisabled = false
     let action: () -> Void
     @State private var isHovering = false
 
-    init(_ symbol: String, title: String? = nil, help: String, isOn: Bool = false, isDisabled: Bool = false, action: @escaping () -> Void) {
+    init(_ symbol: String, title: String? = nil, help: String, isOn: Bool = false, action: @escaping () -> Void) {
         self.symbol = symbol
         self.title = title
         self.help = help
         self.isOn = isOn
-        self.isDisabled = isDisabled
         self.action = action
     }
 
@@ -1780,7 +1798,6 @@ private struct StudioGhostPill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(isDisabled).opacity(isDisabled ? 0.45 : 1)
         .help(help).accessibilityLabel(title ?? help)
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .onHover { isHovering = $0 }

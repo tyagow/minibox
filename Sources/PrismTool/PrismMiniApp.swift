@@ -1089,7 +1089,7 @@ final class PrismStudioPlaceModel {
         }
     }
 
-    static func session(for handoff: MiniBoxImageStudioHandoff) -> PrismCardSession {
+    static func session(for handoff: MiniBoxImageStudioHandoff, state: ChatImageStudioState? = nil) -> PrismCardSession {
         let session = PrismCardSession(ingested: IngestedText(
             text: "",
             sourceAppName: handoff.sourceLabel,
@@ -1097,12 +1097,12 @@ final class PrismStudioPlaceModel {
             imagePNGData: handoff.imagePNGData,
             imagePixelSize: ChatImageStudioState.pixelSize(of: handoff.imagePNGData)
         ))
-        session.openImageStudio(with: handoff)
+        session.openImageStudio(with: handoff, state: state)
         return session
     }
 }
 
-/// The page of the Estúdio pill. It reuses `ChatImageStudioView` as it is; Fechar and Perguntar move the work to the Chat.
+/// The Estúdio place hands the same image history to Chat when its conversation is requested.
 struct PrismStudioPlace: View {
     let chat: ChatCoordinator
     @Bindable var place: PrismStudioPlaceModel
@@ -1120,10 +1120,10 @@ struct PrismStudioPlace: View {
     var body: some View {
         ZStack {
             if let state {
-                ChatImageStudioView(state: state, session: session, onClose: close) { instruction, title in
-                    ask(state, instruction: instruction, title: title)
-                }
-                if state.versions.isEmpty { emptyHint }
+                ChatImageStudioView(state: state, session: session, onOpenChat: { showChat(state) },
+                                    onAskChat: { instruction, title in
+                    showChat(state) { $0.askChatAboutStudioImage(instruction: instruction, displayPrompt: title) }
+                })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1131,31 +1131,16 @@ struct PrismStudioPlace: View {
         .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
     }
 
-    private var emptyHint: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "wand.and.stars").font(.system(size: 30, weight: .light)).foregroundStyle(prismAccent)
-            Text("Solte uma imagem aqui").font(.system(size: 17, weight: .semibold)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
-            Text("ou abra uma captura do SnapShot no Estúdio").font(.system(size: 13)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+    private func showChat(_ state: ChatImageStudioState, ask: ((PrismCardSession) -> Void)? = nil) {
+        // A file opened on the empty stage or a first generation has no conversation yet.
+        if session == nil, let original = state.original {
+            let handoff = MiniBoxImageStudioHandoff(imagePNGData: original.imageData, sourceLabel: state.sourceLabel)
+            place.session = PrismStudioPlaceModel.session(for: handoff, state: state)
+            place.emptyState = nil
         }
-        .multilineTextAlignment(.center)
-        .allowsHitTesting(false)
-    }
-
-    private func close() {
-        if let own = place.session, chatSession == nil {
-            own.closeImageStudio()
-            if !own.turns.isEmpty { chat.show(own, in: chat.main) }
-            place.session = nil
-        } else {
-            chatSession?.closeImageStudio()
-        }
-        onOpenChat()
-    }
-
-    private func ask(_ state: ChatImageStudioState, instruction: String, title: String) {
-        guard let session else { return }
+        guard let session else { onOpenChat(); return }
         state.isChatDrawerOpen = true
-        session.askChatAboutStudioImage(instruction: instruction, displayPrompt: title)
+        ask?(session)
         if session !== chat.main.session {
             chat.show(session, in: chat.main)
             place.session = nil

@@ -428,7 +428,12 @@ struct CaptureModesAndReplayUITests {
             frameReader: reader
         )
         #expect(vm.previewImage != nil)
-        vm.scrub(to: base.addingTimeInterval(3.5), quality: .scrub)
+        let stage = ReplayScrubberStageView(viewModel: vm)
+        #expect(stage.timeRibbon.displayName == "LG Ultrawide")
+        vm.isPlaying = true
+        stage.timeRibbon.onScrub(base.addingTimeInterval(3.5))
+        #expect(!vm.isPlaying)
+        #expect(stage.timeRibbon.isPrivacyGap)
         #expect(vm.isAtPrivacyGap)
         #expect(vm.previewImage == nil)
         #expect(!vm.canExportCurrentFrame)
