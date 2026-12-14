@@ -32,3 +32,10 @@ A single-use random challenge lives only in memory, expires in five minutes and 
 - Reuse source quiet rules so a frequent sender's history stays searchable without more interruptions.
 - Markdown copy gives the owner a portable, explicit handoff. Keep it separate from forwarding a reply, which never includes private exchanges.
 - Offer prompts about outstanding requests and decisions. They limit the effort of starting a review without scheduling background inference.
+
+## Compatibility and recovery
+
+- A local client should reuse the same `session_id` and source name across its threads. The first part of the source before `·` identifies the agent within that principal. A paired Mac has a separate principal. Two machines with the same display name cannot silently combine private histories.
+- The T3 host must be running and its `t3` command available. The preflight compares the supplied destination with [the link T3 returns](https://github.com/pingdotgg/t3code/blob/cbbafdc59cb278ec7524739c5f649c1ef6f4c0f8/apps/server/src/mcp/McpInvocationContext.ts#L186-L201). An ambiguous failure leaves the inbox intact. A manual retry can repeat a notice, so the receiver must check that exact response ID before acting. Old cards without an origin retain the copy control.
+- A newly paired write-enabled iPhone receives `conversation.sync`. Existing grants stay unchanged. Re-pair to enable it. A read-only iPhone sees the shared exchanges only. Local turns wait in protected storage while disconnected and retain their IDs on retry. Unpairing erases phone caches, including unsent turns.
+- Default limits are 365 days and 256 MiB of text, adjustable in Radar settings. Active cards, the board archive and any card with an unacknowledged response remain protected. Limits apply at open, on settings changes and periodically on writes. They exclude SQLite overhead, JSON and the migration backups. Each legacy file gets a sibling `.before-history` backup before first import. Only the history database contains the private notebook. Keep it when restoring a board.

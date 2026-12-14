@@ -36,6 +36,69 @@ struct SurfacePreviewTests {
         return #"{"veredito":"\#(verdict)","frase":"\#(sentence)","motivo":"\#(reason)","falta":[\#(gaps)],"fatos":[\#(list)],"trecho":"\#(quote)"}"#
     }
 
+    @Test func connectedConversations() async throws {
+        let desk = SettingsDesk()
+        let file = desk.home.appendingPathComponent("history.json")
+        let board = TickerStore(storageURL: file)
+        let owner = "local:demo"
+        let origin = TickerReplyOrigin(["app": "t3code", "environment_id": "desk", "thread_id": "demo"])
+        let item = try #require(board.postWithOutcome(text: "Configurar o iPhone em quatro etapas", source: "Norte",
+            interaction: .init(provenance: "Norte", ownerPrincipalID: owner, multiTurn: true), origin: origin)).item
+        let pilot = TickerAILayerEngine { _, _ in "Confira a data da última **cópia de segurança** antes de transferir os dados." }
+        await pilot.chatDirect("O que faço primeiro?", about: item, context: "", consent: .init(store: board))
+        let broker = TickerResponseBroker()
+        guard case .committed(let reply) = broker.say("A cópia é de hoje. Confira se está completa.", itemID: item.id, store: board) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let interaction = try #require(item.interaction?.interactionID)
+        broker.markDeliveredToAgent(interactionID: interaction, expectedResponseID: reply.id, via: "mcp_inbox", store: board)
+        let answered = try #require(board.items.first)
+        let inbox = TickerResponseInboxStore(board: board)
+        try inbox.acknowledge(item: answered, phase: "received", detail: nil, date: Date())
+        try inbox.acknowledge(item: answered, phase: "completed", detail: "Cópia conferida", date: Date())
+        _ = broker.appendAgentReply(interactionID: interaction, principalID: owner, expectedResponseID: reply.id.uuidString,
+            author: "Norte", message: "Está completa. Quando quer fazer a transferência?", resolve: true, store: board)
+        _ = broker.say("Pode agendar para amanhã de manhã.", itemID: item.id, store: board)
+        board.post(text: "Qual intervalo devo reservar para o teste?", source: "Norte",
+                   interaction: .init(ownerPrincipalID: owner, actions: [.init(id: "a", label: "30 minutos")]))
+        let restored = TickerStore(storageURL: file)
+        let current = try #require(restored.items.first { $0.id == item.id })
+        let reader = TickerReader { _, _ in
+            Self.answer("saber", "Confira a cópia, transfira os dados, ative a linha e teste as chamadas.", "Quatro etapas")
+        }
+        _ = await reader.waitForReading(current, seconds: 3)
+        let hud = TickerHUDController(store: restored, config: desk.context.ticker, urgency: desk.context.urgency,
+                                      defaults: desk.defaults, reader: reader)
+        func surface(_ view: some View) -> some View {
+            view.padding(26).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .foregroundStyle(MiniBoxTheme.Obsidian.ink).background(MiniBoxTheme.Obsidian.canvas)
+                .environment(\.miniboxScale, MiniBoxScaleMetrics(text: 1.12))
+        }
+        let reading = TickerDesktopReading(item: current, controller: hud, palette: TickerHUDPalette(accent: TickerTheme.radar))
+        try await Self.write(surface(reading), NSSize(width: 720, height: 680), "card")
+        await restored.askAboutAgent(current.conversationAgent, question: "O que decidi esta semana?") { _, _ in
+            "Você pediu a transferência para amanhã de manhã. A cópia foi conferida. O horário ainda depende de confirmação."
+        }
+        let notebook = TickerAgentSpace(controller: hud, agent: current.conversationAgent)
+        try await Self.write(surface(notebook), NSSize(width: 640, height: 560), "agent")
+        let machines = desk.context.computers
+        machines.beginPairing(name: "Mac do escritório", host: "estudio.exemplo.ts.net")
+        let offer = try #require(machines.pairing)
+        let token = try #require(machines.redeem(code: offer.code, host: "estudio.exemplo.ts.net"))
+        _ = machines.authenticate(bearerToken: token)
+        machines.beginPairing(name: "Mac da sala", host: "estudio.exemplo.ts.net")
+        desk.navigation.opened = "agents-pair"
+        let computers = desk.context.agentEntries.filter { $0.group == "Outros computadores" }
+        let pairing = VStack(alignment: .leading, spacing: 12) {
+            Text("Ajustes  ·  Agentes").font(.title2.bold()).padding(.horizontal, 16)
+            ForEach(computers) { entry in
+                Divider()
+                SettingRow(entry: entry, navigation: desk.navigation)
+            }
+        }
+        try await Self.write(surface(pairing), NSSize(width: 630, height: 460), "pairing")
+    }
+
     @Test func diagrams() async throws {
         let sources: [(String, String, CGFloat)] = [
             ("fluxo", MiniBoxDiagramTests.login, 760),

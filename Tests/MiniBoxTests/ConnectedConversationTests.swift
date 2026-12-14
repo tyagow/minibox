@@ -61,10 +61,18 @@ struct ConnectedConversationTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = TickerStore(storageURL: dir.appendingPathComponent("board.json"))
-        let origin = try #require(TickerReplyOrigin(["app": "t3code", "environment_id": "desk", "thread_id": "mcp:test"]))
-        let item = try #require(store.postWithOutcome(text: "Revisar?", source: "Norte",
-            interaction: .init(ownerPrincipalID: "local:norte"), origin: origin)).item
+        let defaults = try #require(UserDefaults(suiteName: dir.lastPathComponent))
+        defer { defaults.removePersistentDomain(forName: dir.lastPathComponent) }
         let broker = TickerResponseBroker()
+        let handler = TickerMCPHandler(store: store, config: .init(defaults: defaults), broker: broker)
+        let args: [String: Any] = ["text": "Revisar?", "full_content": radarPostContext, "source": "Norte",
+            "origin": ["app": "t3code", "environment_id": "desk", "thread_id": "mcp:test"],
+            "session_id": "norte", "multi_turn": true, "actions": [["id": "ok", "label": "Revisar"]]]
+        let rpc: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": ["name": "ticker_post_interactive", "arguments": args]]
+        _ = await handler.handleAsync(.init(method: "POST", path: "/mcp", body: try JSONSerialization.data(withJSONObject: rpc)))
+        let item = try #require(store.items.first)
+        #expect(item.origin?.link.absoluteString == "t3code://threads/desk/mcp%3Atest" && item.wakeKey != nil)
         guard case .committed(let reply) = broker.say("palavras particulares", itemID: item.id, store: store) else {
             Issue.record("Failed to submit")
             return
