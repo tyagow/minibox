@@ -139,6 +139,41 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
+  # Unit tests run inside the app (TEST_HOST) so `@testable import MiniBoxMobile` reaches the store and policies.
+  MiniBoxMobileTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MiniBoxMobileTests
+    dependencies:
+      - target: MiniBoxMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tiago.minibox.mobile.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/MiniBoxMobile.app/MiniBoxMobile
+        BUNDLE_LOADER: $(TEST_HOST)
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+
+  # XCUITest smoke flows. They launch the app with -VetoFixtures, so no Mac and no network are needed.
+  MiniBoxMobileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MiniBoxMobileUITests
+    dependencies:
+      - target: MiniBoxMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tiago.minibox.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: MiniBoxMobile
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+
 schemes:
   MiniBoxMobile:
     build:
@@ -147,5 +182,10 @@ schemes:
         MiniBoxMobileWidgets: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - MiniBoxMobileTests
+        - MiniBoxMobileUITests
     archive:
       config: Release
