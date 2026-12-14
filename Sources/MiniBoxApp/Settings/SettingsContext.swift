@@ -28,6 +28,8 @@ final class SettingsContext {
     let captures: SnapShotStorage
     let scale: MiniBoxDisplayScale
     let updater: MiniBoxUpdater
+    /// The app-wide transparency (Ajustes › Estilo e tema). Tests give their own.
+    let appearance: MiniBoxAppearance
     let loginItem: LoginItem
     /// False when another program took the keys.
     let shortcutWorks: @MainActor (String) -> Bool
@@ -50,7 +52,7 @@ final class SettingsContext {
          jobs: AIJobs? = nil, agents: AgentConnections? = nil, permissions: SystemPermissions? = nil,
          computers: TickerPrincipalStore? = nil, teamServers: TickerRemoteStreamManager? = nil,
          urgency: TickerUrgencyStore? = nil, reader: TickerReader? = nil, captures: SnapShotStorage? = nil,
-         scale: MiniBoxDisplayScale? = nil, updater: MiniBoxUpdater? = nil,
+         scale: MiniBoxDisplayScale? = nil, updater: MiniBoxUpdater? = nil, appearance: MiniBoxAppearance? = nil,
          loginItem: LoginItem = .system, shortcutWorks: (@MainActor (String) -> Bool)? = nil) {
         self.registry = registry
         self.center = center
@@ -68,6 +70,7 @@ final class SettingsContext {
         self.captures = captures ?? .shared
         self.scale = scale ?? .shared
         self.updater = updater ?? .shared
+        self.appearance = appearance ?? .shared
         self.loginItem = loginItem
         self.shortcutWorks = shortcutWorks ?? { registry.isHotkeyRegistered(for: $0) }
         loadCustomAI()
@@ -208,6 +211,7 @@ final class SettingsContext {
             voice.resetDefaults()
             for key in Self.plainKeys { defaults.removeObject(forKey: key) }
             scale.replace(with: .init())
+            appearance.preset = .glass
             updater.autoCheckEnabled = true
             updater.autoInstallEnabled = false
             for app in registry.apps { registry.setEnabled(true, for: app.id) }
@@ -232,6 +236,7 @@ final class SettingsContext {
         let voice = VoiceSettings(voice)
         let plain = Self.plainKeys.map { ($0, defaults.object(forKey: $0)) }
         let display = scale.preference, checks = updater.autoCheckEnabled, installs = updater.autoInstallEnabled
+        let style = appearance.level
         let off = registry.disabledIDs, custom = registry.customHotkeys, cleared = registry.clearedHotkeyIDs
         let dot = center.isDotVisible
         let hidden = center.choices(from: MiniBoxCatalog.centerActions(in: registry)).filter { !$0.isShown }
@@ -247,6 +252,7 @@ final class SettingsContext {
             voice.apply(to: self.voice)
             for (key, value) in plain { defaults.set(value, forKey: key) }
             scale.replace(with: display)
+            appearance.level = style
             updater.autoCheckEnabled = checks
             updater.autoInstallEnabled = installs
             for id in off { registry.setEnabled(false, for: id) }

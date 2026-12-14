@@ -59,6 +59,7 @@ final class SettingsDesk {
             reader: TickerReader(cacheURL: home.appendingPathComponent("readings.json")),
             captures: SnapShotStorage(defaults: defaults, customFolder: home.appendingPathComponent("Imagens/Capturas")),
             scale: config.displayScale, updater: MiniBoxUpdater(defaults: defaults, currentVersion: .init(major: 5, minor: 2, patch: 0)),
+            appearance: MiniBoxAppearance(defaults: defaults, reducesTransparency: false),
             loginItem: .init(isOn: { false }, set: { _ in }), shortcutWorks: { !taken.contains($0) }))
         context.undo.manager = undoManager
         context.edgeVoiceProbe = { true }
