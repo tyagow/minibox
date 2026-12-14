@@ -190,3 +190,22 @@ extension ReplayMissingSegmentTests {
         #expect(try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int == 0o700)
     }
 }
+
+// MARK: - The Replay screen never shows a raw file-system message
+
+extension ReplayMissingSegmentTests {
+    @Test @MainActor func fileErrorsBecomePlainPortuguese() {
+        let raw: [Error] = [
+            CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: "/x/A.partial.mov"]),
+            CocoaError(.fileReadNoSuchFile),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT)),
+            NSError(domain: AVFoundationErrorDomain, code: AVError.Code.unknown.rawValue),
+        ]
+        for error in raw {
+            let message = ReplayCoordinator.message(for: error)
+            #expect(message == ReplayError.writing.errorDescription)
+            #expect(!message.contains(".mov") && !message.localizedCaseInsensitiveContains("não existe"))
+        }
+        #expect(ReplayCoordinator.message(for: ReplayError.permission) == ReplayError.permission.errorDescription)
+    }
+}
