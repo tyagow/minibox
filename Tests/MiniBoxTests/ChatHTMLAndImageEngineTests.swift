@@ -173,8 +173,12 @@ struct ChatHTMLAndImageEngineHTMLTests {
         #expect(PrismVisualCanvasView.allowsContentJavaScript(for: .mermaid("graph LR; A-->B")))
         #expect(!PrismVisualCanvasView.allowsContentJavaScript(for: .svg("<svg/>")))
 
+        var anchorComponents = URLComponents()
+        anchorComponents.scheme = "about"
+        anchorComponents.path = "blank"
+        anchorComponents.fragment = "tab-2"
         #expect(PrismVisualCanvasView.navigationPolicy(for: URL(string: "about:blank")) == .allow)
-        #expect(PrismVisualCanvasView.navigationPolicy(for: URL(string: "about:blank#tab-2")) == .allow)
+        #expect(PrismVisualCanvasView.navigationPolicy(for: anchorComponents.url) == .allow)
         #expect(PrismVisualCanvasView.navigationPolicy(for: URL(string: "https://example.com")) == .cancel)
         #expect(PrismVisualCanvasView.navigationPolicy(for: URL(string: "http://127.0.0.1:8080")) == .cancel)
         #expect(PrismVisualCanvasView.navigationPolicy(for: URL(string: "file:///etc/passwd")) == .cancel)

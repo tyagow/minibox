@@ -319,7 +319,8 @@ public struct PrismVisualCanvasView: View {
 
     static func navigationPolicy(for url: URL?) -> WKNavigationActionPolicy {
         guard let url else { return .cancel }
-        if url.absoluteString == "about:blank" || url.absoluteString.hasPrefix("about:blank#") {
+        let raw = url.absoluteString
+        if raw == "about:blank" || raw.hasPrefix("about:blank#") || raw.hasPrefix("about:blank%23") {
             return .allow
         }
         return .cancel

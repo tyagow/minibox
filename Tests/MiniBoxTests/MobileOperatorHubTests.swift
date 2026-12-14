@@ -248,20 +248,27 @@ struct MobileOperatorHubTests {
         request.setValue("old", forHTTPHeaderField: "Last-Event-ID")
         let (bytes, _) = try await session.bytes(for: request)
         var lines = bytes.lines.makeAsyncIterator()
-        _ = try await lines.next()
-        let reset = try await lines.next()
+        func nextSSELine() async throws -> String? {
+            while let line = try await lines.next() {
+                if line.isEmpty || line.hasPrefix(":") { continue }
+                return line
+            }
+            return nil
+        }
+        _ = try await nextSSELine()
+        let reset = try await nextSSELine()
         #expect(reset == "event: reset")
-        let empty = try await lines.next()
+        let empty = try await nextSSELine()
         #expect(empty == "data: {}")
         let item = try #require(store.post(text: "Private"))
-        let id = try await lines.next()
+        let id = try await nextSSELine()
         #expect(id?.hasPrefix("id: ") == true)
-        let change = try await lines.next()
-        let data = try await lines.next()
+        let change = try await nextSSELine()
+        let data = try await nextSSELine()
         #expect(change == "event: board.changed" && data == "data: {}")
         _ = store.archive(id: item.id)
-        _ = try await lines.next()
-        let archive = try await lines.next()
+        _ = try await nextSSELine()
+        let archive = try await nextSSELine()
         #expect(archive == "event: board.changed")
         let history = try await row(token, item.id, archived: true)
         #expect(history["archived_at"] is String)
