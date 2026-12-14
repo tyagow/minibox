@@ -103,13 +103,19 @@ private struct TickerSurfaceContent: View {
                 if floating && compact { controller.fitBar(value) }
             }
         }
-        .onChange(of: controller.visibleItems, initial: true) { _, items in controller.storyController.update(items) }
+        .onChange(of: controller.visibleItems, initial: true) { _, items in
+            controller.storyController.update(items)
+            controller.handsFree.reconcileFaixaSlots(items: items, reader: controller.reader)
+        }
         .background(TickerHostWindowBinder(box: host))
         .background {
-            if floating {
-                Button("", action: controller.toggleMaximize).keyboardShortcut("f", modifiers: [.command, .shift])
-                    .opacity(0).accessibilityHidden(true)
+            Group {
+                if floating {
+                    Button("", action: controller.toggleMaximize).keyboardShortcut("f", modifiers: [.command, .shift])
+                }
+                Button("") { controller.toggleAudioWhisper() }.keyboardShortcut("a", modifiers: [.command, .shift])
             }
+            .opacity(0).accessibilityHidden(true)
         }
         .onAppear { if controller.focusedDecision != nil { state.isUserEditing = true } }
         .task(id: stageKey) { if isStage, selected == nil { controller.openNextDecision() } }
@@ -117,6 +123,7 @@ private struct TickerSurfaceContent: View {
             guard note.object == nil || (note.object as? NSWindow) === host.window else { return }
             controller.voice.stopListening(commitFinal: false)
             controller.decisionVoice.stopListening(commitFinal: false)
+            controller.handsFree.cancelWhisper()
         }
         .onDisappear { if !floating { controller.endEditing() } }
         .environment(\.colorScheme, .dark)

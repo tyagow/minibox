@@ -34,6 +34,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                              symbolName: "exclamationmark.triangle", accent: MiniBoxTheme.signalAmber)
     }
     public let reader: TickerReader
+    public let handsFree: TickerHandsFreeCoordinator
     var engine = TickerAILayerEngine.shared
     var command = ""
     var commandOpen = false
@@ -138,6 +139,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
          place: TickerRadarPlace = .floating, defaults: UserDefaults = .standard, reader: TickerReader) {
         self.store = store
         storyController = TickerStoryController(defaults: defaults)
+        handsFree = TickerHandsFreeCoordinator(defaults: defaults)
         self.defaults = defaults
         self.reader = reader
         self.config = config
@@ -586,7 +588,23 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
                              accent: copied ? MiniBoxTheme.signalGreen : MiniBoxTheme.signalAmber)
     }
 
+    /// Opt-in 6-second offline AudioBrief Whisper (`⌘⇧A`) for the open card or lead waiting card.
+    public func toggleAudioWhisper(for item: TickerItem? = nil) {
+        let target = item
+            ?? state.selectedItemID.flatMap { id in
+                (frozenItems ?? visibleItems).first(where: { $0.id == id }) ?? store.items.first(where: { $0.id == id })
+            }
+            ?? visibleItems.first(where: { reader.placement($0) == .needsYou })
+            ?? visibleItems.first
+        guard let target else {
+            handsFree.cancelWhisper()
+            return
+        }
+        handsFree.triggerWhisper(for: target, placement: TickerReaderPlacement(reader.placement(target)))
+    }
+
     public func hideHUD() {
+        handsFree.cancelWhisper()
         config.isHUDVisible = false
         stopExpiryTimer()
         if place == .floating {
@@ -615,6 +633,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     func endEditing() {
+        handsFree.cancelWhisper()
         selectionGeneration += 1
         commandOpen = false
         voice.stopListening(commitFinal: false)
@@ -917,9 +936,19 @@ private final class TickerHUDPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-           event.charactersIgnoringModifiers == "z", triageController?.undoArchive() == true { return true }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if mods == .command, key == "z", triageController?.undoArchive() == true { return true }
+        if mods == [.command, .shift], key == "a", let controller = triageController {
+            controller.toggleAudioWhisper()
+            return true
+        }
         return super.performKeyEquivalent(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        (delegate as? TickerHUDController)?.handsFree.cancelWhisper()
+        super.cancelOperation(sender)
     }
 
     override func sendEvent(_ event: NSEvent) {

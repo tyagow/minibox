@@ -340,6 +340,7 @@ final class TickerFluidCoordinator {
     }
 
     func closeReading(immediate: Bool = false) {
+        controller?.handsFree.cancelWhisper()
         let anchor = scene.frame(for: .strip)
         let readingAnchor = scene.frame(for: .reading) ?? anchor
         readingItemID = nil
@@ -350,6 +351,7 @@ final class TickerFluidCoordinator {
     }
 
     func hideAll(immediate: Bool = true) {
+        controller?.handsFree.cancelWhisper()
         readingItemID = nil
         activeLensKind = nil
         readingFrameBeforeMaximize = nil
@@ -397,6 +399,10 @@ final class TickerFluidCoordinator {
         }
         if mods == [.command, .shift], key == "f" {
             toggleMaximizeReading()
+            return true
+        }
+        if mods == [.command, .shift], key == "a" {
+            controller.toggleAudioWhisper()
             return true
         }
         if mods == [.command, .shift], key == "t",
