@@ -34,3 +34,24 @@ struct WindowCarryTests {
         #expect(MiniBoxWindowLayout.carried(frame, from: macbook, to: macbook) == frame)
     }
 }
+
+@Suite("A window is never kept or saved half off the screen")
+struct WindowWholeTests {
+    let portrait = CGRect(x: 2036, y: -67, width: 1080, height: 1920)
+    let macbook = CGRect(x: 0, y: 55, width: 1512, height: 894)
+
+    @Test("The Veto window found 277 points below the portrait monitor is not whole, and recovers whole")
+    func recoversTheBrokenPlace() {
+        let broken = CGRect(x: 2036, y: -344, width: 1080, height: 784)
+        let screens = [macbook, portrait]
+        #expect(!MiniBoxWindowPolicy.isWhole(broken, on: screens))
+        let fixed = MiniBoxWindowLayout.recovered(broken, screens: screens, minimum: CGSize(width: 640, height: 480))
+        #expect(MiniBoxWindowPolicy.isWhole(fixed, on: screens))
+        #expect(portrait.contains(fixed) && fixed.size == broken.size)
+    }
+
+    @Test("A window exactly at a monitor's edge counts as whole")
+    func edgeIsWhole() {
+        #expect(MiniBoxWindowPolicy.isWhole(CGRect(x: 2036, y: -67, width: 1080, height: 784), on: [portrait]))
+    }
+}

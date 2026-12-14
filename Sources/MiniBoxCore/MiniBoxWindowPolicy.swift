@@ -121,6 +121,32 @@ public final class MiniBoxWindowPolicy: NSObject {
             center.addObserver(self, selector: #selector(remember), name: name, object: nil)
         }
         center.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // Every way a window comes back (Dock, menu bar, ⌘-Tab, a hotkey) passes here, not only show().
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification] {
+            center.addObserver(self, selector: #selector(keepWhole), name: name, object: nil)
+        }
+    }
+
+    /// A window that is partly off every monitor goes back whole onto the one that shows most of it.
+    nonisolated static func isWhole(_ frame: CGRect, on screens: [CGRect]) -> Bool {
+        screens.contains { $0.insetBy(dx: -1, dy: -1).contains(frame) }
+    }
+
+    @objc private func keepWhole(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        settle(window)
+    }
+
+    private func settle(_ window: NSWindow) {
+        guard !restoring, window.isVisible, !window.inLiveResize, !window.styleMask.contains(.fullScreen),
+              !window.isMiniaturized, NSEvent.pressedMouseButtons == 0,
+              let placement = windows.object(forKey: window), placement.apply == nil,
+              !Self.isWhole(window.frame, on: NSScreen.screens.map(\.visibleFrame)) else { return }
+        restoring = true
+        defer { restoring = false }
+        let target = MiniBoxWindowLayout.recovered(window.frame, screens: NSScreen.screens.map(\.visibleFrame), minimum: placement.minimum)
+        window.setFrame(target, display: true, animate: true)
+        save(window, key: placement.key)
     }
 
     /// A nil key is for a short-lived surface or one with its own layout owner (e.g. the Radar bar).
@@ -210,8 +236,20 @@ public final class MiniBoxWindowPolicy: NSObject {
 
     @objc private func remember(_ notification: Notification) {
         guard !restoring, let window = notification.object as? NSWindow,
-              let key = windows.object(forKey: window)?.key, window.isVisible, !window.inLiveResize,
+              windows.object(forKey: window) != nil, window.isVisible, !window.inLiveResize,
               !window.styleMask.contains(.fullScreen), !window.isMiniaturized, displays == Self.displaySet else { return }
+        // A drag released with part of the window off the screen slides back. A broken place is never saved.
+        guard Self.isWhole(window.frame, on: NSScreen.screens.map(\.visibleFrame)) else {
+            if NSEvent.pressedMouseButtons == 0 { DispatchQueue.main.async { [weak self, weak window] in
+                if let self, let window { self.settle(window) }
+            } }
+            return
+        }
+        save(window, key: windows.object(forKey: window)?.key)
+    }
+
+    private func save(_ window: NSWindow, key: String?) {
+        guard let key, displays == Self.displaySet else { return }
         UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: "\(key).\(displays)")
         if let screen = window.screen, screen.visibleFrame.contains(window.frame) {
             UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: Self.screenKey(key, screen))
