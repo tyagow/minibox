@@ -102,7 +102,7 @@ extension TickerReader {
             return "Regra da fonte · " + rule.mode.rawValue
         }
         let reason = reading(for: item)?.reason ?? ""
-        return "Filtrado pela IA: " + (reason.isEmpty ? "rotina" : reason)
+        return "Filtrado pela IA · " + (reason.isEmpty ? "rotina" : reason)
     }
 }
 
@@ -124,7 +124,7 @@ struct TickerSourceEditor: View {
                     HStack {
                         Text(mode.rawValue)
                         Spacer()
-                        if mode == rule.mode { Image(systemName: "checkmark").foregroundStyle(TickerTheme.radar) }
+                        if mode == rule.mode { Image(systemName: "checkmark").foregroundStyle(RadarGlass.amber) }
                     }
                     .padding(.horizontal, metrics.space(10))
                     .frame(minHeight: metrics.controlHeight(30))
@@ -142,12 +142,12 @@ struct TickerSourceEditor: View {
                 reader.setRule(changed)
             }))
             Text("Pedidos seus, perguntas abertas e itens fixados continuam visíveis.")
-                .font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                .font(metrics.font(.caption)).foregroundStyle(RadarGlass.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(metrics.font(13)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
+        .font(metrics.font(13)).foregroundStyle(RadarGlass.primary)
         .padding(metrics.space(16)).frame(width: 290 * metrics.text)
-        .background(MiniBoxTheme.Obsidian.canvas).environment(\.colorScheme, .dark)
+        .background(RadarGlass.popover).environment(\.colorScheme, .dark)
     }
 }
 
@@ -158,7 +158,7 @@ struct TickerSourceButton: View {
 
     var body: some View {
         MiniBoxBarButton(icon: "slider.horizontal.3", "Regras de " + name,
-                         color: TickerTheme.radar, isOn: editing) { editing.toggle() }
+                         color: RadarGlass.amber, isOn: editing) { editing.toggle() }
             .popover(isPresented: $editing) { TickerSourceEditor(reader: reader, name: name) }
     }
 }
@@ -178,7 +178,7 @@ public struct TickerSourceRuleList: View {
                     Text(rule.name).font(metrics.font(13, weight: .medium))
                     Spacer()
                     Text([rule.mode.rawValue, rule.keywords].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(metrics.font(12)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                        .font(metrics.font(12)).foregroundStyle(RadarGlass.tertiary)
                 }
             }
         }
@@ -197,7 +197,7 @@ struct TickerCardSourceTools: View {
             TickerHistoryButton(controller: controller, item: item)
             TickerSourceButton(reader: reader, name: item.sourceName)
             MiniBoxBarButton(icon: saved ? "bookmark.fill" : "bookmark", (saved ? "Remover vista " : "Salvar vista ") + topic.title,
-                             color: TickerTheme.radar, isOn: saved) {
+                             color: RadarGlass.amber, isOn: saved) {
                 if saved {
                     reader.savedTopics.removeAll { $0 == topic }
                     if controller.lens == .topic(topic) { controller.lens = nil }

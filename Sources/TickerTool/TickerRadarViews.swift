@@ -1,6 +1,43 @@
 import MiniBoxCore
 import SwiftUI
 
+private struct RadarPanel: ViewModifier {
+    @Environment(\.miniboxIsGlassShell) private var glass
+    @Environment(\.miniboxScale) private var metrics
+    var urgent: Bool
+
+    func body(content: Content) -> some View {
+        if glass {
+            let shape = RoundedRectangle(cornerRadius: metrics.corner(17), style: .continuous)
+            content.padding(metrics.space(18))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RadarGlass.surface, in: shape)
+                .overlay(alignment: .leading) {
+                    if urgent { Rectangle().fill(RadarGlass.edge).frame(width: 5) }
+                }.clipShape(shape)
+                .overlay(shape.strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
+        } else { content }
+    }
+}
+
+extension View {
+    func radarPanel(urgent: Bool = false) -> some View { modifier(RadarPanel(urgent: urgent)) }
+}
+
+struct TickerRadarEmpty: View {
+    @Environment(\.miniboxScale) private var metrics
+    let title: String
+
+    var body: some View {
+        VStack(spacing: metrics.space(12)) {
+            Image(systemName: "checkmark.circle").font(metrics.font(30)).foregroundStyle(RadarGlass.metric)
+            Text(title).font(metrics.font(19, weight: .semibold)).foregroundStyle(RadarGlass.primary)
+        }
+        .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
+        .frame(maxWidth: .infinity, minHeight: metrics.space(160))
+    }
+}
+
 // MARK: - Columns: who said what
 
 struct TickerColumnsView: View {
@@ -42,15 +79,17 @@ struct TickerColumnsView: View {
                     .foregroundStyle(waiting > 0 ? TickerPlacement.needsYou.color : palette.tertiaryText)
                     .help(waiting > 0 ? "\(waiting) esperam você, de \(group.items.count)" : "Mensagens")
             }
-            .miniBoxGlassLabel().padding(.horizontal, metrics.space(14)).frame(height: metrics.controlHeight(36))
+            .padding(.horizontal, metrics.space(14)).frame(height: metrics.controlHeight(46))
+            .shadow(color: .black, radius: 3, y: 1)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: metrics.space(3)) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row($0) }
                     if !isCutColumn, !cut.isEmpty {
-                        TickerCutLine(controller: controller, palette: palette, items: cut)
-                        if controller.showFiltered { ForEach(cut) { row($0) } }
+                        TickerFilteredSection(controller: controller, palette: palette, items: cut, compact: true)
                     }
-                }.padding(.horizontal, metrics.space(6)).padding(.bottom, metrics.space(9))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous))
+                .padding(.horizontal, metrics.space(6)).padding(.bottom, metrics.space(9))
             }
         }
     }
@@ -61,25 +100,59 @@ struct TickerColumnsView: View {
     }
 }
 
-/// The filter is honest: it says how much it hid, and how much of that the senders called urgent.
-struct TickerCutLine: View {
+struct TickerSectionHeader: View {
     @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    let closed: Bool
+    var filtered: [TickerItem] = []
+    var compact = false
+    let toggle: () -> Void
+
+    var body: some View {
+        let urgent = filtered.filter { $0.priority != .normal }.count
+        Button {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.86), toggle)
+        } label: {
+            HStack(spacing: metrics.space(compact ? 7 : 14)) {
+                Image(systemName: "chevron.right").font(metrics.font(compact ? 11 : 14, weight: .bold))
+                    .rotationEffect(.degrees(closed ? 0 : 90))
+                Text(title).font(metrics.font(compact ? 14 : 21, weight: .bold))
+                if !filtered.isEmpty {
+                    Text("\(filtered.count)").monospacedDigit().font(metrics.font(compact ? 12 : 15, weight: .semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 3).background(RadarGlass.row, in: Capsule())
+                    if urgent > 0 {
+                        Label(compact ? "\(urgent)" : urgent == 1 ? "1 marcada urgente" : "\(urgent) marcadas urgentes",
+                              systemImage: "exclamationmark.triangle")
+                            .font(metrics.font(.caption)).foregroundStyle(RadarGlass.amber)
+                            .accessibilityLabel("Marcadas como urgentes pela fonte: \(urgent)")
+                    }
+                }
+            }
+            .foregroundStyle(filtered.isEmpty ? RadarGlass.primary : RadarGlass.filtered)
+            .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
+            .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(compact ? 40 : 60), alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(closed ? "Recolhida" : "Expandida")
+    }
+}
+
+struct TickerFilteredSection: View {
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     let items: [TickerItem]
+    var compact = false
 
     var body: some View {
-        let urgent = items.filter { $0.priority != .normal }.count
-        let count = TickerPlacement.filtered.label(items.count)
-        Button { controller.showFiltered.toggle() } label: {
-            HStack(spacing: metrics.space(6)) {
-                Image(systemName: controller.showFiltered ? "chevron.down" : "chevron.right").imageScale(.small)
-                Text(urgent == 0 ? count : count + " · \(urgent) " + (urgent == 1 ? "dizia ser urgente" : "diziam ser urgentes"))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+        TickerSectionHeader(title: "Filtradas", closed: !controller.showFiltered, filtered: items, compact: compact) {
+            controller.showFiltered.toggle()
+        }
+        if controller.showFiltered {
+            ForEach(items) { item in
+                TickerRadarRow(controller: controller, palette: palette, item: item).id(item.id)
             }
-            .font(metrics.font(.callout)).foregroundStyle(palette.secondaryText)
-            .miniBoxGlassLabel().padding(.horizontal, metrics.space(11)).padding(.vertical, metrics.space(10)).contentShape(Rectangle())
         }
     }
 }
@@ -100,17 +173,18 @@ struct TickerRecapView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: metrics.space(8)) { heading(recap); Spacer(minLength: 0); periods }
                     VStack(alignment: .leading, spacing: metrics.space(8)) { heading(recap); periods }
-                }.miniBoxGlassLabel()
+                }.shadow(color: .black, radius: 3, y: 1)
                 if recap.total > 0 {
-                    TickerShareBar(counts: recap.counts, palette: palette).miniBoxGlassLabel()
+                    TickerShareBar(counts: recap.counts, palette: palette).radarPanel()
                     lanes(recap)
                 }
                 ForEach(recap.lanes) { lane in
                     let told = lane.items.filter { controller.reader.placement($0) != .filtered }
                     if !told.isEmpty {
-                        VStack(alignment: .leading, spacing: metrics.space(2)) {
+                        VStack(alignment: .leading, spacing: 0) {
                             Text(lane.title).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(palette.tertiaryText)
-                                .miniBoxGlassLabel().padding(.leading, metrics.space(11))
+                                .padding(.leading, metrics.space(11)).padding(.bottom, metrics.space(8))
+                                .shadow(color: .black, radius: 3, y: 1)
                             ForEach(told) { TickerRadarRow(controller: controller, palette: palette, item: $0, hidesSource: true) }
                         }
                     }
@@ -122,7 +196,7 @@ struct TickerRecapView: View {
 
     private func heading(_ recap: TickerRecap) -> some View {
         Text(recap.total == 0 ? "Nada mudou" : recap.total == 1 ? "1 mensagem" : "\(recap.total) mensagens")
-            .font(metrics.font(18, weight: .bold)).fixedSize()
+            .font(metrics.font(24, weight: .bold)).fixedSize()
     }
 
     private var periods: some View {
@@ -163,7 +237,7 @@ struct TickerRecapView: View {
             }
             .font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText).padding(.leading, nameWidth + metrics.space(10))
         }
-        .padding(metrics.space(14)).background(palette.card, in: RoundedRectangle(cornerRadius: metrics.corner(12)))
+        .radarPanel()
         .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: hovered)
     }
 
@@ -176,7 +250,7 @@ struct TickerRecapView: View {
             .overlay {
                 if count > 1 {
                     Text("\(count)").font(.system(size: metrics.icon(10), weight: .bold)).monospacedDigit()
-                        .foregroundStyle(place == .filtered ? .white : .black)
+                        .foregroundStyle(MiniBoxTheme.Obsidian.darkInk)
                 }
             }
             .scaleEffect(hovered == item.id && !reduceMotion ? 1.3 : 1)
@@ -228,44 +302,20 @@ struct TickerFilterView: View {
     var body: some View {
         let reader = controller.reader
         let counts = Dictionary(grouping: items, by: reader.placement).mapValues(\.count)
-        // The riskiest mistake comes first: something called urgent that the filter cut.
-        let cut = items.filter { reader.placement($0) == .filtered }
-        let ordered = cut.filter { $0.priority != .normal } + cut.filter { $0.priority == .normal }
+        let cut = controller.filteredItems(items)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: metrics.space(16)) {
-                Text(cut.isEmpty ? "Nada foi cortado" : "\(cut.count) de \(items.count) cortadas").font(metrics.font(18, weight: .bold)).miniBoxGlassLabel()
-                if !items.isEmpty { TickerShareBar(counts: counts, palette: palette).miniBoxGlassLabel() }
-                ForEach(ordered) { item in entry(item).miniBoxGlassTile(accent: .clear) }
-            }
-            .padding(metrics.space(18)).frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func entry(_ item: TickerItem) -> some View {
-        let reading = controller.reader.reading(for: item)
-        return VStack(alignment: .leading, spacing: metrics.space(6)) {
-            HStack(spacing: metrics.space(6)) {
-                (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).foregroundStyle(palette.tertiaryText)
-                if item.priority != .normal {
-                    Label("dizia ser urgente", systemImage: "exclamationmark.triangle").foregroundStyle(TickerPlacement.needsYou.color)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text(TickerHUDPresentation.filter.question).font(metrics.font(24, weight: .bold))
+                    .padding(.bottom, metrics.space(16))
+                TickerShareBar(counts: counts, palette: palette)
+                    .radarPanel()
+                if cut.isEmpty {
+                    TickerRadarEmpty(title: "Nenhuma mensagem filtrada")
+                } else {
+                    TickerFilteredSection(controller: controller, palette: palette, items: cut)
                 }
-            }.font(metrics.font(.caption)).lineLimit(1)
-            HStack(alignment: .top, spacing: metrics.space(12)) {
-                VStack(alignment: .leading, spacing: metrics.space(6)) {
-                    Text(controller.line(item)).font(metrics.font(14, weight: .semibold)).lineLimit(3)
-                    if let quote = reading?.quote {
-                        Text("“\(quote)”").italic().lineLimit(3).foregroundStyle(palette.secondaryText).padding(.leading, metrics.space(10))
-                            .overlay(alignment: .leading) { Capsule().fill(palette.tertiaryText).frame(width: 2) }
-                    }
-                    Text(controller.reader.filterExplanation(item))
-                        .foregroundStyle(palette.tertiaryText)
-                }
-                .font(metrics.font(.callout)).frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle()).onTapGesture { controller.open(item) }
-                TickerCardSourceTools(controller: controller, item: item)
-                TickerPill(title: "Trazer de volta") { controller.reader.setRescued(true, item) }
             }
-            Rectangle().fill(palette.divider).frame(height: 0.75).padding(.top, metrics.space(8))
+            .padding(metrics.space(24)).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -293,14 +343,14 @@ struct TickerDecisionBar: View {
             Text("\(index + 1) de \(queue.count)").monospacedDigit().foregroundStyle(palette.secondaryText)
             if let answered {
                 Text("✓ \(answered.source): \(TickerAILayerEngine.statusLabel(for: answered))").lineLimit(1)
-                    .foregroundStyle(MiniBoxTheme.signalGreen)
+                    .foregroundStyle(RadarGlass.metric)
             }
             Spacer(minLength: 0)
             step("chevron.left", "Anterior (K)", -1, isOn: index > 0)
             step("chevron.right", "Próxima (J)", 1, isOn: index < queue.count - 1)
         }
         .font(metrics.font(.callout).weight(.medium))
-        .miniBoxGlassLabel().padding(.horizontal, metrics.space(18)).frame(height: metrics.controlHeight(36))
+        .shadow(color: .black, radius: 3, y: 1).padding(.horizontal, metrics.space(18)).frame(height: metrics.controlHeight(36))
     }
 
     private func step(_ symbol: String, _ title: String, _ offset: Int, isOn: Bool) -> some View {
@@ -334,7 +384,7 @@ struct TickerPathsView: View {
             TickerDiagram(source: path.source, accent: TickerPlacement.needsYou.color).id(path.source)
             Text(note(path)).font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText)
         }
-        .foregroundStyle(palette.primaryText).miniBoxGlassTile(accent: .clear)
+        .foregroundStyle(palette.primaryText).radarPanel(urgent: true)
         .task(id: TickerReader.key(item)) { await reader.draw(item) }
     }
 
@@ -350,12 +400,12 @@ struct TickerPathsView: View {
 struct TickerRadarOptions: View {
     @Environment(\.miniboxScale) private var metrics
     @Bindable var controller: TickerHUDController
-    private let accent = TickerTheme.radar
+    private let accent = RadarGlass.metric.opacity(0.68)
 
     var body: some View {
         let scale = controller.config.displayScale
-        MiniBoxPopoverShell(size: .compact) {
-            MiniBoxPopoverHeader(icon: "slider.horizontal.3", accent: accent, title: "Personalizar",
+        MiniBoxPopoverShell(size: .compact, fill: AnyShapeStyle(RadarGlass.popover)) {
+            MiniBoxPopoverHeader(icon: "slider.horizontal.3", accent: RadarGlass.amber, title: "Personalizar",
                                  subtitle: controller.place == .floating ? "Só a janela flutuante" : "Só o Radar dentro do Veto")
             switch controller.layout.view {
             case .list: grouping("Separar a lista por", $controller.layout.listGrouping)
@@ -388,6 +438,7 @@ struct TickerRadarOptions: View {
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .tint(accent)
     }
 

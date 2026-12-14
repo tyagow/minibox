@@ -43,7 +43,7 @@ struct TickerFocusDeck: View {
                 VStack(alignment: .leading, spacing: compact ? 12 : 20) {
                     heading(order)
                     if order.items.isEmpty {
-                        Text("Nenhuma decisão espera você").font(metrics.font(19, weight: .medium))
+                        TickerRadarEmpty(title: "Nenhuma decisão espera você")
                             .frame(maxWidth: .infinity, minHeight: 120)
                     } else {
                         cards(order, width: width)

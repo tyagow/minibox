@@ -75,7 +75,6 @@ private struct TickerSurfaceContent: View {
     // A preview does not open a conversation, freeze the inbox or send a read receipt.
     private var deck: Bool { inShell && view == .focus }
     private var isStage: Bool { (view == .focus && !deck) || view == .paths }
-    private var usesGlassRows: Bool { inShell && (view == .list || deck) }
     private var collapsed: Bool { controller.layout.railCollapsed }
     private var motion: Animation { reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.86) }
     /// Changes when the stage needs a new decision to show.
@@ -199,7 +198,7 @@ private struct TickerSurfaceContent: View {
                     if let item = lead ?? answered { controller.open(item) } else { controller.present(view) }
                 } label: {
                     HStack(spacing: metrics.space(9)) {
-                        Circle().fill(lead.map { reader.placement($0) == .needsYou || reader.reading(for: $0) == nil } == true ? MiniBoxTheme.signalAmber : MiniBoxTheme.signalGreen)
+                        Circle().fill(lead.map { reader.placement($0) == .needsYou || reader.reading(for: $0) == nil } == true ? RadarGlass.amber : RadarGlass.metric)
                             .frame(width: metrics.icon(8), height: metrics.icon(8))
                         if let item = lead ?? answered {
                             Text(item.source).foregroundStyle(palette.secondaryText).lineLimit(1).fixedSize()
@@ -252,7 +251,7 @@ private struct TickerSurfaceContent: View {
                 TickerRadarChrome.backButton(controller)
             }
             if !isCard && !compact {
-                Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(TickerTheme.radar)
+                Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: metrics.icon(16), weight: .semibold)).foregroundStyle(RadarGlass.amber)
                     .symbolEffect(.bounce, value: reduceMotion ? 0 : count).accessibilityHidden(true)
             }
             let status = count == 0 ? "Tudo em dia" : TickerPlacement.needsYou.label(count)
@@ -286,7 +285,7 @@ private struct TickerSurfaceContent: View {
     private func placeBar(isCard: Bool, count: Int) -> some View {
         let phrase = count == 0 ? "as IAs chamam você" : TickerPlacement.needsYou.label(count)
         let back: (() -> Void)? = controller.showingOutside || isCard ? { controller.closeDetail() } : nil
-        return MiniBoxPlaceBar(symbol: "dot.radiowaves.left.and.right", name: "Radar", phrase: phrase, color: TickerTheme.radar,
+        return MiniBoxPlaceBar(symbol: "dot.radiowaves.left.and.right", name: "Radar", phrase: phrase, color: RadarGlass.amber,
                                isCalling: count > 0, onBack: back) {
             HStack(spacing: metrics.space(6)) {
                 notices
@@ -312,7 +311,7 @@ private struct TickerSurfaceContent: View {
                     controller.archiveItem(selected)
                 }
             }
-            MiniBoxBarButton(icon: "sparkles", "Perguntar ao Chat sobre esta mensagem", color: TickerTheme.radar) {
+            MiniBoxBarButton(icon: "sparkles", "Perguntar ao Chat sobre esta mensagem", color: RadarGlass.amber) {
                 openTickerItemInPiQuickChat(selected)
             }
             whisperButton(for: selected)
@@ -327,7 +326,7 @@ private struct TickerSurfaceContent: View {
     @ViewBuilder private func whisperButton(for item: TickerItem?) -> some View {
         let isOn = controller.handsFree.whisperPlayer.isActive
         let button = MiniBoxBarButton(icon: TickerWhisperChrome.symbol(isActive: isOn), TickerWhisperChrome.title(isActive: isOn),
-                                      keycap: TickerWhisperChrome.keycap, color: TickerTheme.radar, isOn: isOn) {
+                                      keycap: TickerWhisperChrome.keycap, color: RadarGlass.amber, isOn: isOn) {
             controller.toggleAudioWhisper(for: item)
         }
         if floating {
@@ -350,7 +349,7 @@ private struct TickerSurfaceContent: View {
         if let floatingRadar {
             let isOut = controller.config.isHUDVisible
             let help = isOut ? "Esconder a janela flutuante" : "Flutuar o Radar sobre os outros apps"
-            MiniBoxBarButton(icon: isOut ? "pip.fill" : "pip", help, color: TickerTheme.radar, isOn: isOut) {
+            MiniBoxBarButton(icon: isOut ? "pip.fill" : "pip", help, color: RadarGlass.amber, isOn: isOut) {
                 floatingRadar.toggleHUD()
             }
         }
@@ -390,20 +389,20 @@ private struct TickerSurfaceContent: View {
     private var connectButton: some View {
         MiniBoxBarButton(icon: copiedInstruction ? "checkmark" : "person.wave.2",
                          copiedInstruction ? connectTitle : "Copiar instrução para conectar uma IA",
-                         color: MiniBoxTheme.signalGreen, isOn: copiedInstruction, action: copyInstruction)
+                         color: RadarGlass.metric, isOn: copiedInstruction, action: copyInstruction)
     }
 
     private var pendingButton: some View {
         let onlyPending = state.pinnedFilters == [.pending]
         return MiniBoxBarButton(icon: "hand.raised", onlyPending ? "Mostrar todas as mensagens" : "Mostrar só decisões",
-                                color: MiniBoxTheme.signalAmber, isOn: onlyPending) {
+                                color: RadarGlass.amber, isOn: onlyPending) {
             controller.changeFilters(onlyPending ? [] : [.pending])
         }
     }
 
     private var dictateButton: some View {
         let listening = controller.voice.state.isListening
-        return MiniBoxBarButton(icon: "mic", listening ? "Parar de ditar" : "Ditar", color: MiniBoxTheme.signalGreen,
+        return MiniBoxBarButton(icon: "mic", listening ? "Parar de ditar" : "Ditar", color: RadarGlass.metric,
                                 isOn: listening, action: controller.toggleVoice)
     }
 
@@ -423,11 +422,15 @@ private struct TickerSurfaceContent: View {
             if floatingRadar != nil {
                 let silent = controller.urgency.dndEnabled
                 MiniBoxBarButton(icon: silent ? "bell.slash.fill" : "bell", silent ? "Reativar avisos" : "Silenciar avisos",
-                                 color: MiniBoxTheme.signalAmber, isOn: silent) {
+                                 color: RadarGlass.amber, isOn: silent) {
                     controller.urgency.dndEnabled.toggle()
                 }
             }
         }
+    }
+
+    private var railDivider: some View {
+        Rectangle().fill(RadarGlass.hairline).frame(height: 0.5).padding(.horizontal, 4)
     }
 
     private var rail: some View {
@@ -439,7 +442,6 @@ private struct TickerSurfaceContent: View {
             if !collapsed {
                 ScrollView {
                     VStack(spacing: metrics.space(9)) {
-                        floatButton
                         ForEach(TickerHUDPresentation.allCases.filter { $0 != .bar }) { mode in
                             MiniBoxBarButton(icon: mode.symbolName, mode.title + " · " + mode.question,
                                              color: RadarGlass.orange, isOn: mode == view) {
@@ -447,18 +449,19 @@ private struct TickerSurfaceContent: View {
                                 controller.present(mode)
                             }
                         }
-                        Divider()
+                        railDivider
                         MiniBoxBarButton(icon: "person.2", "Fontes e filtros", color: RadarGlass.orange,
                                          isOn: showSources || controller.browsing) { showSources.toggle() }
                             .popover(isPresented: $showSources, arrowEdge: .trailing) { sources }
-                        optionsButton
                         connectButton
                         pendingButton
                         storyButton
                         if selected == nil { TickerHistoryButton(controller: controller) }
                         if selected == nil, !items.isEmpty { whisperButton(for: nil) }
                         notices
-                        Divider()
+                        railDivider
+                        floatButton
+                        optionsButton
                         archiveTools
                     }
                 }.scrollIndicators(.hidden)
@@ -477,18 +480,18 @@ private struct TickerSurfaceContent: View {
     private var sources: some View {
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             HStack {
-                Text("Fontes").font(metrics.font(.headline))
+                Text("Fontes e filtros").font(metrics.font(17, weight: .semibold))
                 Spacer()
                 TickerAIChannelFilterButton(filter: $controller.channelFilter, palette: palette)
             }
             ScrollView {
                 TickerAIChannelTabs(controller: controller, channels: controller.channelSummaries, palette: palette, vertical: true)
-            }.frame(maxHeight: 360)
-            if let hint = controller.hint, selected == nil { hintLine(hint) }
+            }.frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
+            if let hint = controller.hint, selected == nil { hintLine(hint, vertical: true) }
         }
         .padding(metrics.space(16)).frame(width: 260 * metrics.text)
         .foregroundStyle(palette.primaryText)
-        .background(.ultraThinMaterial).environment(\.colorScheme, .dark)
+        .background(RadarGlass.popover).environment(\.colorScheme, .dark)
     }
 
     private var optionsButton: some View {
@@ -588,12 +591,12 @@ private struct TickerSurfaceContent: View {
         .fixedSize()
     }
 
-    private func hintLine(_ hint: TickerRadarHint) -> some View {
-        let layout = inShell ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: metrics.space(10)))
+    private func hintLine(_ hint: TickerRadarHint, vertical: Bool = false) -> some View {
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: metrics.space(10)))
         return layout {
             HStack {
-                Image(systemName: hint.view.symbolName).foregroundStyle(TickerTheme.radar)
-                Text(hint.text).lineLimit(inShell ? nil : 2).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: hint.view.symbolName).foregroundStyle(RadarGlass.amber)
+                Text(hint.text).lineLimit(vertical ? nil : 2).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
@@ -606,8 +609,8 @@ private struct TickerSurfaceContent: View {
         }
         .font(metrics.font(.callout)).foregroundStyle(palette.primaryText)
         .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8)).padding(.vertical, metrics.space(6))
-        .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: MiniBoxTheme.GlassShell.card),
-                    in: RoundedRectangle(cornerRadius: inShell ? 14 : 0))
+        .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: RadarGlass.row),
+                    in: RoundedRectangle(cornerRadius: vertical ? 14 : 0))
     }
 
     private static let connectHelp = "Copia uma instrução. Cole na conversa com a IA e ela passa a falar com você aqui"
@@ -623,31 +626,32 @@ private struct TickerSurfaceContent: View {
     }
 
     private func notice(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        MiniBoxBarButton(icon: symbol, label, color: MiniBoxTheme.signalAmber, isOn: true, action: action)
+        MiniBoxBarButton(icon: symbol, label, color: RadarGlass.amber, isOn: true, action: action)
     }
 
     private var archiveDrawer: some View {
-        MiniBoxPopoverShell(size: .compact) {
-            MiniBoxPopoverHeader(icon: "archivebox", accent: .mint, title: "Arquivadas",
+        MiniBoxPopoverShell(size: .compact, fill: AnyShapeStyle(RadarGlass.popover)) {
+            MiniBoxPopoverHeader(icon: "archivebox", accent: RadarGlass.metric, title: "Arquivadas",
                                  subtitle: "Mais recentes primeiro", badge: "\(store.archivedItems.count)")
-            if store.archivedItems.isEmpty { Text("Nenhuma mensagem arquivada.").foregroundStyle(.secondary) }
+            if store.archivedItems.isEmpty { Text("Nenhuma mensagem arquivada.").foregroundStyle(RadarGlass.tertiary) }
             if restoreFailed {
-                Text(store.lastPersistenceError ?? "Fila cheia. Arquive uma mensagem antes de restaurar.").foregroundStyle(.orange)
+                Text(store.lastPersistenceError ?? "Fila cheia. Arquive uma mensagem antes de restaurar.").foregroundStyle(RadarGlass.amber)
             }
             ForEach(store.archivedItems) { item in
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(item.source).font(metrics.font(.caption)).foregroundStyle(.secondary)
+                        Text(item.source).font(metrics.font(.caption)).foregroundStyle(RadarGlass.tertiary)
                         Text(item.text).lineLimit(2).help(item.text)
                     }
                     Spacer()
-                    Button("Restaurar") {
+                    TickerPill(title: "Restaurar") {
                         restoreFailed = !controller.restoreArchive([item.id])
                         if store.archivedItems.isEmpty { showArchive = false }
-                    }.controlSize(.small)
+                    }
                 }
+                Rectangle().fill(palette.divider).frame(height: 0.5)
             }
-        }
+        }.fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var undoPill: some View {
@@ -658,7 +662,7 @@ private struct TickerSurfaceContent: View {
             } label: {
                 HStack(spacing: metrics.space(6)) {
                     Text(count == 1 ? "Arquivada" : "\(count) arquivadas")
-                    Text("Desfazer").bold().foregroundStyle(.mint)
+                    Text("Desfazer").bold().foregroundStyle(RadarGlass.metric)
                 }
                 .font(metrics.font(.callout)).lineLimit(1)
                 .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(28))
@@ -678,7 +682,7 @@ private struct TickerSurfaceContent: View {
     private var capsule: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let message = controller.voice.state.errorMessage {
-                Text(message).foregroundStyle(MiniBoxTheme.signalAmber).miniBoxGlassLabel()
+                Text(message).foregroundStyle(RadarGlass.amber).padding(6).background(RadarGlass.row, in: Capsule())
             }
             HStack(spacing: metrics.space(8)) {
                 MiniBoxBarButton(icon: "terminal", "Comando ou pergunta ao Chat") {
@@ -686,8 +690,8 @@ private struct TickerSurfaceContent: View {
                     commandFocused = true
                 }
                 TextField("Pergunta ou comando…", text: $controller.command,
-                          prompt: usesGlassRows ? Text("Pergunta ou comando…").foregroundColor(RadarGlass.secondary) : nil)
-                    .textFieldStyle(.plain).font(metrics.font(usesGlassRows ? 16 : 13)).focused($commandFocused)
+                          prompt: Text("Pergunta ou comando…").foregroundColor(RadarGlass.secondary))
+                    .textFieldStyle(.plain).font(metrics.font(16)).focused($commandFocused)
                     .onSubmit(controller.sendCommand)
                     .onChange(of: commandFocused) { _, active in
                         if active, !controller.commandOpen { controller.openCommand() }
@@ -711,15 +715,12 @@ private struct TickerSurfaceContent: View {
                 }.help("Enviar").accessibilityLabel("Enviar")
             }
             .foregroundStyle(palette.primaryText)
-            .padding(usesGlassRows ? 13 : 8).padding(.leading, usesGlassRows ? 10 : 5)
-            .background {
-                if usesGlassRows { Capsule().fill(RadarGlass.surface) }
-                else { Capsule().fill(MiniBoxTheme.GlassShell.composer) }
-            }
+            .padding(13).padding(.leading, 10)
+            .background(RadarGlass.surface, in: Capsule())
             .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.composerRim))
             .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
         }.padding(metrics.space(16))
-            .padding(.bottom, usesGlassRows ? (deck ? 8 : 24) : 0)
+            .padding(.bottom, deck ? 8 : 24)
     }
 
     private var standaloneCommand: some View {
@@ -731,8 +732,8 @@ private struct TickerSurfaceContent: View {
                 MiniBoxBarButton(icon: "arrow.up.circle.fill", "Enviar comando", action: controller.sendCommand)
                 MiniBoxBarButton(icon: "xmark", "Fechar comando", action: controller.closeCommand)
             }
-            if let message = controller.voice.state.errorMessage { Text(message).foregroundStyle(.orange) }
-        }.padding(metrics.space(12)).background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: MiniBoxTheme.GlassShell.card))
+            if let message = controller.voice.state.errorMessage { Text(message).foregroundStyle(RadarGlass.amber) }
+        }.padding(metrics.space(12)).background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: RadarGlass.row))
     }
 
     // MARK: - List and detail
@@ -794,7 +795,9 @@ private struct TickerSurfaceContent: View {
             LazyVStack(alignment: .leading, spacing: metrics.space(inShell ? 0 : 2)) {
                 ForEach(rows.groups) { group in
                     if inShell {
-                        sectionHeader(group)
+                        TickerSectionHeader(title: group.title, closed: controller.layout.isCollapsed(group)) {
+                            controller.layout.toggle(group)
+                        }
                     } else {
                         Text(group.title).font(metrics.font(.caption).weight(.semibold)).foregroundStyle(palette.tertiaryText)
                             .padding(.horizontal, metrics.space(4 + TickerRadarRow.gutterWidth)).padding(.top, metrics.space(10))
@@ -818,31 +821,15 @@ private struct TickerSurfaceContent: View {
                             Text(group.items.prefix(3).map(controller.line).joined(separator: " · "))
                                 .lineLimit(2).font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
                         }
-                    }.padding(metrics.space(10)).miniBoxGlassLabel()
+                    }.padding(metrics.space(10)).background(RadarGlass.row)
                 }
-                if !cut.isEmpty { TickerCutLine(controller: controller, palette: palette, items: cut) }
-                if controller.showFiltered { ForEach(cut) { row($0) } }
+                if !cut.isEmpty {
+                    TickerFilteredSection(controller: controller, palette: palette, items: cut, compact: !inShell)
+                }
             }
             .padding(.horizontal, metrics.space(inShell ? 24 : 9))
             .padding(.vertical, metrics.space(inShell ? 14 : 9))
         }
-    }
-
-    private func sectionHeader(_ group: TickerRadarGroup) -> some View {
-        let closed = controller.layout.isCollapsed(group)
-        return Button {
-            withAnimation(motion) { controller.layout.toggle(group) }
-        } label: {
-            HStack(spacing: metrics.space(16)) {
-                Image(systemName: "chevron.right").font(metrics.font(14, weight: .bold))
-                    .rotationEffect(.degrees(closed ? 0 : 90))
-                Text(group.title).font(metrics.font(21, weight: .bold))
-            }
-            .foregroundStyle(.white).shadow(color: .black.opacity(0.85), radius: 3, y: 1)
-            .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(60), alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .accessibilityValue(closed ? "Recolhida" : "Expandida")
     }
 
     private func row(_ item: TickerItem, hidesSource: Bool = false) -> some View {
@@ -851,10 +838,10 @@ private struct TickerSurfaceContent: View {
 
     private var empty: some View {
         VStack(spacing: metrics.space(12)) {
-            Text(state.pinnedFilters.isEmpty && !controller.browsing ? "Nenhuma mensagem." : "Nada com este filtro.").foregroundStyle(palette.tertiaryText)
+            TickerRadarEmpty(title: state.pinnedFilters.isEmpty && !controller.browsing ? "Nada novo" : "Nada com este filtro")
             if !inShell, state.pinnedFilters.isEmpty && !controller.browsing { TickerPill(title: connectTitle, isPrimary: true, action: copyInstruction).help(Self.connectHelp) }
         }
-        .miniBoxGlassLabel().padding(.top, metrics.space(60)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// One decision fills the window. Its answers stay at the bottom, always in the same place.
@@ -865,12 +852,8 @@ private struct TickerSurfaceContent: View {
                 opened(item)
             }
         } else {
-            VStack(spacing: metrics.space(12)) {
-                Image(systemName: "checkmark.circle").font(.system(size: metrics.icon(34), weight: .light))
-                    .foregroundStyle(MiniBoxTheme.signalGreen)
-                Text("Nenhuma decisão espera você").font(metrics.font(18, weight: .bold)).foregroundStyle(palette.primaryText)
-                Text("A próxima aparece aqui.").foregroundStyle(palette.tertiaryText)
-            }.miniBoxGlassLabel().frame(maxWidth: .infinity, maxHeight: .infinity)
+            TickerRadarEmpty(title: "Nenhuma decisão espera você")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -897,9 +880,9 @@ private struct TickerSurfaceContent: View {
         return VStack(spacing: 0) {
             if inShell {
                 HStack(spacing: metrics.space(4)) {
-                    TickerRadarChrome.backButton(controller).miniBoxGlassLabel()
+                    TickerRadarChrome.backButton(controller).background(RadarGlass.surface, in: Circle())
                     Spacer()
-                    HStack(spacing: 5) { cardTools }.miniBoxGlassLabel()
+                    HStack(spacing: 5) { cardTools }.padding(.horizontal, 6).background(RadarGlass.surface, in: Capsule())
                 }
                 .padding(5)
                 .padding(.horizontal, inset).padding(.top, inset)
@@ -909,7 +892,6 @@ private struct TickerSurfaceContent: View {
                     VStack(alignment: .leading, spacing: metrics.space(22)) {
                         message(item, proxy: proxy)
                         TickerConversationView(controller: controller, palette: palette, item: item)
-                            .miniBoxGlassLabel()
                             .padding(.bottom, metrics.space(4)).id(Self.talkEnd)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -236,7 +236,7 @@ extension TickerHUDController {
         ToastHUD.shared.show(
             title: Self.voiceLensToastTitle(resolution),
             symbolName: resolution.symbolName,
-            accent: TickerTheme.radar
+            accent: RadarGlass.amber
         )
         return true
     }
@@ -295,7 +295,7 @@ struct TickerConversationView: View {
     let palette: TickerHUDPalette
     let item: TickerItem
     @State private var expanded: Set<String> = []
-    static let privateAI = Color.mint
+    static let privateAI = RadarGlass.metric
 
     var body: some View {
         let lines = controller.conversation(item, receipts: true)
@@ -335,6 +335,9 @@ struct TickerConversationView: View {
         }
         .font(metrics.font(.body)).foregroundStyle(palette.primaryText)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, lines.isEmpty ? 0 : metrics.space(12))
+        .padding(.horizontal, metrics.space(16))
+        .background(RadarGlass.row, in: RoundedRectangle(cornerRadius: metrics.corner(17)))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: lines.count)
     }
 
@@ -345,14 +348,14 @@ struct TickerConversationView: View {
 
     private func user(_ line: TickerTalkLine) -> some View {
         VStack(alignment: .trailing, spacing: metrics.space(3)) {
-            label(line.isShared ? "Você → \(item.source) · enviada ao Radar" : "Você · privado", line.date, line.isShared ? TickerTheme.radar : palette.secondaryText)
+            label(line.isShared ? "Você → \(item.source) · enviada ao Radar" : "Você · privado", line.date, line.isShared ? RadarGlass.amber : palette.secondaryText)
             VStack(alignment: .leading, spacing: metrics.space(3)) {
                 if let choice = line.choice { Label(choice, systemImage: "checkmark").fontWeight(.semibold) }
                 if !line.text.isEmpty { Text(line.text) }
             }
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(8))
-            .background(line.isShared ? TickerTheme.radar.opacity(0.16) : .white.opacity(0.1), in: RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous))
+            .background(line.isShared ? RadarGlass.amber.opacity(0.16) : .white.opacity(0.1), in: RoundedRectangle(cornerRadius: metrics.corner(12), style: .continuous))
         }
         .padding(.leading, metrics.space(44)).frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -373,16 +376,16 @@ struct TickerConversationView: View {
         let reading = isLast ? controller.reader.reading(for: item)?.sentence : nil
         let isLong = line.text.count > 260
         return VStack(alignment: .leading, spacing: metrics.space(5)) {
-            label(item.source, line.date, TickerTheme.radar)
+            label(item.source, line.date, RadarGlass.amber)
             if isLong, let reading { Text(reading).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true) }
             TickerEditorialText.markdown(line.text).foregroundStyle(isLong && reading != nil ? palette.secondaryText : palette.primaryText)
                 .lineLimit(isLong && !expanded.contains(line.id) ? 5 : nil)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if isLong, !expanded.contains(line.id) {
-                Button("Ver tudo") { expanded.insert(line.id) }.foregroundStyle(TickerTheme.radar).font(metrics.font(.callout))
+                Button("Ver tudo") { expanded.insert(line.id) }.foregroundStyle(RadarGlass.amber).font(metrics.font(.callout))
             }
         }
         .padding(.leading, metrics.space(11)).padding(.trailing, metrics.space(16))
-        .overlay(alignment: .leading) { Capsule().fill(TickerTheme.radar).frame(width: 2.5) }
+        .overlay(alignment: .leading) { Capsule().fill(RadarGlass.amber).frame(width: 2.5) }
     }
 }

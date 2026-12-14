@@ -69,7 +69,7 @@ enum TickerFluidChrome {
     static let trailingInset: CGFloat = 10
     static let cornerRadius = MiniBoxWindowLayout.cornerRadius
     /// Dark Obsidian glass of the Faixa: `#0F1117` at 94 %.
-    static let pillGlass = Color(red: 15 / 255, green: 17 / 255, blue: 23 / 255).opacity(0.94)
+    static let pillGlass = MiniBoxTheme.Obsidian.glass.opacity(0.94)
 }
 
 // MARK: - 1. Faixa (Compact Ambient Pill)

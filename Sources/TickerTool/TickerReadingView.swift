@@ -281,7 +281,7 @@ struct TickerReadingView: View {
         HStack(spacing: metrics.space(8)) {
             Image(systemName: symbol)
                 .font(.system(size: metrics.icon(12), weight: .semibold))
-                .foregroundStyle(MiniBoxTheme.signalGreen)
+                .foregroundStyle(RadarGlass.metric)
             Text(title)
                 .font(metrics.font(12, weight: .semibold))
                 .foregroundStyle(palette.secondaryText)
@@ -291,10 +291,10 @@ struct TickerReadingView: View {
             } label: {
                 Label("Teatro", systemImage: "arrow.up.left.and.arrow.down.right")
                     .font(metrics.font(11.5, weight: .semibold))
-                    .foregroundStyle(MiniBoxTheme.signalGreen)
+                    .foregroundStyle(RadarGlass.metric)
                     .padding(.horizontal, metrics.space(9))
                     .padding(.vertical, metrics.space(4))
-                    .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
+                    .background(RadarGlass.metric.opacity(0.14), in: Capsule())
             }
             .buttonStyle(.plain)
         }
@@ -303,7 +303,7 @@ struct TickerReadingView: View {
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
-                .strokeBorder(MiniBoxTheme.signalGreen.opacity(0.25), lineWidth: 0.75)
+                .strokeBorder(RadarGlass.metric.opacity(0.25), lineWidth: 0.75)
                 .allowsHitTesting(false)
         )
     }
@@ -415,7 +415,7 @@ struct TickerReadingView: View {
             HStack(alignment: .top, spacing: metrics.space(8)) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: metrics.icon(12), weight: .semibold))
-                    .foregroundStyle(MiniBoxTheme.signalAmber)
+                    .foregroundStyle(RadarGlass.amber)
                     .padding(.top, 2)
                 Text("Este alerta de \(item.source) chegou só como aviso, sem botões de decisão.")
                     .font(metrics.font(12, weight: .medium))
@@ -425,10 +425,10 @@ struct TickerReadingView: View {
             .padding(.horizontal, metrics.space(12))
             .padding(.vertical, metrics.space(9))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(MiniBoxTheme.signalAmber.opacity(0.10), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
+            .background(RadarGlass.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
-                    .strokeBorder(MiniBoxTheme.signalAmber.opacity(0.32), lineWidth: 0.75)
+                    .strokeBorder(RadarGlass.amber.opacity(0.32), lineWidth: 0.75)
                     .allowsHitTesting(false)
             )
         }
@@ -514,7 +514,7 @@ struct TickerReadingView: View {
                 highlights.frame(maxWidth: .infinity, alignment: .leading)
                 if showFullReport {
                     document.frame(maxWidth: .infinity, alignment: .leading)
-                        .miniBoxGlassTile(accent: .clear)
+                        .radarPanel()
                 }
             }
             attachments
@@ -564,9 +564,9 @@ struct TickerReadingView: View {
 
     private var highlights: some View {
         VStack(alignment: .leading, spacing: metrics.space(16)) {
-            summary.miniBoxGlassTile(accent: TickerTheme.radar)
+            summary.radarPanel(urgent: reader.placement(item) == .needsYou)
             if layered, let digest = reader.digest(for: item), !digest.points.isEmpty {
-                points(digest).miniBoxGlassTile(accent: .clear)
+                points(digest).radarPanel()
             }
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 missingRemote2WayNotice
@@ -583,7 +583,7 @@ struct TickerReadingView: View {
                 }
                 reportTools
                 storyHeader
-            }.miniBoxGlassLabel()
+            }.background(RadarGlass.row, in: RoundedRectangle(cornerRadius: metrics.corner(12)))
         }
     }
 
@@ -598,7 +598,7 @@ struct TickerReadingView: View {
             if perspective == .sentences, !segments.isEmpty {
                 sentencesLens
             } else {
-                MiniBoxMarkdownView(markdown: richBody, accent: TickerTheme.radar, scrollProxy: scrollProxy)
+                MiniBoxMarkdownView(markdown: richBody, accent: RadarGlass.amber, scrollProxy: scrollProxy)
             }
             livingVisualCanvasSection
         }
@@ -614,7 +614,7 @@ struct TickerReadingView: View {
                 TickerDynamicCardView(item: item, style: palette.visualStyle, store: store,
                                       section: .evidenceOnly, suppressDetachedLens: suppressDetachedLens)
             }
-        }.miniBoxGlassLabel()
+        }.background(RadarGlass.row, in: RoundedRectangle(cornerRadius: metrics.corner(12)))
     }
 
     // MARK: - Voice-to-Lens perspective
@@ -696,7 +696,7 @@ struct TickerReadingView: View {
         let shape = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
         return HStack(alignment: .top, spacing: metrics.space(10)) {
             Rectangle()
-                .fill(TickerTheme.radar)
+                .fill(RadarGlass.amber)
                 .frame(width: 2)
             VStack(alignment: .leading, spacing: metrics.space(4)) {
                 Text(Self.proofFieldLabel(anchor.field))
@@ -712,7 +712,7 @@ struct TickerReadingView: View {
         }
         .padding(.vertical, metrics.space(8))
         .padding(.trailing, metrics.space(10))
-        .background(TickerTheme.radar.opacity(0.10), in: shape)
+        .background(RadarGlass.amber.opacity(0.10), in: shape)
         .clipShape(shape)
         .transition(.opacity)
         .accessibilityElement(children: .combine)
@@ -749,10 +749,10 @@ struct TickerReadingView: View {
                     if item.streamID != nil, item.isAnswerablePendingInteraction {
                         Text("Pede confirmação")
                             .font(metrics.font(10.5, weight: .semibold))
-                            .foregroundStyle(MiniBoxTheme.signalGreen)
+                            .foregroundStyle(RadarGlass.metric)
                             .padding(.horizontal, metrics.space(7))
                             .padding(.vertical, metrics.space(2))
-                            .background(MiniBoxTheme.signalGreen.opacity(0.14), in: Capsule())
+                            .background(RadarGlass.metric.opacity(0.14), in: Capsule())
                     }
                     Spacer(minLength: 0)
                     if !isQuestion && reader.placement(item) == .goodToKnow {
@@ -762,7 +762,7 @@ struct TickerReadingView: View {
                                 title: "Regra salva no filtro",
                                 subtitle: rule.text,
                                 symbolName: "line.3.horizontal.decrease.circle",
-                                accent: MiniBoxTheme.signalAmber
+                                accent: RadarGlass.amber
                             )
                         } label: {
                             Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")
@@ -790,8 +790,9 @@ struct TickerReadingView: View {
             }
             if reader.placement(item) == .filtered {
                 HStack(spacing: metrics.space(8)) {
-                    Text(reader.filterExplanation(item))
-                    Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint)
+                    Label(reader.filterExplanation(item), systemImage: "line.3.horizontal.decrease")
+                        .foregroundStyle(RadarGlass.filtered).textSelection(.enabled)
+                    TickerPill(title: "Mostrar") { reader.setRescued(true, item) }
                 }.font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
             } else if let note, !hasBody {
                 Text(note).font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText)
@@ -816,7 +817,7 @@ struct TickerReadingView: View {
                 }
                 GridRow {
                     Text(fact.name).foregroundStyle(palette.tertiaryText)
-                    Text(fact.value).fontWeight(.medium).monospacedDigit().foregroundStyle(palette.primaryText)
+                    Text(fact.value).fontWeight(.medium).monospacedDigit().foregroundStyle(RadarGlass.metric)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -830,7 +831,7 @@ struct TickerReadingView: View {
         if controller.lacksContext(item) {
             VStack(alignment: .leading, spacing: metrics.space(3)) {
                 Text(gaps.isEmpty ? "\(item.source) mandou só a pergunta, sem contexto." : "Falta: " + gaps.joined(separator: " · "))
-                    .foregroundStyle(MiniBoxTheme.signalAmber)
+                    .foregroundStyle(RadarGlass.amber)
                 if reader.hasAsked(item) { Text("Sua IA já pediu para \(item.source).").foregroundStyle(palette.secondaryText) }
             }.font(metrics.font(.callout)).fixedSize(horizontal: false, vertical: true)
         }
@@ -853,7 +854,7 @@ struct TickerReadingView: View {
                 TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(6)) {
                     ForEach(Array(digest.metrics.enumerated()), id: \.offset) { _, fact in
                         HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
-                            Text(fact.value).font(metrics.font(17, weight: .semibold)).monospacedDigit()
+                            Text(fact.value).font(metrics.font(17, weight: .semibold)).monospacedDigit().foregroundStyle(RadarGlass.metric)
                             Text(fact.name).font(metrics.font(.callout)).foregroundStyle(palette.secondaryText)
                         }
                         .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(7))
@@ -871,7 +872,7 @@ struct TickerReadingView: View {
             ForEach(Array(digest.points.enumerated()), id: \.offset) { _, point in
                 GridRow {
                     Text(point.label.isEmpty ? "•" : point.label)
-                        .font(metrics.font(13, weight: .semibold)).foregroundStyle(point.label == "Risco" ? MiniBoxTheme.signalAmber : palette.secondaryText)
+                        .font(metrics.font(13, weight: .semibold)).foregroundStyle(point.label == "Risco" ? RadarGlass.amber : palette.secondaryText)
                     Text(point.text).font(metrics.font(14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
@@ -906,7 +907,7 @@ struct TickerReadingView: View {
                     copied = NSPasteboard.general.setString(text, forType: .string)
                 } label: {
                     Label(copied ? "Copiado" : "Copiar", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .foregroundStyle(copied ? MiniBoxTheme.signalGreen : palette.tertiaryText)
+                        .foregroundStyle(copied ? RadarGlass.metric : palette.tertiaryText)
                 }
                 if calmAntiSlop, item.interaction == nil && reader.placement(item) == .goodToKnow {
                     Button {
@@ -915,7 +916,7 @@ struct TickerReadingView: View {
                             title: "Regra salva no filtro",
                             subtitle: rule.text,
                             symbolName: "line.3.horizontal.decrease.circle",
-                            accent: MiniBoxTheme.signalAmber
+                            accent: RadarGlass.amber
                         )
                     } label: {
                         Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")

@@ -21,11 +21,14 @@ private struct MiniBoxPopoverHeightKey: PreferenceKey {
 public struct MiniBoxPopoverShell<Content: View>: View {
     @Environment(\.miniboxScale) private var metrics
     private let size: MiniBoxPopoverSize
+    private let fill: AnyShapeStyle
     private let content: Content
     @State private var measuredHeight: CGFloat = 0
     @State private var screenSize: CGSize?
 
-    public init(size: MiniBoxPopoverSize, @ViewBuilder content: () -> Content) {
+    public init(size: MiniBoxPopoverSize, fill: AnyShapeStyle = AnyShapeStyle(MiniBoxTheme.hudFill),
+                @ViewBuilder content: () -> Content) {
+        self.fill = fill
         self.size = size
         self.content = content()
     }
@@ -62,7 +65,7 @@ public struct MiniBoxPopoverShell<Content: View>: View {
         .font(metrics.font(.body))
         .foregroundStyle(.primary)
         .buttonStyle(.automatic)
-        .background(MiniBoxTheme.hudFill)
+        .background(fill)
         .preferredColorScheme(.dark)
     }
 }
