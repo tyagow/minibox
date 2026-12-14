@@ -8,10 +8,13 @@ struct TickerSurfaceView: View {
     var floatingRadar: TickerHUDController?
 
     var body: some View {
-        TickerSurfaceContent(controller: controller, floatingRadar: floatingRadar)
+        let surface = TickerSurfaceContent(controller: controller, floatingRadar: floatingRadar)
             .miniBoxPinch(store: controller.config.displayScale)
             .miniBoxDisplay(store: controller.config.displayScale, editing: controller.state.isUserEditing,
                             showsToast: controller.place == .floating)
+        // The floating Radar wears the Radar glass, never a solid Obsidian page. Inside the main window the
+        // main window's own glass shell is already behind it.
+        if controller.place == .floating { surface.miniBoxWindowShell() } else { surface }
     }
 }
 
@@ -117,11 +120,8 @@ private struct TickerSurfaceContent: View {
             .background(MiniBoxGlassAwareFill(solid: palette.canvas))
             .clipShape(RoundedRectangle(cornerRadius: floating ? MiniBoxWindowLayout.cornerRadius : 0, style: .continuous))
             .overlay {
-                if floating {
-                    RoundedRectangle(cornerRadius: MiniBoxWindowLayout.cornerRadius, style: .continuous)
-                        .strokeBorder(palette.divider, lineWidth: 0.75).allowsHitTesting(false)
-                    handles(isBar: compact)
-                }
+                // The window shell draws the rim of the floating Radar.
+                if floating { handles(isBar: compact) }
             }
             .onChange(of: metrics, initial: true) { _, value in
                 if floating { controller.updateMinimumSize(value) }

@@ -585,8 +585,8 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         let panel = TickerHUDPanel(contentRect: safeFrame, styleMask: [.borderless, .nonactivatingPanel, .resizable],
                                    backing: .buffered, defer: false)
         panel.maxSize = Self.maxSize
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
+        // Clear, so the Radar glass of `TickerSurfaceView` is the panel's only surface.
+        MiniBoxWindowShellHost.prepare(panel)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.level = .floating
@@ -1045,32 +1045,8 @@ private final class TickerQuickPostPanel: NSPanel {
 // MARK: - Radar glass (R18)
 
 /// Foregrounds are measured on both gradient stops over a white desktop.
-enum RadarGlass {
-    static let primary = Color.white
-    static let secondary = Color(red: 0.90, green: 0.92, blue: 0.98)
-    static let tertiary = Color(red: 0.81, green: 0.85, blue: 0.92)
-    static let filtered = Color(red: 0.76, green: 0.82, blue: 0.88)
-    static let amber = Color(red: 1, green: 0.82, blue: 0.55)
-    static let orange = Color(red: 1, green: 0.76, blue: 0.49)
-    static let edge = Color(red: 1, green: 0.62, blue: 0.28)
-    static let metric = MiniBoxTheme.GlassShell.send
-    static let light = Color(red: 0.17, green: 0.22, blue: 0.34).opacity(0.89)
-    static let shade = Color(red: 0.090, green: 0.127, blue: 0.23).opacity(0.81)
-    static let row = Color(red: 0.075, green: 0.135, blue: 0.215).opacity(0.80)
-    static let paneTop = Color(red: 0.165, green: 0.225, blue: 0.418).opacity(0.88)
-    static let paneMiddle = Color(red: 0.153, green: 0.156, blue: 0.32).opacity(0.825)
-    static let paneBottom = Color(red: 0.086, green: 0.142, blue: 0.235).opacity(0.79)
-    static let pane = LinearGradient(colors: [paneTop, paneMiddle, paneBottom], startPoint: .top, endPoint: .bottom)
-    static let hairline = Color.white.opacity(0.28)
-    static let popoverLight = Color(red: 0.16, green: 0.21, blue: 0.32).opacity(0.98)
-    static let popoverShade = Color(red: 0.09, green: 0.13, blue: 0.21).opacity(0.98)
-    static let popover = LinearGradient(colors: [popoverLight, popoverShade], startPoint: .topLeading, endPoint: .bottomTrailing)
-    static let surface = LinearGradient(colors: [light, shade], startPoint: .topLeading, endPoint: .bottomTrailing)
-    static let smokeHighlight = Color.white.opacity(0.13)
-    static let pearlShade = secondary.opacity(0.89)
-    static let smoke = LinearGradient(colors: [smokeHighlight, .white.opacity(0.045)], startPoint: .top, endPoint: .bottom)
-    static let pearl = LinearGradient(colors: [.white, pearlShade, .white.opacity(0.87)], startPoint: .top, endPoint: .bottom)
-}
+/// The Radar glass lives in MiniBoxCore so every window outside the main window can wear it (docs/DESIGN_SYSTEM.md §6.4).
+typealias RadarGlass = MiniBoxTheme.VetoGlass
 
 /// Standalone windows still use the opaque Obsidian layers.
 struct TickerHUDPalette {
@@ -1097,7 +1073,7 @@ struct TickerHUDPalette {
     }
 }
 
-private struct TickerQuickPostView: View {
+struct TickerQuickPostView: View {
     @Bindable var config: TickerConfigStore
     let onPost: (String, String, String, String, TickerPriority, String) -> Void
     let onCancel: () -> Void

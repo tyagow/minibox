@@ -2,7 +2,7 @@ import AppKit
 
 /// Frames use AppKit desktop coordinates. The origin of a display may be negative on either axis.
 public enum MiniBoxWindowLayout {
-    public static let cornerRadius: CGFloat = 16
+    public static let cornerRadius: CGFloat = MiniBoxTheme.GlassShell.windowRadius
 
     public static func grid(_ value: CGFloat) -> CGFloat { (value / 8).rounded() * 8 }
 

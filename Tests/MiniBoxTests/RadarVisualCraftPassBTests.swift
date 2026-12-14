@@ -195,7 +195,7 @@ struct RadarVisualCraftPassBTests {
     func unifiedModoLivreChrome() throws {
         #expect(TickerFluidChrome.headerHeight == 40)
         #expect(TickerFluidChrome.horizontalInset == 16)
-        #expect(TickerFluidChrome.cornerRadius == 16)
+        #expect(TickerFluidChrome.cornerRadius == MiniBoxTheme.GlassShell.windowRadius)
         let fluid = try Self.source("TickerFluidViews.swift")
         // "+N" is plain faint digits, without a coral capsule.
         #expect(!fluid.contains("TickerTheme.radar.opacity(0.22)"))

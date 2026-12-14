@@ -1,0 +1,136 @@
+import AppKit
+import SwiftUI
+
+// docs/DESIGN_SYSTEM.md §6.4: the one glass every window, panel, desk card and popover wears.
+// The main window is clear glass over the desktop; everything that floats on its own wears the Radar's deep navy glass,
+// so it reads the same over any wallpaper. Pure values and views only (R02).
+
+public extension MiniBoxTheme {
+    /// The Radar glass: deep navy panes and cards, white and pearl ink. Coral only for "precisa de você", mint for actions.
+    enum VetoGlass {
+        // Inks: white for titles, pearl for sentences, mist for metadata. All pass on the lightest pane stop.
+        public static let primary = Color.white
+        public static let secondarySRGB = SRGB(r: 0.90, g: 0.92, b: 0.98)
+        public static let secondary = secondarySRGB.color
+        public static let tertiary = MiniBoxTheaterGlass.stageMuted.color
+        public static let filtered = SRGB(r: 0.76, g: 0.82, b: 0.88).color
+        /// Warm accents of the Radar bar and lens buttons, and the mint of numbers that move.
+        public static let amber = SRGB(r: 1, g: 0.82, b: 0.55).color
+        public static let orange = SRGB(r: 1, g: 0.76, b: 0.49).color
+        public static let edge = SRGB(r: 1, g: 0.62, b: 0.28).color
+        public static let metric = GlassShell.send
+
+        // The window pane over a blur: three navy stops, top to bottom.
+        public static let paneTop = SRGB(r: 0.165, g: 0.225, b: 0.418).color.opacity(0.88)
+        public static let paneMiddle = SRGB(r: 0.153, g: 0.156, b: 0.32).color.opacity(0.825)
+        public static let paneBottom = SRGB(r: 0.086, g: 0.142, b: 0.235).color.opacity(0.79)
+        public static var pane: LinearGradient {
+            LinearGradient(colors: [paneTop, paneMiddle, paneBottom], startPoint: .top, endPoint: .bottom)
+        }
+
+        // Cards on the pane.
+        public static let light = SRGB(r: 0.17, g: 0.22, b: 0.34).color.opacity(0.89)
+        public static let shade = SRGB(r: 0.090, g: 0.127, b: 0.23).color.opacity(0.81)
+        public static let row = SRGB(r: 0.075, g: 0.135, b: 0.215).color.opacity(0.80)
+        public static var surface: LinearGradient {
+            LinearGradient(colors: [light, shade], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+
+        // Popovers: nearly opaque so nothing behind them tints the text.
+        public static let popoverLight = SRGB(r: 0.16, g: 0.21, b: 0.32).color.opacity(0.98)
+        public static let popoverShade = SRGB(r: 0.09, g: 0.13, b: 0.21).color.opacity(0.98)
+        public static var popover: LinearGradient {
+            LinearGradient(colors: [popoverLight, popoverShade], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+
+        /// Lines on the lighter navy glass: brighter than Obsidian's 7% on purpose.
+        public static let hairline = Color.white.opacity(0.28)
+        public static let smokeHighlight = Color.white.opacity(0.13)
+        public static var smoke: LinearGradient {
+            LinearGradient(colors: [smokeHighlight, .white.opacity(0.045)], startPoint: .top, endPoint: .bottom)
+        }
+        public static let pearlShade = secondary.opacity(0.89)
+        public static var pearl: LinearGradient {
+            LinearGradient(colors: [.white, pearlShade, .white.opacity(0.87)], startPoint: .top, endPoint: .bottom)
+        }
+    }
+}
+
+/// How the shell meets the window around it.
+public enum MiniBoxWindowShellCorners: Sendable {
+    /// A borderless panel or desk card: the shell draws the rounded glass, its rim and its clip.
+    case rounded
+    /// A titled AppKit window: AppKit rounds and rims the window, the shell only fills it.
+    case system
+}
+
+private struct MiniBoxWindowShellBlurKey: EnvironmentKey { static let defaultValue = true }
+
+public extension EnvironmentValues {
+    /// False only in offscreen previews: they cannot sample the desktop, so they draw an invented one behind the shell.
+    var miniboxShellNativeBlur: Bool {
+        get { self[MiniBoxWindowShellBlurKey.self] }
+        set { self[MiniBoxWindowShellBlurKey.self] = newValue }
+    }
+}
+
+/// The glass of every window outside the main window: the Radar's navy pane over a blur of the desktop,
+/// a lit top rim, `GlassShell.windowRadius` corners, and the glass environment so the views inside draw glass cards.
+/// With Reduce Transparency the pane is the opaque Radar stage.
+public struct MiniBoxWindowShell: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.miniboxShellNativeBlur) private var nativeBlur
+    @Environment(\.displayScale) private var displayScale
+    let corners: MiniBoxWindowShellCorners
+
+    public init(corners: MiniBoxWindowShellCorners = .rounded) { self.corners = corners }
+
+    public static var radius: CGFloat { MiniBoxTheme.GlassShell.windowRadius }
+
+    public func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: corners == .rounded ? Self.radius : 0, style: .continuous)
+        content
+            .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
+            .environment(\.miniboxIsGlassShell, true)
+            .background { backdrop.clipShape(shape) }
+            .clipShape(shape)
+            .overlay {
+                if corners == .rounded {
+                    shape.strokeBorder(MiniBoxTheme.GlassShell.specularRim, lineWidth: 1 / max(displayScale, 1))
+                        .opacity(0.55).allowsHitTesting(false)
+                }
+            }
+            .environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder private var backdrop: some View {
+        if opaque {
+            MiniBoxTheaterGlass.stage
+        } else {
+            ZStack {
+                if nativeBlur { VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow) }
+                MiniBoxTheme.VetoGlass.pane
+            }
+        }
+    }
+}
+
+public extension View {
+    /// The one window glass. Apply it to the root view of every NSWindow, NSPanel, FluidPanel and desk card.
+    func miniBoxWindowShell(_ corners: MiniBoxWindowShellCorners = .rounded) -> some View {
+        modifier(MiniBoxWindowShell(corners: corners))
+    }
+}
+
+/// AppKit side of the shell: a window that shows only the shell's glass.
+@MainActor
+public enum MiniBoxWindowShellHost {
+    /// Clears the window so the shell's rounded glass is its only surface. Titled windows get the dark appearance
+    /// so their title bar matches the pane.
+    public static func prepare(_ window: NSWindow) {
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.appearance = NSAppearance(named: .darkAqua)
+    }
+}
