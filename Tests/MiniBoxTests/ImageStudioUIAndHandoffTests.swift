@@ -371,6 +371,23 @@ struct ImageStudioVersionTests {
 @Suite("Image Studio · Engine edit flow")
 @MainActor
 struct ImageStudioEngineFlowTests {
+    @Test("A prompt without a capture creates the first editable image")
+    func createFromPrompt() async throws {
+        let ctx = StudioContext(env: ["GEMINI_API_KEY": "test-gemini"])
+        defer { ctx.tearDown() }
+        let output = StudioFixtures.png()
+        let transport = StudioMockTransport { request, _ in
+            (try StudioFixtures.geminiResponse(output), StudioMockTransport.ok(request.url))
+        }
+        let state = ctx.state(transport: transport)
+        state.selectedModelID = "gemini-2.5-flash-image"
+        let task = try #require(state.generateOrEdit(prompt: "Uma janela", session: nil))
+        await task.value
+        #expect(state.original?.imageData == output)
+        #expect(state.selectedVersion?.isOriginal == true)
+        #expect(!state.canCompare && !state.isComparingBeforeAfter)
+    }
+
     @Test("Gemini edit sends source + mask, appends v1, records a turn and clears progress")
     func geminiEdit() async throws {
         let ctx = StudioContext(env: ["GEMINI_API_KEY": "test-gemini"])
@@ -760,6 +777,10 @@ struct ImageStudioRenderTests {
             let folder = URL(fileURLWithPath: dir, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("image-studio-ad-1440x900.png"))
+            let emptyView = ChatImageStudioView(state: ctx.state(), session: nil, drawer: AnyView(Color.clear))
+                .frame(width: size.width, height: size.height)
+            let empty = try await Self.render(emptyView, size: size)
+            try empty.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("image-studio-empty.png"))
             // The same Studio with the Chat / HTML drawer open, and a narrow window without branches.
             state.isChatDrawerOpen = true
             state.isMaskBrushActive = false

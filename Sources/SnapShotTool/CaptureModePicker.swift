@@ -78,7 +78,7 @@ public struct CaptureModePicker: View {
         } label: {
             HStack(spacing: metrics.space(compact ? 5 : 6)) {
                 Image(systemName: mode.symbolName)
-                    .font(metrics.font(compact ? 11.5 : 12.5, weight: isSelected ? .semibold : .medium))
+                    .font(metrics.font(compact ? 11.5 : 12.5, weight: .medium))
                     .foregroundStyle(isSelected ? Palette.accentBlue : (isHovered ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted))
 
                 Text(mode.title)

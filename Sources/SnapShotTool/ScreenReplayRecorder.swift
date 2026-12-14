@@ -10,9 +10,10 @@ final class ScreenReplayRecorder {
                failed: @escaping @Sendable (Error) -> Void) async throws -> [ReplayDisplay] {
         guard CGPreflightScreenCaptureAccess() else { throw ReplayError.permission }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        let excluded = content.applications.filter {
-            $0.processID == ProcessInfo.processInfo.processIdentifier || $0.bundleIdentifier == Bundle.main.bundleIdentifier
-                || blocked.blocks($0.bundleIdentifier)
+        guard !halted else { throw CancellationError() }
+        // New processes are invisible until the launch notification refreshes this list.
+        let included = content.applications.filter {
+            ReplayPrivacyGuard.canRecord($0.bundleIdentifier, pid: $0.processID, blocked: blocked)
         }
         let generation = await store.generation
         for source in content.displays where CGDisplayIsActive(source.displayID) != 0 {
@@ -24,7 +25,7 @@ final class ScreenReplayRecorder {
             let folder = try await store.prepare(display.id)
             guard !halted else { throw CancellationError() }
             let pipeline = ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: generation, failed: failed)
-            let filter = SCContentFilter(display: source, excludingApplications: excluded, exceptingWindows: [])
+            let filter = SCContentFilter(display: source, including: included, exceptingWindows: [])
             let config = SCStreamConfiguration()
             config.width = size.width
             config.height = size.height
@@ -53,12 +54,16 @@ final class ScreenReplayRecorder {
         halt()
         for (stream, pipeline) in streams {
             try? await stream.stopCapture()
+            try? stream.removeStreamOutput(pipeline, type: .screen)
             try? await pipeline.seal()
         }
         streams.removeAll()
     }
 
     func sealCurrentSegments() async throws {
-        for (_, pipeline) in streams { try await pipeline.seal() }
+        for (_, pipeline) in streams {
+            guard !halted else { return }
+            try await pipeline.seal()
+        }
     }
 }

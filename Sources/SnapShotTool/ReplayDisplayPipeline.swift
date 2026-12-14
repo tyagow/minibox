@@ -1,7 +1,8 @@
 @preconcurrency import ScreenCaptureKit
 import Foundation
+import os
 
-// ScreenCaptureKit delivers frames on queue. All mutable state, including rotation, stays there.
+// Only the stop timestamp crosses queues. The stream queue owns the writer and rotation.
 final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "minibox.snapshot.replay.video", qos: .utility)
     let display: ReplayDisplay
@@ -11,7 +12,8 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
     private let failed: @Sendable (Error) -> Void
     private var writer: ReplaySegmentWriter?
     private var pending: Task<Void, Error>?
-    private var stopped = false
+    private let haltedAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
+    private var stopped: Bool { haltedAt.withLock { $0 != nil } }
 
     init(display: ReplayDisplay, folder: URL, store: ReplayRingBufferStore, generation: Int,
          failed: @escaping @Sendable (Error) -> Void) {
@@ -42,7 +44,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
             }
             try writer?.append(image, pts: sample.presentationTimeStamp)
         } catch {
-            stopped = true
+            halt()
             writer = nil
             failed(error)
         }
@@ -51,7 +53,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
     private func rotate() {
         guard let current = writer else { return }
         writer = nil
-        let end = Date()
+        let end = max(current.start, haltedAt.withLock { $0 } ?? Date())
         pending = Task { [pending, store, display, generation, failed] in
             do {
                 try await pending?.value
@@ -67,7 +69,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     func halt() {
-        queue.async { [self] in stopped = true }
+        haltedAt.withLock { if $0 == nil { $0 = Date() } }
     }
 
     func seal() async throws {

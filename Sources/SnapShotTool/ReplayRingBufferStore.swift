@@ -8,6 +8,7 @@ actor ReplayRingBufferStore {
     private var minutes: Int
     private(set) var generation = 0
     private(set) var bytesOnDisk: Int64 = 0
+    private(set) var indexRevision = 0
 
     init(baseURL: URL = cache, retentionMinutes: Int = 5) {
         self.baseURL = baseURL
@@ -35,7 +36,8 @@ actor ReplayRingBufferStore {
                 let hasVideo = url.lastPathComponent.hasSuffix(".partial.mov") ? false :
                     await Self.hasVideoTrack(at: url)
                 guard epoch == generation else { return }
-                guard hasVideo, parts.count == 3, let id = UUID(uuidString: String(parts[0])),
+                let identifier = parts.first.map { $0.hasPrefix("filtered-") ? $0.dropFirst("filtered-".count) : $0 }
+                guard hasVideo, parts.count == 3, let identifier, let id = UUID(uuidString: String(identifier)),
                       let start = Double(parts[1]), let end = Double(parts[2]), start.isFinite, end.isFinite, end >= start,
                       let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
                     try files.removeItem(at: url)
@@ -55,11 +57,15 @@ actor ReplayRingBufferStore {
     }
 
     private func insert(_ segment: ReplaySegment) {
+        indexRevision += 1
         index.append(segment)
         bytesOnDisk += segment.bytes
     }
 
-    func segments() -> [ReplaySegment] { index.sorted { $0.start < $1.start } }
+    // Earlier recordings used a mutable exclusion list. Age them out normally, but never preview them.
+    func segments() -> [ReplaySegment] {
+        index.filter { $0.url.lastPathComponent.hasPrefix("filtered-") }.sorted { $0.start < $1.start }
+    }
 
     func publish(tempURL: URL, displayID: String, start: Date, end: Date, generation: Int) throws {
         guard generation == self.generation else {
@@ -67,7 +73,7 @@ actor ReplayRingBufferStore {
             return
         }
         let id = UUID()
-        let url = try prepare(displayID).appendingPathComponent("\(id)_\(start.timeIntervalSince1970)_\(end.timeIntervalSince1970).mov")
+        let url = try prepare(displayID).appendingPathComponent("filtered-\(id)_\(start.timeIntervalSince1970)_\(end.timeIntervalSince1970).mov")
         try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
         let size = try tempURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         try files.moveItem(at: tempURL, to: url)
@@ -80,6 +86,7 @@ actor ReplayRingBufferStore {
         let cutoff = now.addingTimeInterval(-Double(minutes * 60))
         for i in index.indices.reversed() where index[i].end <= cutoff {
             if files.fileExists(atPath: index[i].url.path) { try files.removeItem(at: index[i].url) }
+            indexRevision += 1
             bytesOnDisk -= index.remove(at: i).bytes
         }
     }
@@ -87,6 +94,7 @@ actor ReplayRingBufferStore {
     func clear() throws {
         generation += 1
         if files.fileExists(atPath: baseURL.path) { try files.removeItem(at: baseURL) }
+        indexRevision += 1
         index.removeAll()
         bytesOnDisk = 0
     }

@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import VideoToolbox
 import os
 
@@ -49,6 +49,7 @@ final class ReplaySegmentWriter: @unchecked Sendable {
 
     deinit {
         VTCompressionSessionInvalidate(session)
+        if writer.status == .writing { writer.cancelWriting() }
         if writer.status != .completed { try? FileManager.default.removeItem(at: url) }
     }
 

@@ -11,6 +11,8 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
     private var sourceAppNameAtCapture: String?
     private var isActive: Bool = false
     private var sessionGeneration = 0
+    private var windowLookup: Task<Void, Never>?
+    private var windowCapture: Task<Void, Never>?
 
     public var onCaptureCompleted: (@MainActor (CGImage) -> Void)?
     public var playSoundOnCopy: Bool = true
@@ -60,15 +62,14 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
 
     /// Re-opens an existing saved image in the Flameshot annotation canvas so you can add more markup.
     public func beginAnnotating(existingImage: CGImage) {
-        if isActive {
-            dismissAll()
-        }
         let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens.first,
-              let displayID = screen.displayID else {
-            return
-        }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        annotate(existingImage, on: screen)
+    }
 
+    private func annotate(_ existingImage: CGImage, on screen: NSScreen) {
+        guard let displayID = screen.displayID else { return }
+        if isActive { dismissAll() }
         isActive = true
         let screenFrame = screen.frame
         let scale = screen.backingScaleFactor
@@ -127,6 +128,10 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
 
     public func dismissAll() {
         sessionGeneration += 1
+        windowLookup?.cancel()
+        windowLookup = nil
+        windowCapture?.cancel()
+        windowCapture = nil
         for canvas in canvases { canvas.teardown() }
         for panel in panels {
             panel.orderOut(nil)
@@ -164,6 +169,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
             panel.isMovable = false
             panel.isMovableByWindowBackground = false
             panel.ignoresMouseEvents = false
+            panel.acceptsMouseMovedEvents = true
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             panel.setFrame(screenFrame, display: true)
@@ -178,11 +184,11 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
                 canvas.selectionRect = initialSelection
             }
             canvas.delegate = self
+            panel.contentView = canvas
             if isMouseScreen {
                 canvas.hasPointer = true
                 canvas.currentMousePoint = canvas.convert(panel.convertPoint(fromScreen: mouseLocation), from: nil)
             }
-            panel.contentView = canvas
 
             panels.append(panel)
             canvases.append(canvas)
@@ -192,6 +198,8 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
                 targetPanel = panel
             }
         }
+
+        if initialSelection == nil { applyMode(SnapShotCaptureMode.loadSaved()) }
 
         // The panel takes the keyboard without making MiniBox the active app. An active MiniBox sends the user to the
         // desktop of its other windows, and the app below loses its place in front.
@@ -204,6 +212,49 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
 
     // MARK: - CaptureCanvasDelegate
 
+    public func canvas(_ canvas: CaptureCanvasView, didChoose mode: SnapShotCaptureMode) {
+        mode.save()
+        applyMode(mode)
+        canvas.window?.makeFirstResponder(canvas)
+    }
+
+    private func applyMode(_ mode: SnapShotCaptureMode) {
+        windowCapture?.cancel()
+        windowLookup?.cancel()
+        for canvas in canvases { canvas.setCaptureMode(mode) }
+        guard mode == .window else { return }
+        windowLookup = Task { [weak self] in
+            do {
+                let windows = try await CaptureWindowResolver.fetchShareableWindows(excludingPID: ProcessInfo.processInfo.processIdentifier)
+                guard !Task.isCancelled, let self else { return }
+                for canvas in self.canvases { canvas.windowCandidates = windows }
+            } catch {
+                guard !Task.isCancelled else { return }
+                ToastHUD.shared.show(title: "Não consegui listar as janelas", subtitle: error.localizedDescription,
+                                     symbolName: "macwindow", accent: .orange)
+            }
+        }
+    }
+
+    public func canvas(_ canvas: CaptureCanvasView, didClickWindowAt point: CGPoint) {
+        windowCapture?.cancel()
+        windowCapture = Task { [weak self, weak canvas, windowLookup] in
+            await windowLookup?.value
+            guard !Task.isCancelled, let canvas, let candidate = canvas.windowCandidate(at: point) else { return }
+            do {
+                let image = try await CaptureWindowResolver.captureWindow(windowID: candidate.windowID)
+                guard !Task.isCancelled, let self else { return }
+                self.sourceAppNameAtCapture = candidate.appName
+                self.annotate(image, on: canvas.capturedDisplay.screen)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                ToastHUD.shared.show(title: "Não consegui capturar a janela", subtitle: error.localizedDescription,
+                                     symbolName: "macwindow", accent: .orange)
+                self.applyMode(.window)
+            }
+        }
+    }
+
     /// The keyboard follows the pointer to another monitor until one of them has a selection.
     public func canvasDidReceivePointer(_ canvas: CaptureCanvasView) {
         guard let window = canvas.window, !window.isKeyWindow, !canvases.contains(where: { $0.selectionRect != nil }) else { return }
@@ -214,6 +265,7 @@ public final class CaptureOverlayController: CaptureCanvasDelegate {
 
     @discardableResult
     public func canvasDidActivateSelection(_ canvas: CaptureCanvasView, stitchPreserveOthers: Bool) -> Bool {
+        windowCapture?.cancel()
         if stitchPreserveOthers {
             for other in canvases where other !== canvas {
                 if let seg = other.captureCurrentStitchSegment() {

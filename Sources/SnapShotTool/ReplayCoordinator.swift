@@ -13,14 +13,16 @@ public final class ReplayCoordinator {
     private let store = ReplayRingBufferStore()
     private var recorder: ScreenReplayRecorder?
     private var startup: Task<Void, Error>?
-    private var transition: Task<Void, Never>?
-    private var revision = 0
+    private var transition: Task<Void, Error>?
+    private var maintenance: Task<Void, Never>?
+    private(set) var revision = 0
+    private(set) var indexRevision = 0
     private var paused: String?
 
     private init() {}
 
     public func bootstrap() {
-        guard startup == nil, !ReplayPrivacyGuard.suppressed else { return }
+        guard maintenance == nil, !ReplayPrivacyGuard.suppressed else { return }
         privacy.blockedBundleIDs = settings.blockedBundleIDs
         privacy.changed = { [weak self] name in self?.handle(name) }
         privacy.observe()
@@ -30,10 +32,11 @@ public final class ReplayCoordinator {
             bytesOnDisk = await store.bytesOnDisk
         }
         restart()
-        Task {
+        maintenance = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                if settings.enabled || bytesOnDisk > 0 { await trim() }
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard let self else { return }
+                if self.settings.enabled || self.bytesOnDisk > 0 { await self.trim() }
             }
         }
     }
@@ -44,21 +47,27 @@ public final class ReplayCoordinator {
         self.settings = settings
         settings.save(to: .standard)
         privacy.blockedBundleIDs = settings.blockedBundleIDs
-        if startup == nil { bootstrap(); return }
+        if maintenance == nil { bootstrap(); return }
         if old.minutes != settings.minutes { Task { await trim() } }
         if case .failed = state { restart() }
         else if old.enabled != settings.enabled || old.blockedBundleIDs != settings.blockedBundleIDs { restart() }
     }
 
     private func trim() async {
+        let token = revision
         do {
             try await store.evict(retentionMinutes: settings.minutes)
             bytesOnDisk = await store.bytesOnDisk
-        } catch { restart(failure: error.localizedDescription) }
+            indexRevision = await store.indexRevision
+        } catch {
+            if token == revision { restart(failure: error.localizedDescription) }
+        }
     }
 
     private func handle(_ name: Notification.Name) {
         if name == NSApplication.willTerminateNotification {
+            revision += 1
+            maintenance?.cancel()
             recorder?.halt()
             // Termination does not wait for a main-actor Task.
             if settings.wipeOnQuit {
@@ -73,8 +82,7 @@ public final class ReplayCoordinator {
         }
         let sleep = name == NSWorkspace.willSleepNotification || name == NSWorkspace.screensDidSleepNotification
         if sleep && settings.wipeOnSleep {
-            recorder?.halt()
-            Task { try? await clear() }
+            restart(wipe: true)
         } else if settings.enabled && (privacy.pauseReason != paused || name == NSApplication.didChangeScreenParametersNotification
                                       || name == NSWorkspace.didLaunchApplicationNotification) {
             restart()
@@ -82,19 +90,31 @@ public final class ReplayCoordinator {
     }
 
     // Stop accepting frames immediately. Serialize asynchronous stop/start across rapid privacy changes.
-    private func restart(failure: String? = nil) {
+    @discardableResult
+    private func restart(failure: String? = nil, wipe: Bool = false) -> Task<Void, Error> {
         revision += 1
         let token = revision
         recorder?.halt()
         paused = privacy.pauseReason
         state = settings.enabled ? .starting : .off
-        transition = Task { [self, transition] in
-            await transition?.value
-            guard token == revision else { return }
+        displays = []
+        let next = Task<Void, Error> { [self, transition] in
+            _ = try? await transition?.value
+            // A later wake, settings edit or display change must not skip an outstanding wipe.
+            guard wipe || token == revision else { return }
             await recorder?.stop()
             recorder = nil
+            if wipe {
+                _ = try? await startup?.value
+                do {
+                    try await store.clear()
+                    startup = nil
+                } catch {
+                    if token == revision { state = .failed(error.localizedDescription) }
+                    throw error
+                }
+            }
             bytesOnDisk = await store.bytesOnDisk
-            displays = []
             do {
                 try await startup?.value
                 guard token == revision else { return }
@@ -120,18 +140,13 @@ public final class ReplayCoordinator {
                 if token == revision { state = .failed(error.localizedDescription) }
             }
         }
+        transition = next
+        return next
     }
 
     public func clear() async throws {
         guard !ReplayPrivacyGuard.suppressed else { return }
-        recorder?.halt()
-        do { try await store.clear() }
-        catch {
-            restart(failure: error.localizedDescription)
-            throw error
-        }
-        bytesOnDisk = 0
-        restart()
+        try await restart(wipe: true).value
     }
 
     public func segments(for displayID: String) async -> [ReplaySegment] {
@@ -146,5 +161,6 @@ public final class ReplayCoordinator {
     public func sealCurrentSegments() async throws {
         try await recorder?.sealCurrentSegments()
         bytesOnDisk = await store.bytesOnDisk
+        indexRevision = await store.indexRevision
     }
 }

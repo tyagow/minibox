@@ -15,7 +15,7 @@ public struct ImageStudioVersion: Identifiable, Equatable, Sendable {
     public let label: String
     public let prompt: String?
     public let modelDisplayName: String
-    /// Nil for the original picture, which no engine made.
+    /// Nil for an imported picture.
     public let provider: MiniBoxImageProvider?
     public let createdAt: Date
     public let parentVersionID: UUID?
@@ -312,6 +312,29 @@ public final class ChatImageStudioState {
         progressMessage = nil
     }
 
+    func openLatestCapture() async {
+        dismissError()
+        let result = await MiniBoxMCPRegistry.shared.invoke(name: "snapshot_latest", arguments: ["limit": 1])
+        guard selectedVersion == nil, !isGenerating else { return }
+        guard let result, !result.isError,
+              let rows = MiniBoxMCPRegistry.decodeArguments(result.text)["screenshots"] as? [[String: Any]],
+              let path = rows.first?["path"] as? String else {
+            lastError = "Nenhuma captura salva. Use ⌘⇧X ou escolha uma imagem."
+            return
+        }
+        openImage(at: URL(fileURLWithPath: path))
+    }
+
+    func openImage(at url: URL) {
+        dismissError()
+        guard let image = NSImage(contentsOf: url), let data = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: data), let png = bitmap.representation(using: .png, properties: [:]) else {
+            lastError = "Não foi possível abrir essa imagem."
+            return
+        }
+        load(imageData: png, sourceLabel: url.lastPathComponent)
+    }
+
     public func select(_ id: UUID) {
         guard versions.contains(where: { $0.id == id }) else { return }
         selectedVersionID = id
@@ -325,11 +348,11 @@ public final class ChatImageStudioState {
         imageData: Data,
         prompt: String,
         model: MiniBoxImageModel,
-        parentID: UUID
+        parentID: UUID?
     ) -> ImageStudioVersion {
         let version = ImageStudioVersion(
             imageData: imageData,
-            label: "v\(versions.count)",
+            label: parentID == nil ? "Original" : "v\(versions.count)",
             prompt: prompt,
             modelDisplayName: model.displayName,
             provider: model.provider,
@@ -338,7 +361,8 @@ public final class ChatImageStudioState {
         versions.append(version)
         selectedVersionID = version.id
         compareVersionID = parentID
-        isComparingBeforeAfter = true
+        isComparingBeforeAfter = parentID != nil
+        if parentID == nil { sourceLabel = ImageStudioCatalog.dialName(model) }
         splitPosition = 0.5
         return version
     }
@@ -454,12 +478,14 @@ public final class ChatImageStudioState {
             lastError = MiniBoxImageGenerationError.emptyPrompt.errorDescription
             return nil
         }
-        guard let base = selectedVersion else { return nil }
+        let base = selectedVersion
         cancel()
 
         let model = selectedModel
+        let reference = base.map { MiniBoxImageReference(data: $0.imageData,
+                                                        mimeType: MiniBoxImageGenerationEngine.detectImageMimeType($0.imageData)) }
         let mask: Data? = model.supportsMask && hasMask
-            ? Self.pixelSize(of: base.imageData).flatMap { renderMaskPNGData(size: $0) }
+            ? base.flatMap { Self.pixelSize(of: $0.imageData) }.flatMap { renderMaskPNGData(size: $0) }
             : nil
         let directed = enrichedPrompt(text)
         let request = MiniBoxImageEditRequest(
@@ -467,12 +493,11 @@ public final class ChatImageStudioState {
             model: model,
             aspectRatio: aspectRatio,
             resolution: model.maxResolution == .ultra4K ? resolution : min(resolution, model.maxResolution),
-            sourceImageData: model.supportsEdit ? base.imageData : nil,
-            sourceImageMimeType: model.supportsEdit ? MiniBoxImageGenerationEngine.detectImageMimeType(base.imageData) : nil,
+            sourceImageData: model.supportsEdit ? base?.imageData : nil,
+            sourceImageMimeType: model.supportsEdit ? reference?.mimeType : nil,
             maskImageData: mask,
             maskImageMimeType: mask == nil ? nil : "image/png",
-            referenceImages: model.supportsEdit ? [] : [MiniBoxImageReference(data: base.imageData,
-                                                                              mimeType: MiniBoxImageGenerationEngine.detectImageMimeType(base.imageData))]
+            referenceImages: model.supportsEdit ? [] : [reference].compactMap { $0 }
         )
 
         jobToken &+= 1
@@ -483,7 +508,7 @@ public final class ChatImageStudioState {
         progressMessage = "Enviando para \(model.provider.shortName)…"
         prompt = ""
         let engine = self.engine
-        let parentID = base.id
+        let parentID = base?.id
 
         let onProgress: @Sendable (MiniBoxImageProgress) -> Void = { [weak self] progress in
             Task { @MainActor in
@@ -689,7 +714,7 @@ struct ImageStudioSpatialLayout: Equatable {
     var branches: [CGRect]
 
     /// Room kept free for the floating header, the capsule and the dial.
-    static let insets = (top: CGFloat(62), bottom: CGFloat(112), leading: CGFloat(28), trailing: CGFloat(150))
+    static let insets = (top: CGFloat(94), bottom: CGFloat(112), leading: CGFloat(28), trailing: CGFloat(150))
 
     /// Branches show only when the canvas has room for them next to the hero.
     static let minimumBranchWidth: CGFloat = 1040
@@ -706,7 +731,7 @@ struct ImageStudioSpatialLayout: Equatable {
             return ImageStudioSpatialLayout(hero: fit(aspect, in: box), branches: [])
         }
         let spaced = CGRect(x: box.minX, y: box.minY, width: max(1, canvas.width - insets.leading - dialReserve), height: box.height)
-        let heroBox = CGRect(x: spaced.minX, y: spaced.minY, width: (spaced.width * 0.58).rounded(), height: spaced.height)
+        let heroBox = CGRect(x: spaced.minX, y: spaced.minY, width: (spaced.width * 0.68).rounded(), height: spaced.height)
         let hero = fit(aspect, in: heroBox.insetBy(dx: 12, dy: 18))
         let lane = CGRect(x: heroBox.maxX + 56, y: spaced.minY, width: max(1, spaced.maxX - heroBox.maxX - 56), height: spaced.height)
         let count = CGFloat(branchAspects.count)
@@ -766,7 +791,13 @@ struct ChatImageStudioView: View {
             let canvas = CGSize(width: proxy.size.width - drawerWidth, height: proxy.size.height)
             HStack(spacing: 0) {
                 ZStack {
-                    ImageStudioSpatialStage(state: state, canvas: canvas)
+                    RadialGradient(colors: [Darkroom.violet.opacity(0.065), Darkroom.oled],
+                                   center: .center, startRadius: 0, endRadius: max(canvas.width, canvas.height) * 0.56)
+                    if state.selectedVersion == nil {
+                        createStage.padding(.trailing, canvas.width >= 760 ? 120 : 0)
+                    } else {
+                        ImageStudioSpatialStage(state: state, canvas: canvas)
+                    }
                     overlays(canvas)
                 }
                 .frame(width: canvas.width, height: canvas.height)
@@ -795,17 +826,19 @@ struct ChatImageStudioView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 14).padding(.leading, 16)
 
-            HStack {
-                Spacer(minLength: 0)
-                ImageStudioCinemaDial(state: state, onConfigure: onConfigure)
+            if state.selectedVersion != nil || canvas.width >= 760 {
+                HStack {
+                    Spacer(minLength: 0)
+                    ImageStudioCinemaDial(state: state, onConfigure: onConfigure)
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, 40)
             }
-            .padding(.trailing, 16)
-            .padding(.bottom, 40)
 
             VStack {
                 Spacer(minLength: 0)
                 HStack(alignment: .bottom, spacing: 0) {
-                    if canvas.width >= 760 {
+                    if canvas.width >= 760, state.selectedVersion != nil {
                         ImageStudioContactSheet(state: state).padding(.leading, 16)
                     }
                     Spacer(minLength: 0)
@@ -819,7 +852,7 @@ struct ChatImageStudioView: View {
                 else if let error = state.lastError { errorPill(error).transition(.opacity) }
                 if state.isMaskBrushActive { brushRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
                 if showsPresets { presetRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
-                capsule.frame(maxWidth: min(700, canvas.width - (canvas.width >= 760 ? 2 * 236 : 32)))
+                capsule.frame(maxWidth: min(700, canvas.width - (canvas.width >= 760 && state.selectedVersion != nil ? 2 * 236 : 32)))
             }
             .padding(.bottom, 18)
         }
@@ -827,33 +860,58 @@ struct ChatImageStudioView: View {
 
     // MARK: Floating header
 
-    private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            headerRow(titled: true)
-            headerRow(titled: false)
+    private var createStage: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "photo.badge.plus")
+                .font(.system(size: 40, weight: .light)).foregroundStyle(Darkroom.violet)
+                .shadow(color: Darkroom.violet.opacity(0.48), radius: 24)
+            Text("Crie uma imagem").font(.system(size: 26, weight: .medium)).foregroundStyle(Darkroom.ink)
+            Text("Descreva sua ideia abaixo ou comece com uma foto.")
+                .font(.system(size: 14)).foregroundStyle(Darkroom.muted)
+            HStack(spacing: 10) {
+                Button { Task { await state.openLatestCapture() } } label: {
+                    Label("Última captura", systemImage: "viewfinder").padding(.horizontal, 14).frame(height: 36)
+                        .darkGlass(Capsule())
+                }
+                Button {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.image]
+                    panel.canChooseDirectories = false
+                    if panel.runModal() == .OK, let url = panel.url { state.openImage(at: url) }
+                } label: {
+                    Label("Escolher imagem", systemImage: "folder").padding(.horizontal, 14).frame(height: 36)
+                        .darkGlass(Capsule())
+                }
+            }
+            .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Darkroom.ink)
+            .padding(.top, 10).disabled(state.isGenerating)
         }
+        .multilineTextAlignment(.center)
+        .padding(.bottom, 44)
+        .onAppear { promptFocused = true }
     }
 
-    private func headerRow(titled: Bool) -> some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "wand.and.stars").font(.system(size: 11, weight: .semibold)).foregroundStyle(Darkroom.violet)
-                Text(state.sourceLabel).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Darkroom.muted)
-                    .lineLimit(1).frame(maxWidth: 170, alignment: .leading)
+    private var header: some View {
+        HStack(spacing: 2) {
+            if state.selectedVersion != nil {
+                zoomPill
+                separator
+                StudioGhostPill("doc.on.doc", help: "Copiar a imagem") { state.copyCurrentToClipboard() }
+                StudioGhostPill("square.and.arrow.down", help: "Salvar PNG") { state.saveCurrentPNG() }
+                StudioGhostPill("pin", help: "Fixar na tela") { state.pinCurrentToScreen() }
+                StudioGhostPill("dot.radiowaves.left.and.right", help: "Mandar ao Radar") { state.sendCurrentToRadar() }
+                separator
             }
-            .fixedSize()
-            .padding(.trailing, 4)
-            StudioGhostPill("rectangle.split.2x1", title: "Antes / Depois", help: "Antes / Depois: comparar com a versão anterior",
-                            isOn: state.isComparingBeforeAfter, isDisabled: !state.canCompare) { state.isComparingBeforeAfter.toggle() }
-            zoomPill
-            StudioGhostPill("doc.on.doc", title: titled ? "Copiar" : nil, help: "Copiar a imagem") { state.copyCurrentToClipboard() }
-            StudioGhostPill("square.and.arrow.down", title: titled ? "Salvar" : nil, help: "Salvar PNG") { state.saveCurrentPNG() }
-            StudioGhostPill("pin", title: titled ? "Pin" : nil, help: "Fixar na tela") { state.pinCurrentToScreen() }
-            StudioGhostPill("dot.radiowaves.left.and.right", title: titled ? "Radar" : nil, help: "Mandar ao Radar") { state.sendCurrentToRadar() }
             StudioGhostPill("bubble.left.and.text.bubble.right", title: "Chat / HTML", help: "Abrir a conversa e o HTML ao lado",
                             isOn: state.isChatDrawerOpen, isDisabled: drawer == nil) { state.isChatDrawerOpen.toggle() }
-            StudioGhostPill("xmark", title: "Fechar", help: "Fechar o Estúdio e voltar só para a conversa", action: onClose)
+            StudioGhostPill("xmark", help: "Fechar o Estúdio", action: onClose)
         }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .darkGlass(Capsule(), opacity: 0.74)
+    }
+
+    private var separator: some View {
+        Rectangle().fill(Color.white.opacity(0.13)).frame(width: 1, height: 14).padding(.horizontal, 4)
     }
 
     private var zoomPill: some View {
@@ -872,8 +930,6 @@ struct ChatImageStudioView: View {
         .font(.system(size: 10, weight: .bold))
         .foregroundStyle(Darkroom.muted)
         .padding(.horizontal, 3)
-        .background(Darkroom.ghost, in: Capsule())
-        .overlay(Capsule().strokeBorder(Darkroom.line, lineWidth: 0.75))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom \(Int((state.zoom * 100).rounded()))%")
     }
@@ -892,9 +948,11 @@ struct ChatImageStudioView: View {
                 .padding(.horizontal, 12).frame(height: 34)
                 .background(Color.white.opacity(0.045), in: Capsule())
                 .overlay(Capsule().strokeBorder(promptFocused ? Darkroom.violet.opacity(0.5) : Darkroom.line, lineWidth: 0.75))
-            CapsuleIconButton(symbol: state.isMaskBrushActive ? "paintbrush.pointed.fill" : "paintbrush.pointed",
-                              help: "Máscara: pintar a área que a IA pode mudar", color: Darkroom.coral, isOn: state.isMaskBrushActive) {
-                state.isMaskBrushActive.toggle()
+            if state.selectedVersion != nil {
+                CapsuleIconButton(symbol: state.isMaskBrushActive ? "paintbrush.pointed.fill" : "paintbrush.pointed",
+                                  help: "Máscara: pintar a área que a IA pode mudar", color: Darkroom.coral, isOn: state.isMaskBrushActive) {
+                    state.isMaskBrushActive.toggle()
+                }
             }
             ratioPill
             CapsuleIconButton(symbol: "sparkles", help: "Atalhos criativos", color: Darkroom.violet, isOn: showsPresets) {
@@ -997,6 +1055,7 @@ struct ChatImageStudioView: View {
     }
 
     private var promptPlaceholder: String {
+        if state.selectedVersion == nil { return "Descreva a imagem que você quer criar…" }
         if state.hasMask { return "Diga o que muda na área pintada" }
         if state.isMaskBrushActive { return "Pinte a área e diga o que muda" }
         return "Iluminação de cinema 85mm, fundo urbano chuvoso…"
@@ -1094,17 +1153,16 @@ struct ImageStudioSpatialStage: View {
             branchAspects: branchImages.map { $0.map(Self.aspect) ?? 1.6 }
         )
         return ZStack(alignment: .topLeading) {
-            Darkroom.oled
             if let selected {
                 // Ambient halo: the left and right colors of the picture, glowing softly behind it.
                 let tones = Self.ambientTones(selected.imageData)
                 ForEach(0..<2, id: \.self) { side in
                     // The gradient reaches zero inside its square, so no edge shows; the scale makes it an ellipse.
                     Rectangle()
-                        .fill(RadialGradient(colors: [tones[side].opacity(0.5), tones[side].opacity(0.18), tones[side].opacity(0)],
-                                             center: .center, startRadius: 0, endRadius: layout.hero.width * 0.5))
+                        .fill(RadialGradient(colors: [tones[side].opacity(0.46), tones[side].opacity(0.24), tones[side].opacity(0)],
+                                             center: .center, startRadius: 0, endRadius: layout.hero.width * 0.54))
                         .frame(width: layout.hero.width * 1.1, height: layout.hero.width * 1.1)
-                        .scaleEffect(x: 1, y: 0.78)
+                        .scaleEffect(x: 1, y: layout.hero.height * 1.65 / max(1, layout.hero.width))
                         .position(x: layout.hero.minX + layout.hero.width * (side == 0 ? 0.22 : 0.78), y: layout.hero.midY)
                         .allowsHitTesting(false)
                 }
@@ -1176,6 +1234,7 @@ struct ImageStudioSpatialStage: View {
 /// The hero picture: zoom, the before/after curtain and the glowing coral mask brush.
 struct ImageStudioHero: View {
     @Bindable var state: ChatImageStudioState
+    @State private var imageOriginX: CGFloat = 0
     let image: NSImage?
     let size: CGSize
 
@@ -1183,14 +1242,25 @@ struct ImageStudioHero: View {
         let shown = CGSize(width: size.width * state.zoom, height: size.height * state.zoom)
         ScrollView([.horizontal, .vertical], showsIndicators: state.zoom > 1) {
             ImageStudioStage(state: state, image: image, size: shown)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("studioHero")).minX } action: { imageOriginX = $0 }
                 .frame(minWidth: size.width, minHeight: size.height)
         }
+        .coordinateSpace(name: "studioHero")
         .scrollDisabled(state.zoom <= 1 || state.isMaskBrushActive)
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.7), radius: 30, y: 14)
         .overlay(alignment: .topLeading) { labels }
+        .overlay(alignment: .top) {
+            if state.canCompare {
+                let x = state.isComparingBeforeAfter ? imageOriginX + shown.width * state.splitPosition : size.width / 2
+                StudioGhostPill("rectangle.split.2x1", title: "Antes / Depois", help: "Comparar com a versão anterior",
+                                isOn: state.isComparingBeforeAfter) { state.isComparingBeforeAfter.toggle() }
+                    .darkGlass(Capsule())
+                    .offset(x: max(40, min(size.width - 40, x)) - size.width / 2, y: -38)
+            }
+        }
     }
 
     @ViewBuilder private var labels: some View {
@@ -1705,9 +1775,8 @@ private struct StudioGhostPill: View {
             .fixedSize()
             .foregroundStyle(isOn || isHovering ? Darkroom.ink : Darkroom.muted)
             .padding(.horizontal, title == nil ? 0 : 10)
-            .frame(minWidth: 28, minHeight: 26)
-            .background(isOn ? Color.white.opacity(0.13) : isHovering ? Darkroom.ghostHover : Darkroom.ghost, in: Capsule())
-            .overlay(Capsule().strokeBorder(isOn ? AnyShapeStyle(Darkroom.rim) : AnyShapeStyle(Darkroom.line), lineWidth: 0.75))
+            .frame(minWidth: 28, minHeight: 28)
+            .background(isOn ? Color.white.opacity(0.10) : isHovering ? Darkroom.ghostHover : Color.clear, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

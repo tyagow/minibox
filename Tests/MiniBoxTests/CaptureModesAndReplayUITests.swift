@@ -351,6 +351,22 @@ struct CaptureModesAndReplayUITests {
         let movieURL = tempDir.appendingPathComponent("synthetic_replay.mov")
         try await Self.writeSyntheticTwoFrameMovie(to: movieURL, width: 1280, height: 720)
 
+        // A legacy movie can still be on disk during retention. Only filtered recordings reach the scrubber.
+        let store = ReplayRingBufferStore(baseURL: tempDir)
+        let folder = try await store.prepare("left")
+        let now = Date()
+        let start = now.addingTimeInterval(-2)
+        let old = folder.appendingPathComponent("\(UUID())_\(start.timeIntervalSince1970)_\(now.timeIntervalSince1970).mov")
+        try FileManager.default.copyItem(at: movieURL, to: old)
+        let temp = folder.appendingPathComponent("safe.partial.mov")
+        try FileManager.default.copyItem(at: movieURL, to: temp)
+        try await store.publish(tempURL: temp, displayID: "left", start: start, end: now, generation: 0)
+        let restored = ReplayRingBufferStore(baseURL: tempDir)
+        try await restored.restore()
+        let visible = await restored.segments()
+        #expect(visible.count == 1 && visible.first?.url != old)
+        #expect(FileManager.default.fileExists(atPath: old.path))
+
         let base = Date(timeIntervalSince1970: 1_760_001_000)
         let seg1 = ReplayTimelineSegment(
             id: "real-1",
@@ -471,6 +487,46 @@ struct CaptureModesAndReplayUITests {
     }
 
     // MARK: - 6. Visual PNG Render Proofs (MINIBOX_PREVIEW_DIR)
+
+    @Test("Live overlay routes the first click to the picker and selects a synthetic monitor in one click")
+    func liveOverlayModes() async throws {
+        let screen = try #require(NSScreen.screens.first)
+        let display = CapturedDisplay(screen: screen, displayID: 1, image: Self.makeCinemaPreviewFrame(), scaleFactor: 1)
+        let bounds = CGRect(x: 0, y: 0, width: 1280, height: 540)
+        let panel = OverlayPanel(contentRect: bounds, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        let canvas = CaptureCanvasView(frame: bounds, capturedDisplay: display)
+        panel.contentView = canvas
+        defer { canvas.teardown(); panel.contentView = nil; panel.close() }
+        canvas.hasPointer = true
+        canvas.currentMousePoint = CGPoint(x: 540, y: 280)
+        canvas.setCaptureMode(.window)
+        let rect = CGRect(x: screen.frame.minX + 240, y: screen.frame.maxY - 450, width: 800, height: 336)
+        let quartz = CaptureWindowResolver.quartzRectToAppKit(rect, primaryScreenHeight: screen.frame.height)
+        canvas.windowCandidates = [.init(windowID: 7, pid: -1, appName: "Studio", title: "Paisagem",
+                                         quartzBounds: quartz, appKitBounds: rect)]
+        #expect(canvas.windowCandidate(at: canvas.currentMousePoint)?.windowID == 7)
+        let picker = try #require(canvas.subviews.first { $0 is NSHostingView<CaptureModePicker> })
+        #expect(picker.acceptsFirstMouse(for: nil) && !picker.mouseDownCanMoveWindow)
+        let hit = try #require(canvas.hitTest(canvas.convert(CGPoint(x: 640, y: 54), to: canvas.superview)))
+        #expect(hit === picker || hit.isDescendant(of: picker))
+        if let dir = ProcessInfo.processInfo.environment["MINIBOX_PREVIEW_DIR"] {
+            for mode in [SnapShotCaptureMode.window, .monitor] {
+                if mode == .monitor { canvas.setCaptureMode(.monitor) }
+                canvas.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(420))
+                let rep = try #require(canvas.bitmapImageRepForCachingDisplay(in: bounds))
+                canvas.cacheDisplay(in: bounds, to: rep)
+                let url = URL(fileURLWithPath: dir).appendingPathComponent("overlay-\(mode.rawValue).png")
+                try rep.representation(using: .png, properties: [:])?.write(to: url)
+            }
+        }
+        canvas.setCaptureMode(.monitor)
+        let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: canvas.convert(canvas.currentMousePoint, to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        canvas.mouseDown(with: event)
+        #expect(canvas.selectionRect == bounds && picker.isHidden)
+    }
 
     @Test("Visual Proof 1: CaptureModePicker renders sleek Direction A Crystal Glass pill at 1.0x and 1.44x")
     func renderCaptureModePickerPNG() async throws {
@@ -618,19 +674,9 @@ struct CaptureModesAndReplayUITests {
         )
         #expect(privacyImg.width >= 1040)
 
-        // State C: Replay OFF empty state with 1-click Ativar Replay CTA
-        let emptyVM = ReplayScrubberViewModel(
-            isReplayEnabled: false,
-            isRecording: false,
-            displays: displays,
-            selectedDisplayID: 2,
-            segmentsByDisplay: [:],
-            selectedTimestamp: now,
-            referenceNow: now,
-            previewImage: nil
-        )
+        // The live bridge supplies the disabled state, including its single enable action.
         let emptyImg = try await SnapshotStudioChatViewTests.renderPNG(
-            ReplayScrubberStageView(viewModel: emptyVM)
+            ReplayLiveStageView(onCropFrame: { _ in }, onOpenInStudio: { _, _ in })
                 .frame(width: 1040, height: 640),
             size: NSSize(width: 1080, height: 680),
             name: "w8-t3-replay-stage-empty"
