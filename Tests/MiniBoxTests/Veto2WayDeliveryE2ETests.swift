@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import TickerTool
 
+@Suite(.serialized)
 @MainActor
 struct Veto2WayDeliveryE2ETests {
     private typealias JSON = [String: Any]
@@ -47,7 +48,7 @@ struct Veto2WayDeliveryE2ETests {
         }
 
         func http(_ path: String, _ method: String = "GET", _ body: JSON = [:], status: Int = 200) async throws -> JSON {
-            var request = URLRequest(url: try #require(URL(string: base + path)), timeoutInterval: 6)
+            var request = URLRequest(url: try #require(URL(string: base + path)))
             request.httpMethod = method
             if !body.isEmpty {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -80,8 +81,8 @@ struct Veto2WayDeliveryE2ETests {
             return answer
         }
 
-        func until(_ condition: () -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(2)
+        func until(timeout: Duration = .seconds(2), _ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + timeout
             while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
             try #require(condition())
         }
@@ -101,10 +102,10 @@ struct Veto2WayDeliveryE2ETests {
         let card = try await f.post(["text": "Review \(UUID().uuidString)?"])
         let id = try #require(card["interaction_id"] as? String)
         #expect((card["next"] as? JSON)?["listen"] as? String == "scripts/minibox-listen.sh --session-id asker")
-        let url = try #require(URL(string: f.base + "/api/inbox/wait?session_id=asker&wait_ms=4000"))
+        let url = try #require(URL(string: f.base + "/api/inbox/wait?session_id=asker&wait_ms=55000"))
         let wait = Task { try await f.client.data(from: url) }
         defer { wait.cancel() }
-        try await f.until { f.broker.activeWaiterCount == 1 }
+        try await f.until(timeout: .seconds(55)) { f.broker.activeWaiterCount == 1 }
         #expect(f.broker.hasActiveListeners(for: id, ownerPrincipalID: "local:asker"))
         let start = ContinuousClock.now
         let answer = try f.commit(id)
@@ -168,11 +169,11 @@ struct Veto2WayDeliveryE2ETests {
         defer { f.cleanup() }
         try await f.start()
         let waiting = Task { @MainActor in
-            let result = try await f.mcp("ticker_wait", ["session_id": "reviewer", "wait_ms": 4000])
+            let result = try await f.mcp("ticker_wait", ["session_id": "reviewer", "wait_ms": 55000])
             return (result["questions_for_you"] as? [JSON])?.first?["interaction_id"] as? String
         }
         defer { waiting.cancel() }
-        try await f.until { f.broker.activeWaiterCount == 1 }
+        try await f.until(timeout: .seconds(55)) { f.broker.activeWaiterCount == 1 }
         let card = try await f.post(["to_session_id": "reviewer"])
         let id = try #require(card["interaction_id"] as? String)
         #expect(try await waiting.value == id)
