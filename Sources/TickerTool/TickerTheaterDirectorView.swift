@@ -73,7 +73,7 @@ struct TickerTheaterDirectorView: View {
                     }
                 }
             }
-            .padding(metrics.space(22))
+            .padding(.horizontal, metrics.space(22)).padding(.vertical, metrics.space(18))
         }
         .focusable()
         .focusEffectDisabled()
@@ -110,7 +110,7 @@ struct TickerTheaterDirectorView: View {
                     .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity))
                 if trailingCut, !dismissedFirstQuestion { cutCard }
             }
-            .padding(metrics.space(36))
+            .padding(.horizontal, metrics.space(36)).padding(.vertical, metrics.space(28))
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.floating), style: .continuous).fill(MiniBoxTheaterGlass.card))
@@ -281,7 +281,7 @@ private struct DirectorQuestionView: View {
     @State private var selectedLine: Int?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(18)) {
+        VStack(alignment: .leading, spacing: metrics.space(14)) {
             header
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 Text(question.kind.prompt)
