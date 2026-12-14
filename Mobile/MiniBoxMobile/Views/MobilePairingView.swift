@@ -43,6 +43,8 @@ struct MobilePairingView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .onDisappear { pairingTask?.cancel() }
+        .onAppear { consumeLink() }
+        .onChange(of: store.pendingPairingLink) { _, _ in consumeLink() }
     }
 
     // MARK: Sections
@@ -150,7 +152,7 @@ struct MobilePairingView: View {
             Text("Código de pareamento (abaixo do QR no Mac)")
                 .font(.headline)
                 .foregroundStyle(MobileObsidian.ink)
-            TextField("xxxx-xxxx-xxxx-…", text: $manualCode)
+            TextField("abcd efgh ijkl …", text: $manualCode)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(.body.monospaced())
@@ -230,6 +232,17 @@ struct MobilePairingView: View {
         default:
             cameraDenied = true
             step = .scanning
+        }
+    }
+
+    /// The iPhone camera opened this app with the Mac's QR link.
+    private func consumeLink() {
+        guard let link = store.pendingPairingLink else { return }
+        store.pendingPairingLink = nil
+        do {
+            begin(try MobileWireBridge.pairingOffer(fromQR: link))
+        } catch {
+            step = .failed(Self.message(for: error))
         }
     }
 

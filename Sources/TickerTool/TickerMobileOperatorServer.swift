@@ -54,11 +54,41 @@ public final class TickerMobileOperatorServer {
         }
     }
 
+    nonisolated static func isBrowserVisit(_ request: TickerHTTPRequest) -> Bool {
+        guard request.method == "GET", !request.path.hasPrefix("/api/") else { return false }
+        return (request.headers["accept"] ?? "").lowercased().contains("text/html")
+    }
+
+    nonisolated static let browserPage: TickerHTTPResponse = {
+        let html = """
+        <!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">\
+        <meta name="viewport" content="width=device-width, initial-scale=1"><title>Veto</title>\
+        <style>body{font:17px -apple-system,system-ui,sans-serif;background:#0b0d10;color:#eef1f4;\
+        margin:0;padding:32px 24px;line-height:1.5}h1{font-size:24px}ol{padding-left:20px}\
+        b{color:#fff}p.muted{color:#aeb6bf}</style></head><body>\
+        <h1>Este endereço é do app Veto para iPhone</h1>\
+        <p>O navegador não abre o Radar. Ele só funciona dentro do app.</p>\
+        <ol><li>Instale o app <b>Veto</b> no iPhone.</li>\
+        <li>No Mac, abra MiniBox → Ajustes → <b>Mobile (iPhone / iPad)</b> → <b>Conectar iPhone</b>.</li>\
+        <li>Aponte a câmera do iPhone para o novo QR: ele abre o app direto.</li>\
+        <li>Sem câmera? No app toque em <b>Digitar endereço Tailscale</b> e cole o endereço e o código que o Mac mostra.</li></ol>\
+        <p class="muted">Nenhum dado do Radar é mostrado aqui.</p></body></html>
+        """
+        return TickerHTTPResponse(statusCode: 200, statusText: "OK", contentType: "text/html; charset=utf-8",
+                                  body: Data(html.utf8),
+                                  extraHeaders: ["Cache-Control": "no-store",
+                                                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                                                 "X-Content-Type-Options": "nosniff"])
+    }()
+
     private static func failure(_ error: MobileFailure) -> TickerHTTPResponse {
         .json(["error": String(describing: error)], statusCode: error.rawValue, statusText: "Error")
     }
 
     func handle(_ request: TickerHTTPRequest) async -> TickerHTTPResponse {
+        // A phone camera that opens an old QR, or this address typed in a browser, gets a plain
+        // page that says what to do instead of a bare "forbidden". The page holds no data.
+        if Self.isBrowserVisit(request) { return Self.browserPage }
         do {
             return try await route(request)
         } catch let error as MobileFailure {

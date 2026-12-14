@@ -15,6 +15,8 @@ public final class MobileRadarStore {
     // MARK: Published state
 
     public private(set) var pairing: MobileHubPairing?
+    /// Set when the iPhone camera opens the app with the Mac's pairing QR. The pairing screen consumes it once.
+    public var pendingPairingLink: String?
     public private(set) var capabilities: MobileHubCapabilities?
     public private(set) var board: MobileBoard = .empty
     public private(set) var connection: MobileConnectionState = .unpaired

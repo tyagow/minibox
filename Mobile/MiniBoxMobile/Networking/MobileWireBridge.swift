@@ -303,6 +303,14 @@ public enum MobileWireBridge {
 
     /// Decodes a scanned QR string (accepts both M2 snake_case and M1 canonical camelCase QR payloads).
     public static func pairingOffer(fromQR string: String, now: Date = .now) throws -> MobilePairingOffer {
+        // The Mac's QR is a link so the iPhone camera opens this app: minibox-mobile://pair?p=<base64url JSON>.
+        if let components = URLComponents(string: string), components.scheme == "minibox-mobile", components.host == "pair" {
+            guard let packed = components.queryItems?.first(where: { $0.name == "p" })?.value,
+                  let json = Data(base64URL: packed), let text = String(data: json, encoding: .utf8) else {
+                throw MobilePairingOfferError.unreadable
+            }
+            return try pairingOffer(fromQR: text, now: now)
+        }
         if let snake = try? MobileWireCoding.decoder.decode(MobileQRWirePayload.self, from: Data(string.utf8)) {
             return try pairingOffer(version: snake.version, origin: snake.origin, hubID: snake.hubID,
                                     hubName: snake.hubName, secret: snake.pairingSecret,
@@ -316,9 +324,10 @@ public enum MobileWireBridge {
                                 expiresAt: canonical.expiresAt, now: now)
     }
 
-    /// Manual fallback: the Tailscale URL plus the grouped pairing code shown under the QR on the Mac.
+    /// Manual fallback: the Tailscale URL plus the long code shown under the QR on the Mac, in groups split by spaces.
     public static func pairingOffer(manualOrigin: String, manualCode: String, now: Date = .now) throws -> MobilePairingOffer {
-        let compact = manualCode.filter { !$0.isWhitespace && $0 != "-" }
+        // Spaces only: "-" is part of the base64url code.
+        let compact = manualCode.filter { !$0.isWhitespace }
         return try pairingOffer(version: supportedPairingVersion, origin: manualOrigin, hubID: "",
                                 hubName: "Mac", secret: compact, expiresAt: now.addingTimeInterval(90),
                                 now: now)

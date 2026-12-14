@@ -55,8 +55,14 @@ struct MobileSceneRoot: View {
             }
         }
         .onOpenURL { url in
-            // Only the fixed Live Activity link is accepted; it carries no identifiers.
-            guard url.scheme == "minibox-mobile", url.host == "radar" else { return }
+            guard url.scheme == "minibox-mobile" else { return }
+            // The Mac's pairing QR, opened by the iPhone camera. Only used while unpaired.
+            if url.host == "pair" {
+                if !store.isPaired { store.pendingPairingLink = url.absoluteString }
+                return
+            }
+            // The fixed Live Activity link carries no identifiers.
+            guard url.host == "radar" else { return }
             store.requestRefresh()
         }
     }

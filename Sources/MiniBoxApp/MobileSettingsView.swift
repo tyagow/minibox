@@ -262,7 +262,7 @@ struct MobileSettingsView: View {
 
     private func pairing(_ session: TickerMobilePairingStore.Session) -> some View {
         VStack(spacing: 10) {
-            if let image = qr(session.qr) {
+            if let image = qr(Data(session.link.utf8)) {
                 Image(nsImage: image).interpolation(.none).resizable().scaledToFit().frame(width: 228, height: 228)
                     .padding(14).background(Color.white, in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityLabel("QR Code de pareamento")
@@ -271,6 +271,7 @@ struct MobileSettingsView: View {
                 .font(scale.font(.callout))
                 .foregroundStyle(SettingsLook.muted)
             Text(session.code).font(scale.font(26, weight: .bold).monospacedDigit())
+            manualPairing(session)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text("Expira em \(max(0, Int(ceil(session.expiresAt.timeIntervalSince(context.date))))) s")
                     .font(scale.font(.caption))
@@ -284,6 +285,35 @@ struct MobileSettingsView: View {
         .task(id: session.expiresAt) {
             do { try await Task.sleep(for: .seconds(max(0, session.expiresAt.timeIntervalSinceNow))) } catch { return }
             if hub.pairing.session?.expiresAt == session.expiresAt { hub.pairing.cancelPairing() }
+        }
+    }
+
+    /// For an iPhone without the camera path: the app's "Digitar endereço" screen takes these two values.
+    private func manualPairing(_ session: TickerMobilePairingStore.Session) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Sem câmera? No app, toque em Digitar endereço Tailscale e cole:")
+                .font(scale.font(.caption))
+                .foregroundStyle(SettingsLook.muted)
+            copyRow("Endereço", session.origin)
+            copyRow("Código", session.manualCode)
+        }
+        .padding(8)
+        .background(SettingsLook.card, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func copyRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).font(scale.font(.caption)).foregroundStyle(SettingsLook.muted)
+            Text(verbatim: value).font(scale.font(.caption).monospaced()).textSelection(.enabled)
+                .lineLimit(2).truncationMode(.middle)
+            Spacer()
+            Button("Copiar", systemImage: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(value, forType: .string)
+                message = "\(label) copiado."
+                messageIsError = false
+            }
+            .accessibilityLabel("Copiar \(label.lowercased())")
         }
     }
 
