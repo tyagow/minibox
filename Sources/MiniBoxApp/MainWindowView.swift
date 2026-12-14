@@ -222,14 +222,13 @@ struct MainGlassBar: View {
     /// Secondary destinations share their parent pill, including when reached by shortcut.
     private var primaryPlaces: [MainPlace] {
         let tools = navigation.tools
-        return [MainPlace.radar, .studio, .replay].compactMap { place in
+        return [MainPlace.radar, .chat, .studio, .replay].compactMap { place in
             tools.contains(place) ? place : companion(for: place)
         }
     }
 
     private func companion(for place: MainPlace) -> MainPlace? {
         switch place {
-        case .radar: navigation.tools.contains(.chat) ? .chat : nil
         case .studio: navigation.tools.contains(.snapshot) ? .snapshot : nil
         case .replay: .settings
         default: nil

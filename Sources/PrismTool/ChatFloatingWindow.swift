@@ -12,6 +12,11 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
     private var panel: ChatPanel?
     private var visibilityGeneration: UInt64 = 0
     private var state: ChatWindowState? { chat.floating }
+    /// Shortcuts and other surfaces open the chat in the main window when it exists. The floating window opens only
+    /// when the user asks for it ("Destacar") or is already using it.
+    private var opensInMain: Bool { onOpenMainWindow != nil && panel?.isVisible != true }
+    /// The window that a shortcut just opened.
+    private var target: ChatWindowState? { opensInMain ? chat.main : state }
 
     init(chat: ChatCoordinator) {
         self.chat = chat
@@ -55,6 +60,11 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
 
     /// Returns false when there is no window to show or hide.
     func toggleVisibility() -> Bool {
+        if opensInMain, let onOpenMainWindow {
+            onOpenMainWindow()
+            chat.main.commandFocusTrigger += 1
+            return true
+        }
         guard let panel, let state else { return false }
         if panel.isVisible { hide() } else {
             chat.show(state.session, in: state)
@@ -110,6 +120,15 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
     // MARK: - What opens here
 
     func present(_ session: PrismCardSession) {
+        if opensInMain, let onOpenMainWindow {
+            chat.show(session, in: chat.main)
+            onOpenMainWindow()
+            return
+        }
+        presentFloating(session)
+    }
+
+    private func presentFloating(_ session: PrismCardSession) {
         let window = chat.openFloating(with: session)
         if panel == nil { makePanel(window) }
         reveal()
@@ -147,11 +166,12 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
         let session = PrismCardSession(ingested: ingested)
         session.showSourcePreview = true
         present(session)
-        state?.voiceStartTrigger += 1
+        target?.voiceStartTrigger += 1
     }
 
     func sendDictation() -> Bool {
-        isVisible && state?.sendDictation?() == true
+        if opensInMain { return chat.main.isVisible && chat.main.sendDictation?() == true }
+        return isVisible && state?.sendDictation?() == true
     }
 
     func presentSaved(_ id: UUID) -> Bool {
@@ -165,7 +185,13 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
     }
 
     func newChat() {
-        if let state { chat.newChat(in: state); reveal() } else {
+        if opensInMain, let onOpenMainWindow {
+            _ = chat.newChat(in: chat.main)
+            onOpenMainWindow()
+            chat.main.commandFocusTrigger += 1
+            return
+        }
+        if let state { _ = chat.newChat(in: state); reveal() } else {
             present(ChatCoordinator.blank())
             state?.commandFocusTrigger += 1
         }
@@ -173,7 +199,7 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
 
     func openAnonymous() {
         present(chat.anonymous ?? ChatCoordinator.blank(isEphemeral: true))
-        state?.commandFocusTrigger += 1
+        target?.commandFocusTrigger += 1
     }
 
     /// The floating window goes away and its conversation goes on in the main window, also in the middle of an answer.
@@ -187,7 +213,7 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
 
     /// Both windows know the conversation, and the floating one has it in use.
     func moveToFloating() {
-        present(chat.main.session)
+        presentFloating(chat.main.session)
         state?.commandFocusTrigger += 1
     }
 
@@ -204,13 +230,13 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
     ) {
         let prompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // An unsent draft keeps its window, its folder and its model. Nothing replaces it without a question.
-        let current = prompt.isEmpty ? state?.session : nil
+        let current = prompt.isEmpty ? target?.session : nil
         let isWaiting = current.map { $0.turns.isEmpty && !$0.isEphemeral && !$0.hasSource } ?? false
         let session = isWaiting ? current ?? ChatCoordinator.blank() : ChatCoordinator.blank()
         if !session.hasDraft { configure(session, mode: mode, title: title, folder: workspacePath, usesPi: preferPiFullPower) }
         present(session)
-        state?.commandFocusTrigger += 1
-        if startVoiceListening { state?.voiceStartTrigger += 1 }
+        target?.commandFocusTrigger += 1
+        if startVoiceListening { target?.voiceStartTrigger += 1 }
         guard !prompt.isEmpty else { return }
         guard autoRun else {
             // The text came from another surface. The user reads it and presses Return before any tool runs.
