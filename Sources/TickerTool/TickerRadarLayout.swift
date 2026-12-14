@@ -113,6 +113,7 @@ struct TickerRadarLayout: Codable, Equatable {
     var closedHints: Set<String> = []
 
     // Optional so layouts saved before disclosure controls keep their view, sizes and grouping.
+    var filteredExpanded: Bool?
     private var collapsed: Set<String>?
 
     var railCollapsed: Bool {
@@ -152,6 +153,8 @@ struct TickerRadarGroup: Identifiable, Equatable {
     let title: String
     var items: [TickerItem]
 
+    static let filteredID = "2"
+
     /// Keeps the order it receives, which already puts what needs the user first.
     static func make(_ items: [TickerItem], by grouping: TickerRadarGrouping, place: (TickerItem) -> TickerPlacement) -> [Self] {
         var groups: [Self] = []
@@ -162,7 +165,7 @@ struct TickerRadarGroup: Identifiable, Equatable {
             case .need: switch place(item) {
                 case .needsYou: ("0", "Precisa de você")
                 case .goodToKnow: ("1", "Vale saber")
-                case .filtered: ("2", "Filtradas")
+                case .filtered: (filteredID, "Filtradas")
                 }
             }
             if let index = groups.firstIndex(where: { $0.id == id }) { groups[index].items.append(item) }

@@ -193,7 +193,7 @@ public struct TickerAIChannelFilterState: Equatable, Sendable {
 // MARK: - View
 
 /// One calm text tab per AI. It lives inside the Radar lens row, beside the view tabs.
-/// The active AI gets a 2 pt Radar underline; counts are faint monospaced digits, and turn Radar coral only while an AI waits.
+/// The active AI gets a 2 pt Radar underline; counts are faint monospaced digits, and turn amber only while an AI waits.
 struct TickerAIChannelTabs: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -240,7 +240,7 @@ struct TickerAIChannelTabs: View {
             HStack(spacing: metrics.space(2)) {
                 ForEach([TickerRadarLens.urgent, .requests, .sources, .reports], id: \.self) { lens in
                     let selected = controller.lens == lens
-                    MiniBoxBarButton(lens.title, symbol: lens.icon, color: TickerTheme.radar,
+                    MiniBoxBarButton(lens.title, symbol: lens.icon, color: RadarGlass.amber,
                                      isOn: selected, isIconOnly: vertical || !selected) {
                         controller.browse(lens: selected ? nil : lens)
                     }
@@ -257,7 +257,7 @@ struct TickerAIChannelTabs: View {
             }
             ForEach(controller.reader.savedTopics, id: \.self) { topic in
                 let selected = controller.lens == .topic(topic)
-                MiniBoxBarButton(topic.title, symbol: "bookmark.fill", color: TickerTheme.radar, isOn: selected) {
+                MiniBoxBarButton(topic.title, symbol: "bookmark.fill", color: RadarGlass.amber, isOn: selected) {
                     controller.browse(lens: selected ? nil : .topic(topic))
                 }
             }
@@ -292,22 +292,25 @@ struct TickerAIChannelTabs: View {
                     Text("\(count)")
                         .font(metrics.font(11, weight: .medium, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(pending > 0 ? TickerTheme.radar : palette.tertiaryText)
+                        .foregroundStyle(pending > 0 ? RadarGlass.amber : palette.tertiaryText)
                 }
             }
             .padding(.horizontal, compact ? metrics.space(6) : 0)
             .frame(minHeight: metrics.controlHeight(28))
             .background(compact ? palette.line : .clear, in: Capsule())
             .overlay(alignment: .bottom) {
+                if vertical { Rectangle().fill(palette.divider).frame(height: 0.5) }
+            }
+            .overlay(alignment: .bottom) {
                 if isSelected {
-                    Capsule().fill(TickerTheme.radar).frame(height: 2)
+                    Capsule().fill(RadarGlass.amber).frame(height: 2)
                         .matchedGeometryEffect(id: "ai-underline", in: underline)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
+        .miniBoxTooltip(help)
         .accessibilityLabel(help)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -325,7 +328,7 @@ struct TickerAIChannelFilterButton: View {
             ? "Filtrar por data, tipo e status, \(filter.refinementCount) ativos"
             : "Filtrar por data, tipo e status"
         MiniBoxBarButton(icon: filter.hasRefinements ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
-                         label, color: TickerTheme.radar, isOn: filter.hasRefinements || showFilters) {
+                         label, color: RadarGlass.amber, isOn: filter.hasRefinements || showFilters) {
             showFilters.toggle()
         }
         .popover(isPresented: $showFilters, arrowEdge: .bottom) { filterPopover }
@@ -358,5 +361,7 @@ struct TickerAIChannelFilterButton: View {
         .font(metrics.font(12))
         .padding(metrics.space(14))
         .frame(minWidth: metrics.space(260))
+        .foregroundStyle(RadarGlass.primary)
+        .background(RadarGlass.popover).environment(\.colorScheme, .dark)
     }
 }

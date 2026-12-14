@@ -22,9 +22,9 @@ enum TickerRelativeAge {
 extension TickerPlacement {
     var color: Color {
         switch self {
-        case .needsYou: MiniBoxTheme.signalAmber
-        case .goodToKnow: Color(red: 0.49, green: 0.74, blue: 0.98)
-        case .filtered: Color(red: 0.42, green: 0.46, blue: 0.54)
+        case .needsYou: RadarGlass.amber
+        case .goodToKnow: RadarGlass.metric
+        case .filtered: RadarGlass.filtered
         }
     }
 
@@ -148,8 +148,8 @@ struct TickerMetricHighlights: View {
             ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
                 VStack(alignment: .leading, spacing: metrics.space(3)) {
                     Text(fact.value).font(metrics.font(compact ? 17 : 23, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(MiniBoxTheme.GlassShell.send)
-                    Text(fact.name).font(metrics.font(compact ? .caption : .callout)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                        .foregroundStyle(RadarGlass.metric)
+                    Text(fact.name).font(metrics.font(compact ? .caption : .callout)).foregroundStyle(RadarGlass.tertiary)
                 }
             }
         }
@@ -157,7 +157,7 @@ struct TickerMetricHighlights: View {
 }
 
 /// One message in the list, in a column or in the recap.
-/// Calm executive row: clear at rest, a `white 0.05` wash on hover, a raised `#191D26` surface when open.
+/// Columns and recap share one hairline between rows. Standalone rows stay clear at rest.
 /// A fixed 14 pt gutter keeps every title on one edge: it holds the unread dot, and only `.needsYou` adds a 2 pt amber edge.
 struct TickerRadarRow: View {
     @Environment(\.miniboxIsGlassShell) private var isGlass
@@ -182,45 +182,37 @@ struct TickerRadarRow: View {
     static let cornerRadius: CGFloat = 12
 
     var body: some View {
-        if layout == .standard { standardRow } else { glassRow }
+        if layout == .standard && !filtered { standardRow } else { glassRow }
     }
 
     @ViewBuilder private var standardRow: some View {
         let place = reader.placement(item)
         let current = store.items.first { $0.id == item.id } ?? item
         let isOpen = controller.state.selectedItemID == item.id
-        let isUnread = !current.isRead && place != .filtered
-        let showsDot = place != .filtered && (isUnread || controller.incomingDecisionID == item.id)
+        let isUnread = !current.isRead
+        let showsDot = isUnread || controller.incomingDecisionID == item.id
         let shape = RoundedRectangle(cornerRadius: metrics.corner(Self.cornerRadius), style: .continuous)
         HStack(alignment: .top, spacing: 0) {
             gutter(showsDot: showsDot)
             VStack(alignment: .leading, spacing: metrics.space(5)) {
                 headline(place, isOpen: isOpen)
                 if isGlass || item.hasPendingInteraction || reader.reading(for: item) == nil { evidence }
-                if isGlass, place != .filtered, details.contains(.summary),
+                if isGlass, details.contains(.summary),
                    let facts = reader.digest(for: item)?.metrics, !facts.isEmpty {
                     TickerMetricHighlights(facts: facts, compact: true).padding(.vertical, metrics.space(6))
                 }
-                if isGlass, place != .filtered, !isOpen, details.contains(.answers), item.isAnswerablePendingInteraction {
+                if isGlass, !isOpen, details.contains(.answers), item.isAnswerablePendingInteraction {
                     TickerCardActionFlowLayout(spacing: metrics.space(8)) {
                         TickerQuickAnswers(controller: controller, item: item, calm: true)
                     }
                 }
-                if place == .filtered {
-                    Text(reader.filterExplanation(item)).font(metrics.font(.caption))
-                        .foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
-                    Button("Mostrar sempre desta fonte") { reader.setRule(.init(name: item.sourceName, mode: .all)) }
-                        .font(metrics.font(.caption).weight(.semibold)).foregroundStyle(TickerTheme.radar)
-                        .frame(minHeight: metrics.controlHeight(28))
-                }
                 HStack(spacing: metrics.space(8)) {
-                    if details.contains(.origin) || place == .filtered || isUnread { origin(place, current, isUnread: isUnread) }
+                    if details.contains(.origin) || isUnread { origin(place, current, isUnread: isUnread) }
                     Spacer(minLength: 0)
-                    if place == .filtered {
-                        Button("Trazer de volta") { reader.setRescued(true, item) }.foregroundStyle(.mint).font(metrics.font(.caption))
-                    } else if !isGlass, !isOpen, details.contains(.answers) { TickerQuickAnswers(controller: controller, item: item, calm: true) }
+                    if !isGlass, !isOpen, details.contains(.answers) { TickerQuickAnswers(controller: controller, item: item, calm: true) }
                     TickerCardSourceTools(controller: controller, item: item)
-                        .opacity(isGlass && controller.layout.view == .list && !showsTools ? 0 : 1)
+                        .opacity(isGlass && !showsTools ? 0 : 1)
+                        .allowsHitTesting(!isGlass || showsTools).accessibilityHidden(isGlass && !showsTools)
                 }
             }
         }
@@ -228,23 +220,19 @@ struct TickerRadarRow: View {
         .padding([.trailing, .vertical], metrics.space(isGlass ? MiniBoxTheme.GlassShell.inset : 10))
         .overlay(alignment: .leading) {
             if place == .needsYou {
-                Capsule().fill(MiniBoxTheme.signalAmber).frame(width: 2)
+                Capsule().fill(RadarGlass.amber).frame(width: 2)
                     .padding(.vertical, metrics.space(10)).accessibilityHidden(true)
             }
         }
         .background {
-            if isOpen {
-                shape.fill(MiniBoxGlassAwareFill(solid: palette.raised, glass: MiniBoxTheme.GlassShell.selected))
-                    .shadow(color: isGlass ? place.color.opacity(0.36) : .clear, radius: 18)
-                    .overlay(shape.strokeBorder(LinearGradient(colors: [palette.specular, .clear], startPoint: .top, endPoint: .center),
-                                                lineWidth: 0.75))
+            if isGlass {
+                Rectangle().fill(RadarGlass.row)
+                if isOpen || isHovered { Rectangle().fill(palette.hover) }
+                Rectangle().fill(palette.divider).frame(height: 0.5).frame(maxHeight: .infinity, alignment: .bottom)
             } else {
-                shape.fill(isGlass ? MiniBoxTheme.GlassShell.card : isHovered ? palette.hover : Color.clear)
-                    .shadow(color: isGlass ? .black.opacity(0.28) : .clear, radius: 12, y: 6)
-                    .shadow(color: isGlass && isHovered ? place.color.opacity(0.42) : .clear, radius: 15)
+                shape.fill(isOpen ? palette.raised : isHovered ? palette.hover : Color.clear)
             }
         }
-        .overlay { if isGlass { shape.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: isHovered ? 1.5 : 0.75) } }
         // The archive icon floats over a space the title always reserves, so the title never reflows on hover.
         .overlay(alignment: .topTrailing) {
             Button { controller.archiveItem(item) } label: {
@@ -263,7 +251,7 @@ struct TickerRadarRow: View {
         .onTapGesture { controller.open(item) }
         .accessibilityElement(children: .contain).accessibilityAction { controller.open(item) }
         .accessibilityActions {
-            if isGlass && controller.layout.view == .list {
+            if isGlass {
                 Button("Ferramentas da mensagem") { showingTools.toggle() }
             }
         }
@@ -277,7 +265,7 @@ struct TickerRadarRow: View {
     private func gutter(showsDot: Bool) -> some View {
         ZStack(alignment: .top) {
             if showsDot {
-                Circle().fill(TickerTheme.radar)
+                Circle().fill(RadarGlass.orange)
                     .frame(width: metrics.icon(Self.unreadDot), height: metrics.icon(Self.unreadDot))
                     .padding(.top, metrics.space(7))
                     .accessibilityLabel("Não lida")
@@ -301,7 +289,7 @@ struct TickerRadarRow: View {
     @ViewBuilder private var evidence: some View {
         let reading = reader.reading(for: item)
         if let news = controller.news(item) {
-            Text(news).font(metrics.font(13, weight: .medium)).foregroundStyle(TickerTheme.radar).lineLimit(3).lineSpacing(metrics.space(2))
+            Text(news).font(metrics.font(13, weight: .medium)).foregroundStyle(RadarGlass.orange).lineLimit(3).lineSpacing(metrics.space(2))
         } else if details.contains(.summary), let sentence = reading?.sentence ?? reader.digest(for: item)?.sentence,
                   !sentence.isEmpty, sentence != controller.line(item) {
             Text(sentence).font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.body : 13, weight: .regular)).foregroundStyle(palette.secondaryText)
@@ -309,7 +297,7 @@ struct TickerRadarRow: View {
         }
         if let gaps = reading?.missing, !gaps.isEmpty, details.contains(.missing) {
             Text("Falta: " + gaps.joined(separator: " · ")).font(metrics.font(.caption))
-                .foregroundStyle(MiniBoxTheme.signalAmber).lineLimit(1)
+                .foregroundStyle(RadarGlass.amber).lineLimit(1)
         }
     }
 
@@ -327,7 +315,7 @@ struct TickerRadarRow: View {
             Text((hidesSource ? "" : item.source + " · ") + TickerRelativeAge.format(item.updatedAt))
             if isUnread {
                 Text("· nova").fontWeight(layout == .standard ? .medium : .semibold)
-                    .foregroundStyle(layout == .standard ? TickerTheme.radar : RadarGlass.orange)
+                    .foregroundStyle(RadarGlass.orange)
             }
             if reader.isReading(item) { Text("· lendo…") }
             else if current.interaction?.response != nil { Text("· " + TickerAILayerEngine.statusLabel(for: current)) }
@@ -341,6 +329,10 @@ struct TickerRadarRow: View {
         Button("Arquivar (E)") { controller.archiveItem(item) }
         Button(current.isRead ? "Marcar como não lida" : "Marcar como lida") { store.markRead(id: item.id, isRead: !current.isRead) }
         Button(current.isPinned ? "Desafixar" : "Fixar") { store.togglePin(id: item.id) }
+        if filtered {
+            Button("Mostrar", action: rescue)
+            Button("Mostrar sempre desta fonte") { reader.setRule(.init(name: item.sourceName, mode: .all)) }
+        }
         if reader.isRescued(item) { Button("Filtrar de novo") { reader.setRescued(false, item) } }
         Button("Copiar texto") {
             NSPasteboard.general.clearContents()
@@ -352,19 +344,10 @@ struct TickerRadarRow: View {
     }
 }
 
-enum RadarGlass {
-    static let secondary = Color(red: 0.90, green: 0.92, blue: 0.98)
-    static let orange = Color(red: 1, green: 0.76, blue: 0.49)
-    static let surface = LinearGradient(colors: [Color(red: 0.17, green: 0.22, blue: 0.34).opacity(0.87),
-                                                  Color(red: 0.090, green: 0.127, blue: 0.23).opacity(0.78)],
-                                        startPoint: .topLeading, endPoint: .bottomTrailing)
-    static let smoke = LinearGradient(colors: [.white.opacity(0.13), .white.opacity(0.045)], startPoint: .top, endPoint: .bottom)
-    static let pearl = LinearGradient(colors: [.white, secondary.opacity(0.89), .white.opacity(0.87)], startPoint: .top, endPoint: .bottom)
-}
-
 extension TickerRadarRow {
     private var front: Bool { layout == .front }
     private var wing: Bool { layout == .wing }
+    private var filtered: Bool { reader.placement(item) == .filtered }
     private var decision: Bool { reader.placement(item) == .needsYou }
     private var facts: [MiniBoxReading.Fact] { details.contains(.summary) ? reader.digest(for: item)?.metrics ?? [] : [] }
     private var showsTools: Bool { !wing && (isHovered || showingTools) }
@@ -372,17 +355,22 @@ extension TickerRadarRow {
     private var glassRow: some View {
         let entry = current
         return Group {
-            if decision { decisionCard } else if layout == .chip { chip } else { brief }
+            if filtered { filteredRow } else if decision { decisionCard } else if layout == .chip { chip } else { brief }
         }
         .foregroundStyle(.white)
         .contentShape(Rectangle())
         .onTapGesture { controller.open(item) }
         .overlay(alignment: decision ? .topTrailing : .trailing) {
             HStack(spacing: 0) {
+                if filtered {
+                    TickerPill(title: "Mostrar", action: rescue)
+                        .miniBoxTooltip("Mostrar esta mensagem na lista")
+                }
                 TickerCardSourceTools(controller: controller, item: item)
                 MiniBoxBarButton(icon: "archivebox", "Arquivar") { controller.archiveItem(item) }
             }
-            .padding(.horizontal, 4).background(MiniBoxTheme.GlassShell.selected, in: Capsule())
+            .padding(.horizontal, 4).background(RadarGlass.popover, in: Capsule())
+            .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
             .padding(.trailing, front ? 28 : 10).padding(.top, decision ? 5 : 0)
             .opacity(showsTools ? 1 : 0).allowsHitTesting(showsTools).disabled(!showsTools)
             .accessibilityHidden(!showsTools)
@@ -401,6 +389,9 @@ extension TickerRadarRow {
         .accessibilityAction { controller.open(item) }
         .accessibilityHint("Pressione espaço para mostrar as ferramentas")
         .accessibilityAction(named: "Ferramentas da mensagem") { showingTools.toggle() }
+        .accessibilityActions {
+            if filtered { Button("Mostrar", action: rescue) }
+        }
         .accessibilityAction(named: "Arquivar") { controller.archiveItem(item) }
         .contextMenu { menu(entry) }
     }
@@ -453,7 +444,7 @@ extension TickerRadarRow {
                                           startPoint: .leading, endPoint: UnitPoint(x: 0.035, y: 0.5)))
                     .allowsHitTesting(false)
             } else if !wing {
-                Rectangle().fill(Color(red: 1, green: 0.63, blue: 0.30)).frame(width: 6)
+                Rectangle().fill(RadarGlass.edge).frame(width: 6)
                     .frame(maxWidth: .infinity, alignment: .leading).clipShape(shape)
             }
         }
@@ -467,7 +458,7 @@ extension TickerRadarRow {
         let dot = metrics.icon(front ? 15 : 8)
         let baseline = dot / 2 + size * metrics.text * 0.34
         return HStack(alignment: .firstTextBaseline, spacing: metrics.space(front ? 14 : 10)) {
-            Circle().fill(Color(red: 1, green: 0.61, blue: 0.26)).frame(width: dot, height: dot)
+            Circle().fill(RadarGlass.edge).frame(width: dot, height: dot)
                 .alignmentGuide(.firstTextBaseline) { _ in baseline }
                 .opacity(!current.isRead || controller.incomingDecisionID == item.id ? 1 : 0)
             Text(line.isEmpty ? item.text : line)
@@ -501,7 +492,7 @@ extension TickerRadarRow {
                         Rectangle().fill(.white.opacity(0.42)).frame(width: 0.7, height: metrics.space(front ? 55 : 36))
                     }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(fact.value).font(metrics.font(front ? 30 : 20, weight: .bold)).foregroundStyle(MiniBoxTheme.GlassShell.send)
+                        Text(fact.value).font(metrics.font(front ? 30 : 20, weight: .bold)).foregroundStyle(RadarGlass.metric)
                         Text(fact.name).font(metrics.font(front ? 18 : 14)).foregroundStyle(RadarGlass.secondary)
                     }.lineLimit(1)
                 }
@@ -527,10 +518,43 @@ extension TickerRadarRow {
     @ViewBuilder private var singleMetric: some View {
         if let fact = facts.first {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(fact.value).font(metrics.font(20, weight: .bold)).foregroundStyle(MiniBoxTheme.GlassShell.send)
+                Text(fact.value).font(metrics.font(20, weight: .bold)).foregroundStyle(RadarGlass.metric)
                 Text(fact.name).font(metrics.font(15)).foregroundStyle(RadarGlass.secondary)
             }.lineLimit(1)
         }
+    }
+
+    private func rescue() { reader.setRescued(true, item) }
+
+    private var filteredRow: some View {
+        let reason = reader.filterExplanation(item)
+        let title = HStack(spacing: metrics.space(9)) {
+            if item.priority != .normal {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(RadarGlass.amber)
+                    .accessibilityLabel("Marcada urgente pela fonte")
+            }
+            Text(controller.line(item)).font(metrics.font(16, weight: .medium))
+                .foregroundStyle(RadarGlass.tertiary).lineLimit(1)
+        }
+        let explanation = Text(reason).font(metrics.font(13)).foregroundStyle(RadarGlass.filtered)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.space(20)) {
+                title
+                explanation.lineLimit(1)
+                Spacer(minLength: metrics.space(20))
+                origin(.filtered, current, isUnread: false)
+            }
+            VStack(alignment: .leading, spacing: metrics.space(5)) {
+                title
+                explanation.lineLimit(2)
+                origin(.filtered, current, isUnread: false)
+            }.padding(.vertical, metrics.space(9))
+        }
+        .padding(.horizontal, metrics.space(18))
+        .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(46), alignment: .leading)
+        .background(RadarGlass.row)
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.divider).frame(height: 0.5) }
+        .miniBoxTooltip(reason)
     }
 
     private var brief: some View {
@@ -541,9 +565,8 @@ extension TickerRadarRow {
         }
         .padding(.horizontal, metrics.space(24))
         .frame(minHeight: metrics.controlHeight(46))
-        .background(Color(red: 0.075, green: 0.135, blue: 0.215).opacity(0.78))
-        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.12)).frame(height: 0.5) }
-        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.38)).frame(height: 0.5) }
+        .background(RadarGlass.row)
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.divider).frame(height: 0.5) }
     }
 
     private var chip: some View {

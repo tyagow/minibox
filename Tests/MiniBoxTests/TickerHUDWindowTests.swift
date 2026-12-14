@@ -117,12 +117,15 @@ struct TickerHUDWindowTests {
             let groups = main.feedRows(main.displayItems).groups
             let first = try #require(groups.first)
             let last = try #require(groups.last)
+            #expect(!main.showFiltered)
+            main.showFiltered = true
             main.layout.railCollapsed = true
             main.layout.toggle(first)
             #expect(main.queue.map(\.id) == [news.id])
             main.layout.toggle(last)
             let saved = TickerRadarLayout.load(.main, from: defaults)
             #expect(saved.railCollapsed && saved.isCollapsed(first) && saved.isCollapsed(last))
+            #expect(saved.filteredExpanded == true)
             main.layout.toggle(first)
             #expect(main.queue.map(\.id) == [waiting.id])
             #expect(!TickerRadarLayout.load(.floating, from: defaults).railCollapsed)

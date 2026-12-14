@@ -11,7 +11,7 @@ struct TickerHistoryButton: View {
     var body: some View {
         MiniBoxBarButton(icon: "bubble.left.and.text.bubble.right",
                          item.map { "Conversar sobre " + $0.sourceName } ?? "Pesquisar todas as conversas",
-                         color: TickerTheme.radar) {
+                         color: RadarGlass.amber) {
             MiniBoxDesktopCard.show(id: windowID, key: nil, title: "Radar · Conversas", scale: metrics) {
                 TickerAgentSpace(controller: controller, agent: item?.conversationAgent)
             }
@@ -65,7 +65,7 @@ struct TickerAgentSpace: View {
     @State private var copied = false
     private var store: TickerStore { controller.store }
     private var history: TickerConversationStore { store.history }
-    private var muted: Color { MiniBoxTheme.Obsidian.muted }
+    private var muted: Color { RadarGlass.tertiary }
     private var searchMode: Bool { searching || agent == nil }
     private var matches: [TickerConversationEvent] {
         history.search(searchMode ? query : "", agent: agent, limit: 40)
@@ -74,7 +74,7 @@ struct TickerAgentSpace: View {
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(14)) {
             header
-            if let error = history.problem { Text(error).foregroundStyle(MiniBoxTheme.signalAmber) }
+            if let error = history.problem { Text(error).foregroundStyle(RadarGlass.amber) }
             if let selectedCard {
                 transcript(selectedCard)
             } else {
@@ -83,7 +83,7 @@ struct TickerAgentSpace: View {
                 results
             }
         }
-        .font(metrics.font(.body)).foregroundStyle(MiniBoxTheme.Obsidian.ink)
+        .font(metrics.font(.body)).foregroundStyle(RadarGlass.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.plain)
     }
@@ -160,11 +160,12 @@ struct TickerAgentSpace: View {
                 .textFieldStyle(.plain).onSubmit { if !searchMode { ask(query) } }
             if !searchMode {
                 if busy { ProgressView().controlSize(.small) }
-                else { MiniBoxBarButton(icon: "arrow.up.circle.fill", "Perguntar à sua IA", color: .mint) { ask(query) } }
+                else { MiniBoxBarButton(icon: "arrow.up.circle.fill", "Perguntar à sua IA", color: RadarGlass.metric) { ask(query) } }
             }
         }
         .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(42))
-        .background(MiniBoxTheme.actionToken(for: .secondary).backgroundColor, in: Capsule())
+        .background(RadarGlass.surface, in: Capsule())
+        .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
     }
 
     private func ask(_ text: String) {
@@ -214,7 +215,7 @@ struct TickerAgentSpace: View {
             copied = NSPasteboard.general.setString(lines.map(\.line).joined(separator: "\n\n"), forType: .string)
         } label: {
             Label(copied ? "Copiado" : "Copiar histórico em Markdown, incluindo notas privadas", systemImage: "doc.on.doc")
-                .font(metrics.font(.callout)).foregroundStyle(TickerTheme.radar)
+                .font(metrics.font(.callout)).foregroundStyle(RadarGlass.amber)
         }
         ForEach(lines) { line in entry(line) }
     }
@@ -248,7 +249,7 @@ public struct TickerHistoryLimits: View {
                 ForEach([64, 256, 512, 1024], id: \.self) { Text("\($0) MB") }
             }
             Text("Limites para textos fora do Radar. Cartões ativos, arquivados e respostas sem confirmação ficam protegidos. O índice e a cópia de segurança ocupam espaço adicional.")
-                .font(metrics.font(.caption)).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                .font(metrics.font(.caption)).foregroundStyle(RadarGlass.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }.onChange(of: days) { store.history.prune() }.onChange(of: size) { store.history.prune() }
     }

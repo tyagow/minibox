@@ -40,10 +40,10 @@ struct TickerDock: View {
     private var sent: some View {
         HStack(spacing: metrics.space(9)) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(20), weight: .semibold))
-                .foregroundStyle(MiniBoxTheme.signalGreen).symbolEffect(.bounce, value: checks)
+                .foregroundStyle(RadarGlass.metric).symbolEffect(.bounce, value: checks)
             Text("Resposta salva no Radar").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
         }
-        .miniBoxGlassLabel()
+        .padding(6).background(RadarGlass.row, in: Capsule())
         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(44))
         .onAppear { checks += 1 }
     }
@@ -137,13 +137,13 @@ struct TickerDock: View {
 
     @ViewBuilder private func caption(error: String?, trailing: Bool) -> some View {
         if let error {
-            Text(error).font(metrics.font(12, weight: .medium)).foregroundStyle(MiniBoxTheme.signalAmber)
+            Text(error).font(metrics.font(12, weight: .medium)).foregroundStyle(RadarGlass.amber)
                 .multilineTextAlignment(trailing ? .trailing : .leading)
                 .lineLimit(trailing ? 1 : nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         } else {
-            status.lineLimit(trailing ? 1 : nil).miniBoxGlassLabel()
+            status.lineLimit(trailing ? 1 : nil).padding(5).background(RadarGlass.row, in: RoundedRectangle(cornerRadius: 10))
                 .frame(maxWidth: trailing ? nil : .infinity, alignment: trailing ? .trailing : .leading)
         }
     }
@@ -180,7 +180,7 @@ struct TickerDock: View {
             }
 
             if let error = voice.state.errorMessage ?? draft.commitFeedback {
-                Text(error).font(metrics.font(.callout)).foregroundStyle(MiniBoxTheme.signalAmber).fixedSize(horizontal: false, vertical: true)
+                Text(error).font(metrics.font(.callout)).foregroundStyle(RadarGlass.amber).fixedSize(horizontal: false, vertical: true)
             }
 
             if draft.isSendingRemote {
@@ -225,7 +225,7 @@ struct TickerDock: View {
                     HStack(spacing: metrics.space(5)) {
                         Image(systemName: "sparkles")
                             .font(.system(size: metrics.icon(11.5), weight: .semibold))
-                            .foregroundStyle(MiniBoxTheme.signalGreen)
+                            .foregroundStyle(RadarGlass.metric)
                         Text("Conversar")
                             .font(metrics.font(12.5, weight: .semibold))
                             .foregroundStyle(palette.primaryText)
@@ -327,12 +327,13 @@ struct TickerDock: View {
     private var field: some View {
         let listening = voice.state.isListening
         let isWorker = effectiveTarget == .worker
+        let modelWidth = isGlass ? 640 * metrics.text : CGFloat.infinity
         // On the glass shell the field is one translucent capsule; alone it stays a calm inset box.
         let shape = RoundedRectangle(cornerRadius: isGlass ? metrics.controlHeight(MiniBoxTheme.GlassShell.composerRadius) : metrics.corner(12),
                                      style: .continuous)
         let accent: Color? = listening ? MiniBoxTheme.vermilion
-            : draft.pendingInputActionID != nil ? MiniBoxTheme.signalAmber
-            : focused == .note ? (isWorker ? TickerTheme.radar.opacity(0.75) : .mint.opacity(0.6))
+            : draft.pendingInputActionID != nil ? RadarGlass.amber
+            : focused == .note ? (isWorker ? RadarGlass.amber.opacity(0.75) : RadarGlass.metric.opacity(0.6))
             : nil
         let border: AnyShapeStyle = accent.map { AnyShapeStyle($0) }
             ?? (isGlass ? AnyShapeStyle(MiniBoxTheme.GlassShell.composerRim) : AnyShapeStyle(palette.line))
@@ -363,25 +364,28 @@ struct TickerDock: View {
                 isWorker ? "paperplane.fill" : "arrow.up",
                 isWorker ? "Enviar direto para \(item.source) (Enter)" : "Conversar com sua IA (Enter)",
                 isOn: !text.isEmpty,
-                color: isWorker ? TickerTheme.radar : .mint,
+                color: isWorker ? RadarGlass.amber : RadarGlass.metric,
                 action: submit
             ).disabled(text.isEmpty && !listening)
         }
         .padding(.leading, metrics.space(isGlass ? 16 : 12)).padding(.trailing, metrics.space(6)).padding(.vertical, metrics.space(5))
-        .background(isGlass ? MiniBoxTheme.GlassShell.composer : palette.canvas.opacity(0.55), in: shape)
+        .background {
+            if isGlass { shape.fill(RadarGlass.surface) }
+            else { shape.fill(palette.canvas.opacity(0.55)) }
+        }
         .overlay(shape.strokeBorder(border, lineWidth: isGlass && accent == nil ? 0.75 : 1))
         .contentShape(shape).onTapGesture { focused = .note }
-        .onGeometryChange(for: Bool.self) { isGlass && $0.size.width >= 640 * metrics.text } action: { showModelName = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= modelWidth } action: { showModelName = $0 }
     }
 
     private var targetSwitcher: some View {
         let isWorker = effectiveTarget == .worker
         return HStack(spacing: 2) {
-            targetSegment("Sua IA", symbol: "sparkles", selected: !isWorker, color: .mint) {
+            targetSegment("Sua IA", symbol: "sparkles", selected: !isWorker, color: RadarGlass.metric) {
                 controller.talkTarget = .localAI
                 focused = .note
             }
-            targetSegment(isWorker ? shortWorkerLabel : "Responder", symbol: "paperplane.fill", selected: isWorker, color: TickerTheme.radar) {
+            targetSegment(isWorker ? shortWorkerLabel : "Responder", symbol: "paperplane.fill", selected: isWorker, color: RadarGlass.amber) {
                 controller.talkTarget = .worker
                 focused = .note
             }
@@ -522,7 +526,7 @@ struct TickerDock: View {
                         .frame(maxWidth: metrics.space(160))
                 }
             }
-            .foregroundStyle(info.isCloud ? MiniBoxTheme.signalAmber : palette.secondaryText)
+            .foregroundStyle(info.isCloud ? RadarGlass.amber : palette.secondaryText)
             .padding(.horizontal, showModelName ? 10 : 0)
             .frame(minWidth: metrics.controlHeight(28), minHeight: metrics.controlHeight(28))
             .background(.white.opacity(showModelName ? 0.08 : 0), in: Capsule()).contentShape(Rectangle())
@@ -594,7 +598,7 @@ struct TickerDock: View {
         return (n == 1 ? "Enviar 1 resposta" : "Enviar \(n) respostas", false)
     }
 
-    /// Solid mint is kept for one decision: the first non-secondary, non-destructive action.
+    /// Only the first eligible action gets the high-contrast primary treatment.
     private var primaryActionID: String? {
         actions.first { $0.style == .primary }?.id ?? actions.first { $0.style != .destructive }?.id
     }
@@ -619,7 +623,14 @@ struct TickerDock: View {
                     .font(metrics.font(13, weight: .semibold))
                     .foregroundStyle(isPlain ? palette.primaryText : token.foregroundColor)
                     .padding(.horizontal, metrics.space(14)).frame(minHeight: metrics.controlHeight(32))
-                    .background(isPlain ? (isGlass ? MiniBoxTheme.GlassShell.selected : palette.line) : token.backgroundColor, in: Capsule()).contentShape(Capsule())
+                    .background {
+                        if isGlass, isPlain || (!sheetMeta.isIncomplete && action.style != .destructive) {
+                            Capsule().fill(isPlain ? RadarGlass.surface : RadarGlass.pearl)
+                                .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
+                        } else {
+                            Capsule().fill(isPlain ? palette.line : token.backgroundColor)
+                        }
+                    }.contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .help(text.isEmpty ? sheetMeta.label : "“\(sheetMeta.label)”, junto com o que você escreveu")
@@ -779,8 +790,8 @@ struct TickerReceiptLine: Equatable {
         case live, waiting, done, failed, quiet
         var color: Color {
             switch self {
-            case .live, .done: MiniBoxTheme.signalGreen
-            case .waiting: MiniBoxTheme.signalAmber
+            case .live, .done: RadarGlass.metric
+            case .waiting: RadarGlass.amber
             case .failed: TickerTheme.breaking
             case .quiet: .white.opacity(0.35)
             }
@@ -909,7 +920,7 @@ struct TickerDeliveryStatus: View {
                         copy(response, of: state)
                         if copied, let origin = item.origin { NSWorkspace.shared.open(origin.link) }
                     }
-                        .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
+                        .foregroundStyle(RadarGlass.metric).help("Se \(item.source) não buscar, cole na conversa dela")
                 }
             }.font(metrics.font(12))
         }

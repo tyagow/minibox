@@ -52,7 +52,11 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
     /// Where the window is going while it moves by itself.
     @ObservationIgnored private var movingTo: NSRect?
-    var showFiltered = false
+    var showFiltered: Bool {
+        // Choosing a source explicitly shows its whole badge count until the user sets a preference.
+        get { layout.filteredExpanded ?? (channelFilter.selectedAI != nil) }
+        set { layout.filteredExpanded = newValue }
+    }
     var showingOutside = false
     /// Per-AI channel plus date, type and status. Empty by default, so the Radar shows what it always showed.
     var channelFilter = TickerAIChannelFilterState()
@@ -1037,20 +1041,43 @@ private final class TickerQuickPostPanel: NSPanel {
     }
 }
 
-// MARK: - Obsidian Surface (R18)
+// MARK: - Radar glass (R18)
 
-/// The only Ticker surface: opaque Obsidian, as in `docs/STYLE_GUIDE.md`. Text stays readable over any desktop.
+/// Foregrounds are measured on both gradient stops over a white desktop.
+enum RadarGlass {
+    static let primary = Color.white
+    static let secondary = Color(red: 0.90, green: 0.92, blue: 0.98)
+    static let tertiary = Color(red: 0.81, green: 0.85, blue: 0.92)
+    static let filtered = Color(red: 0.76, green: 0.82, blue: 0.88)
+    static let amber = Color(red: 1, green: 0.82, blue: 0.55)
+    static let orange = Color(red: 1, green: 0.76, blue: 0.49)
+    static let edge = Color(red: 1, green: 0.62, blue: 0.28)
+    static let metric = MiniBoxTheme.GlassShell.send
+    static let light = Color(red: 0.17, green: 0.22, blue: 0.34).opacity(0.89)
+    static let shade = Color(red: 0.090, green: 0.127, blue: 0.23).opacity(0.81)
+    static let row = Color(red: 0.075, green: 0.135, blue: 0.215).opacity(0.80)
+    static let hairline = Color.white.opacity(0.28)
+    static let popoverLight = Color(red: 0.16, green: 0.21, blue: 0.32).opacity(0.98)
+    static let popoverShade = Color(red: 0.09, green: 0.13, blue: 0.21).opacity(0.98)
+    static let popover = LinearGradient(colors: [popoverLight, popoverShade], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let surface = LinearGradient(colors: [light, shade], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let smokeHighlight = Color.white.opacity(0.13)
+    static let pearlShade = secondary.opacity(0.89)
+    static let smoke = LinearGradient(colors: [smokeHighlight, .white.opacity(0.045)], startPoint: .top, endPoint: .bottom)
+    static let pearl = LinearGradient(colors: [.white, pearlShade, .white.opacity(0.87)], startPoint: .top, endPoint: .bottom)
+}
+
+/// Standalone windows still use the opaque Obsidian layers.
 struct TickerHUDPalette {
     let accent: Color
-    let canvas = Color(red: 11 / 255, green: 13 / 255, blue: 18 / 255)
-    let card = Color(red: 19 / 255, green: 22 / 255, blue: 30 / 255)
-    let primaryText = Color(red: 237 / 255, green: 241 / 255, blue: 247 / 255)
-    let secondaryText = Color(red: 182 / 255, green: 190 / 255, blue: 203 / 255)
-    let tertiaryText = Color(red: 154 / 255, green: 163 / 255, blue: 178 / 255)
-    let divider = Color.white.opacity(0.11)
-    /// Obsidian layers: canvas `#0B0D12` → elevated `#12151C` (docks, headers) → raised `#191D26` (selected rows and tabs).
-    let elevated = Color(red: 18 / 255, green: 21 / 255, blue: 28 / 255)
-    let raised = Color(red: 25 / 255, green: 29 / 255, blue: 38 / 255)
+    let canvas = MiniBoxTheme.Obsidian.canvas
+    let card = MiniBoxTheme.Obsidian.elevated
+    let primaryText = RadarGlass.primary
+    let secondaryText = RadarGlass.secondary
+    let tertiaryText = RadarGlass.tertiary
+    let divider = RadarGlass.hairline
+    let elevated = MiniBoxTheme.Obsidian.elevated
+    let raised = MiniBoxTheme.Obsidian.raised
     /// Hairline between groups and rows.
     let line = Color.white.opacity(0.07)
     /// Hover wash on a calm row or a ghost button.

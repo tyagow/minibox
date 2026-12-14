@@ -27,15 +27,28 @@ extension TickerHUDController {
         case .columns: return groups(by: columnGrouping, items.filter(shown)).flatMap(\.items)
         case .focus, .paths: return decisions
         case .recap: return recap.lanes.flatMap(\.items)
-        case .filter: return items.filter { reader.placement($0) == .filtered }
+        case .filter: return showFiltered ? filteredItems(items) : []
         }
+    }
+
+    /// Sender-marked urgent messages come first in both the filter and its keyboard queue.
+    func filteredItems(_ items: [TickerItem]) -> [TickerItem] {
+        let cut = items.filter { reader.placement($0) == .filtered }
+        return cut.filter { $0.priority != .normal } + cut.filter { $0.priority == .normal }
     }
 
     var columnGrouping: TickerRadarGrouping { lens == .sources ? .agent : layout.columnGrouping }
 
     /// The list and keyboard navigation share the same disclosure and story folding decisions.
     func feedRows(_ items: [TickerItem]) -> (groups: [TickerRadarGroup], cut: [TickerItem], daily: [TickerRadarGroup]) {
-        if browsing { return (groups(by: layout.listGrouping, items), [], []) }
+        if browsing {
+            var sections = groups(by: layout.listGrouping, items)
+            if layout.listGrouping == .need, let index = sections.firstIndex(where: { $0.id == TickerRadarGroup.filteredID }) {
+                let filtered = sections.remove(at: index)
+                return (sections, filtered.items, [])
+            }
+            return (sections, [], [])
+        }
         var visible: [TickerItem] = [], cut: [TickerItem] = [], digest: [TickerItem] = []
         for item in items {
             if reader.placement(item) != .filtered { visible.append(item) }
