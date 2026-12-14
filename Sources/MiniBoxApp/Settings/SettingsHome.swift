@@ -276,18 +276,25 @@ private struct SettingGroupView: View {
     var body: some View {
         if group.entries.first?.id.hasPrefix("ai-cli-") == true {
             VStack(alignment: .leading, spacing: scale.space(10)) {
-                HStack {
-                    Text(group.title).font(scale.font(15, weight: .semibold))
-                    Spacer()
-                    if group.title == "Conectados" || context.jobs.connected.isEmpty {
-                        Button("Atualizar") { Task { await context.jobs.refresh() } }.buttonStyle(SettingsButtonStyle(kind: .quiet))
+                let clis = group.entries.compactMap { MiniBoxCLI(rawValue: String($0.id.dropFirst(7))) }
+                let missing = clis.filter { context.jobs.connections[$0]?.state == .missing }
+                if missing.count < clis.count || context.jobs.connected.isEmpty {
+                    HStack {
+                        Text(group.title).font(scale.font(15, weight: .semibold))
+                        Spacer()
+                        if group.title == "Conectados" || context.jobs.connected.isEmpty {
+                            Button("Atualizar") { Task { await context.jobs.refresh() } }.buttonStyle(SettingsButtonStyle(kind: .quiet))
+                        }
                     }
                 }
-                ForEach(group.entries) { entry in
-                    if let cli = MiniBoxCLI(rawValue: String(entry.id.dropFirst(7))) {
-                        AIProviderCard(context: context, cli: cli)
-                            .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(SettingsGlass.rim)).id(entry.id)
+                cards(clis.filter { !missing.contains($0) })
+                if !missing.isEmpty {
+                    DisclosureGroup("Outros CLIs (não instalados)", isExpanded: $advanced) {
+                        cards(missing)
+                    }
+                    .font(scale.font(.body))
+                    .onChange(of: navigation.target, initial: true) {
+                        if missing.contains(where: { navigation.target == "ai-cli-" + $0.id }) { advanced = true }
                     }
                 }
             }
@@ -296,6 +303,14 @@ private struct SettingGroupView: View {
                 .onChange(of: navigation.target, initial: true) { if navigation.target?.hasPrefix("key-") == true { advanced = true } }
         } else {
             rows
+        }
+    }
+
+    private func cards(_ clis: [MiniBoxCLI]) -> some View {
+        ForEach(clis) { cli in
+            AIProviderCard(context: context, cli: cli)
+                .background(SettingsGlass.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(SettingsGlass.rim)).id("ai-cli-" + cli.id)
         }
     }
 

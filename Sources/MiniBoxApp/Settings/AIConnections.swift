@@ -11,7 +11,11 @@ struct AIProviderCard: View {
     private var jobs: AIJobs { context.jobs }
     private var status: MiniBoxCLI.Status? { jobs.connections[cli] }
     private var active: Bool { jobs.profile(.talk).backend == cli.backend }
+    private var optionalGemini: Bool {
+        cli == .gemini && status?.state == .missing && jobs.connected.contains(.antigravity)
+    }
     private var label: String {
+        if optionalGemini { return "Opcional · o Antigravity já cobre os modelos Gemini" }
         if waiting { return "Aguardando login no navegador" }
         switch status?.state {
         case .connected: return "Conectado via CLI"
@@ -35,9 +39,9 @@ struct AIProviderCard: View {
                     }
                 }
                 Spacer(minLength: 4)
-                action
+                if !optionalGemini { action }
             }
-            if status?.state == .missing {
+            if status?.state == .missing && !optionalGemini {
                 HStack {
                     Text(cli.install.command).font(scale.font(11.5).monospaced()).textSelection(.enabled)
                         .foregroundStyle(SettingsLook.muted).fixedSize(horizontal: false, vertical: true)
