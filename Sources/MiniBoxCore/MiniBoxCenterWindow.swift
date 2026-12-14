@@ -45,6 +45,11 @@ public final class MiniBoxCenterController: NSObject {
         model.onPick = { [weak self] in self?.pick($0) }
     }
 
+    /// Each AI request has its own lifetime, even across overlapping conversations.
+    public enum Signal: Sendable { case started(UUID), finished(UUID), cancelled(UUID) }
+    private static weak var active: MiniBoxCenterController?
+    public static func signal(_ event: Signal) { active?.model.signal(event) }
+
     /// How many items wait for the user. The dot shows it.
     public var badge: Int {
         get { model.badge }
@@ -64,6 +69,7 @@ public final class MiniBoxCenterController: NSObject {
     var shownActions: [MiniBoxCenterAction] { actions().filter { !removed.contains($0.id) } }
 
     public func start() {
+        Self.active = self
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(follow), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         workspace.addObserver(self, selector: #selector(follow), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
@@ -106,6 +112,7 @@ public final class MiniBoxCenterController: NSObject {
         let panel = CenterPanel()
         let host = CenterDotHost(rootView: MiniBoxCenterDot(model: model, scale: scale))
         host.sizingOptions = []
+        host.pointer = pointer
         host.onEnter = { [weak self] in self?.hover(true) }
         host.onExit = { [weak self] in self?.hover(false) }
         host.onClick = { [weak self] in self?.pressed() }
@@ -130,7 +137,7 @@ public final class MiniBoxCenterController: NSObject {
     }
 
     private func pressed() {
-        guard model.isOpen else { return open() }
+        guard model.isOpen else { return open(atClick: true) }
         // The pointer opened it already. A click on the dot itself takes the first need: an empty chat.
         if let index = model.canPick(model.hot) ?? model.actions.firstIndex(where: { $0.id == "prism" }) { pick(index) } else { close() }
     }
@@ -144,7 +151,7 @@ public final class MiniBoxCenterController: NSObject {
         open(atPointer: front ?? "", ideas: ideas?())
     }
 
-    func open(atPointer subject: String? = nil, ideas: AsyncStream<MiniBoxCenterAction>? = nil) {
+    func open(atPointer subject: String? = nil, ideas: AsyncStream<MiniBoxCenterAction>? = nil, atClick: Bool = false) {
         let keyboard = subject != nil
         let lead = ideas == nil ? 0 : Self.ideaCount
         let list = (0..<lead).map(MiniBoxCenterAction.waiting) + shownActions
@@ -155,7 +162,14 @@ public final class MiniBoxCenterController: NSObject {
         let area = keyboard ? visible : dotPanel.flatMap { $0.isVisible ? $0.screen?.visibleFrame : nil } ?? visible
         let mouse = pointer()
         let room = area.insetBy(dx: MiniBoxCenterLayout.inset(scale), dy: MiniBoxCenterLayout.inset(scale))
-        let dot = keyboard ? CGPoint(x: min(room.maxX, max(room.minX, mouse.x)), y: min(room.maxY, max(room.minY, mouse.y))) : isDragging ? dotPanel.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? dotCenter(in: area) : dotCenter(in: area)
+        let dot: CGPoint
+        if keyboard || atClick {
+            dot = CGPoint(x: min(room.maxX, max(room.minX, mouse.x)), y: min(room.maxY, max(room.minY, mouse.y)))
+        } else if isDragging, let frame = dotPanel?.frame {
+            dot = CGPoint(x: frame.midX, y: frame.midY)
+        } else {
+            dot = dotCenter(in: area)
+        }
         model.hot = nil
         model.subject = subject
         model.gone = []
@@ -192,13 +206,17 @@ public final class MiniBoxCenterController: NSObject {
         link?.add(to: .main, forMode: .common)
         guard let ideas else { return }
         thinking = Task { [weak self] in
+            guard let model = self?.model, !Task.isCancelled else { return }
+            let id = UUID()
+            model.signal(.started(id))
             var next = 0
+            defer { model.signal(next > 0 && !Task.isCancelled ? .finished(id) : .cancelled(id)) }
             for await idea in ideas {
-                guard let self, model.isOpen, next < Self.ideaCount else { return }
+                guard model.isOpen, !Task.isCancelled, next < Self.ideaCount else { return }
                 model.actions[next] = idea
                 next += 1
             }
-            guard let self, !Task.isCancelled, next < Self.ideaCount else { return }
+            guard !Task.isCancelled, next < Self.ideaCount else { return }
             model.gone = Set(next..<Self.ideaCount)
         }
     }
@@ -393,7 +411,9 @@ private final class CenterDotHost: NSHostingView<MiniBoxCenterDot> {
     var onClick: () -> Void = {}
     var onDrag: (CGPoint, Bool) -> Void = { _, _ in }
     var onMenu: (NSEvent) -> Void = { _ in }
+    var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     private var start: CGPoint?
+    private var offset = CGVector.zero
     private var isMoving = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -410,20 +430,27 @@ private final class CenterDotHost: NSHostingView<MiniBoxCenterDot> {
     override func rightMouseDown(with event: NSEvent) { onMenu(event) }
 
     override func mouseDown(with event: NSEvent) {
-        start = NSEvent.mouseLocation
+        guard let frame = window?.frame else { return }
+        let point = pointer()
+        start = point
+        offset = CGVector(dx: frame.midX - point.x, dy: frame.midY - point.y)
         isMoving = false
+    }
+
+    private func move(_ point: CGPoint, ended: Bool) {
+        onDrag(CGPoint(x: point.x + offset.dx, y: point.y + offset.dy), ended)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start else { return }
-        let now = NSEvent.mouseLocation
+        let now = pointer()
         if !isMoving, hypot(now.x - start.x, now.y - start.y) < 5 { return }
         isMoving = true
-        onDrag(now, false)
+        move(now, ended: false)
     }
 
     override func mouseUp(with event: NSEvent) {
-        if isMoving { onDrag(NSEvent.mouseLocation, true) } else if start != nil { onClick() }
+        if isMoving { move(pointer(), ended: true) } else if start != nil { onClick() }
         start = nil
         isMoving = false
     }

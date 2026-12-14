@@ -53,7 +53,7 @@ struct MiniBoxCenterLayout: Equatable {
     let slots: [Slot]
 
     static func dotSide(_ scale: CGFloat) -> CGFloat { 52 * scale }
-    static func inset(_ scale: CGFloat) -> CGFloat { 21 * scale }
+    static func inset(_ scale: CGFloat) -> CGFloat { dotSide(scale) / 2 }
     static let nameLength: CGFloat = 240
     private static let restingName: CGFloat = 190
 
@@ -232,7 +232,35 @@ final class MiniBoxCenterModel {
     var drops: [MiniBoxCenterMotion.Drop] = []
     var isOpen = false
     var hot: Int?
-    var badge = 0
+
+    var badge = 0 {
+        didSet { if badge > oldValue { show(.attention) } }
+    }
+    enum Flash { case attention, success }
+    private(set) var flash: Flash?
+    @ObservationIgnored private var fade: Task<Void, Never>?
+    private var jobs: Set<UUID> = []
+    var working: Bool { !jobs.isEmpty }
+
+    func signal(_ event: MiniBoxCenterController.Signal) {
+        switch event {
+        case .started(let id): jobs.insert(id)
+        case .cancelled(let id): jobs.remove(id)
+        case .finished(let id):
+            if jobs.remove(id) != nil { show(.success) }
+        }
+    }
+
+    private func show(_ effect: Flash) {
+        fade?.cancel()
+        flash = effect
+        fade = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(effect == .attention ? 250 : 600))
+            guard !Task.isCancelled else { return }
+            self?.flash = nil
+        }
+    }
+
     /// The name of the app the center reads, when it opened at the pointer and not at the dot.
     var subject: String?
     /// Kept places that stayed empty.
@@ -252,46 +280,94 @@ private enum Ink {
 
 // MARK: - Dot
 
-/// Quiet until it is needed. With people or AIs waiting, its core turns warm and shows how many.
+/// A mid-tone outer rim holds its contrast on either wallpaper. Only live work spins.
 struct MiniBoxCenterDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: MiniBoxCenterModel
     let scale: CGFloat
 
+    private var active: Bool { model.isOpen && model.subject == nil }
+    private var success: Bool { model.flash == .success }
+    private var tint: Color {
+        if success { return MiniBoxTheme.signalGreen }
+        if model.badge > 0 { return Ink.radar }
+        return model.working ? Ink.chat : .white
+    }
+
     var body: some View {
-        let waiting = model.badge > 0
-        let side = (waiting ? 27 : 22) * scale
+        let side = 36 * scale
         Button(action: model.onPress) {
             ZStack {
-                Circle().fill(Ink.body)
-                Circle().strokeBorder(ring(waiting), lineWidth: 1.2 * scale)
-                if waiting {
-                    Text(model.badge > 99 ? "99" : "\(model.badge)")
-                        .font(.system(size: 12.5 * scale, weight: .bold, design: .rounded)).foregroundStyle(Ink.radar)
-                        .contentTransition(.numericText())
-                } else {
-                    Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 7.5 * scale, height: 7.5 * scale)
+                ripple
+                Circle().fill(RadialGradient(colors: [Ink.chat.opacity(0.36), Ink.lifted, Ink.body],
+                                             center: .topLeading, startRadius: 0, endRadius: side))
+                    .background(Ink.body, in: Circle())
+                Circle().strokeBorder(Color(red: 0.46, green: 0.49, blue: 0.58), lineWidth: 1.5 * scale)
+                Circle().strokeBorder(LinearGradient(colors: [tint, tint.opacity(active ? 0.6 : 0.18), tint.opacity(0.7)],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2 * scale)
+                    .padding(1.5 * scale)
+                if success {
+                    Circle().strokeBorder(tint, lineWidth: 2 * scale).padding(1.5 * scale)
+                        .shadow(color: tint, radius: 3 * scale)
                 }
+                if model.working { CenterWorkingRim(scale: scale, still: reduceMotion).transition(.identity) }
+                core
             }
             .frame(width: side, height: side)
-            .scaleEffect(isActive ? 1.22 : 1)
-            .shadow(color: .black.opacity(0.45), radius: 5 * scale, y: 2 * scale)
-            .opacity(isActive || waiting ? 1 : 0.72)
+            .scaleEffect(active && !reduceMotion ? 1.1 : 1)
+            .shadow(color: .black.opacity(0.4), radius: 4 * scale, y: 2 * scale)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: isActive)
-        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.7), value: model.badge)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: active)
+        .animation(.easeOut(duration: 0.2), value: success)
         .accessibilityLabel("Central do Veto")
-        .accessibilityValue(waiting ? "\(model.badge) esperando você" : "")
+        .accessibilityValue([model.badge > 0 ? "\(model.badge) esperando você" : "", model.working ? "Pensando" : "", success ? "Concluído" : ""]
+            .filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
-    private var isActive: Bool { model.isOpen && model.subject == nil }
+    private var ripple: some View {
+        let pulse = model.flash == .attention
+        return Circle().strokeBorder(Ink.radar, lineWidth: 2 * scale)
+            .scaleEffect(reduceMotion || pulse ? 1.14 : (active ? 1.29 : 1.42))
+            .opacity(pulse ? 1 : 0)
+            .animation(pulse ? nil : .easeOut(duration: 0.58), value: pulse)
+    }
 
-    private func ring(_ waiting: Bool) -> AnyShapeStyle {
-        waiting ? AnyShapeStyle(Ink.radar.opacity(0.8)) : AnyShapeStyle(.white.opacity(isActive ? 0.5 : 0.24))
+    @ViewBuilder private var core: some View {
+        if model.badge > 0 {
+            Text(model.badge > 99 ? "99+" : "\(model.badge)")
+                .font(.system(size: 14 * scale, weight: .bold, design: .rounded))
+                .lineLimit(1).minimumScaleFactor(0.7).frame(width: 25 * scale)
+                .foregroundStyle(Ink.radar)
+        } else if success {
+            Image(systemName: "checkmark").font(.system(size: 15 * scale, weight: .bold))
+                .foregroundStyle(tint)
+        } else {
+            Circle().fill(LinearGradient(colors: [Ink.radar, Ink.chat], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 12 * scale, height: 12 * scale)
+                .shadow(color: Ink.chat.opacity(0.6), radius: 4 * scale)
+        }
+    }
+}
+
+private struct CenterWorkingRim: View {
+    let scale: CGFloat
+    let still: Bool
+    @State private var spinning = false
+
+    var body: some View {
+        Circle().trim(from: 0, to: 0.32)
+            .stroke(Ink.chat, style: StrokeStyle(lineWidth: 3 * scale, lineCap: .round))
+            .padding(-3 * scale)
+            .shadow(color: Ink.chat.opacity(0.4), radius: 3 * scale)
+            .rotationEffect(.degrees(spinning ? 360 : 0))
+            .onChange(of: still, initial: true) { _, calm in
+                withAnimation(calm ? nil : .linear(duration: 2.6).repeatForever(autoreverses: false)) {
+                    spinning = !calm
+                }
+            }
     }
 }
 
