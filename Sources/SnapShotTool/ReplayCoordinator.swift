@@ -9,6 +9,24 @@ public final class ReplayCoordinator {
     public private(set) var settings = ReplaySettings.load(from: .standard)
     public private(set) var bytesOnDisk: Int64 = 0
 
+    private static let pauseKey = "minibox.snapshot.replay.userPaused"
+    private let defaults: UserDefaults?
+    private(set) var userPaused: Bool
+    private let syntheticPipelines: (() -> [ReplayDisplayPipeline])?
+
+    var reviewingPausedRecording: Bool {
+        if case .paused = state { return userPaused && paused == nil }
+        return false
+    }
+
+    @discardableResult
+    func toggleRecordingPause() -> Task<Void, Error>? {
+        guard settings.enabled else { return nil }
+        userPaused.toggle()
+        defaults?.set(userPaused, forKey: Self.pauseKey)
+        return restart()
+    }
+
     private let privacy = ReplayPrivacyGuard()
     private let store: ReplayRingBufferStore
     var cursor: ReplayCursorTimeline { store.cursor }
@@ -39,22 +57,36 @@ public final class ReplayCoordinator {
     private var activeFPS = 2
 
     private init() {
+        defaults = .standard
+        userPaused = UserDefaults.standard.bool(forKey: Self.pauseKey)
+        syntheticPipelines = nil
         self.store = ReplayRingBufferStore()
         self.isIsolatedForTesting = false
     }
 
     /// Isolated coordinator bound to a temporary store for deterministic lifecycle & privacy tests.
-    /// Never writes UserDefaults, never registers system observers, and never opens ScreenCaptureKit streams.
+    /// Only the supplied test defaults and synthetic display pipelines are used.
     init(isolatedStore: ReplayRingBufferStore, initialSettings: ReplaySettings = ReplaySettings(enabled: true),
-         pipelines: [ReplayDisplayPipeline] = []) {
+         defaults: UserDefaults? = nil, pipelines: @escaping () -> [ReplayDisplayPipeline] = { [] }) {
+        self.defaults = defaults
+        userPaused = defaults?.bool(forKey: Self.pauseKey) ?? false
+        syntheticPipelines = pipelines
         self.store = isolatedStore
         self.settings = initialSettings
         self.isIsolatedForTesting = true
         self.bootstrapped = true
-        connect(pipelines)
-        self.state = initialSettings.enabled ? .recording : .off
+        if initialSettings.enabled {
+            if userPaused { state = .paused("Gravação pausada") }
+            else { startSynthetic(pipelines()) }
+        }
         self.privacy.blockedBundleIDs = initialSettings.blockedBundleIDs
         self.privacy.changed = { [weak self] name in self?.handle(name) }
+    }
+
+    private func startSynthetic(_ pipelines: [ReplayDisplayPipeline]) {
+        recorder = ScreenReplayRecorder(pipelines: pipelines)
+        connect(pipelines)
+        state = .recording
     }
 
     private func purgeInMemoryScrubCaches() {
@@ -260,7 +292,7 @@ public final class ReplayCoordinator {
         recorder?.halt()
         paused = privacy.pauseReason
         state = settings.enabled ? .starting : .off
-        displays = []
+        if !userPaused { displays = [] }
         liveFrames = [:]
         cursor.clear()
         let next = Task<Void, Error> { [self, transition] in
@@ -292,16 +324,26 @@ public final class ReplayCoordinator {
                     return
                 }
                 paused = privacy.pauseReason
-                if let paused {
+                if paused != nil || userPaused {
                     purgeInMemoryScrubCaches()
-                    state = .paused(paused)
+                    if userPaused && displays.isEmpty && !isIsolatedForTesting {
+                        // On launch while paused, match retained movies without opening a capture stream.
+                        displays = NSScreen.screens.compactMap { screen in
+                            guard let id = screen.deviceDescription[.init("NSScreenNumber")] as? UInt32,
+                                  let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+                            let size = ReplayDisplay.dimensions(width: Int(screen.frame.width), height: Int(screen.frame.height))
+                            return ReplayDisplay(id: CFUUIDCreateString(nil, uuid) as String, displayID: id,
+                                name: screen.localizedName, width: size.width, height: size.height)
+                        }
+                    }
+                    state = .paused(paused ?? "Gravação pausada")
                     if !isIsolatedForTesting {
                         scheduleIdleMonitorIfNeeded()
                     }
                     return
                 }
-                if isIsolatedForTesting {
-                    state = .recording
+                if let syntheticPipelines {
+                    startSynthetic(syntheticPipelines())
                     return
                 }
                 let initialFPS = privacy.targetFPS

@@ -19,6 +19,7 @@ public final class ReplayScrubberViewModel {
 
     public let frameReader: ReplayFrameReader
 
+    @ObservationIgnored var now: () -> Date = Date.init
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
 
     public init(
@@ -35,6 +36,7 @@ public final class ReplayScrubberViewModel {
     ) {
         self.isReplayEnabled = isReplayEnabled
         self.isRecording = isRecording
+        self.isLive = isRecording && displays.isEmpty
         self.recordingStatusLabel = recordingStatusLabel
         self.displays = displays
         self.selectedDisplayID = selectedDisplayID
@@ -46,6 +48,8 @@ public final class ReplayScrubberViewModel {
     }
 
     private(set) var isLive = false
+    private var frozenPointer: ReplayCursorTimeline.Point?
+    private var frozenBounds: (earliest: Date, latest: Date)?
     private(set) var followsCursor = false
     var zoomCursor = true
     private(set) var liveImages: [UInt32: CGImage] = [:]
@@ -55,7 +59,7 @@ public final class ReplayScrubberViewModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
 
     var showsAll: Bool { !followsCursor && selectedDisplayID == nil }
-    var pointer: ReplayCursorTimeline.Point? { cursor?.point(at: selectedTimestamp) }
+    var pointer: ReplayCursorTimeline.Point? { frozenPointer ?? cursor?.point(at: selectedTimestamp) }
     public var currentDisplay: ReplayTimelineDisplay? {
         if followsCursor { return displays.first { $0.id == pointer?.displayID } }
         return displays.first { $0.id == selectedDisplayID } ?? displays.first
@@ -71,18 +75,30 @@ public final class ReplayScrubberViewModel {
     }
 
     public var timelineBounds: (earliest: Date, latest: Date)? {
+        if let frozenBounds { return frozenBounds }
         let starts = segmentsByDisplay.values.compactMap { $0.first?.start } + tracks.values.compactMap(\.firstTime)
         guard let first = starts.min() else { return nil }
-        let end = tracks.isEmpty ? segmentsByDisplay.values.compactMap { $0.last?.end }.max() : referenceNow
+        let end = tracks.isEmpty && isRecording ? segmentsByDisplay.values.compactMap { $0.last?.end }.max() : referenceNow
         return (first, end ?? referenceNow)
     }
 
     public var privacyGaps: [ReplayTimelineGap] {
-        ReplayTimelineMath.privacyGaps(in: showsAll || followsCursor ? segmentsByDisplay.values.flatMap { $0 } : currentSegments)
+        let segments = showsAll || followsCursor ? segmentsByDisplay.values.flatMap { $0 } : currentSegments
+        var gaps = ReplayTimelineMath.privacyGaps(in: segments)
+        // The final movie is sealed when recording stops. Show the open gap
+        // immediately, without waiting for the first post-resume movie to close.
+        if let last = segments.map(\.end).max() {
+            let next = tracks.values.compactMap(\.firstTime).filter { $0 > last }.min()
+            if let end = isRecording ? next : referenceNow, end.timeIntervalSince(last) >= 0.75 {
+                gaps.append(.init(start: last, end: end))
+            }
+        }
+        return gaps
     }
 
     public var isAtPrivacyGap: Bool {
         guard !isLive, !visible.isEmpty else { return false }
+        if privacyGaps.contains(where: { selectedTimestamp > $0.start && selectedTimestamp < $0.end }) { return true }
         return visible.allSatisfy { display in
             let segments = segmentsByDisplay[display.id] ?? []
             return ReplayTimelineMath.isPrivacyGap(timestamp: selectedTimestamp, in: segments)
@@ -118,10 +134,17 @@ public final class ReplayScrubberViewModel {
         cursor = coordinator.cursor
         var revision = -1
         var decodedTimes: [UInt32: Date] = [:]
-        returnToLive()
-        while !Task.isCancelled, coordinator.revision == session, coordinator.state == .recording {
+        isRecording = coordinator.state == .recording
+        if !isRecording {
+            isLive = false
+            followsCursor = false
+            frozenBounds = nil
+        }
+        while !Task.isCancelled, coordinator.revision == session,
+              coordinator.state == .recording || coordinator.reviewingPausedRecording {
             if let update = await coordinator.snapshot(after: revision) {
                 guard !Task.isCancelled, coordinator.revision == session else { return }
+                let initial = revision == -1
                 revision = update.revision
                 var byDisplay: [UInt32: [ReplayTimelineSegment]] = [:]
                 for segment in update.segments {
@@ -130,13 +153,19 @@ public final class ReplayScrubberViewModel {
                         url: segment.url, start: segment.start, end: segment.end))
                 }
                 segmentsByDisplay = byDisplay
-                if !isLive { scrub(to: selectedTimestamp, quality: .fullResolution) }
+                if initial && !isLive {
+                    if !isRecording, let end = update.segments.map(\.end).max() {
+                        selectedTimestamp = min(selectedTimestamp, end.addingTimeInterval(-0.05))
+                    }
+                    loadCurrentFrame(quality: .fullResolution)
+                }
             }
             guard !Task.isCancelled, coordinator.revision == session else { return }
-            referenceNow = Date()
+            let instant = now()
+            if frozenBounds == nil { referenceNow = instant }
             if isLive { selectedTimestamp = referenceNow }
             for (id, track) in tracks {
-                guard let group = track.group(at: referenceNow, unlessCurrent: decodedTimes[id]),
+                guard let group = track.group(at: instant, unlessCurrent: decodedTimes[id]),
                       let image = await frameReader.decodeLive(group) else { continue }
                 guard !Task.isCancelled, coordinator.revision == session else { return }
                 decodedTimes[id] = group.last?.time
@@ -146,7 +175,7 @@ public final class ReplayScrubberViewModel {
                 let next = currentDisplay.flatMap { liveImages[$0.id] }
                 if previewImage !== next { previewImage = next }
             }
-            try? await Task.sleep(for: .milliseconds(followsCursor && isLive ? 100 : 250))
+            try? await Task.sleep(for: .milliseconds(isRecording ? (followsCursor && isLive ? 100 : 250) : 500))
         }
     }
 
@@ -155,6 +184,7 @@ public final class ReplayScrubberViewModel {
         loadTask?.cancel()
         tracks = [:]
         cursor = nil
+        frozenPointer = nil
         liveImages = [:]
         history = [:]
         previewImage = nil
@@ -163,7 +193,11 @@ public final class ReplayScrubberViewModel {
     }
 
     func returnToLive() {
+        guard isRecording else { return }
         stopPlayback()
+        frozenBounds = nil
+        frozenPointer = nil
+        referenceNow = now()
         isLive = true
         selectedTimestamp = referenceNow
         loadCurrentFrame()
@@ -184,6 +218,7 @@ public final class ReplayScrubberViewModel {
 
     public func scrub(to timestamp: Date, quality: ReplayFrameQuality = .scrub) {
         isLive = false
+        frozenPointer = nil
         if let bounds = timelineBounds {
             selectedTimestamp = min(bounds.latest, max(bounds.earliest, timestamp))
         } else {
@@ -198,22 +233,36 @@ public final class ReplayScrubberViewModel {
     }
 
     public func togglePlayback() {
-        if isLive {
-            scrub(to: selectedTimestamp, quality: .fullResolution)
+        if isLive || isPlaying {
+            // Freeze the actual pixels. An async re-read can select a newer
+            // sample at the same wall time or lose the frame to eviction.
+            frozenPointer = pointer
+            frozenBounds = timelineBounds
+            if isLive { history = liveImages }
+            isLive = false
+            stopPlayback()
+            loadTask?.cancel()
+            isLoadingFrame = false
             return
         }
-        if isPlaying { stopPlayback(); return }
         guard isReplayEnabled, timelineBounds != nil else { return }
+        frozenBounds = nil
+        frozenPointer = nil
+        referenceNow = now()
         isPlaying = true
         let start = selectedTimestamp
-        let began = Date()
+        let began = now()
         playbackTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled, let self, self.isPlaying, let bounds = self.timelineBounds else { break }
-                let next = start.addingTimeInterval(Date().timeIntervalSince(began))
-                if next >= bounds.latest.addingTimeInterval(-0.25) {
-                    self.returnToLive()
+                guard !Task.isCancelled, let self, self.isPlaying else { break }
+                // A quick pause/resume can be shorter than the preview refresh interval.
+                let instant = self.now()
+                self.referenceNow = instant
+                let next = start.addingTimeInterval(instant.timeIntervalSince(began))
+                let end = self.isRecording ? instant : self.segmentsByDisplay.values.compactMap { $0.last?.end }.max()
+                guard let end, next <= end else {
+                    self.stopPlayback()
                     break
                 }
                 self.scrub(to: next, quality: .fullResolution)

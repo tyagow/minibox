@@ -40,7 +40,7 @@ struct MenuEntry {
         let actions = registry.enabledApps.flatMap { app in
             app.menuActions.enumerated().map { index, action in (app: app, action: action, isPrimary: index == 0) }
         }
-        let tools = directIDs.compactMap { id -> MenuEntry? in
+        let tools = (directIDs + [SnapShotMiniApp.replayPauseActionID]).compactMap { id -> MenuEntry? in
             guard let found = actions.first(where: { $0.action.id == id }) else { return nil }
             let extra = found.app.additionalShortcuts.first { $0.id == id }
             return MenuEntry(title: found.action.title, symbol: found.action.symbolName,

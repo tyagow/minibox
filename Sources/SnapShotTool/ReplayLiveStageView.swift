@@ -10,6 +10,7 @@ struct ReplayLiveStageView: View {
     let onCropFrame: (CGImage) -> Void
     let onOpenInStudio: (CGImage, String) -> Void
 
+    @State private var viewModel = ReplayScrubberViewModel()
     private var coordinator: ReplayCoordinator { .shared }
 
     var body: some View {
@@ -24,16 +25,17 @@ struct ReplayLiveStageView: View {
                         coordinator.apply(settings)
                     }
                 )
+            } else if coordinator.state == .recording || coordinator.reviewingPausedRecording {
+                RecordingStage(coordinator: coordinator, onCropFrame: onCropFrame,
+                               onOpenInStudio: onOpenInStudio, viewModel: viewModel)
+                    .id(coordinator.revision)
             } else {
                 switch coordinator.state {
-                case .recording:
-                    RecordingStage(coordinator: coordinator, onCropFrame: onCropFrame, onOpenInStudio: onOpenInStudio)
-                        .id(coordinator.revision)
                 case .failed(let message):
                     Text(message)
                 case .paused(let reason):
                     Label(reason, systemImage: "pause.circle")
-                case .off, .starting:
+                case .recording, .off, .starting:
                     ProgressView("Iniciando Replay…")
                 }
             }
@@ -45,17 +47,18 @@ struct ReplayLiveStageView: View {
     }
 }
 
-// A recording session owns its reader, preview and playback. Dropping the session
-// on pause, clear or reconfiguration prevents a previous decode resurfacing.
+// Keep the playhead across recorder changes. Disconnect drops the old session’s
+// images and pending decodes, including when the privacy guard takes over.
 private struct RecordingStage: View {
     let coordinator: ReplayCoordinator
     let onCropFrame: (CGImage) -> Void
     let onOpenInStudio: (CGImage, String) -> Void
-    @State private var viewModel = ReplayScrubberViewModel()
+    let viewModel: ReplayScrubberViewModel
 
     var body: some View {
         ReplayScrubberStageView(
             viewModel: viewModel,
+            onToggleRecording: { coordinator.toggleRecordingPause() },
             onCropFrame: { _, _, image in
                 onCropFrame(image)
             },

@@ -155,7 +155,7 @@ final class ReplayDisplayPipeline: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var expectedFPS = 2
     private var pending: Task<Void, Error>?
     private let haltedAt = OSAllocatedUnfairLock<Date?>(initialState: nil)
-    private var stopped: Bool { haltedAt.withLock { $0 != nil } }
+    var stopped: Bool { haltedAt.withLock { $0 != nil } }
 
     init(display: ReplayDisplay, folder: URL, store: ReplayRingBufferStore, generation: Int,
          segmentDuration: TimeInterval = ReplayDisplayPipeline.defaultSegmentDuration,

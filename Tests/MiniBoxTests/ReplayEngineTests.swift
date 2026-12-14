@@ -6,6 +6,8 @@ import Testing
 @testable import SnapShotTool
 
 struct ReplayEngineTests {
+    @MainActor private final class ReplayClock { var value = Date() }
+
     @MainActor @Test func liveReplayTracksThreeDisplaysAcrossRollovers() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -17,14 +19,17 @@ struct ReplayEngineTests {
             pipelines.append(ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: 0,
                 segmentDuration: 5, scheduleWallClockRotation: false, failed: { Issue.record($0) }))
         }
-        let coordinator = ReplayCoordinator(isolatedStore: store, pipelines: pipelines)
+        let coordinator = ReplayCoordinator(isolatedStore: store, pipelines: { pipelines })
         let model = ReplayScrubberViewModel()
+        let clock = ReplayClock()
+        model.now = { clock.value }
         let session = Task { await model.follow(coordinator) }
         defer { session.cancel(); model.disconnect() }
         let base = Date().addingTimeInterval(-20)
         var edge = Date.distantPast
         for tick in 0...3 {
             let time = base.addingTimeInterval(Double(tick * 5))
+            clock.value = time.addingTimeInterval(1)
             let screen = UInt32(tick % 3 + 1)
             coordinator.cursor.record(.init(displayID: screen, location: .init(x: 0.4, y: 0.5)), at: time)
             if tick == 1 { model.selectDisplay(2) }
@@ -65,12 +70,95 @@ struct ReplayEngineTests {
         model.returnToLive()
         #expect(model.isLive && model.selectedTimestamp == model.referenceNow)
         #expect(model.currentDisplay?.id == 1 && model.previewImage != nil)
+        // Space freezes the rendered pixels as well as the playhead, even when
+        // the next three movies close and the pointer moves to another screen.
+        let frozen = model.previewImage
+        let timestamp = model.selectedTimestamp
+        model.togglePlayback()
+        clock.value = timestamp.addingTimeInterval(30)
+        coordinator.cursor.record(.init(displayID: 3, location: .zero), at: clock.value)
+        for pipeline in pipelines { try await pipeline.seal(now: clock.value) }
+        for _ in 0..<150 where coordinator.indexRevision < 12 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(coordinator.indexRevision == 12)
+        coordinator.cursor.trim(before: clock.value) // a long pause can outlast the cursor history
+        #expect(!model.isLive && !model.isPlaying)
+        #expect(model.selectedTimestamp == timestamp && model.referenceNow == timestamp)
+        #expect(model.previewImage === frozen && model.currentDisplay?.id == 1)
+        model.togglePlayback()
+        clock.value = clock.value.addingTimeInterval(1)
+        for _ in 0..<150 where model.selectedTimestamp == timestamp { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.selectedTimestamp == timestamp.addingTimeInterval(1))
+        model.togglePlayback()
+        model.returnToLive()
+        #expect(model.isLive && model.currentDisplay?.id == 3)
         await coordinator.receiveNotificationForTesting(Notification(name: ReplayPrivacyGuard.screenLockedNotification))
         #expect(coordinator.cursor.point(at: Date()) == nil)
         #expect(pipelines.allSatisfy { $0.liveFrames.firstTime == nil })
         session.cancel()
         await session.value
-        for pipeline in pipelines { try await pipeline.seal(releaseEncoder: true) }
+        try await store.clear()
+    }
+
+    @MainActor @Test func recordingPauseStopsEveryDisplayAndSurvivesUnlockAndRelaunch() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "minibox.snapshot.pause.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let store = ReplayRingBufferStore(baseURL: root)
+        var sources: [(ReplayDisplay, URL)] = []
+        for id in UInt32(1)...3 {
+            let display = ReplayDisplay(id: "test-\(id)", displayID: id, name: "Tela \(id)", width: 640, height: 360)
+            sources.append((display, try await store.prepare(display.id)))
+        }
+        var starts: [[ReplayDisplayPipeline]] = []
+        func makeCoordinator() -> ReplayCoordinator {
+            ReplayCoordinator(isolatedStore: store, defaults: defaults) {
+                let pipelines = sources.map { display, folder in
+                    ReplayDisplayPipeline(display: display, folder: folder, store: store, generation: 0,
+                        scheduleWallClockRotation: false, failed: { Issue.record($0) })
+                }
+                starts.append(pipelines)
+                return pipelines
+            }
+        }
+        let coordinator = makeCoordinator()
+        let initial = try #require(starts.first)
+        for pipeline in initial {
+            let pb = try Self.makeSolid420vBuffer(width: 640, height: 360, luma: 115, cb: 90, cr: 180)
+            let frame = try SendableSampleBox(sample: Self.makeSample(pb, pts: .zero, status: .complete))
+            await withCheckedContinuation { done in
+                pipeline.queue.async {
+                    pipeline.processSampleBuffer(frame.sample, of: .screen, now: Date().addingTimeInterval(-5))
+                    done.resume()
+                }
+            }
+        }
+        let began = ContinuousClock.now
+        let stopping = coordinator.toggleRecordingPause()
+        #expect(initial.allSatisfy { $0.stopped })
+        #expect(began.duration(to: .now) < .seconds(1))
+        try await stopping?.value
+        #expect(coordinator.reviewingPausedRecording)
+        #expect(await store.segmentCount == 3)
+        let model = ReplayScrubberViewModel()
+        let now = Date().addingTimeInterval(8)
+        model.now = { now }
+        let review = Task { await model.follow(coordinator) }
+        defer { review.cancel(); model.disconnect() }
+        for _ in 0..<150 where model.segmentsByDisplay.count < 3 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!model.isRecording && !model.isLive)
+        #expect(model.privacyGaps.last?.end == now)
+        review.cancel()
+        await review.value
+        let restored = makeCoordinator()
+        #expect(restored.userPaused && restored.reviewingPausedRecording)
+        await restored.receiveNotificationForTesting(Notification(name: ReplayPrivacyGuard.screenLockedNotification))
+        await restored.receiveNotificationForTesting(Notification(name: ReplayPrivacyGuard.screenUnlockedNotification))
+        #expect(restored.userPaused && starts.count == 1)
+        try await restored.toggleRecordingPause()?.value
+        #expect(restored.state == .recording && starts.count == 2)
+        #expect(restored.displays.count == 3 && starts.last?.allSatisfy { !$0.stopped } == true)
+        #expect(await store.segmentCount == 3)
         try await store.clear()
     }
 
