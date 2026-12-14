@@ -614,6 +614,11 @@ struct ImageStudioSpatialDarkroomTests {
         let original = try #require(state.original)
         let v1 = state.appendVersion(imageData: StudioFixtures.png(hue: 0.1), prompt: "a", model: model, parentID: original.id)
         #expect(state.branchVersions.map(\.label) == ["Original"])
+        #expect(state.contactSheetVersions.map(\.label) == ["Original", "v1"])
+        let handoff = MiniBoxImageStudioHandoff(imagePNGData: original.imageData, sourceLabel: "SnapShot")
+        let session = PrismStudioPlaceModel.session(for: handoff, state: state)
+        #expect(session.imageStudio === state)
+        #expect(session.imageStudio?.selectedVersionID == v1.id)
         for index in 2...4 {
             state.appendVersion(imageData: StudioFixtures.png(hue: 0.1 * Double(index)), prompt: "p\(index)", model: model, parentID: original.id)
         }
@@ -627,6 +632,8 @@ struct ImageStudioSpatialDarkroomTests {
         let canvas = CGSize(width: 1440, height: 856)
         let alone = ImageStudioSpatialLayout.make(canvas: canvas, heroAspect: 1.6, branchAspects: [])
         #expect(alone.branches.isEmpty)
+        #expect(alone.hero.midX == canvas.width / 2)
+        #expect(alone.hero.width == canvas.width * 0.65)
         #expect(alone.hero.minY >= ImageStudioSpatialLayout.insets.top)
         #expect(alone.hero.maxY <= canvas.height - ImageStudioSpatialLayout.insets.bottom)
         #expect(abs(alone.hero.width / alone.hero.height - 1.6) < 0.02)
@@ -635,7 +642,7 @@ struct ImageStudioSpatialDarkroomTests {
         #expect(wide.branches.count == 3)
         for branch in wide.branches {
             #expect(branch.minX > wide.hero.maxX + 40)
-            #expect(branch.maxX <= canvas.width - ImageStudioSpatialLayout.dialReserve)
+            #expect(branch.maxX <= canvas.width - ImageStudioSpatialLayout.dialReserve(canvas.width))
             #expect(branch.minY >= 0 && branch.maxY <= canvas.height)
             let thread = ImageStudioSpatialLayout.thread(from: wide.hero, to: branch).boundingRect
             #expect(thread.minX >= wide.hero.maxX - 0.5 && thread.maxX <= branch.minX + 0.5)
@@ -645,6 +652,7 @@ struct ImageStudioSpatialDarkroomTests {
 
         let narrow = ImageStudioSpatialLayout.make(canvas: CGSize(width: 1000, height: 640), heroAspect: 1.6, branchAspects: [1.6])
         #expect(narrow.branches.isEmpty)
+        #expect(narrow.hero.maxX <= 1000 - ImageStudioSpatialLayout.dialReserve(1000))
     }
 
     @Test("Darkroom text and the white Criar pill pass R18 contrast on OLED black and dark glass")
