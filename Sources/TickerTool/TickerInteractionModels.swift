@@ -1274,6 +1274,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
     public var agentReceipt: TickerAgentReceipt?
     public var deliveredToAgentAt: Date?
     public var deliveredVia: String?
+    public var wakeRequestedAt: Date?
+    public var wakeResult: String?
     public var deliveryError: String?
     public var multiTurn: Bool
     public var requiresEvidence: Bool
@@ -1343,6 +1345,7 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
         case interactionID, status, templateID, provenance, ownerPrincipalID
         case idempotencyKey, payloadHash, expiresAt, viewedAt
         case actions, blocks, input, response, callbackURL, agentReceipt
+        case wakeRequestedAt, wakeResult
         case deliveredToAgentAt, deliveredVia, deliveryError, multiTurn, requiresEvidence, threadMessages, handledReplyRecords
         case decisionSheet
     }
@@ -1397,6 +1400,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             decodedReceipt = receipt
         }
         self.agentReceipt = decodedReceipt
+        self.wakeRequestedAt = try c.decodeIfPresent(Date.self, forKey: .wakeRequestedAt)
+        self.wakeResult = try c.decodeIfPresent(String.self, forKey: .wakeResult)
         self.deliveredToAgentAt = decodedDeliveredAt
         self.deliveredVia = try c.decodeIfPresent(String.self, forKey: .deliveredVia)
         self.deliveryError = try c.decodeIfPresent(String.self, forKey: .deliveryError)
@@ -1597,6 +1602,8 @@ public struct TickerInteractionState: Codable, Equatable, Sendable {
             dict["delivered_to_agent_at"] = TickerInteractionRuntime.iso8601String(from: deliveredToAgentAt)
         }
         if let deliveredVia { dict["delivered_via"] = deliveredVia }
+        if let wakeRequestedAt { dict["wake_requested_at"] = TickerInteractionRuntime.iso8601String(from: wakeRequestedAt) }
+        if let wakeResult { dict["wake_result"] = wakeResult }
         if let deliveryError { dict["delivery_error"] = deliveryError }
         if multiTurn { dict["multi_turn"] = true }
         if !threadMessages.isEmpty {
@@ -3010,6 +3017,8 @@ public final class TickerResponseBroker {
                 state.response = nil
                 state.deliveredToAgentAt = nil
                 state.deliveredVia = nil
+                state.wakeRequestedAt = nil
+                state.wakeResult = nil
                 state.deliveryError = nil
                 state.agentReceipt = nil
                 itemState.isRead = false
