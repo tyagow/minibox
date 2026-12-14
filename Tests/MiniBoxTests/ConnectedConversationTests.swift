@@ -1,0 +1,46 @@
+import Foundation
+import Testing
+@testable import TickerTool
+
+@MainActor @Suite(.serialized)
+struct ConnectedConversationTests {
+    @Test func restoredTimeline() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("board.json")
+        let item = TickerItem(text: "Quatro etapas do telefone", source: "Norte",
+                              interaction: .init(ownerPrincipalID: "local:norte"))
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode([item])
+        try data.write(to: file)
+        let store = TickerStore(storageURL: file)
+        #expect(try Data(contentsOf: file.appendingPathExtension("before-history")) == data)
+        let pilot = TickerAILayerEngine { _, _ in "Primeiro confirme a cópia." }
+        await pilot.chatDirect("Por onde começo?", about: item, context: "", consent: .init(store: store))
+        let broker = TickerResponseBroker()
+        guard case .committed(let reply) = broker.say("Já tenho a cópia", itemID: item.id, store: store) else {
+            Issue.record("Missing human reply")
+            return
+        }
+        let interaction = try #require(store.items.first?.interaction)
+        broker.markDeliveredToAgent(interactionID: interaction.interactionID, expectedResponseID: reply.id,
+                                    via: "mcp_inbox", store: store)
+        let current = try #require(store.items.first)
+        let inbox = TickerResponseInboxStore(board: store)
+        try inbox.acknowledge(item: current, phase: "received", detail: nil, date: Date())
+        try inbox.acknowledge(item: current, phase: "completed", detail: "Conferida", date: Date())
+        #expect(try inbox.entries(owner: "local:norte").map(\.note) == ["Já tenho a cópia"])
+        _ = store.archive(id: item.id)
+        let fresh = TickerStore(storageURL: file)
+        fresh.reload()
+        let history = fresh.history
+        #expect(history.problem == nil)
+        #expect(history.timeline(item.id.uuidString).map(\.kind) == [.post, .question, .answer, .human, .delivered, .received, .completed])
+        #expect(history.search("copia", agent: item.conversationAgent).count == 2)
+        #expect(history.search("copia", agent: "other/norte").isEmpty)
+        #expect(history.context(for: item.conversationAgent, question: "etapas").contains("Primeiro confirme"))
+        #expect(history.search("Conferida").first?.card == item.id.uuidString)
+    }
+}

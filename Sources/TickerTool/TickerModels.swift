@@ -1709,6 +1709,7 @@ public final class TickerStore {
     private func reconcileBoard() { decisions.reconcile(items) }
     public private(set) var feeds: [TickerFeedSubscription] = []
     public private(set) var lastPersistenceError: String? = nil
+    let history: TickerConversationStore
     public let storageURL: URL
     public let feedsStorageURL: URL
     @ObservationIgnored
@@ -1929,12 +1930,14 @@ public final class TickerStore {
         feedsStorageURL: URL? = nil
     ) {
         self.storageURL = storageURL
+        history = TickerConversationStore(boardURL: storageURL)
         decisions = TickerDecisionSession()
         self.feedsStorageURL = feedsStorageURL ?? storageURL
             .deletingLastPathComponent()
             .appendingPathComponent("ticker-feeds.json", isDirectory: false)
         decisions.store = self
         load()
+        history.open(items: items + archivedItems, inboxURL: TickerResponseInboxStore(board: self).url)
         reconcileBoard()
         loadFeeds()
     }
@@ -2032,6 +2035,7 @@ public final class TickerStore {
     @discardableResult
     public func updateInteraction(
         interactionID: String,
+        indexHistory: Bool = true,
         _ mutate: (inout TickerInteractionState) -> Void
     ) -> TickerItem? {
         let cleaned = interactionID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2044,7 +2048,7 @@ public final class TickerStore {
         mutate(&state)
         items[idx].interaction = state
         items[idx].updatedAt = Date()
-        if !save() {
+        if !save(indexHistory: indexHistory) {
             items[idx] = previous
             return nil
         }
@@ -2056,6 +2060,7 @@ public final class TickerStore {
     @discardableResult
     public func updateItemAndInteraction(
         interactionID: String,
+        indexHistory: Bool = true,
         mutate: (inout TickerItem, inout TickerInteractionState) -> Void
     ) -> TickerItem? {
         guard let idx = items.firstIndex(where: { $0.interaction?.interactionID == interactionID }),
@@ -2068,7 +2073,7 @@ public final class TickerStore {
         item.interaction = state
         item.updatedAt = Date()
         items[idx] = item
-        if !save() {
+        if !save(indexHistory: indexHistory) {
             items[idx] = previous
             return nil
         }
@@ -2389,6 +2394,7 @@ public final class TickerStore {
         pinned: Bool? = nil,
         isRead: Bool? = nil,
         receipt: TickerAgentReceipt? = nil,
+        indexHistory: Bool = true,
         principal: TickerAuthenticatedPrincipal? = nil
     ) -> TickerItem? {
         let index: Int?
@@ -2436,7 +2442,7 @@ public final class TickerStore {
         let previous = items[idx]
         item.updatedAt = Date()
         items[idx] = item
-        guard save() else {
+        guard save(indexHistory: indexHistory) else {
             items[idx] = previous
             return nil
         }
@@ -2473,10 +2479,10 @@ public final class TickerStore {
         let messageText = response.inputText?.trimmingCharacters(in: .whitespacesAndNewlines)
         interaction.threadMessages.append(
             TickerThreadMessage(
-                role: .human,
+                id: response.id, role: .human,
                 author: "Você",
                 text: (messageText?.isEmpty == false ? messageText! : response.actionLabel),
-                actionLabel: response.actionLabel
+                actionLabel: response.actionLabel, timestamp: response.respondedAt
             )
         )
         item.interaction = interaction
@@ -2730,6 +2736,7 @@ public final class TickerStore {
 
     public func reload() {
         load()
+        history.open(items: items + archivedItems, inboxURL: TickerResponseInboxStore(board: self).url)
         reconcileBoard()
         loadFeeds()
         MiniBoxCalmRadar.shared.notifyChanged()
@@ -2762,7 +2769,7 @@ public final class TickerStore {
     }
 
     @discardableResult
-    private func save() -> Bool {
+    private func save(indexHistory: Bool = true) -> Bool {
         let fm = FileManager.default
         let dir = storageURL.deletingLastPathComponent()
         do {
@@ -2776,6 +2783,7 @@ public final class TickerStore {
                 ? encoder.encode(items)
                 : encoder.encode(Board(items: items, archivedItems: archivedItems, archivedRemoteFingerprints: archivedRemoteFingerprints))
             try data.write(to: storageURL, options: .atomic)
+            if indexHistory { history.sync(items + archivedItems) }
             lastPersistenceError = nil
             reconcileBoard()
             MiniBoxCalmRadar.shared.notifyChanged()

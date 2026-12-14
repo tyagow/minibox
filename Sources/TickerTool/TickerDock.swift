@@ -78,6 +78,7 @@ struct TickerDock: View {
         .onChange(of: item.id) { _, _ in
             // Always default back to private AI on card change so messages never accidentally route to a worker.
             controller.talkTarget = .localAI
+            controller.resetExternalModel()
             drawerRevealed = false
             drawerPinnedOpen = true
         }
@@ -530,7 +531,7 @@ struct TickerDock: View {
                 }
             }
 
-            Section("Nuvem (API)") {
+            Section("Nuvem · só este pedido e a conversa do cartão") {
                 ForEach(cloudBackends, id: \.self) { backend in
                     let hasKey = MiniBoxAIKeyVault.resolveKey(for: backend.vaultProvider) != nil
                     if hasKey {
@@ -559,7 +560,7 @@ struct TickerDock: View {
                 }
             }
 
-            Section("CLI local (sem chave API)") {
+            Section("Ferramentas externas · só este pedido e a conversa do cartão") {
                 ForEach(cliBackends, id: \.self) { backend in
                     let models = MiniBoxModelCatalog.curatedModels(for: backend)
                     Menu(backend.shortName) {

@@ -108,8 +108,8 @@ enum TickerTalkRoute: Equatable, Sendable {
 
 /// One line of the conversation about a message. Three can speak: the user, the private AI and the sender.
 struct TickerTalkLine: Identifiable, Equatable {
-    enum Speaker { case user, privateAI, sender }
-    let id: UUID
+    enum Speaker { case user, privateAI, sender, receipt }
+    let id: String
     let speaker: Speaker
     /// Empty when the user only pressed a button.
     let text: String
@@ -122,22 +122,47 @@ struct TickerTalkLine: Identifiable, Equatable {
     static func make(_ item: TickerItem, local: [TickerCoPilotTurn]) -> [Self] {
         let shared = (item.interaction?.threadMessages ?? []).map { message -> Self in
             let choice = message.actionLabel == TickerCardAction.needMoreContext.label ? nil : message.actionLabel
-            return .init(id: message.id, speaker: message.role == .human ? .user : .sender,
+            return .init(id: message.id.uuidString, speaker: message.role == .human ? .user : .sender,
                          text: message.text == choice ? "" : message.text, choice: choice, modelLabel: nil, isShared: true, date: message.timestamp)
         }
         let own = local.map {
-            Self(id: $0.id, speaker: $0.role == .human ? .user : .privateAI, text: $0.text, choice: nil, modelLabel: $0.modelLabel, isShared: false, date: $0.timestamp)
+            Self(id: $0.id.uuidString, speaker: $0.role == .human ? .user : .privateAI, text: $0.text, choice: nil, modelLabel: $0.modelLabel, isShared: false, date: $0.timestamp)
         }
         return (shared + own).sorted { $0.date < $1.date }
     }
 }
 
 extension TickerHUDController {
-    func conversation(_ item: TickerItem) -> [TickerTalkLine] { TickerTalkLine.make(item, local: engine.talks[item.id] ?? []) }
+    func resetExternalModel() {
+        if let profile = selectedTalkModel, !MiniBoxPrivateEndpoint.isPrivate(profile) { selectedTalkModel = nil }
+    }
+
+    func conversation(_ item: TickerItem, receipts: Bool = false) -> [TickerTalkLine] {
+        let history = store.history
+        let saved = history.timeline(item.id.uuidString)
+        guard !saved.isEmpty, history.problem == nil else {
+            return TickerTalkLine.make(item, local: engine.talks[item.id] ?? [])
+        }
+        let lastPost = saved.last { $0.kind == .post }?.id
+        return saved.compactMap { event in
+            let speaker: TickerTalkLine.Speaker
+            switch event.kind {
+            case .post where !receipts || event.id == lastPost: return nil
+            case .agent, .post: speaker = .sender
+            case .human, .question: speaker = .user
+            case .answer: speaker = .privateAI
+            default:
+                guard receipts else { return nil }
+                speaker = .receipt
+            }
+            let choice = event.choice == TickerCardAction.needMoreContext.label || event.choice.isEmpty ? nil : event.choice
+            return .init(id: event.id, speaker: speaker, text: event.text == choice ? "" : event.text,
+                         choice: choice, modelLabel: event.author, isShared: !event.kind.isPrivate, date: event.date)
+        }
+    }
     /// Changes when the conversation grows, so the newest line stays in sight.
     func talkSize(_ item: TickerItem) -> Int {
-        (item.interaction?.threadMessages.count ?? 0)
-            + (engine.talks[item.id]?.count ?? 0)
+        store.history.timeline(item.id.uuidString).count
             + (engine.thinking.contains(item.id) ? 1 : 0)
             + ((engine.streamingText[item.id]?.count ?? 0) / 80)
     }
@@ -154,6 +179,7 @@ extension TickerHUDController {
         let context = context(for: item).text
         let consent = TickerInferenceConsent(draft: draft, store: store, expectedContext: context)
         let chosenModel = selectedTalkModel
+        resetExternalModel()
         draft.inputText = ""
         return Task {
             await engine.chatDirect(words, about: item, context: context, consent: consent, modelOverride: chosenModel)
@@ -169,6 +195,7 @@ extension TickerHUDController {
         let context = context(for: item).text
         let consent = TickerInferenceConsent(draft: draft, store: store, expectedContext: context)
         let chosenModel = selectedTalkModel
+        resetExternalModel()
         draft.inputText = ""
         return Task {
             switch await engine.talk(words, about: item, context: context, consent: consent, modelOverride: chosenModel) {
@@ -263,14 +290,20 @@ struct TickerConversationView: View {
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     let item: TickerItem
-    @State private var expanded: Set<UUID> = []
+    @State private var expanded: Set<String> = []
     static let privateAI = Color.mint
 
     var body: some View {
-        let lines = controller.conversation(item)
+        let lines = controller.conversation(item, receipts: true)
         VStack(alignment: .leading, spacing: metrics.space(14)) {
+            if let error = controller.store.history.problem {
+                Text(error).foregroundStyle(MiniBoxTheme.actionToken(for: .warning).foregroundColor)
+            }
             ForEach(lines) { line in
                 switch line.speaker {
+                case .receipt:
+                    Label(line.text + " · " + line.date.formatted(date: .omitted, time: .shortened), systemImage: "clock")
+                        .font(metrics.font(.caption)).foregroundStyle(palette.secondaryText).textSelection(.enabled)
                 case .user: user(line)
                 case .privateAI: privateAI(line, offersSender: line.id == lines.last?.id)
                 case .sender: sender(line, isLast: line.id == lines.last { $0.speaker == .sender }?.id)
@@ -321,7 +354,7 @@ struct TickerConversationView: View {
         VStack(alignment: .leading, spacing: metrics.space(6)) {
             label(line.modelLabel ?? "Sua IA", line.date, Self.privateAI)
             MiniBoxMarkdownView(markdown: line.text, accent: Self.privateAI)
-            if offersSender, item.canReachSender, let question = controller.engine.talks[item.id]?.last(where: { $0.role == .human })?.text {
+            if offersSender, item.canReachSender, let question = controller.conversation(item).last(where: { $0.speaker == .user && !$0.isShared })?.text {
                 TickerPill(title: "Enviar pergunta p/ \(item.source)") { controller.askSender(question, about: item) }
                     .help("Manda direto para o worker: “\(question)”").padding(.top, metrics.space(2))
             }

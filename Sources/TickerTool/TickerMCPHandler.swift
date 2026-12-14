@@ -3480,7 +3480,7 @@ public final class TickerMCPHandler {
             pinned: pinned,
             isRead: isRead,
             receipt: parsedReceiptPhase.map { .init(phase: $0, declaredByAgent: true, detail: receiptDetail) },
-            principal: principal
+            indexHistory: parsedReceiptPhase == nil, principal: principal
         ) else {
             if existing != nil {
                 return .json(["error": "Persistence error"], statusCode: 500, statusText: "Internal Server Error")

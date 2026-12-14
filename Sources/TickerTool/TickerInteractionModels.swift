@@ -2505,7 +2505,7 @@ public final class TickerResponseBroker {
             responder: responder
         )
 
-        let persisted = store.updateInteraction(interactionID: interactionID) { state in
+        let persisted = store.updateInteraction(interactionID: interactionID, indexHistory: item.streamID != nil) { state in
             state.status = .responded
             // The agent must be able to reopen the question with the facts the user asked for.
             if response.asksForContext { state.multiTurn = true }
@@ -2516,10 +2516,15 @@ public final class TickerResponseBroker {
             let note = response.inputText ?? ""
             let values = response.selectedChoices.sorted { $0.key < $1.key }.flatMap(\.value)
                 + response.formValues.sorted { $0.key < $1.key }.map(\.value).filter { $0 != note && !$0.isEmpty }
-            let turnText = ([note] + values).filter { !$0.isEmpty }.joined(separator: " · ")
+            let decisions = response.decisionAnswers.sorted { $0.key < $1.key }.map {
+                [$0.key, $0.value.choice.rawValue, $0.value.note].compactMap { $0 }.joined(separator: " · ")
+            }
+            let review = response.visualPins.map { "#\($0.number) \($0.comment)" }
+            let extra = decisions + review + response.checkedIDs.values.flatMap { $0 } + [response.selectedVariantID].compactMap { $0 }
+            let turnText = ([note] + values + extra).filter { !$0.isEmpty }.joined(separator: " · ")
             state.threadMessages.append(
                 TickerThreadMessage(
-                    role: .human,
+                    id: response.id, role: .human,
                     author: responder,
                     text: turnText.isEmpty ? matchedAction.label : turnText,
                     actionLabel: matchedAction.label,
@@ -2650,7 +2655,7 @@ public final class TickerResponseBroker {
             inputText: [earlier.inputText, words].compactMap { $0 }.joined(separator: "\n"), formValues: earlier.formValues,
             checkedIDs: earlier.checkedIDs, selectedChoices: earlier.selectedChoices,
             respondedAt: earlier.respondedAt, responder: earlier.responder)
-        let saved = store.updateInteraction(interactionID: state.interactionID) { next in
+        let saved = store.updateInteraction(interactionID: state.interactionID, indexHistory: false) { next in
             next.response = both
             next.threadMessages.append(.init(role: .human, author: both.responder, text: words))
         }
@@ -2954,7 +2959,7 @@ public final class TickerResponseBroker {
         var closedOpenCardWithoutHumanResponse = false
 
         // Single atomic write mutating item (`fullContent`, `isRead`) AND `interaction` together!
-        let persistedItem = store.updateItemAndInteraction(interactionID: interactionID) { itemState, state in
+        let persistedItem = store.updateItemAndInteraction(interactionID: interactionID, indexHistory: interaction.response == nil) { itemState, state in
             state.threadMessages.append(
                 TickerThreadMessage(
                     role: .agent,
