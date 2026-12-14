@@ -19,12 +19,13 @@ struct TickerSurfaceView: View {
 enum TickerRadarChrome {
     static let lensRowHeight: CGFloat = 40
     static let floatingHeaderHeight: CGFloat = 44
-    /// Inside the glass shell of the main window the place bar and the lens row are one 44 pt strip.
-    static let glassStripHeight: CGFloat = 44
     static let hairline: CGFloat = 1
 
     @MainActor static func backButton(_ controller: TickerHUDController) -> MiniBoxBarButton {
-        MiniBoxBarButton(icon: "chevron.backward", "Voltar à lista", tooltipAlignment: .bottomLeading, action: controller.closeDetail)
+        MiniBoxBarButton(icon: "chevron.backward", "Voltar à lista", tooltipAlignment: .bottomLeading) {
+            controller.closeDetail()
+            if controller.layout.view == .focus || controller.layout.view == .paths { controller.present(.list) }
+        }
     }
 
     static func compactStatus(_ count: Int) -> String {
@@ -32,7 +33,7 @@ enum TickerRadarChrome {
     }
 
     static func chromeAboveFirstCard(_ metrics: MiniBoxScaleMetrics, floating: Bool, glass: Bool = false) -> CGFloat {
-        if glass && !floating { return metrics.controlHeight(glassStripHeight) + hairline }
+        if glass && !floating { return 0 }
         let header = floating ? metrics.controlHeight(floatingHeaderHeight) + hairline : metrics.controlHeight(MiniBoxPlaceBar<EmptyView>.height)
         return header + metrics.controlHeight(lensRowHeight) + hairline
     }
@@ -44,6 +45,7 @@ private struct TickerSurfaceContent: View {
     @Bindable var controller: TickerHUDController
     let floatingRadar: TickerHUDController?
     @State private var showArchive = false
+    @State private var feedWidth: CGFloat = 0
     @State private var showOptions = false
     @State private var restoreFailed = false
     @State private var copiedInstruction = false
@@ -56,8 +58,7 @@ private struct TickerSurfaceContent: View {
 
     private var palette: TickerHUDPalette { .init(accent: controller.config.accentSwatch.color) }
     private var floating: Bool { controller.place == .floating }
-    /// The main window's glass shell already names the place, so the Radar keeps one quiet strip of controls.
-    private var isOneStrip: Bool { isGlass && !floating }
+    private var inShell: Bool { isGlass && !floating }
     private var state: MiniBoxSurfaceState { controller.state }
     private var store: TickerStore { controller.store }
     private var reader: TickerReader { controller.reader }
@@ -80,12 +81,19 @@ private struct TickerSurfaceContent: View {
     var body: some View {
         GeometryReader { proxy in
             let compact = floating && proxy.size.height <= TickerHUDPresentation.maxBarHeight
-            let split = selected != nil && !isStage && proxy.size.width >= (view == .list ? 640 : 900)
+            let shelfWidth = metrics.space(212)
+            let width = proxy.size.width - (inShell ? shelfWidth : 0)
+            let split = selected != nil && !isStage && width >= (inShell ? 770 * metrics.text : (view == .list ? 640 : 900))
             VStack(spacing: 0) {
                 if compact { bar } else {
-                    if isOneStrip {
-                        glassStrip(split: split, width: proxy.size.width).zIndex(20)
-                        if controller.commandOpen { commandBar }
+                    if inShell {
+                        HStack(spacing: 0) {
+                            shelf.frame(width: shelfWidth)
+                            VStack(spacing: 0) {
+                                content(split: split, width: width)
+                                if selected == nil || controller.commandOpen { commandBar }
+                            }
+                        }
                     } else {
                         header(split: split, width: proxy.size.width)
                         if floating { Rectangle().fill(palette.line).frame(height: 1) }
@@ -94,8 +102,8 @@ private struct TickerSurfaceContent: View {
                         if selected == nil || split || isStage {
                             lensRow(width: proxy.size.width, showsChannels: showsChannelTabs(split: split))
                         }
+                        content(split: split, width: proxy.size.width)
                     }
-                    content(split: split, width: proxy.size.width)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .center : .top)
@@ -112,6 +120,9 @@ private struct TickerSurfaceContent: View {
                 if floating { controller.updateMinimumSize(value) }
                 if floating && compact { controller.fitBar(value) }
             }
+        }
+        .onChange(of: state.selectedItemID) { _, id in
+            if inShell, id != nil, controller.commandOpen { controller.closeCommand() }
         }
         .onChange(of: controller.visibleItems, initial: true) { _, items in
             Task { await controller.storyController.update(items) }
@@ -286,8 +297,11 @@ private struct TickerSurfaceContent: View {
 
     @ViewBuilder private var cardTools: some View {
         if let selected {
-            // In the one strip the reading pane's own Arquivar is enough.
-            if !isOneStrip {
+            if inShell {
+                MiniBoxBarButton(icon: "rectangle.portrait.and.arrow.right", "Destacar card na mesa") {
+                    TickerDesktopReading.show(item: selected, controller: controller, palette: palette, scale: metrics)
+                }
+            } else {
                 MiniBoxBarButton(icon: "archivebox", "Arquivar card", keycap: "E") {
                     controller.archiveItem(selected)
                 }
@@ -356,26 +370,40 @@ private struct TickerSurfaceContent: View {
     }
 
     @ViewBuilder private var listTools: some View {
+        HStack(spacing: 2) {
+            if selected == nil, !items.isEmpty { whisperButton(for: nil) }
+            if !items.isEmpty || !state.pinnedFilters.isEmpty { connectButton }
+            pendingButton
+            dictateButton
+            groupDivider
+            archiveTools
+        }
+    }
+
+    private var connectButton: some View {
+        MiniBoxBarButton(icon: copiedInstruction ? "checkmark" : "person.wave.2",
+                         copiedInstruction ? connectTitle : "Copiar instrução para conectar uma IA",
+                         color: MiniBoxTheme.signalGreen, isOn: copiedInstruction, action: copyInstruction)
+    }
+
+    private var pendingButton: some View {
         let onlyPending = state.pinnedFilters == [.pending]
+        return MiniBoxBarButton(icon: "hand.raised", onlyPending ? "Mostrar todas as mensagens" : "Mostrar só decisões",
+                                color: MiniBoxTheme.signalAmber, isOn: onlyPending) {
+            controller.changeFilters(onlyPending ? [] : [.pending])
+        }
+    }
+
+    private var dictateButton: some View {
         let listening = controller.voice.state.isListening
+        return MiniBoxBarButton(icon: "mic", listening ? "Parar de ditar" : "Ditar", color: MiniBoxTheme.signalGreen,
+                                isOn: listening, action: controller.toggleVoice)
+    }
+
+    @ViewBuilder private var archiveTools: some View {
         let archived = store.archivedItems.count
         let done = store.activeItems.filter { !$0.hasPendingInteraction }.count
-        HStack(spacing: 2) {
-            if selected == nil, !items.isEmpty {
-                whisperButton(for: nil)
-            }
-            if !items.isEmpty || !state.pinnedFilters.isEmpty {
-                MiniBoxBarButton(icon: copiedInstruction ? "checkmark" : "person.wave.2",
-                                 copiedInstruction ? connectTitle : "Copiar instrução para conectar uma IA",
-                                 color: MiniBoxTheme.signalGreen, isOn: copiedInstruction, action: copyInstruction)
-            }
-            MiniBoxBarButton(icon: "hand.raised", onlyPending ? "Mostrar todas as mensagens" : "Mostrar só decisões",
-                             color: MiniBoxTheme.signalAmber, isOn: onlyPending) {
-                controller.changeFilters(onlyPending ? [] : [.pending])
-            }
-            MiniBoxBarButton(icon: "mic", listening ? "Parar de ditar" : "Ditar", color: MiniBoxTheme.signalGreen,
-                             isOn: listening, action: controller.toggleVoice)
-            groupDivider
+        Group {
             MiniBoxBarButton(icon: "archivebox.circle", "Arquivar tudo que não espera resposta (\(done))") {
                 controller.archiveCompleted()
             }
@@ -395,11 +423,61 @@ private struct TickerSurfaceContent: View {
         }
     }
 
-    /// The one strip of the Radar inside the glass shell: back, views, AI channels, then the tools of the card and the list.
-    private func glassStrip(split: Bool, width: CGFloat) -> some View {
-        let isCard = selected != nil && !split && !isStage
-        let back: (() -> Void)? = controller.showingOutside || isCard ? { controller.closeDetail() } : nil
-        return lensRow(width: width, showsChannels: showsChannelTabs(split: split), merged: true, isCard: isCard, back: back)
+    /// Controls live with their objects. No full-width toolbar between the places and the first message.
+    private var shelf: some View {
+        ScrollView {
+            VStack(spacing: metrics.space(16)) {
+                VStack(spacing: 6) {
+                    HStack {
+                        Text(view.title).font(metrics.font(.headline))
+                        Spacer()
+                        optionsButton
+                        floatButton
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
+                        ForEach(TickerHUDPresentation.allCases.filter { $0 != .bar }) { mode in
+                            MiniBoxBarButton(icon: mode.symbolName, mode.title + " · " + mode.question,
+                                             color: TickerTheme.radar, isOn: mode == view) {
+                                controller.closeDetail()
+                                controller.present(mode)
+                            }
+                        }
+                    }
+                }.miniBoxGlassTile(accent: .clear)
+                VStack(alignment: .leading, spacing: metrics.space(8)) {
+                    HStack(spacing: 2) {
+                        Text("Fontes").font(metrics.font(.headline))
+                        Spacer(minLength: 0)
+                        connectButton
+                        TickerAIChannelFilterButton(filter: $controller.channelFilter, palette: palette)
+                    }
+                    TickerAIChannelTabs(controller: controller, channels: controller.channelSummaries, palette: palette, vertical: true)
+                    TickerCardActionFlowLayout(spacing: 3) {
+                        pendingButton
+                        storyButton
+                        if selected == nil, !items.isEmpty { whisperButton(for: nil) }
+                        notices
+                    }
+                }.miniBoxGlassTile(accent: .clear)
+                HStack(spacing: metrics.space(8)) { archiveTools }
+                    .padding(6).background(MiniBoxTheme.GlassShell.card, in: Capsule())
+                if let hint = controller.hint, selected == nil { hintLine(hint) }
+            }
+            .foregroundStyle(palette.primaryText)
+            .padding(.leading, metrics.space(16)).padding(.vertical, metrics.space(16))
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var optionsButton: some View {
+        MiniBoxBarButton(icon: "slider.horizontal.3", "Personalizar") { showOptions = true }
+            .popover(isPresented: $showOptions) { TickerRadarOptions(controller: controller) }
+    }
+
+    @ViewBuilder private var storyButton: some View {
+        if view == .list, !controller.browsing, controller.storyController.stories.contains(where: { $0.events.count > 1 }) {
+            TickerStoryToggle(stories: controller.storyController)
+        }
     }
 
     /// The AI channel tabs share the lens row while the list is in sight.
@@ -409,72 +487,48 @@ private struct TickerSurfaceContent: View {
 
     /// One calm 40 pt lens row: the views on the left, the AI channels as text tabs, then filter, options and command.
     /// It replaces the old view strip and the AI channel strip, so the chrome above the first card stays under 120 px at 1.25×.
-    private func lensRow(width: CGFloat, showsChannels: Bool, merged: Bool = false, isCard: Bool = false,
-                         back: (() -> Void)? = nil) -> some View {
+    private func lensRow(width: CGFloat, showsChannels: Bool) -> some View {
         let views = TickerHUDPresentation.allCases.filter { floating || $0 != .bar }
         let tight = width < 440 * metrics.text
         let channelBudget: CGFloat = showsChannels ? 480 * metrics.text : 0
         let toolsBudget = metrics.space(4 * 30 + 48)
-        let showsNames = merged
-            ? width >= CGFloat(views.count) * (66 * metrics.text) + channelBudget + 15 * 32 * metrics.text
-            : width >= CGFloat(views.count) * (66 * metrics.text) + channelBudget + toolsBudget
+        let showsNames = width >= CGFloat(views.count) * (66 * metrics.text) + channelBudget + toolsBudget
         return VStack(spacing: 0) {
             HStack(spacing: tight ? 3 : metrics.space(8)) {
-                if let back {
-                    MiniBoxBarButton(icon: "chevron.backward", "Voltar", tooltipAlignment: .bottomLeading, action: back)
-                }
                 viewTabs(views, showsNames: showsNames, tight: tight)
                 if showsChannels {
                     if !tight { groupDivider }
                     TickerAIChannelTabs(controller: controller, channels: controller.channelSummaries, palette: palette,
                                         compact: width < 1100 || width < 900 * metrics.text)
-                        .miniBoxGlassLabel().padding(.trailing, isGlass ? metrics.space(MiniBoxTheme.GlassShell.gap) : 0)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 2) {
-                    if merged { mergedTools(isCard: isCard) }
-                    if view == .list, !controller.browsing, controller.storyController.stories.contains(where: { $0.events.count > 1 }) {
-                        TickerStoryToggle(stories: controller.storyController)
-                    }
+                    storyButton
                     if showsChannels { TickerAIChannelFilterButton(filter: $controller.channelFilter, palette: palette) }
-                    MiniBoxBarButton(icon: "slider.horizontal.3", "Personalizar") { showOptions = true }
-                        .popover(isPresented: $showOptions) { TickerRadarOptions(controller: controller) }
+                    optionsButton
                     if controller.commandUndo != nil {
                         MiniBoxBarButton(icon: "arrow.uturn.backward", "Desfazer comando", action: controller.undoCommand)
                     }
                     MiniBoxBarButton(icon: "terminal", controller.commandOpen ? "Fechar comando" : "Comando…", isOn: controller.commandOpen) {
                         if controller.commandOpen { controller.closeCommand() } else { controller.openCommand() }
                     }
-                    if merged, floatingRadar != nil { floatButton }
                 }
-                .fixedSize().miniBoxGlassLabel()
+                .fixedSize()
             }
-            .padding(.leading, metrics.space(merged ? 14 : 10)).padding(.trailing, metrics.space(8))
+            .padding(.leading, metrics.space(10)).padding(.trailing, metrics.space(8))
             .frame(maxWidth: .infinity)
-            .frame(height: metrics.controlHeight(merged ? TickerRadarChrome.glassStripHeight : TickerRadarChrome.lensRowHeight))
-            .modifier(StripDragHandle(isOn: merged))
+            .frame(height: metrics.controlHeight(TickerRadarChrome.lensRowHeight))
             if let hint = controller.hint, selected == nil { hintLine(hint) }
-            // Inside the glass shell the strip floats on the same glass as the page: no line under it (Mock A).
-            Rectangle().fill(merged ? Color.clear : palette.line).frame(height: TickerRadarChrome.hairline)
+            Rectangle().fill(palette.line).frame(height: TickerRadarChrome.hairline)
         }
     }
 
-    /// What the place bar held, now inside the one strip: notices, the tools of the open card and the tools of the list.
-    @ViewBuilder private func mergedTools(isCard: Bool) -> some View {
-        notices
-        cardTools
-        if selected != nil && !isCard { groupDivider }
-        if !isCard { listTools }
-        groupDivider
-    }
-
     /// Calm segmented tabs. The selected view sits on a raised `#191D26` pill with ink text, never a tinted box.
-    /// Inside the glass shell the tabs are a capsule of lighter glass, like the places pill above them.
     private func viewTabs(_ views: [TickerHUDPresentation], showsNames: Bool, tight: Bool) -> some View {
-        let pill = RoundedRectangle(cornerRadius: isGlass ? 100 : metrics.corner(8), style: .continuous)
-        let group = RoundedRectangle(cornerRadius: isGlass ? 100 : metrics.corner(10), style: .continuous)
+        let pill = RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
+        let group = RoundedRectangle(cornerRadius: metrics.corner(10), style: .continuous)
         return HStack(spacing: metrics.space(2)) {
             ForEach(Array(views.enumerated()), id: \.element) { index, item in
                 let isOn = item == view
@@ -494,8 +548,8 @@ private struct TickerSurfaceContent: View {
                     .frame(minWidth: tight ? 28 : metrics.controlHeight(28), minHeight: metrics.controlHeight(28))
                     .background {
                         if isOn {
-                            pill.fill(MiniBoxGlassAwareFill(solid: palette.raised, glass: MiniBoxTheme.GlassShell.selected))
-                                .overlay(pill.strokeBorder(LinearGradient(colors: [isGlass ? .white.opacity(0.2) : palette.specular, .clear],
+                            pill.fill(palette.raised)
+                                .overlay(pill.strokeBorder(LinearGradient(colors: [palette.specular, .clear],
                                                                           startPoint: .top, endPoint: .center), lineWidth: 0.75))
                                 .matchedGeometryEffect(id: "view", in: glide)
                         }
@@ -507,25 +561,31 @@ private struct TickerSurfaceContent: View {
             }
         }
         .padding(metrics.space(2))
-        .background(isGlass ? MiniBoxTheme.GlassShell.card : Color.white.opacity(0.03), in: group)
-        .overlay { if isGlass { group.strokeBorder(MiniBoxTheme.GlassShell.cardRim, lineWidth: 0.75) } }
+        .background(Color.white.opacity(0.03), in: group)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: view)
         .fixedSize()
     }
 
     private func hintLine(_ hint: TickerRadarHint) -> some View {
-        HStack(spacing: metrics.space(10)) {
-            Image(systemName: hint.view.symbolName).foregroundStyle(TickerTheme.radar)
-            Text(hint.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-            TickerPill(title: "Ver") {
-                controller.layout.closedHints.insert(hint.id)
-                controller.present(hint.view)
+        let layout = inShell ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: metrics.space(10)))
+        return layout {
+            HStack {
+                Image(systemName: hint.view.symbolName).foregroundStyle(TickerTheme.radar)
+                Text(hint.text).lineLimit(inShell ? nil : 2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            MiniBoxBarButton(icon: "xmark", "Não sugerir mais") { controller.layout.closedHints.insert(hint.id) }
+            HStack {
+                TickerPill(title: "Ver") {
+                    controller.layout.closedHints.insert(hint.id)
+                    controller.present(hint.view)
+                }
+                MiniBoxBarButton(icon: "xmark", "Não sugerir mais") { controller.layout.closedHints.insert(hint.id) }
+            }
         }
         .font(metrics.font(.callout)).foregroundStyle(palette.primaryText)
         .padding(.leading, metrics.space(16)).padding(.trailing, metrics.space(8)).padding(.vertical, metrics.space(6))
-        .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: MiniBoxTheme.GlassShell.card))
+        .background(MiniBoxGlassAwareFill(solid: palette.elevated, glass: MiniBoxTheme.GlassShell.card),
+                    in: RoundedRectangle(cornerRadius: inShell ? 14 : 0))
     }
 
     private static let connectHelp = "Copia uma instrução. Cole na conversa com a IA e ela passa a falar com você aqui"
@@ -585,7 +645,57 @@ private struct TickerSurfaceContent: View {
         }
     }
 
-    private var commandBar: some View {
+    @ViewBuilder private var commandBar: some View {
+        if inShell {
+            capsule
+        } else {
+            standaloneCommand
+        }
+    }
+
+    private var capsule: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let message = controller.voice.state.errorMessage {
+                Text(message).foregroundStyle(MiniBoxTheme.signalAmber).miniBoxGlassLabel()
+            }
+            HStack(spacing: metrics.space(8)) {
+                MiniBoxBarButton(icon: "terminal", "Comando ou pergunta ao Chat") {
+                    controller.openCommand()
+                    commandFocused = true
+                }
+                TextField("Pergunta ou comando…", text: $controller.command)
+                    .textFieldStyle(.plain).font(metrics.font(.body)).focused($commandFocused)
+                    .onSubmit(controller.sendCommand)
+                    .onChange(of: commandFocused) { _, active in
+                        if active, !controller.commandOpen { controller.openCommand() }
+                        if !active, controller.commandOpen, controller.command.isEmpty { controller.closeCommand() }
+                    }
+                    .onChange(of: controller.commandOpen, initial: true) { _, open in commandFocused = open }
+                if controller.commandUndo != nil {
+                    MiniBoxBarButton(icon: "arrow.uturn.backward", "Desfazer comando", action: controller.undoCommand)
+                }
+                if controller.commandOpen {
+                    MiniBoxBarButton(icon: "xmark", "Fechar comando", action: controller.closeCommand)
+                }
+                dictateButton
+                Text("Chat · Auto").font(metrics.font(.callout)).foregroundStyle(palette.primaryText)
+                    .padding(.horizontal, 12).frame(minHeight: 30).background(palette.line, in: Capsule()).fixedSize()
+                Button(action: controller.sendCommand) {
+                    Image(systemName: "arrow.up").font(metrics.font(16, weight: .semibold))
+                        .foregroundStyle(MiniBoxTheme.Obsidian.darkInk)
+                        .frame(width: metrics.controlHeight(34), height: metrics.controlHeight(34))
+                        .background(MiniBoxTheme.GlassShell.send, in: Circle())
+                }.help("Enviar").accessibilityLabel("Enviar")
+            }
+            .foregroundStyle(palette.primaryText)
+            .padding(8).padding(.leading, 5)
+            .background(MiniBoxTheme.GlassShell.composer, in: Capsule())
+            .overlay(Capsule().strokeBorder(MiniBoxTheme.GlassShell.composerRim))
+            .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
+        }.padding(metrics.space(16))
+    }
+
+    private var standaloneCommand: some View {
         VStack(alignment: .leading) {
             HStack {
                 TextField("Um comando para o Radar, ou uma pergunta para o Chat…", text: $controller.command)
@@ -658,7 +768,14 @@ private struct TickerSurfaceContent: View {
                     // Group titles start on the same edge as the row titles (4 pt inset + 14 pt gutter).
                     Text(group.title).font(metrics.font(.caption).weight(isGlass ? .medium : .semibold)).foregroundStyle(palette.tertiaryText).miniBoxGlassLabel()
                         .padding(.horizontal, metrics.space(4 + TickerRadarRow.gutterWidth)).padding(.top, metrics.space(10))
-                    ForEach(group.items) { row($0, hidesSource: grouping == .agent && group.id != "requests") }
+                    let cards = ForEach(group.items) { row($0, hidesSource: grouping == .agent && group.id != "requests") }
+                    if inShell {
+                        let gap = metrics.space(MiniBoxTheme.GlassShell.gap)
+                        let capacity = max(1, Int((feedWidth + gap) / (325 * metrics.text + gap)))
+                        let count = min(capacity, max(1, group.items.count))
+                        let column = GridItem(.flexible(), spacing: gap, alignment: .top)
+                        LazyVGrid(columns: Array(repeating: column, count: count), spacing: gap) { cards }
+                    } else { cards }
                 }
                 ForEach(rows.daily) { group in
                     DisclosureGroup {
@@ -669,11 +786,13 @@ private struct TickerSurfaceContent: View {
                             Text(group.items.prefix(3).map(controller.line).joined(separator: " · "))
                                 .lineLimit(2).font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
                         }
-                    }.padding(metrics.space(10))
+                    }.padding(metrics.space(10)).miniBoxGlassLabel()
                 }
                 if !cut.isEmpty { TickerCutLine(controller: controller, palette: palette, items: cut) }
                 if controller.showFiltered { ForEach(cut) { row($0) } }
-            }.padding(metrics.space(isGlass ? MiniBoxTheme.GlassShell.inset : 9))
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if inShell { feedWidth = $0 } }
+            .padding(metrics.space(isGlass ? MiniBoxTheme.GlassShell.inset : 9))
         }
     }
 
@@ -684,9 +803,9 @@ private struct TickerSurfaceContent: View {
     private var empty: some View {
         VStack(spacing: metrics.space(12)) {
             Text(state.pinnedFilters.isEmpty && !controller.browsing ? "Nenhuma mensagem." : "Nada com este filtro.").foregroundStyle(palette.tertiaryText)
-            if state.pinnedFilters.isEmpty && !controller.browsing { TickerPill(title: connectTitle, isPrimary: true, action: copyInstruction).help(Self.connectHelp) }
+            if !inShell, state.pinnedFilters.isEmpty && !controller.browsing { TickerPill(title: connectTitle, isPrimary: true, action: copyInstruction).help(Self.connectHelp) }
         }
-        .padding(.top, metrics.space(60)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .miniBoxGlassLabel().padding(.top, metrics.space(60)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     /// One decision fills the window. Its answers stay at the bottom, always in the same place.
@@ -702,7 +821,7 @@ private struct TickerSurfaceContent: View {
                     .foregroundStyle(MiniBoxTheme.signalGreen)
                 Text("Nenhuma decisão espera você").font(metrics.font(18, weight: .bold)).foregroundStyle(palette.primaryText)
                 Text("A próxima aparece aqui.").foregroundStyle(palette.tertiaryText)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.miniBoxGlassLabel().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -727,11 +846,21 @@ private struct TickerSurfaceContent: View {
     private func detail(_ item: TickerItem, draft: TickerDecisionSession.Draft) -> some View {
         let inset = metrics.space(isGlass ? MiniBoxTheme.GlassShell.margin : 18)
         return VStack(spacing: 0) {
+            if inShell {
+                HStack(spacing: metrics.space(4)) {
+                    TickerRadarChrome.backButton(controller).miniBoxGlassLabel()
+                    Spacer()
+                    HStack(spacing: 5) { cardTools }.miniBoxGlassLabel()
+                }
+                .padding(5)
+                .padding(.horizontal, inset).padding(.top, inset)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: metrics.space(22)) {
-                        message(item, proxy: proxy).miniBoxGlassTile(accent: TickerTheme.radar)
+                        message(item, proxy: proxy)
                         TickerConversationView(controller: controller, palette: palette, item: item)
+                            .miniBoxGlassLabel()
                             .padding(.bottom, metrics.space(4)).id(Self.talkEnd)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -746,22 +875,15 @@ private struct TickerSurfaceContent: View {
             }
             // Alone the dock is an elevated band with a lit top edge. On the glass shell it floats on the page,
             // with no band and no divider: the field itself is the glass capsule (Mock A).
-            TickerDock(controller: controller, palette: palette, item: item, draft: draft)
+            if !inShell || !controller.commandOpen {
+                TickerDock(controller: controller, palette: palette, item: item, draft: draft)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, inset).padding(.vertical, metrics.space(12))
                 .frame(maxWidth: .infinity)
                 .background(MiniBoxGlassAwareFill(solid: palette.elevated))
                 .overlay(alignment: .top) { if !isGlass { Rectangle().fill(palette.specular).frame(height: 1) } }
                 .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+            }
         }
-    }
-}
-
-/// The one strip of the glass shell moves the window like the bar it replaces.
-private struct StripDragHandle: ViewModifier {
-    let isOn: Bool
-
-    func body(content: Content) -> some View {
-        if isOn { content.miniBoxWindowDragHandle(zoomOnDoubleClick: true) } else { content }
     }
 }

@@ -49,13 +49,13 @@ struct WindowAndChatCraftTests {
         #expect(window.contains("view.blendingMode = .behindWindow"))
     }
 
-    @Test("Radar inside the glass shell keeps one 44 pt strip above the first card")
-    func radarOneStrip() {
+    @Test("Radar uses the main window header without a second strip")
+    func radarUsesShellHeader() {
         for (text, density) in [(1.0, MiniBoxVisualDensity.balanced), (1.25, .balanced), (1.44, .xl)] {
             let metrics = MiniBoxScaleMetrics(text: text, density: density)
             let glass = TickerRadarChrome.chromeAboveFirstCard(metrics, floating: false, glass: true)
             let stacked = TickerRadarChrome.chromeAboveFirstCard(metrics, floating: false)
-            #expect(glass == metrics.controlHeight(44) + 1)
+            #expect(glass == 0)
             #expect(glass < stacked)
         }
     }

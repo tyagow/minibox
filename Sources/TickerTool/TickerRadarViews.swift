@@ -42,7 +42,7 @@ struct TickerColumnsView: View {
                     .foregroundStyle(waiting > 0 ? TickerPlacement.needsYou.color : palette.tertiaryText)
                     .help(waiting > 0 ? "\(waiting) esperam você, de \(group.items.count)" : "Mensagens")
             }
-            .padding(.horizontal, metrics.space(14)).frame(height: metrics.controlHeight(36))
+            .miniBoxGlassLabel().padding(.horizontal, metrics.space(14)).frame(height: metrics.controlHeight(36))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: metrics.space(3)) {
                     ForEach(rows) { row($0) }
@@ -79,7 +79,7 @@ struct TickerCutLine: View {
                 Spacer(minLength: 0)
             }
             .font(metrics.font(.callout)).foregroundStyle(palette.secondaryText)
-            .padding(.horizontal, metrics.space(11)).padding(.vertical, metrics.space(10)).contentShape(Rectangle())
+            .miniBoxGlassLabel().padding(.horizontal, metrics.space(11)).padding(.vertical, metrics.space(10)).contentShape(Rectangle())
         }
     }
 }
@@ -100,9 +100,9 @@ struct TickerRecapView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: metrics.space(8)) { heading(recap); Spacer(minLength: 0); periods }
                     VStack(alignment: .leading, spacing: metrics.space(8)) { heading(recap); periods }
-                }
+                }.miniBoxGlassLabel()
                 if recap.total > 0 {
-                    TickerShareBar(counts: recap.counts, palette: palette)
+                    TickerShareBar(counts: recap.counts, palette: palette).miniBoxGlassLabel()
                     lanes(recap)
                 }
                 ForEach(recap.lanes) { lane in
@@ -110,7 +110,7 @@ struct TickerRecapView: View {
                     if !told.isEmpty {
                         VStack(alignment: .leading, spacing: metrics.space(2)) {
                             Text(lane.title).font(metrics.font(.callout).weight(.semibold)).foregroundStyle(palette.tertiaryText)
-                                .padding(.leading, metrics.space(11))
+                                .miniBoxGlassLabel().padding(.leading, metrics.space(11))
                             ForEach(told) { TickerRadarRow(controller: controller, palette: palette, item: $0, hidesSource: true) }
                         }
                     }
@@ -233,9 +233,9 @@ struct TickerFilterView: View {
         let ordered = cut.filter { $0.priority != .normal } + cut.filter { $0.priority == .normal }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: metrics.space(16)) {
-                Text(cut.isEmpty ? "Nada foi cortado" : "\(cut.count) de \(items.count) cortadas").font(metrics.font(18, weight: .bold))
-                if !items.isEmpty { TickerShareBar(counts: counts, palette: palette) }
-                ForEach(ordered) { item in entry(item) }
+                Text(cut.isEmpty ? "Nada foi cortado" : "\(cut.count) de \(items.count) cortadas").font(metrics.font(18, weight: .bold)).miniBoxGlassLabel()
+                if !items.isEmpty { TickerShareBar(counts: counts, palette: palette).miniBoxGlassLabel() }
+                ForEach(ordered) { item in entry(item).miniBoxGlassTile(accent: .clear) }
             }
             .padding(metrics.space(18)).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -300,7 +300,7 @@ struct TickerDecisionBar: View {
             step("chevron.right", "Próxima (J)", 1, isOn: index < queue.count - 1)
         }
         .font(metrics.font(.callout).weight(.medium))
-        .padding(.horizontal, metrics.space(18)).frame(height: metrics.controlHeight(36))
+        .miniBoxGlassLabel().padding(.horizontal, metrics.space(18)).frame(height: metrics.controlHeight(36))
     }
 
     private func step(_ symbol: String, _ title: String, _ offset: Int, isOn: Bool) -> some View {
@@ -334,7 +334,7 @@ struct TickerPathsView: View {
             TickerDiagram(source: path.source, accent: TickerPlacement.needsYou.color).id(path.source)
             Text(note(path)).font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText)
         }
-        .foregroundStyle(palette.primaryText)
+        .foregroundStyle(palette.primaryText).miniBoxGlassTile(accent: .clear)
         .task(id: TickerReader.key(item)) { await reader.draw(item) }
     }
 

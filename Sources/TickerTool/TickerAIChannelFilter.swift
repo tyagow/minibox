@@ -202,6 +202,7 @@ struct TickerAIChannelTabs: View {
     let channels: [TickerAIChannelSummary]
     let palette: TickerHUDPalette
     var compact = false
+    var vertical = false
     @Namespace private var underline
 
     static func symbol(for name: String) -> String {
@@ -214,47 +215,54 @@ struct TickerAIChannelTabs: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: metrics.space(14)) {
-                tab(title: "Todas", count: nil, pending: 0,
-                    isSelected: filter.selectedAI == nil && controller.lens == nil, help: "Mostrar todas as IAs") {
-                    controller.browse()
+        if vertical {
+            tabs
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                tabs.padding(.trailing, metrics.space(36))
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: metrics.space(36))
                 }
-                HStack(spacing: metrics.space(2)) {
-                    ForEach([TickerRadarLens.urgent, .requests, .sources, .reports], id: \.self) { lens in
-                        let selected = controller.lens == lens
-                        MiniBoxBarButton(lens.title, symbol: lens.icon, color: TickerTheme.radar,
-                                         isOn: selected, isIconOnly: !selected) {
-                            controller.browse(lens: selected ? nil : lens)
-                        }
-                    }
-                }
-                ForEach(channels) { channel in
-                    HStack(spacing: 0) {
-                        tab(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
-                            isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
-                            controller.browse(source: channel.id)
-                        }
-                        TickerSourceButton(reader: controller.reader, name: channel.name)
-                    }
-                }
-                ForEach(controller.reader.savedTopics, id: \.self) { topic in
-                    let selected = controller.lens == .topic(topic)
-                    MiniBoxBarButton(topic.title, symbol: "bookmark.fill", color: TickerTheme.radar, isOn: selected) {
-                        controller.browse(lens: selected ? nil : .topic(topic))
+            }
+        }
+    }
+
+    private var tabs: some View {
+        let layout = vertical ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: metrics.space(14)))
+        return layout {
+            tab(title: "Todas", count: nil, pending: 0,
+                isSelected: filter.selectedAI == nil && controller.lens == nil, help: "Mostrar todas as IAs") {
+                controller.browse()
+            }
+            HStack(spacing: metrics.space(2)) {
+                ForEach([TickerRadarLens.urgent, .requests, .sources, .reports], id: \.self) { lens in
+                    let selected = controller.lens == lens
+                    MiniBoxBarButton(lens.title, symbol: lens.icon, color: TickerTheme.radar,
+                                     isOn: selected, isIconOnly: vertical || !selected) {
+                        controller.browse(lens: selected ? nil : lens)
                     }
                 }
             }
-            .padding(.horizontal, metrics.space(2))
-            .padding(.trailing, metrics.space(36))
-        }
-        // A soft trailing fade says "more AIs to the side" instead of a hard cut.
-        .mask {
-            HStack(spacing: 0) {
-                Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: metrics.space(36))
+            ForEach(channels) { channel in
+                HStack(spacing: 0) {
+                    tab(title: channel.name, count: channel.totalCount, pending: channel.pendingCount,
+                        isSelected: filter.selectedAI == channel.id, help: help(for: channel)) {
+                        controller.browse(source: channel.id)
+                    }
+                    TickerSourceButton(reader: controller.reader, name: channel.name)
+                }
+            }
+            ForEach(controller.reader.savedTopics, id: \.self) { topic in
+                let selected = controller.lens == .topic(topic)
+                MiniBoxBarButton(topic.title, symbol: "bookmark.fill", color: TickerTheme.radar, isOn: selected) {
+                    controller.browse(lens: selected ? nil : .topic(topic))
+                }
             }
         }
+        .padding(.horizontal, metrics.space(2))
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: filter)
     }
 
@@ -279,6 +287,7 @@ struct TickerAIChannelTabs: View {
                     .font(metrics.font(12.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? palette.primaryText : palette.secondaryText)
                     .lineLimit(1)
+                if vertical { Spacer(minLength: 2) }
                 if let count {
                     Text("\(count)")
                         .font(metrics.font(11, weight: .medium, design: .monospaced))

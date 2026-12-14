@@ -609,9 +609,13 @@ public extension View {
     /// Shade compact labels without changing their hit targets or alignment.
     func miniBoxGlassLabel() -> some View {
         background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
-                .padding(.horizontal, -6).padding(.vertical, -3)
+            GeometryReader { bounds in
+                if bounds.size.height > 0, bounds.size.width > 0 {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(MiniBoxGlassAwareFill(solid: .clear, glass: MiniBoxTheme.GlassShell.card))
+                        .padding(.horizontal, -6).padding(.vertical, -3)
+                }
+            }
         }
     }
 
