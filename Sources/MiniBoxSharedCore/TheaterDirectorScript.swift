@@ -114,7 +114,7 @@ public struct TheaterDirectorScript: Equatable, Sendable {
         /// Source lines this answer stands on.
         public var lines: [Int]
         /// Reading time of the gist and the answer.
-        public var seconds: Int { TheaterDirectorScript.seconds(gist + " " + answer + " " + detail) }
+        public var seconds: Int { TheaterDirectorScript.seconds(gist + " " + answer) }
     }
 
     /// What the director left off the first screen, and the one thing it would ask first.
