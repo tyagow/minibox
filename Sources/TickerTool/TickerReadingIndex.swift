@@ -39,7 +39,10 @@ struct TickerReadingIndex: Sendable {
         let title: String
         let lines: Range<Int>
         let fingerprint: String
+        let kind: String
         let hint: String
+        let sample: [Int]
+        var technical: Bool { kind == "log" || kind == "diff" || kind == "código" }
         let highlights: [Int]
         let compactCode: String?
     }
@@ -48,6 +51,8 @@ struct TickerReadingIndex: Sendable {
         let line: Int
         let quote: String
         let text: String
+        var detail: String?
+        var why: String?
     }
 
     let lines: [String]
@@ -86,8 +91,14 @@ struct TickerReadingIndex: Sendable {
             }
             let label = title.isEmpty ? (kind.isEmpty ? "Mensagem" : kind.capitalized) : title
             let compact = count > 12 && (log || diff || !code.isEmpty) ? (diff ? "diff" : log ? "log" : "") : nil
+            let sample: [Int]
+            if kind == "tabela" {
+                let short = table.sorted().filter { lines[$0].count < 90 }
+                sample = Array((short.isEmpty ? table.sorted() : short).prefix(3))
+            } else if !kind.isEmpty { sample = Array(picks.sorted().prefix(4)) }
+            else { sample = Array(candidates.lazy.filter { lines[$0].contains(where: \.isNumber) }.prefix(2)) }
             result.append(.init(id: result.count, title: label, lines: range, fingerprint: fingerprint,
-                                hint: hint, highlights: picks, compactCode: compact))
+                                kind: kind, hint: hint, sample: sample, highlights: picks, compactCode: compact))
             code.removeAll()
             table.removeAll()
             errors.removeAll()
@@ -117,8 +128,9 @@ struct TickerReadingIndex: Sendable {
             }
             guard !raw.isEmpty else { continue }
             let lower = raw.lowercased()
-            if lower.hasPrefix("diff --git") || raw.hasPrefix("@@") { diff = true }
-            if lower.contains(" info ") || lower.hasPrefix("info ") { log = true }
+            if lower.hasPrefix("diff --git") || raw.hasPrefix("@@") ||
+                (raw.hasPrefix("- ") && i + 1 < lines.count && lines[i+1].hasPrefix("+ ")) { diff = true }
+            if lower.contains(" info ") || lower.hasPrefix("info ") || raw.firstMatch(of: /^(?:\S+\s+)?(?:ERROR|FATAL|WARN|DEBUG)[: ]/) != nil { log = true }
             if ["error", "erro", "fatal", "falha", "panic", "warn", "timeout"].contains(where: lower.contains) {
                 errors.append(i)
             }
@@ -128,7 +140,7 @@ struct TickerReadingIndex: Sendable {
         }
         finish(lines.count)
         if result.isEmpty {
-            result = [.init(id: 0, title: "Mensagem", lines: lines.indices, fingerprint: "", hint: "1 linha", highlights: [0], compactCode: nil)]
+            result = [.init(id: 0, title: "Mensagem", lines: lines.indices, fingerprint: "", kind: "", hint: "1 linha", sample: [], highlights: [0], compactCode: nil)]
         }
         self.chapters = result
         self.risk = risk
@@ -147,20 +159,138 @@ struct TickerReadingIndex: Sendable {
 
     func excerpt(_ line: Int) -> String {
         var raw = lines[line]
-        if raw.hasPrefix("- ") || raw.hasPrefix("* "), chapter(at: line)?.hint.hasPrefix("diff") != true { raw.removeFirst(2) }
+        if raw.hasPrefix("- ") || raw.hasPrefix("* "), chapter(at: line)?.kind != "diff" { raw.removeFirst(2) }
         return Self.plain(String(raw.prefix(360)))
+    }
+
+    /// Technical source lines belong in the proof, even when a model echoes one.
+    func sentence(_ line: Int, ai: Citation? = nil) -> String {
+        guard let chapter = chapter(at: line) else { return "" }
+        if let ai, ai.line == line, !chapter.technical || Self.isExplanation(ai.text, quote: ai.quote) {
+            return Self.plain(ai.text)
+        }
+        switch chapter.kind {
+        case "diff":
+            if let removed = chapter.sample.first(where: { lines[$0].hasPrefix("-") }),
+               let added = chapter.sample.first(where: { lines[$0].hasPrefix("+") }),
+               let old = lines[removed].firstMatch(of: /^-(.+?=\s*)(\d+)$/),
+               let new = lines[added].firstMatch(of: /^\+(.+?=\s*)(\d+)$/), old.1 == new.1 {
+                return "O valor configurado passou de \(old.2) para \(new.2)."
+            }
+            return "O trecho mostra as alterações no código."
+        case "log":
+            let error = lines[line].lowercased()
+            if ["error", "fatal", "falha", "panic"].contains(where: error.contains) { return "O registro aponta uma falha nesta etapa." }
+            if error.contains("warn") { return "O registro inclui um aviso." }
+            return "O registro mostra a sequência de execução."
+        case "código": return "A mensagem inclui um trecho de código para revisão."
+        case "tabela":
+            let cells = lines[line].split(separator: "|").map { Self.plain(String($0)) }
+            if cells.count > 1, Int(cells[0]) != nil, !lines[line].contains("`") {
+                return "A etapa \(cells[0]) é “\(cells[1])”."
+            }
+            return "A tabela reúne os dados de “\(chapter.title)”."
+        default: return excerpt(line)
+        }
+    }
+
+    private static func isExplanation(_ text: String, quote: String) -> Bool {
+        let value = plain(text)
+        return value != plain(quote) && value.first?.isLetter == true &&
+            value.firstMatch(of: /(?:^(?:INFO|ERROR|WARN|DEBUG|FATAL)\b|[={}();])/) == nil
+    }
+
+    func points(_ generated: [Citation]) -> [(line: Int, text: String)] {
+        var result: [(line: Int, text: String)] = []
+        for line in generated.map(\.line) + essentials {
+            guard let chapter = chapter(at: line), !result.contains(where: { $0.line == line }) else { continue }
+            if chapter.technical && result.contains(where: { chapter.lines.contains($0.line) }) { continue }
+            let text = sentence(line, ai: generated.first { $0.line == line })
+            if !text.isEmpty, !result.contains(where: { $0.text == text }) { result.append((line, text)) }
+            if result.count == 3 { break }
+        }
+        return result
+    }
+
+    func preview(_ chapter: Chapter, ai: Citation?, excluding points: [(line: Int, text: String)] = []) -> String {
+        if chapter.technical && points.contains(where: { chapter.lines.contains($0.line) }) { return "" }
+        let choices = [ai?.line].compactMap { $0 } + chapter.highlights
+        for line in choices {
+            let text = sentence(line, ai: ai)
+            if text != chapter.title, !points.contains(where: { $0.text == text || $0.line == line }) { return text }
+        }
+        return ""
+    }
+
+    func explanation(_ chapter: Chapter, ai: Citation?) -> (body: String, why: String) {
+        var lead = preview(chapter, ai: ai)
+        let another = chapter.highlights.first { $0 != ai?.line && sentence($0) != lead }
+        let choice = chapter.title.lowercased().contains("decis") || chapter.title.lowercased().contains("opç")
+        let detail: String
+        let why: String
+        switch chapter.kind {
+        case "diff":
+            detail = "O sinal de menos marca a versão antiga e o de mais, a nova."
+            why = "Compare as linhas antes de aceitar a alteração."
+        case "log":
+            detail = "O trecho abaixo preserva a ordem das ocorrências."
+            why = "Use o registro para conferir em que ponto a execução chegou."
+        case "código":
+            detail = "O trecho abaixo vem diretamente da mensagem."
+            why = "Confira a implementação antes de aplicar a mudança."
+        case "tabela":
+            detail = "As linhas abaixo mantêm os títulos das colunas do original."
+            why = "Use as colunas para comparar os valores de cada linha."
+        default:
+            let next = chapters.first { $0.id != chapter.id && $0.title.lowercased().contains("próximo") }
+            if ai?.detail == nil, choice, let line = chapter.highlights.first,
+               let options = excerpt(line).firstMatch(of: /entre (.+?) ou (.+?)[.]?$/) {
+                lead = "Uma opção é \(options.1)."
+                detail = "A outra é \(options.2)."
+            } else if let another { detail = excerpt(another) }
+            else if let line = next?.highlights.first { detail = "A mensagem indica o próximo passo. “\(sentence(line))”" }
+            else if let first = chapters.first, first.id != chapter.id, let line = first.highlights.first {
+                detail = sentence(line)
+            } else { detail = "" }
+            if choice, let line = next?.highlights.first { why = "Próximo passo · " + sentence(line) }
+            else if let risk, !chapter.lines.contains(risk) { why = sentence(risk) }
+            else if chapter.lines.contains(risk ?? -1) { why = "Leve esse risco em conta antes de continuar." }
+            else { why = "A mensagem não detalha o impacto desta etapa." }
+        }
+        let body = [lead, ai?.detail.map(Self.plain) ?? detail].filter { !$0.isEmpty }.joined(separator: " ")
+        return (body, ai?.why.map(Self.plain) ?? why)
+    }
+
+    /// Keep a few original rows with their own headers, not model-generated numbers.
+    func sample(_ chapter: Chapter, focus: Int? = nil, limit: Int = 3) -> String {
+        var rows = chapter.sample
+        if let focus, chapter.lines.contains(focus), chapter.kind == "tabela", lines[focus].contains("|") {
+            rows.removeAll { $0 == focus }
+            rows.insert(focus, at: 0)
+        }
+        if chapter.technical, let center = focus ?? rows.first {
+            let range = max(chapter.lines.lowerBound, center - limit / 2)..<min(chapter.lines.upperBound, center + limit / 2 + 1)
+            let context = range.filter { !lines[$0].hasPrefix("```") && !lines[$0].hasPrefix("~~~") }
+            let slice = context.map { lines[$0].count > 180 ? String(lines[$0].prefix(180)) + "…" : lines[$0] }
+            return "```\n" + slice.joined(separator: "\n") + "\n```"
+        }
+        let selected = rows.prefix(limit).sorted()
+        guard let first = selected.first else { return "" }
+        var source = chapter.kind == "tabela" ? passage(first, in: chapter) : lines[first]
+        for row in selected.dropFirst() { source += "\n" + lines[row] }
+        return source
     }
 
     /// Keep table headings with the exact row. A wrapped paragraph is one
     /// passage, while bullets, diff lines and log records stand on their own.
     func passage(_ line: Int, in chapter: Chapter) -> String {
         let raw = lines[line]
-        if chapter.hint.hasPrefix("tabela"), raw.contains("|"),
+        if chapter.kind == "tabela", raw.contains("|"),
            let separator = chapter.lines.last(where: { $0 < line && lines[$0].contains("|") &&
                lines[$0].allSatisfy { " :|-".contains($0) } }), separator > 0 {
             return [lines[separator - 1], lines[separator], raw].joined(separator: "\n")
         }
-        if ["log", "diff", "código"].contains(where: { chapter.hint.hasPrefix($0) }) {
+        if chapter.technical {
             return "```\n\(raw)\n```"
         }
         func prose(_ i: Int) -> Bool {
@@ -180,7 +310,7 @@ struct TickerReadingIndex: Sendable {
             return "```\(language)\n\(slice)\n```"
         }
         let source = lines[chapter.lines].joined(separator: "\n")
-        if !source.contains("```"), chapter.hint.hasPrefix("log") || chapter.hint.hasPrefix("diff") {
+        if !source.contains("```"), chapter.technical {
             return "```\n\(source)\n```"
         }
         return source.replacingOccurrences(of: "~~~", with: "```")
@@ -195,7 +325,11 @@ struct TickerReadingIndex: Sendable {
     Use o número entre colchetes e copie uma passagem exata da mesma linha.
     Sem suposições. Se não há prova, devolva []. Nunca invente números.
     """
-    static let map = "Explique cada seção em uma frase curta de até 80 caracteres. Priorize decisões, mudanças e riscos. Até 3 destaques por seção."
+    static let map = """
+    Para cada seção, dê um destaque em português simples. No campo text use uma frase de até 80 caracteres.
+    Acrescente detail com mais uma ou duas frases curtas explicando o trecho, e why com uma frase sobre a consequência prática para quem lê.
+    Todos os campos devem ter apoio na mesma citação. Omita o que não tiver prova. Não copie código ou logs como explicação.
+    """
     static let reduce = "Escolha os 3 fatos mais importantes do conjunto. Preserve exatamente line e quote. Explique cada um em até 80 caracteres."
 
     func packets(question: String? = nil, selected: [Citation]? = nil) -> [String] {
@@ -245,14 +379,18 @@ struct TickerReadingIndex: Sendable {
         let rows = objects.compactMap { object -> Citation? in
             guard let line = object["line"] as? Int, let quote = object["quote"] as? String,
                   let text = object["text"] as? String else { return nil }
-            return Citation(line: line, quote: quote, text: text)
+            return Citation(line: line, quote: quote, text: text, detail: object["detail"] as? String, why: object["why"] as? String)
         }
         return rows.filter { row in
             guard lines.indices.contains(row.line), !row.text.isEmpty, row.text.count <= 360,
                   row.quote.trimmingCharacters(in: .whitespaces).count >= 4, row.quote.count <= 400,
                   lines[row.line].contains(row.quote), packet.split(separator: "\n").contains(where: { $0.hasPrefix("[\(row.line)] ") && $0.contains(row.quote) }) else { return false }
             let values = row.quote.matches(of: /\d+(?:[.,]\d+)*%?/).map { String($0.output) }
-            return row.text.matches(of: /\d+(?:[.,]\d+)*%?/).allSatisfy { values.contains(String($0.output)) }
+            if chapter(at: row.line)?.technical == true,
+               [row.detail, row.why].compactMap({ $0 }).contains(where: { !Self.isExplanation($0, quote: row.quote) }) { return false }
+            return [row.text, row.detail, row.why].compactMap { $0 }.allSatisfy { field in
+                field.count <= 360 && field.matches(of: /\d+(?:[.,]\d+)*%?/).allSatisfy { values.contains(String($0.output)) }
+            }
         }
     }
 }
