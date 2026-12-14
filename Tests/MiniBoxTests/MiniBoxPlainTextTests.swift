@@ -3,6 +3,10 @@ import Testing
 
 /// The lines come from the shape of a real agent report: headings, quoted requests, tables, proofs.
 struct MiniBoxPlainTextTests {
+    @Test func everyInlinePatternCompiles() {
+        #expect(MiniBoxPlainText.ruleCount == 15)
+    }
+
     @Test func headingsLoseTheirMarkersButKeepNumbers() {
         #expect(MiniBoxPlainText.line("# Tooltips: causa e correção") == "Tooltips: causa e correção")
         #expect(MiniBoxPlainText.line("## 1. Tooltips no lugar errado ##") == "1. Tooltips no lugar errado")

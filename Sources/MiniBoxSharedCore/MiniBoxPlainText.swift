@@ -142,13 +142,13 @@ public enum MiniBoxPlainText {
         let template: String
     }
 
-    private static func rule(_ pattern: String, _ template: String) -> Rule {
-        // The patterns are literals: a failure here is a programming error caught by the tests.
-        Rule(regex: try! NSRegularExpression(pattern: pattern), template: template)
+    private static func rule(_ pattern: String, _ template: String) -> Rule? {
+        // The patterns are literals; the tests prove each one compiles and applies.
+        (try? NSRegularExpression(pattern: pattern)).map { Rule(regex: $0, template: template) }
     }
 
     /// Order matters: images before links, strong before emphasis.
-    private static let rules: [Rule] = [
+    private static let rules: [Rule] = [Rule?](arrayLiteral:
         rule(#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),
         rule(#"\[([^\]]+)\]\([^)]*\)"#, "$1"),
         rule(#"\[([^\]]+)\]\[[^\]]*\]"#, "$1"),
@@ -163,8 +163,11 @@ public enum MiniBoxPlainText {
         rule(#"~~(?=\S)(.+?)(?<=\S)~~"#, "$1"),
         rule(#"(?<![\w*\\])\*(?=[^\s*])(.+?)(?<=[^\s*\\])\*(?![\w*])"#, "$1"),
         rule(#"(?<![\w\\])_(?=[^\s_])(.+?)(?<=[^\s_\\])_(?![\w])"#, "$1"),
-        rule(#"\\([\\`*_{}\[\]()#+\-.!|>~])"#, "$1"),
-    ]
+        rule(#"\\([\\`*_{}\[\]()#+\-.!|>~])"#, "$1")
+    ).compactMap { $0 }
+
+    /// 15 when every pattern compiled.
+    static var ruleCount: Int { rules.count }
 
     /// Inline Markdown removed from one line of text.
     public static func inline(_ raw: String) -> String {
