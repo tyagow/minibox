@@ -36,8 +36,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
 
         let screen = controller.anchorScreen ?? MiniBoxWindowPolicy.currentScreen
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = NSSize(width: MiniBoxWindowLayout.grid(visible.width * 0.90),
-                          height: MiniBoxWindowLayout.grid(visible.height * 0.88))
+        let size = Self.openingSize(in: visible)
 
         if let existing = window {
             existing.minSize = NSSize(width: min(900, size.width), height: min(600, size.height))
@@ -62,9 +61,16 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         host.sizingOptions = []
         win.contentView = host
         MiniBoxWindowDragInstaller.install(on: win)
-        MiniBoxWindowPolicy.shared.install(win, key: "minibox.ticker.theater", minimum: CGSize(width: 904, height: 600))
+        MiniBoxWindowPolicy.shared.install(win, key: "minibox.ticker.theater.v2", minimum: CGSize(width: 904, height: 600))
         window = win
         MiniBoxWindowPolicy.shared.show(win, on: screen)
+    }
+
+    /// A comfortable reading window, never a full-screen slab: at most 1320 × 960 pt, smaller on small screens.
+    /// The green button still fills the screen on request.
+    static func openingSize(in visible: NSRect) -> NSSize {
+        NSSize(width: MiniBoxWindowLayout.grid(min(visible.width * 0.90, 1_320)),
+               height: MiniBoxWindowLayout.grid(min(visible.height * 0.88, 960)))
     }
 
     /// Instant edge-to-edge fill on the current monitor & Space (no macOS Fullscreen Space switch!).
