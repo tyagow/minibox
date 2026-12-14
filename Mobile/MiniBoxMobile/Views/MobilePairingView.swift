@@ -35,6 +35,9 @@ struct MobilePairingView: View {
                             .duskGlass(radius: 23, tint: .white.opacity(0.07))
                             .accessibilityHidden(true)
                         header
+                        if let reason = store.banner {
+                            Text(reason).font(.subheadline).foregroundStyle(Dusk.gold)
+                        }
                         switch step {
                         case .intro, .scanning: scanner
                         case .manual: manualForm

@@ -344,7 +344,16 @@ public struct MobileBoard: Codable, Equatable, Sendable {
 public enum MobileConnectionState: Equatable, Sendable {
     case live
     case reconnecting(attempt: Int)
-    case offline
+    case offline(MobileHubError)
     case unauthorized
     case unpaired
+
+    var label: String {
+        switch self {
+        case .live: "Ao vivo"
+        case .reconnecting: "Reconectando…"
+        case .offline: "Sem conexão com o Mac"
+        case .unauthorized, .unpaired: "Sem acesso"
+        }
+    }
 }

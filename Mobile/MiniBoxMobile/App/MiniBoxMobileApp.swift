@@ -43,12 +43,12 @@ struct MobileSceneRoot: View {
                     .transition(.opacity)
             }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active:
-                Task { await store.sceneBecameActive(sceneID) }
+                store.sceneBecameActive(sceneID)
             case .background:
-                Task { await store.sceneLeftForeground(sceneID) }
+                store.sceneLeftForeground(sceneID)
                 MobileBackgroundRefresh.schedule()
             default:
                 break

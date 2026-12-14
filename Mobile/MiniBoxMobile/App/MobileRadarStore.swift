@@ -1,6 +1,7 @@
 import Foundation
 import MiniBoxSharedCore
 import Observation
+import Network
 
 /// The single main-actor owner of the phone's view of the Mac board.
 ///
@@ -42,6 +43,10 @@ public final class MobileRadarStore {
     private var stream: MobileEventStream?
     private var inferenceClient: MobileInferenceClient?
     private let compiler = MobileSceneCompiler()
+    private var activation: Task<Void, Never>?
+    private var retry: Task<Void, Never>?
+    private var monitor: NWPathMonitor?
+    private var streamConnected = false
     private var activatedAt: Date = .distantPast
     private var refreshInFlight = false
     private var refreshQueued = false
@@ -52,16 +57,28 @@ public final class MobileRadarStore {
     public let liveActivity = MobileLiveActivityController()
 
     #if DEBUG
-    let fixtureMode = ProcessInfo.processInfo.arguments.contains("-VetoFixtures")
+    let fixtureMode: Bool
+
+    init(testClient: MobileHubClient) {
+        fixtureMode = false
+        client = testClient
+        connection = .reconnecting(attempt: 0)
+    }
     #endif
 
     public init() {
         #if DEBUG
+        fixtureMode = ProcessInfo.processInfo.arguments.contains("-VetoFixtures")
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         if fixtureMode {
             if MobileRadarFixtures.screen != "pair" {
                 (board, evidence) = MobileRadarFixtures.make()
-                connection = .live
-                lastAppliedAt = .now
+                switch MobileRadarFixtures.screen {
+                case "offline": connection = .offline(.transport("fixture"))
+                case "reconnecting": connection = .reconnecting(attempt: 1)
+                default: connection = .live
+                }
+                lastAppliedAt = Date().addingTimeInterval(connection == .live ? 0 : -180)
             }
             return
         }
@@ -116,7 +133,7 @@ public final class MobileRadarStore {
         }
         pairing = stored
         client = MobileHubClient(origin: stored.origin, bearer: bearer)
-        connection = .offline
+        connection = .reconnecting(attempt: 0)
         if let loaded = try? keychain.loadInference() {
             inference = loaded.pairing
             inferenceClient = MobileInferenceClient(pairing: loaded.pairing, bearer: loaded.bearer)
@@ -125,7 +142,8 @@ public final class MobileRadarStore {
     }
 
     private func restoreOfflineState() async {
-        guard let protectedStore, board.cursor.isEmpty, let cached = await protectedStore.loadSnapshot() else { return }
+        guard let protectedStore, let client, let cached = await protectedStore.loadSnapshot(),
+              self.client === client, board.cursor.isEmpty else { return }
         board = cached
     }
 
@@ -159,10 +177,12 @@ public final class MobileRadarStore {
                                       deviceID: result.deviceID, pairedAt: .now, expiresAt: result.expiresAt,
                                       grantedScopes: result.grantedScopes)
         try keychain.savePairing(record, bearer: result.bearerToken)
+        banner = nil
         pairing = record
         client = MobileHubClient(origin: record.origin, bearer: result.bearerToken)
-        connection = .offline
-        await activate()
+        // The pairing view cancels its task on disappearance. The store owns the new connection.
+        connection = .reconnecting(attempt: 0)
+        activate()
     }
 
     public func pairInference(originText: String, modelID: String, token: String) async throws {
@@ -185,10 +205,12 @@ public final class MobileRadarStore {
         #if DEBUG
         if fixtureMode { return }
         #endif
-        await stream?.stop()
-        stream = nil
-        await client?.invalidate()
+        deactivate()
+        let oldClient = client
         client = nil
+        capabilities = nil
+        lastAppliedAt = nil
+        await oldClient?.invalidate()
         if let origin = pairing?.origin { MobileSecureEnclaveSigner(hubID: Self.signerTag(origin)).deleteKey() }
         try? keychain.deleteAll()
         await protectedStore?.wipe()
@@ -207,28 +229,20 @@ public final class MobileRadarStore {
 
     // MARK: Lifecycle
 
-    /// A scene became active. Idempotent per scene; the first one opens the stream.
-    public func sceneBecameActive(_ sceneID: UUID) async {
-        #if DEBUG
-        if fixtureMode { return }
-        #endif
+    public func sceneBecameActive(_ sceneID: UUID) {
         foregroundScenes.insert(sceneID)
-        if stream != nil {
+        if connection == .live {
+            guard foregroundScenes.count == 1 else { return }
             activatedAt = .now
             requestRefresh()
-            return
+        } else {
+            activate()
         }
-        await activate()
     }
 
-    /// A scene went to the background. The stream stops when no scene is in the foreground.
-    public func sceneLeftForeground(_ sceneID: UUID) async {
-        #if DEBUG
-        if fixtureMode { return }
-        #endif
+    public func sceneLeftForeground(_ sceneID: UUID) {
         foregroundScenes.remove(sceneID)
-        guard foregroundScenes.isEmpty else { return }
-        await deactivate()
+        if foregroundScenes.isEmpty { deactivate() }
     }
 
     /// Prefetches evidence for the cards next to the selection, so proof is ready offline.
@@ -243,66 +257,102 @@ public final class MobileRadarStore {
         }
     }
 
-    /// Reconnect and reconcile before enabling writes.
-    public func activate() async {
-        biometry = MobileBiometryStatus.current()
-        activatedAt = .now
-        guard let client else { connection = .unpaired; return }
-        do {
-            let caps = try await client.capabilities()
-            guard caps.mobileVersion == MobileHubCapabilities.supportedMobileVersion else {
-                banner = "Versão do MiniBox no Mac incompatível. Atualize os dois aparelhos."
-                connection = .offline
-                return
+    private func watchPath() {
+        guard monitor == nil else { return }
+        let watcher = NWPathMonitor()
+        watcher.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in
+                guard let self, self.monitor != nil, path.status == .satisfied else { return }
+                self.networkBecameAvailable()
             }
-            capabilities = caps
-        } catch let error as MobileHubError {
-            handle(error)
-            return
-        } catch {
-            connection = .offline
-            return
         }
-        await liveActivity.adoptExisting()
-        await self.stream?.stop()
-        let stream = MobileEventStream(client: client)
-        self.stream = stream
-        await stream.start(lastEventID: board.cursor.isEmpty ? nil : board.cursor) { [weak self] signal in
-            self?.handle(signal)
+        monitor = watcher
+        watcher.start(queue: .main)
+    }
+
+    func networkBecameAvailable() {
+        guard connection != .live, activation == nil else { return }
+        activate()
+    }
+
+    /// Starts independently of the view that requested pairing or retry.
+    func activate() {
+        guard let client, !foregroundScenes.isEmpty, connection != .unauthorized else { return }
+        if pairing != nil { watchPath() }
+        activation?.cancel()
+        retry?.cancel()
+        let previous = stream
+        stream = nil
+        streamConnected = false
+        connection = .reconnecting(attempt: 0)
+        activatedAt = .now
+        biometry = MobileBiometryStatus.current()
+        activation = Task { [self] in
+            defer { if !Task.isCancelled { activation = nil } }
+            await previous?.stop()
+            do {
+                let caps = try await client.capabilities()
+                guard !Task.isCancelled else { return }
+                capabilities = caps
+                await liveActivity.adoptExisting()
+                guard !Task.isCancelled else { return }
+                let current = MobileEventStream(client: client)
+                stream = current
+                // A delayed SSE handshake must not block the first read.
+                requestRefresh()
+                await current.start(lastEventID: board.cursor.isEmpty ? nil : board.cursor) { [weak self, weak current] signal in
+                    guard let current, self?.stream === current else { return }
+                    self?.handle(signal)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                handle(MobileHubError.connectionError(error))
+            }
         }
     }
 
-    /// Scene left the foreground: never keep a socket alive in the background.
-    public func deactivate() async {
-        await stream?.stop()
+    private func deactivate() {
+        activation?.cancel()
+        activation = nil
+        retry?.cancel()
+        monitor?.cancel()
+        monitor = nil
+        if let stream { Task { await stream.stop() } }
         stream = nil
-        if connection == .live { connection = .offline }
+        streamConnected = false
+        if client != nil { connection = .reconnecting(attempt: 0) }
     }
 
     private func handle(_ signal: MobileEventStream.Signal) {
         switch signal {
         case .connected:
-            connection = .live
-            Task { await flushChat() }
+            streamConnected = true
+            activatedAt = .now
+            connection = .reconnecting(attempt: 0)
         case .invalidated, .reset:
             requestRefresh()
-        case .reconnecting(let attempt, _):
-            connection = .reconnecting(attempt: attempt)
+        case .reconnecting(let attempt, let error):
+            streamConnected = false
+            connection = attempt < 3 ? .reconnecting(attempt: attempt) : .offline(error)
         case .stopped(let error):
+            streamConnected = false
             handle(error)
         }
     }
 
     private func handle(_ error: MobileHubError) {
-        switch error {
-        case .unauthorized:
+        retry?.cancel()
+        if error == .unauthorized {
             connection = .unauthorized
             Task { await unpair(reason: error.message) }
-        case .forbidden:
-            banner = error.message
-        default:
-            if connection == .live { connection = .offline }
-            banner = error.message
+            return
+        }
+        connection = .offline(error)
+        guard error != .forbidden, error != .versionMismatch else { return }
+        retry = Task {
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            if streamConnected { requestRefresh() }
+            else if stream == nil { activate() }
         }
     }
 
@@ -312,6 +362,10 @@ public final class MobileRadarStore {
 
     /// One in-flight conditional snapshot; a newer invalidation queues exactly one more.
     public func requestRefresh() {
+        guard stream != nil else {
+            if activation == nil { activate() }
+            return
+        }
         if refreshInFlight {
             refreshQueued = true
             return
@@ -327,14 +381,24 @@ public final class MobileRadarStore {
     }
 
     private func fetchSnapshot() async {
-        guard let client else { return }
+        guard let client, let stream else { return }
+        let started = Date()
         do {
             let next = try await client.snapshot()
+            guard self.stream === stream, connection != .unauthorized else { return }
+            guard next.serverTime >= board.serverTime || board.cursor.isEmpty else {
+                handle(MobileHubError.decoding("stale snapshot"))
+                return
+            }
+            guard started >= activatedAt || !streamConnected else { return }
+            if streamConnected {
+                retry?.cancel()
+                connection = .live
+            }
             apply(next)
-        } catch let error as MobileHubError {
-            handle(error)
         } catch {
-            connection = .offline
+            guard self.stream === stream, connection != .unauthorized else { return }
+            handle(MobileHubError.connectionError(error))
         }
     }
 
@@ -365,7 +429,7 @@ public final class MobileRadarStore {
     /// BGAppRefreshTask body: one bounded fetch, no stream, always returns.
     public func backgroundRefresh() async -> Bool {
         guard let client else { return false }
-        guard let next = try? await client.snapshot() else { return false }
+        guard let next = try? await client.snapshot(), self.client === client else { return false }
         apply(next)
         return true
     }
@@ -561,7 +625,7 @@ public final class MobileRadarStore {
             return .receipt(receipt.phase)
         } catch let error as MobileHubError {
             switch error {
-            case .server, .transport:
+            case .server, .transport, .networkUnavailable:
                 // A disconnected request may have taken effect: read back, never re-sign.
                 let phase = (try? await client.operation(operationID))?.phase ?? .unknown
                 receipts[card.id] = phase
