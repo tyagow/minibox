@@ -57,15 +57,10 @@ private struct TickerSurfaceContent: View {
     private var state: MiniBoxSurfaceState { controller.state }
     private var store: TickerStore { controller.store }
     private var reader: TickerReader { controller.reader }
-    private var items: [TickerItem] {
-        if controller.channelFilter.isActive {
-            return controller.channelFilteredItems
-        }
-        return controller.frozenItems ?? controller.visibleItems
-    }
+    private var items: [TickerItem] { controller.displayItems }
     private var selected: TickerItem? {
         items.first { $0.id == state.selectedItemID }
-            ?? (controller.channelFilter.isActive
+            ?? (controller.browsing
                 ? (store.items.first { $0.id == state.selectedItemID } ?? store.archivedItems.first { $0.id == state.selectedItemID })
                 : nil)
     }
@@ -405,7 +400,7 @@ private struct TickerSurfaceContent: View {
 
     /// The AI channel tabs share the lens row while the list is in sight.
     private func showsChannelTabs(split: Bool) -> Bool {
-        (selected == nil || split) && !isStage && (!controller.channelSummaries.isEmpty || controller.channelFilter.isActive)
+        (selected == nil || split) && !isStage && (!store.items.isEmpty || !store.archivedItems.isEmpty || controller.browsing || !reader.savedTopics.isEmpty)
     }
 
     /// One calm 40 pt lens row: the views on the left, the AI channels as text tabs, then filter, options and command.
@@ -414,7 +409,7 @@ private struct TickerSurfaceContent: View {
                          back: (() -> Void)? = nil) -> some View {
         let views = TickerHUDPresentation.allCases.filter { floating || $0 != .bar }
         let tight = width < 440 * metrics.text
-        let channelBudget: CGFloat = showsChannels ? 220 * metrics.text : 0
+        let channelBudget: CGFloat = showsChannels ? 480 * metrics.text : 0
         let toolsBudget = metrics.space(4 * 30 + 48)
         let showsNames = merged
             ? width >= CGFloat(views.count) * (66 * metrics.text) + channelBudget + 15 * 32 * metrics.text
@@ -427,7 +422,7 @@ private struct TickerSurfaceContent: View {
                 viewTabs(views, showsNames: showsNames, tight: tight)
                 if showsChannels {
                     if !tight { groupDivider }
-                    TickerAIChannelTabs(filter: $controller.channelFilter, channels: controller.channelSummaries, palette: palette,
+                    TickerAIChannelTabs(controller: controller, channels: controller.channelSummaries, palette: palette,
                                         compact: width < 1100 || width < 900 * metrics.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -435,7 +430,7 @@ private struct TickerSurfaceContent: View {
                 }
                 HStack(spacing: 2) {
                     if merged { mergedTools(isCard: isCard) }
-                    if view == .list, controller.storyController.stories.contains(where: { $0.events.count > 1 }) {
+                    if view == .list, !controller.browsing, controller.storyController.stories.contains(where: { $0.events.count > 1 }) {
                         TickerStoryToggle(stories: controller.storyController)
                     }
                     if showsChannels { TickerAIChannelFilterButton(filter: $controller.channelFilter, palette: palette) }
@@ -649,16 +644,27 @@ private struct TickerSurfaceContent: View {
     }
 
     private var feed: some View {
-        let told = controller.storyController.rows(items.filter { reader.placement($0) != .filtered })
-        let cut = items.filter { reader.placement($0) == .filtered }
+        let rows = controller.feedRows(items)
+        let cut = rows.cut
         let grouping = controller.layout.listGrouping
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: metrics.space(2)) {
-                ForEach(controller.groups(by: grouping, told)) { group in
+                ForEach(rows.groups) { group in
                     // Group titles start on the same edge as the row titles (4 pt inset + 14 pt gutter).
                     Text(group.title).font(metrics.font(.caption).weight(.semibold)).foregroundStyle(palette.tertiaryText)
                         .padding(.horizontal, metrics.space(4 + TickerRadarRow.gutterWidth)).padding(.top, metrics.space(10))
-                    ForEach(group.items) { row($0, hidesSource: grouping == .agent) }
+                    ForEach(group.items) { row($0, hidesSource: grouping == .agent && group.id != "requests") }
+                }
+                ForEach(rows.daily) { group in
+                    DisclosureGroup {
+                        ForEach(group.items) { row($0) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: metrics.space(4)) {
+                            Text("Resumo diário · " + group.title + " · \(group.items.count)").font(metrics.font(13, weight: .semibold))
+                            Text(group.items.prefix(3).map(controller.line).joined(separator: " · "))
+                                .lineLimit(2).font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
+                        }
+                    }.padding(metrics.space(10))
                 }
                 if !cut.isEmpty { TickerCutLine(controller: controller, palette: palette, items: cut) }
                 if controller.showFiltered { ForEach(cut) { row($0) } }
@@ -672,8 +678,8 @@ private struct TickerSurfaceContent: View {
 
     private var empty: some View {
         VStack(spacing: metrics.space(12)) {
-            Text(state.pinnedFilters.isEmpty ? "Nenhuma mensagem." : "Nada com este filtro.").foregroundStyle(palette.tertiaryText)
-            if state.pinnedFilters.isEmpty { TickerPill(title: connectTitle, isPrimary: true, action: copyInstruction).help(Self.connectHelp) }
+            Text(state.pinnedFilters.isEmpty && !controller.browsing ? "Nenhuma mensagem." : "Nada com este filtro.").foregroundStyle(palette.tertiaryText)
+            if state.pinnedFilters.isEmpty && !controller.browsing { TickerPill(title: connectTitle, isPrimary: true, action: copyInstruction).help(Self.connectHelp) }
         }
         .padding(.top, metrics.space(60)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }

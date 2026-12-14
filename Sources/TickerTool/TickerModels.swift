@@ -1196,6 +1196,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
             dict["has_full_content"] = true
         }
         if let category { dict["category"] = category }
+        if let messageType { dict["message_type"] = messageType }
         if let incidentStatus { dict["status"] = incidentStatus.rawValue }
         if let visual, !visual.isEmpty { dict["has_visual"] = true }
         if let interaction {
@@ -1950,6 +1951,7 @@ public final class TickerStore {
     /// Items visible on the HUD after applying muted channels and the focus filter.
     public func visibleItems(mutedChannels: Set<String>, focusFilter: TickerFocusFilter) -> [TickerItem] {
         activeItems.filter { item in
+            if item.requestedByUser && !item.isRead { return true }
             if mutedChannels.contains(item.channel) { return false }
             switch focusFilter {
             case .all:

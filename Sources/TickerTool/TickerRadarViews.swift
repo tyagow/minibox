@@ -10,7 +10,7 @@ struct TickerColumnsView: View {
     let items: [TickerItem]
 
     var body: some View {
-        let groups = controller.groups(by: controller.layout.columnGrouping, items)
+        let groups = controller.groups(by: controller.columnGrouping, items)
         GeometryReader { proxy in
             let minimum = min(proxy.size.width, metrics.space(230) + (metrics.text - 1) * 120)
             let width = max(minimum, proxy.size.width / CGFloat(max(1, groups.count)))
@@ -28,9 +28,9 @@ struct TickerColumnsView: View {
 
     private func column(_ group: TickerRadarGroup) -> some View {
         let reader = controller.reader
-        let cut = group.items.filter { reader.placement($0) == .filtered }
-        let isCutColumn = cut.count == group.items.count
-        let rows = isCutColumn ? group.items : group.items.filter { reader.placement($0) != .filtered }
+        let cut = controller.browsing ? [] : group.items.filter { reader.placement($0) == .filtered }
+        let isCutColumn = controller.columnGrouping == .need && cut.count == group.items.count
+        let rows = controller.browsing || isCutColumn ? group.items : group.items.filter { reader.placement($0) != .filtered }
         let waiting = group.items.filter { reader.placement($0) == .needsYou }.count
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: metrics.space(7)) {
@@ -57,7 +57,7 @@ struct TickerColumnsView: View {
 
     private func row(_ item: TickerItem) -> some View {
         TickerRadarRow(controller: controller, palette: palette, item: item,
-                       hidesSource: controller.layout.columnGrouping == .agent).id(item.id)
+                       hidesSource: controller.columnGrouping == .agent).id(item.id)
     }
 }
 
@@ -257,11 +257,12 @@ struct TickerFilterView: View {
                         Text("“\(quote)”").italic().lineLimit(3).foregroundStyle(palette.secondaryText).padding(.leading, metrics.space(10))
                             .overlay(alignment: .leading) { Capsule().fill(palette.tertiaryText).frame(width: 2) }
                     }
-                    Text("Cortada: " + (reading?.reason.isEmpty == false ? reading!.reason : "rotina"))
+                    Text(controller.reader.filterExplanation(item))
                         .foregroundStyle(palette.tertiaryText)
                 }
                 .font(metrics.font(.callout)).frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle()).onTapGesture { controller.open(item) }
+                TickerCardSourceTools(controller: controller, item: item)
                 TickerPill(title: "Trazer de volta") { controller.reader.setRescued(true, item) }
             }
             Rectangle().fill(palette.divider).frame(height: 0.75).padding(.top, metrics.space(8))
@@ -358,7 +359,7 @@ struct TickerRadarOptions: View {
                                  subtitle: controller.place == .floating ? "Só a janela flutuante" : "Só o Radar dentro do Veto")
             switch controller.layout.view {
             case .list: grouping("Separar a lista por", $controller.layout.listGrouping)
-            case .columns: grouping("Uma coluna para cada", $controller.layout.columnGrouping)
+            case .columns: if controller.lens != .sources { grouping("Uma coluna para cada", $controller.layout.columnGrouping) }
             default: EmptyView()
             }
             MiniBoxPopoverSection(title: "Cada mensagem mostra") {
