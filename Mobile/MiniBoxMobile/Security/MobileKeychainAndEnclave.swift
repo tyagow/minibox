@@ -180,7 +180,7 @@ public final class MobileSecureEnclaveSigner {
 
     private var tag: Data { Data("com.tiago.minibox.mobile.signing.\(hubID)".utf8) }
 
-    /// Creates the key if needed and returns its public key in X9.63 uncompressed form (65 bytes).
+    /// Creates the key if needed and returns its DER-encoded SubjectPublicKeyInfo.
     public func publicKeyCreatingIfNeeded() throws -> Data {
         if let existing = try? existingPrivateKey(context: nil) { return try exportPublicKey(of: existing) }
         var cfError: Unmanaged<CFError>?

@@ -4,21 +4,42 @@ Native SwiftUI companion for the MiniBox Mac Radar. The Mac board stays authorit
 shows proof, and sends deliberate, Face ID–signed answers over Tailscale HTTPS. Design and contract:
 [`docs/plans/2026-12-13-minibox-mobile-architecture.md`](../docs/plans/2026-12-13-minibox-mobile-architecture.md).
 
-## Generate and build
+## First iPhone build
+
+**Ready for the first build.** M4 merged in [#18](https://github.com/tyagow/minibox/pull/18).
+XcodeGen 2.49.1 generated both targets and the plists. The app has never been compiled for iOS.
+Signing, installation, pairing, Face ID and Live Activities still need a physical device.
+
+1. Install full Xcode with iOS support (Swift 6, Xcode 16.4 or newer compatible with your phone).
+   Open it once, finish setup and sign in under Settings → Accounts. A free Personal Team works for
+   development. If the command line still selects Command Line Tools, run
+   `sudo xcode-select -s /Applications/Xcode.app` and `sudo xcodebuild -license accept`.
+2. Connect the unlocked iPhone (iOS 17+) by USB, trust the Mac and pair in Xcode. Enable Developer
+   Mode under Settings → Privacy & Security and restart the phone if prompted.
+3. From the repository root run `Mobile/scripts/build-ios.sh`. It regenerates the ignored project,
+   builds Debug with automatic provisioning, installs the app and launches it. If iOS asks for
+   developer trust, use Settings → General → VPN & Device Management, then open MiniBox.
+4. With Tailscale connected on both devices, open **Settings → Mobile → Conectar iPhone** on the
+   Mac and scan its QR code in MiniBox. This Mac action sets up the private HTTPS route.
+
+`Mobile/scripts/build-ios.sh --check` reports prerequisites without generating, provisioning,
+building or installing. It exits nonzero if setup is incomplete. If Xcode lists multiple teams or
+phones, set `DEVELOPMENT_TEAM` (10-character team ID) or `IPHONE_UDID` (hardware UDID).
+Both bundle IDs include the team ID. The widget adds `.widgets`. Push and APNs are disabled.
+The app requires HTTPS on `*.ts.net` for pairing and inference. ATS has no exceptions.
+Mobile mock pins are local to the Mac and phone. External stream answers with pins are rejected.
+
+### XcodeGen on a new Mac
+
+Download `xcodegen.zip` from the [official releases](https://github.com/yonaskolb/XcodeGen/releases/latest)
+and verify its SHA-256 against the release asset digest. Extract the `xcodegen` directory to
+`~/.local/xcodegen`, then link both the binary and its settings presets once.
 
 ```bash
-brew install xcodegen          # once
-cd Mobile && xcodegen generate
-open MiniBoxMobile.xcodeproj   # set your team under Signing & Capabilities
-xcodebuild -project MiniBoxMobile.xcodeproj -scheme MiniBoxMobile \
-  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+mkdir -p ~/.local/bin ~/.local/share
+ln -s "$HOME/.local/xcodegen/bin/xcodegen" ~/.local/bin/xcodegen
+ln -s "$HOME/.local/xcodegen/share/xcodegen" ~/.local/share/xcodegen
 ```
-
-Requirements before the first build:
-
-- Full Xcode with the iOS 17+ SDK (Command Line Tools have no iPhoneOS SDK).
-- The root `Package.swift` must declare `.iOS(.v17)` and the `MiniBoxSharedCore` library product (milestone M1).
-  The app links only that product.
 
 ## Layout
 
@@ -33,7 +54,7 @@ Requirements before the first build:
 | `MiniBoxMobileWidgets/` | `RadarActivityAttributes.swift` (shared with the app) and the Live Activity UI |
 
 `Networking/MobileWireBridge.swift` is the only file that reads `MiniBoxSharedCore` wire DTO fields.
-Its header lists every assumed field; align names there when M1 lands.
+The app links only the root Swift package’s `MiniBoxSharedCore` product.
 
 ## Export compliance
 

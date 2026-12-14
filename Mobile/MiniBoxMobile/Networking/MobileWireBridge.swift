@@ -319,15 +319,15 @@ public enum MobileWireBridge {
         let compact = manualCode.filter { !$0.isWhitespace && $0 != "-" }
         return try pairingOffer(version: supportedPairingVersion, origin: manualOrigin, hubID: "",
                                 hubName: "Mac", secret: compact, expiresAt: now.addingTimeInterval(90),
-                                now: now, requireTailnet: true)
+                                now: now)
     }
 
     private static func pairingOffer(version: Int, origin: String, hubID: String, hubName: String, secret: String,
-                                     expiresAt: Date, now: Date, requireTailnet: Bool = false) throws -> MobilePairingOffer {
+                                     expiresAt: Date, now: Date) throws -> MobilePairingOffer {
         guard version == supportedPairingVersion else { throw MobilePairingOfferError.unsupportedVersion(version) }
         let url: URL
         do {
-            url = try MobileOriginPolicy.canonicalOrigin(origin, requireTailnet: requireTailnet)
+            url = try MobileOriginPolicy.canonicalOrigin(origin, requireTailnet: true)
         } catch let error as MobileOriginError {
             throw MobilePairingOfferError.badOrigin(error)
         }

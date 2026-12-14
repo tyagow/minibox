@@ -139,13 +139,15 @@ struct MobileOperatorHubTests {
         ])))
     }
 
-    private func signed(_ token: String, item: TickerItem, action: String, raw: Bool = false) async throws -> JSON {
+    private func signed(_ token: String, item: TickerItem, action: String, raw: Bool = false, pins: [JSON]? = nil) async throws -> JSON {
         let card = try await row(token, item.id)
         let name = try #require(card["interaction_id"] as? String)
         var command: JSON = ["action_id": action, "operation_id": UUID().uuidString,
                              "expected_revision": card["revision"] as Any, "expected_round_hash": card["round_hash"] as Any]
-        let payload = "{\"action_id\":\"\(action)\",\"input_text\":\"ok\"}"
-        command["payload_sha256"] = MiniBoxContextVault.sha256Hex(payload)
+        var payload: JSON = ["action_id": action, "input_text": "ok"]
+        payload["visual_pins"] = pins
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+        command["payload_sha256"] = MiniBoxContextVault.sha256Hex(String(decoding: data, as: UTF8.self))
         let challenge = try await call("/api/interactions/\(name)/challenge", token, command)
         let encoded = try #require(challenge["canonical_bytes_to_sign_base64"] as? String)
         let bytes = try #require(Data(base64Encoded: encoded))
@@ -155,7 +157,7 @@ struct MobileOperatorHubTests {
         command["signature_base64"] = (raw ? signature.rawRepresentation : signature.derRepresentation).base64EncodedString()
         command["challenge_id"] = challenge["challenge_id"]
         command["payload_sha256"] = nil
-        command["input_text"] = "ok"
+        command.merge(payload) { _, value in value }
         return command
     }
 
@@ -220,6 +222,25 @@ struct MobileOperatorHubTests {
         let remoteAnswer = try await signed(token, item: remote, action: "yes")
         store.decisions.draft(for: remote).isSendingRemote = true
         _ = try await call("/api/interactions/\(remoteName)/respond", token, remoteAnswer, status: 409)
+    }
+
+    @Test("Mobile mock pins stay local even if a signed remote answer includes them")
+    func remotePins() async throws {
+        defer { cleanup() }
+        let token = try await pair()
+        let stream = UUID()
+        let mock = try TickerVisualMockIngestion().ingest(raw: ["allow_pins": true,
+            "variants": [["id": "a", "label": "A", "html": "<p>Mock</p>"]]])
+        let item = try #require(store.post(text: "Remote", visual: .init(visualMock: mock), streamID: stream,
+            interaction: .init(ownerPrincipalID: "stream:\(stream)", actions: [.init(id: "yes", label: "Sim")])))
+        let card = try await row(token, item.id)
+        #expect((card["visual_mock"] as? JSON)?["allow_pins"] as? Bool == false)
+        let name = try #require(item.interaction?.interactionID)
+        // A regression reaches the busy gate (409) without contacting a stream.
+        store.decisions.draft(for: item).isSendingRemote = true
+        let answer = try await signed(token, item: item, action: "yes", pins: [["variant_id": "a", "comment": "Private"]])
+        _ = try await call("/api/interactions/\(name)/respond", token, answer, status: 422)
+        #expect(store.item(interactionID: name)?.interaction?.response == nil)
     }
 
     @Test("Loopback HTTP and SSE deliver content-free resets and board changes")
