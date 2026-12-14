@@ -3,7 +3,7 @@ import AppKit
 import Testing
 @testable import TickerTool
 
-/// Real mouse events on the real floating window, while another app is in front.
+/// Synthetic mouse events exercise the real HUD offscreen, without borrowing the keyboard.
 @MainActor @Suite("Ticker answers to the mouse", .serialized)
 struct TickerMouseTests {
     @MainActor private final class Desk {
@@ -23,6 +23,8 @@ struct TickerMouseTests {
             let controller = hud
             controller.present(view)
             window = try #require(NSApp.windows.first { $0.delegate === controller })
+            try #require(!window.isVisible && !window.canBecomeKey)
+            try #require(NSApp.activationPolicy() != .regular)
             try await pause(0.4)
         }
 
@@ -34,17 +36,23 @@ struct TickerMouseTests {
             }
         }
         private static func turn() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        private var resizing: TickerSurfaceResizeNSView?
         func send(_ type: NSEvent.EventType, _ point: NSPoint) throws {
             let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                         windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
                                                         pressure: type == .leftMouseUp ? 0 : 1))
-            NSApp.sendEvent(event)
-        }
-        func click(_ point: NSPoint) async throws {
-            try send(.leftMouseDown, point)
-            try await pause(0.05)
-            try send(.leftMouseUp, point)
-            try await pause(0.15)
+            // Offscreen windows do not dispatch to controls. Hit-test the real
+            // resize handle and keep it for the whole drag, just as AppKit does.
+            if type == .leftMouseDown, let content = window.contentView {
+                content.layoutSubtreeIfNeeded()
+                resizing = content.hitTest(content.superview?.convert(point, from: nil) ?? point) as? TickerSurfaceResizeNSView
+            }
+            guard let resizing else { NSApp.sendEvent(event); return }
+            switch type {
+            case .leftMouseDown: resizing.mouseDown(with: event)
+            case .leftMouseDragged: resizing.mouseDragged(with: event)
+            default: resizing.mouseUp(with: event); self.resizing = nil
+            }
         }
         func close() {
             hud.hideHUD()
@@ -101,7 +109,14 @@ struct TickerMouseTests {
             let after = desk.window.frame.size
             #expect(CGSize(width: after.width - before.width, height: after.height - before.height) == growth)
         }
-        try await desk.click(NSPoint(x: 26, y: desk.window.frame.height - 22))
+        // A hidden hosting view cannot dispatch a SwiftUI click. Check that
+        // the resize handles leave Back clear, then invoke the header's action.
+        let content = try #require(desk.window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let point = NSPoint(x: 26, y: desk.window.frame.height - 22)
+        let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        try #require(hit === content)
+        TickerRadarChrome.backButton(desk.hud).action()
         #expect(desk.hud.state.selectedItemID == nil)
     }
 

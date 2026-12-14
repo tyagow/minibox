@@ -233,6 +233,7 @@ final class MiniBoxCenterModel {
     var isOpen = false
     var hot: Int?
 
+    var warning: String?
     var badge = 0 {
         didSet { if badge > oldValue { show(.attention) } }
     }
@@ -324,7 +325,8 @@ struct MiniBoxCenterDot: View {
         .animation(.easeOut(duration: 0.2), value: success)
         .miniBoxTooltip("Central do Veto")
         .accessibilityLabel("Central do Veto")
-        .accessibilityValue([model.badge > 0 ? "\(model.badge) esperando você" : "", model.working ? "Pensando" : "", success ? "Concluído" : ""]
+        .help(model.warning ?? "Central do Veto")
+        .accessibilityValue([model.warning ?? "", model.badge > 0 ? "\(model.badge) esperando você" : "", model.working ? "Pensando" : "", success ? "Concluído" : ""]
             .filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
@@ -337,7 +339,12 @@ struct MiniBoxCenterDot: View {
     }
 
     @ViewBuilder private var core: some View {
-        if model.badge > 0 {
+        if model.warning != nil {
+            let token = MiniBoxTheme.actionToken(for: .warning)
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 15 * scale))
+                .foregroundStyle(token.foregroundColor)
+                .frame(width: 28 * scale, height: 28 * scale).background(token.backgroundColor, in: Circle())
+        } else if model.badge > 0 {
             Text(model.badge > 99 ? "99+" : "\(model.badge)")
                 .font(.system(size: 14 * scale, weight: .bold, design: .rounded))
                 .lineLimit(1).minimumScaleFactor(0.7).frame(width: 25 * scale)

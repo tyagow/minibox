@@ -7,14 +7,18 @@ public extension NSWindow {
     /// When an app becomes active, macOS goes to the desktop of its windows. MiniBox must never move the user to
     /// another desktop, so the window comes here first and the app becomes active after that.
     func showHere() {
-        if !collectionBehavior.contains(.canJoinAllSpaces) {
-            collectionBehavior.remove([.fullScreenPrimary, .managed])
-            collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
-        }
+        prepareForCurrentSpace()
         if isMiniaturized { deminiaturize(nil) }
         orderFrontRegardless()
         makeKey()
         NSApp?.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
+    }
+
+    internal func prepareForCurrentSpace() {
+        if !collectionBehavior.contains(.canJoinAllSpaces) {
+            collectionBehavior.remove([.fullScreenPrimary, .managed])
+            collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
+        }
     }
 }

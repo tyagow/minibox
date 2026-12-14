@@ -680,7 +680,7 @@ struct TickerLayered2WayTests {
           "blocks": [{"type": "callout", "text": "Info only"}]
         }
         """
-        streamManager.handleSSEFrame(TickerSSEFrame(event: "message", data: streamAlertJSON), streamID: streamID)
+        await streamManager.handleSSEFrame(TickerSSEFrame(event: "message", data: streamAlertJSON), streamID: streamID)
         let scopedKey = "stream:\(streamID.uuidString):ro-alert-1"
         let keepsScopedItem = store.items.contains { $0.dedupeKey == scopedKey && $0.streamID == streamID }
         #expect(keepsScopedItem)
@@ -688,7 +688,7 @@ struct TickerLayered2WayTests {
         let dismissJSON = """
         {"dedupe_key": "ro-alert-1"}
         """
-        streamManager.handleSSEFrame(TickerSSEFrame(event: "dismiss", data: dismissJSON), streamID: streamID)
+        await streamManager.handleSSEFrame(TickerSSEFrame(event: "dismiss", data: dismissJSON), streamID: streamID)
         #expect(!store.items.contains(where: { $0.dedupeKey == scopedKey }))
     }
 }

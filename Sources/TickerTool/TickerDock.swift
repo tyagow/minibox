@@ -799,8 +799,10 @@ struct TickerDraftFocus: ViewModifier {
         // Wait for the destination hosting view to be attached before claiming its field editor.
         for _ in 0..<12 {
             guard !Task.isCancelled else { return }
-            if let window = host.window, window.isVisible, window.canBecomeKey, !draft.isSuperseded {
-                window.makeKeyAndOrderFront(nil)
+            if let window = host.window, window.isVisible {
+                // A remounted draft never takes the keyboard from another window or editor.
+                guard window.isKeyWindow, !(window.firstResponder is NSTextView),
+                      !draft.isSuperseded, draft.focusedField == field else { return }
                 focused.wrappedValue = field
                 break
             }
@@ -809,7 +811,8 @@ struct TickerDraftFocus: ViewModifier {
         guard let range else { return }
         for _ in 0..<12 {
             try? await Task.sleep(for: .milliseconds(16))
-            guard !Task.isCancelled, focused.wrappedValue == field else { return }
+            guard !Task.isCancelled, host.window?.isKeyWindow == true, focused.wrappedValue == field,
+                  draft.selection == range else { return }
             if let editor = host.window?.firstResponder as? NSTextView, NSMaxRange(range) <= editor.string.utf16.count {
                 editor.setSelectedRange(range)
                 editor.scrollRangeToVisible(range)

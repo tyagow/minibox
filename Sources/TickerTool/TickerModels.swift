@@ -1912,6 +1912,11 @@ public final class TickerStore {
     }
 
     public static var defaultStorageURL: URL {
+        if TickerInteractionRuntime.isRunningTests {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("minibox-test-board-\(ProcessInfo.processInfo.processIdentifier)")
+                .appendingPathComponent("ticker-board.json")
+        }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return appSupport
@@ -2763,7 +2768,9 @@ public final class TickerStore {
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            // Posts must still roll back synchronously on a failed atomic write.
+            // Avoid sorting and indenting every field of the full board on each arrival.
+            encoder.outputFormatting = [.withoutEscapingSlashes]
             encoder.dateEncodingStrategy = .iso8601
             let data = try (archivedItems.isEmpty && archivedRemoteFingerprints.isEmpty)
                 ? encoder.encode(items)

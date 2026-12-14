@@ -56,6 +56,11 @@ public final class MiniBoxCenterController: NSObject {
         set { if model.badge != newValue { model.badge = newValue } }
     }
 
+    public var warning: String? {
+        get { model.warning }
+        set { if model.warning != newValue { model.warning = newValue } }
+    }
+
     public var isDotVisible: Bool {
         get { !defaults.bool(forKey: Key.hidden) }
         set {

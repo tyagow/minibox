@@ -9,6 +9,18 @@ public struct TickerHTTPRequest: Sendable {
     public let isLoopback: Bool
     public let remotePeerIP: String?
 
+    // The transport constructs the request on its receive queue. Decode once
+    // there for both session lookup and dispatch. JSONSerialization without
+    // mutable options returns an immutable graph, never caller-provided Any.
+    private struct JSONBody: @unchecked Sendable {
+        let object: [String: Any]?
+        init(_ data: Data) {
+            object = data.isEmpty ? nil : try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+    }
+    private let decoded: JSONBody
+    fileprivate var json: [String: Any]? { decoded.object }
+
     public init(
         method: String,
         path: String,
@@ -25,6 +37,7 @@ public struct TickerHTTPRequest: Sendable {
         }
         self.headers = lowerHeaders
         self.body = body
+        decoded = JSONBody(body)
         self.isLoopback = isLoopback
         self.remotePeerIP = remotePeerIP
     }
@@ -703,7 +716,7 @@ public final class TickerMCPHandler {
         }
 
         // A local session separates cooperating clients. It is never a Bearer credential.
-        let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any]
+        let body = request.json
         let params = body?["params"] as? [String: Any]
         let args = params?["arguments"] as? [String: Any]
         let supplied = request.headers["x-minibox-session"] ?? args?["session_id"] ?? body?["session_id"]
@@ -1043,7 +1056,7 @@ public final class TickerMCPHandler {
             payload["skill"] = "minibox-2way"
             if request.method == "POST" {
                 payload["handshake"] = "authenticated"
-                if let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+                if let body = request.json,
                    let nonce = body["nonce"] as? String {
                     payload["nonce"] = nonce
                 }
@@ -1295,9 +1308,7 @@ public final class TickerMCPHandler {
         request: TickerHTTPRequest,
         principal: TickerAuthenticatedPrincipal
     ) -> ParsedMCPDispatch {
-        let body = request.body
-        guard !body.isEmpty,
-              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+        guard let json = request.json,
               let method = json["method"] as? String else {
             return .immediate(.json(
                 jsonRPCError(id: NSNull(), code: -32700, message: "Parse error: expected JSON-RPC 2.0 object"),
@@ -2973,7 +2984,7 @@ public final class TickerMCPHandler {
         request: TickerHTTPRequest,
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
-        guard let json = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {
+        guard let json = request.json else {
             return .json(
                 ["error": "JSON body with non-empty 'text' field is required."],
                 statusCode: 400,
@@ -3030,7 +3041,7 @@ public final class TickerMCPHandler {
         principal: TickerAuthenticatedPrincipal
     ) -> TickerHTTPResponse {
         broker.noteHeartbeat(principalID: principal.id)
-        guard let json = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {
+        guard let json = request.json else {
             return ProtocolResult.json(
                 ["error": "JSON object body is required."],
                 statusCode: 400,

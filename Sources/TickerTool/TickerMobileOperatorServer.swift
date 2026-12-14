@@ -9,10 +9,13 @@ import Observation
 /// validation, reservation and commit is a single turn with no suspension.
 @MainActor @Observable
 public final class TickerMobileOperatorServer {
-    public static let shared = TickerMobileOperatorServer(store: .shared, pairing: .init())
+    // Observing status in the menu must not load pairing data when Mobile is off.
+    private static let sharedListener = TickerListener()
+    public static var sharedStatus: TickerServerStatus { sharedListener.status }
+    public static let shared = TickerMobileOperatorServer(store: .shared, pairing: .init(), listener: sharedListener)
     public static let enabledKey = "minibox.ticker.mobile.enabled"
     public static let portKey = "minibox.ticker.mobile.port"
-    public private(set) var status: TickerServerStatus = .stopped
+    public var status: TickerServerStatus { listener.status }
     public let pairing: TickerMobilePairingStore
     private let store: TickerStore
     private typealias Device = TickerMobilePairingStore.Device
@@ -20,7 +23,7 @@ public final class TickerMobileOperatorServer {
     private typealias JSON = [String: Any]
     private let generation = MiniBoxCapabilityRegistry.currentGeneration
     private static let limit = 65536
-    private var listener: NWListener?
+    private let listener: TickerListener
     private var connections: [UUID: Connection] = [:]
     private var challenges: [UUID: Challenge] = [:]
     private var streams: [UUID: Stream] = [:]
@@ -32,7 +35,8 @@ public final class TickerMobileOperatorServer {
     private var archiveDates: [UUID: Date] = [:]
     private var observing = false
 
-    init(store: TickerStore, pairing: TickerMobilePairingStore) {
+    init(store: TickerStore, pairing: TickerMobilePairingStore, listener: TickerListener = TickerListener()) {
+        self.listener = listener
         self.store = store
         self.pairing = pairing
         active = store.items
@@ -590,7 +594,7 @@ public final class TickerMobileOperatorServer {
             Task { @MainActor in
                 guard let self else { return }
                 self.observing = false
-                guard self.listener != nil || !self.streams.isEmpty else { return }
+                guard self.status.isRunning || !self.streams.isEmpty else { return }
                 self.syncBoard()
                 self.observeBoard()
             }
@@ -625,60 +629,39 @@ public final class TickerMobileOperatorServer {
 
     private var heartbeat: Task<Void, Never>?
 
-    public func start(port: Int = 4790) {
+    public func start(port: Int) {
+        guard !TickerInteractionRuntime.isRunningTests || listener !== Self.sharedListener else { return }
         stop()
-        guard let raw = UInt16(exactly: port), raw >= 1024, port != TickerConfigStore.defaultPort,
-              port != UserDefaults.standard.integer(forKey: TickerDefaultsKey.mcpPort),
-              let endpointPort = NWEndpoint.Port(rawValue: raw) else {
-            status = .failed("Porta inválida")
-            return
+        let reserved = port == TickerConfigStore.defaultPort || port == UserDefaults.standard.integer(forKey: TickerDefaultsKey.mcpPort)
+        listener.start(port: reserved ? nil : port, external: false, queue: .main, name: "do celular",
+                       ready: { [weak self] in self?.didBind() },
+                       disconnected: { [weak self] in self?.disconnect() }) { [weak self] connection in
+            guard let self, self.status.isRunning, self.connections.count < 64,
+                  TickerMCPServer.isLoopbackEndpoint(connection.endpoint) else { connection.cancel(); return }
+            let client = Connection(connection, server: self)
+            self.connections[client.id] = client
+            client.start()
         }
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: endpointPort)
-        parameters.allowLocalEndpointReuse = true
-        do {
-            let server = try NWListener(using: parameters)
-            status = .starting
-            listener = server
-            epoch = UUID()
-            let run = epoch
-            server.stateUpdateHandler = { [weak self] state in
-                Task { @MainActor in
-                    guard let self, self.epoch == run, self.listener != nil else { return }
-                    switch state {
-                    case .ready:
-                        self.status = .running(port: port, external: false)
-                        self.syncBoard()
-                        self.observeBoard()
-                    case .failed, .waiting:
-                        self.stop()
-                        self.status = .failed("Porta indisponível")
-                    default: break
-                    }
-                }
+    }
+
+    private func didBind() {
+        epoch = UUID()
+        syncBoard()
+        observeBoard()
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                self?.broadcast(": heartbeat\n\n")
             }
-            server.newConnectionHandler = { [weak self] connection in
-                Task { @MainActor in
-                    guard let self, self.epoch == run, self.status.isRunning, self.connections.count < 64,
-                          TickerMCPServer.isLoopbackEndpoint(connection.endpoint) else { connection.cancel(); return }
-                    let client = Connection(connection, server: self)
-                    self.connections[client.id] = client
-                    client.start()
-                }
-            }
-            server.start(queue: .main)
-            heartbeat = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                    self?.broadcast(": heartbeat\n\n")
-                }
-            }
-        } catch { status = .failed("Não foi possível abrir a porta") }
+        }
     }
 
     public func stop() {
-        listener?.cancel()
-        listener = nil
+        listener.stop()
+        disconnect()
+    }
+
+    private func disconnect() {
         heartbeat?.cancel()
         heartbeat = nil
         for client in connections.values { client.close() }
@@ -686,7 +669,6 @@ public final class TickerMobileOperatorServer {
         streams.removeAll()
         challenges.removeAll()
         pairing.cancelPairing()
-        status = .stopped
     }
 
     /// One request per connection. Reject ambiguous framing before dispatch.

@@ -13,6 +13,11 @@ public enum TickerServerStatus: Equatable, Sendable {
         return false
     }
 
+    public var problem: String? {
+        if case .failed(let reason) = self { return reason }
+        return nil
+    }
+
     public var summaryText: String {
         switch self {
         case .stopped:
@@ -40,14 +45,14 @@ public final class TickerMCPServer {
     public nonisolated static let maxHeaderBytes: Int = 65_536
     public nonisolated static let maxInFlightSSESends: Int = 32
 
-    public private(set) var status: TickerServerStatus = .stopped
+    public var status: TickerServerStatus { listener.status }
     public private(set) var requestCount: Int = 0
     public private(set) var lastRequestAt: Date?
 
     private let handler: TickerMCPHandler
     private let queue = DispatchQueue(label: "com.tiago.minibox.ticker.mcp-server", qos: .userInitiated)
     private let taskRegistry = ConnectionTaskRegistry()
-    private var listener: NWListener?
+    private let listener = TickerListener()
 
     public init(handler: TickerMCPHandler) {
         self.handler = handler
@@ -55,57 +60,15 @@ public final class TickerMCPServer {
 
     public func start(port: Int, allowExternalBind: Bool) {
         stop()
-
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else {
-            status = .failed("Invalid port \(port)")
-            return
-        }
-
-        status = .starting
-
-        do {
-            let params = NWParameters.tcp
-            params.allowLocalEndpointReuse = true
-            if !allowExternalBind {
-                params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: nwPort)
-            }
-            let newListener = allowExternalBind
-                ? try NWListener(using: params, on: nwPort)
-                : try NWListener(using: params)
-
-            newListener.stateUpdateHandler = { [weak self] state in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    switch state {
-                    case .ready:
-                        self.status = .running(port: port, external: allowExternalBind)
-                    case .failed(let error):
-                        self.status = .failed(error.localizedDescription)
-                    case .cancelled:
-                        if case .failed = self.status { return }
-                        self.status = .stopped
-                    default:
-                        break
-                    }
-                }
-            }
-
-            newListener.newConnectionHandler = { [weak self] connection in
-                self?.accept(connection)
-            }
-
-            self.listener = newListener
-            newListener.start(queue: queue)
-        } catch {
-            status = .failed(error.localizedDescription)
+        listener.start(port: port, external: allowExternalBind, queue: queue, name: "do Radar",
+                       disconnected: { [taskRegistry] in taskRegistry.cancelAll() }) { [weak self] connection in
+            self?.accept(connection)
         }
     }
 
     public func stop() {
-        listener?.cancel()
-        listener = nil
+        listener.stop()
         taskRegistry.cancelAll()
-        status = .stopped
     }
 
     // MARK: - Loopback Endpoint Detection

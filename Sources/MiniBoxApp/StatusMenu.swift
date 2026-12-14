@@ -53,10 +53,16 @@ struct MenuEntry {
         return tools + own
     }
 
+    static func serverProblems(_ registry: MiniAppRegistry) -> [String] {
+        let radar = registry.app(withID: "ticker") as? TickerMiniApp
+        return [radar?.mcpServer.status.problem, TickerMobileOperatorServer.sharedStatus.problem].compactMap { $0 }
+    }
+
     private static func radar(_ registry: MiniAppRegistry) -> [MenuEntry] {
-        guard registry.isEnabled("ticker"), let radar = registry.app(withID: "ticker") as? TickerMiniApp else { return [] }
+        let problems = serverProblems(registry).map { MenuEntry(kind: .note, title: $0, symbol: "exclamationmark.triangle.fill") }
+        guard registry.isEnabled("ticker"), let radar = registry.app(withID: "ticker") as? TickerMiniApp else { return problems }
         let floating = radar.hudController
-        return [
+        return problems + [
             MenuEntry(title: floating.isVisible ? "Esconder o Radar" : "Mostrar o Radar", symbol: radar.symbolName,
                       hotkey: registry.hotkey(for: radar), badge: radar.store.pendingActionItems.count, perform: floating.toggleHUD),
             MenuEntry(title: "Conectar uma IA (copia a instrução)", symbol: "person.wave.2", perform: floating.copyAgentInstruction)
@@ -90,7 +96,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private let registry: MiniAppRegistry
     private let commands: AppCommands
     private var statusItem: NSStatusItem?
-    var onCount: ((Int) -> Void)?
+    var onStatus: ((Int, String?) -> Void)?
+    private var problem: String?
     private var pending = 0
 
     init(registry: MiniAppRegistry, commands: AppCommands) {
@@ -114,6 +121,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
     private func observeQuestions() {
         pending = withObservationTracking {
+            problem = MenuEntry.serverProblems(registry).first
             guard registry.isEnabled("ticker"), let radar = registry.app(withID: "ticker") as? TickerMiniApp else { return 0 }
             let items = radar.store.pendingActionItems
             unseen = items.filter { !$0.isRead }.count
@@ -122,7 +130,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
             Task { @MainActor in self?.observeQuestions() }
         }
         // The dot counts only what the user has not seen yet; reading an item clears it there.
-        onCount?(pending == 0 ? 0 : unseen)
+        onStatus?(pending == 0 ? 0 : unseen, problem)
         refreshIcon()
     }
 
@@ -130,13 +138,13 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         guard let button = statusItem?.button else { return }
         let update = UpdateNotice(MiniBoxUpdater.shared.state)
         let showsTitle = UserDefaults.standard.bool(forKey: AppPreferences.showMenuBarTitleKey)
-        let image = NSImage(systemSymbolName: update == nil ? "camera.viewfinder" : "arrow.down.circle.fill",
-                            accessibilityDescription: update?.detail ?? "Veto")
+        let symbol = problem != nil ? "exclamationmark.triangle.fill" : (update == nil ? "camera.viewfinder" : "arrow.down.circle.fill")
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: problem ?? update?.detail ?? "Veto")
         button.image = image?.withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
         button.image?.isTemplate = true
         button.imagePosition = showsTitle ? .imageLeading : .imageOnly
         button.title = showsTitle ? " Veto" + (pending > 0 ? " · \(pending)" : "") : ""
-        button.toolTip = update?.detail ?? "Veto \(MiniBoxUpdater.shared.currentVersion.displayTag) · Radar, Chat e SnapShot"
+        button.toolTip = problem ?? update?.detail ?? "Veto \(MiniBoxUpdater.shared.currentVersion.displayTag) · Radar, Chat e SnapShot"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct TickerStoryAndPlayheadTests {
-    @Test func groupingBranchesAndReopenedBaseline() throws {
+    @Test func groupingBranchesAndReopenedBaseline() async throws {
         let suite = "minibox.test.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -15,7 +15,7 @@ struct TickerStoryAndPlayheadTests {
             TickerItem(text: "Fila estável", details: "inc_XYZ", fullContent: "entity:Queue.9",
                        dedupeKey: "Batch-A", createdAt: start.addingTimeInterval(Double(i)))
         }
-        controller.update(updates)
+        await controller.update(updates)
         let story = try #require(controller.story(for: updates[0].id))
         #expect(controller.foldedNoiseBadge(for: updates[1].id) == "×3")
         #expect(Set(story.anchors.map(\.rawToken)).isSuperset(of: ["inc_XYZ", "entity:Queue.9", "Batch-A"]))
@@ -31,7 +31,7 @@ struct TickerStoryAndPlayheadTests {
             TickerItem(text: title, details: "inc_XYZ", createdAt: start.addingTimeInterval(4),
                        interaction: .init(actions: [.init(id: "yes", label: "Sim")]))
         }
-        reopened.update(updates + decisions)
+        await reopened.update(updates + decisions)
         let branches = reopened.pendingBranches(for: story.id)
         #expect(Set(branches.map(\.eventID)) == Set(decisions.map { $0.id.uuidString }))
         let diff = try #require(reopened.baselineDiff(for: story.id))
@@ -42,25 +42,25 @@ struct TickerStoryAndPlayheadTests {
         #expect(reopened.baselineDiff(for: story.id)?.hasMaterialChange == false)
     }
 
-    @Test func viewingAPendingDecisionDoesNotAdvanceItsContentRevision() throws {
+    @Test func viewingAPendingDecisionDoesNotAdvanceItsContentRevision() async throws {
         let suite = "minibox.test.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var item = TickerItem(text: "inc_alpha org/app#1", details: "Approve?",
                               interaction: .init(actions: [.init(id: "yes", label: "Sim")]))
         let controller = TickerStoryController(defaults: defaults)
-        controller.update([item])
+        await controller.update([item])
         let original = try #require(controller.story(for: item.id))
         controller.markSeen(original)
 
         item.updatedAt.addTimeInterval(60)
         item.isRead = true
         let reopened = TickerStoryController(defaults: defaults)
-        reopened.update([item])
+        await reopened.update([item])
         #expect(reopened.story(for: item.id)?.currentRevision == original.currentRevision)
         #expect(reopened.baselineDiff(for: original.id)?.hasMaterialChange == false)
         item.fullContent = "New evidence."
-        reopened.update([item])
+        await reopened.update([item])
         #expect(reopened.baselineDiff(for: original.id)?.addedLines.contains("New evidence.") == true)
     }
 

@@ -184,14 +184,12 @@ extension SettingsContext {
 
     private var receiveState: SettingState {
         guard ticker.mcpEnabled else { return .problem("Desligado: nenhuma IA consegue chamar você") }
+        if let problem = radar?.mcpServer.status.problem { return .problem(problem) }
         switch agents.roundTrip {
         case .running: return .busy("Mandando uma pergunta e esperando a resposta…")
         case .passed(let date): return .good("Ligado. Pergunta e resposta testadas \(date.formatted(.relative(presentation: .named).locale(.ptBR))).")
         case .failed(let reason): return .problem(reason)
         case .never: break
-        }
-        if case .failed = radar?.mcpServer.status {
-            return .problem("Outro programa usa a porta \(ticker.mcpPort). Troque a porta em Avançado.")
         }
         return .good("Ligado")
     }
