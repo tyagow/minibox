@@ -966,6 +966,37 @@ public final class PrismMiniApp: MiniApp {
         }
     }
 
+    // MARK: - Image Studio
+
+    /// The last picture opened in the Studio, for tests and for the host.
+    public private(set) var lastImageStudioHandoff: MiniBoxImageStudioHandoff?
+
+    /// Opens a picture in the Image Studio of a new conversation in the main window. The host shows the Chat page first.
+    @discardableResult
+    public func openImageStudio(_ handoff: MiniBoxImageStudioHandoff) -> PrismCardSession {
+        launchToken &+= 1
+        lastImageStudioHandoff = handoff
+        let size = ChatImageStudioState.pixelSize(of: handoff.imagePNGData)
+        let session: PrismCardSession
+        if chat.main.session.imageStudio?.original?.imageData == handoff.imagePNGData {
+            session = chat.main.session
+        } else {
+            session = PrismCardSession(ingested: IngestedText(
+                text: "",
+                sourceAppName: handoff.sourceLabel,
+                method: "Estúdio de Imagem",
+                imagePNGData: handoff.imagePNGData,
+                imagePixelSize: size
+            ))
+        }
+        session.openImageStudio(with: handoff)
+        chat.show(session, in: chat.main)
+        return session
+    }
+
+    /// The Chat session the main window shows now.
+    public var mainWindowSession: PrismCardSession { chat.main.session }
+
     // MARK: - Audio Brief Actions
 
     public func briefSelectedText() {

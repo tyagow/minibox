@@ -149,6 +149,13 @@ struct ChatView: View {
             ChatActionItem(id: "file", symbol: "paperclip", title: "Abrir arquivo", action: openDocumentFromCard),
             ChatActionItem(id: "shortcuts", symbol: "keyboard", title: "Atalhos e tamanho do texto") { panel = .shortcuts }
         ]
+        // A conversation with a picture opens it in the Image Studio.
+        if session.ingested.hasImage || session.imageStudio != nil {
+            sources.insert(.init(id: "image-studio", symbol: "wand.and.stars", title: "Abrir no Estúdio de Imagem",
+                                 color: prismAccent, isOn: session.isImageStudioVisible) {
+                if session.isImageStudioVisible { session.closeImageStudio() } else { session.openImageStudioFromSource() }
+            }, at: 0)
+        }
         // A capture is saved in the gallery.
         if MiniBoxHandoff.shared.canCaptureScreen, !session.isEphemeral {
             sources.append(.init(id: "capture", symbol: "camera.viewfinder", title: "Capturar a tela") {
@@ -326,6 +333,7 @@ struct ChatView: View {
             .overlay(alignment: .leading) { drawer }
             .animation(spring, value: showsInlineList)
             .animation(spring, value: window.isDrawerOpen)
+            .animation(spring, value: session.isImageStudioVisible)
         }
         .background { background.ignoresSafeArea() }
         .task(id: session.workspacePath) {
@@ -362,7 +370,39 @@ struct ChatView: View {
         }
     }
 
-    private var workspace: some View {
+    @ViewBuilder private var workspace: some View {
+        if let studio = session.imageStudio, session.isImageStudioVisible {
+            imageStudioWorkspace(studio)
+        } else {
+            chatWorkspace
+        }
+    }
+
+    /// The Image Studio on the left (60%) and the same conversation on the right (40%).
+    private func imageStudioWorkspace(_ studio: ChatImageStudioState) -> some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let side = width >= 900 ? max(340, (width * 0.4).rounded()) : 0
+            HStack(spacing: 0) {
+                ChatImageStudioView(
+                    state: studio,
+                    session: session,
+                    onClose: { session.closeImageStudio(); scheduleCommandFocus() },
+                    onAskChat: { instruction, title in session.askChatAboutStudioImage(instruction: instruction, displayPrompt: title) }
+                )
+                .frame(width: width - side)
+                if side > 0 {
+                    conversation
+                        .frame(width: side)
+                        .background(ChatStyle.canvas)
+                        .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.1)).frame(width: 1) }
+                }
+            }
+        }
+        .transition(.opacity)
+    }
+
+    private var chatWorkspace: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let items = session.studioID == nil ? [] : PrismChatArtifact.extract(session.turns)

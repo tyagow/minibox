@@ -203,6 +203,10 @@ public final class PrismCardSession {
     public var workspacePath: String? = nil
     public var commandText: String = ""
     var studioID: PrismChatArtifact.ID?
+    /// The Image Studio of this conversation. It lives in memory; each edit leaves one line in the turns.
+    public private(set) var imageStudio: ChatImageStudioState?
+    /// True while the Studio fills the left of the window.
+    public var isImageStudioVisible = false
     private var lastStreamedVisual: PrismChatArtifact.ID?
 
     public var turns: [PrismConversationTurn] = []
@@ -1137,6 +1141,76 @@ public final class PrismCardSession {
         let jsonString = String(trimmed[start...end])
         guard let data = jsonString.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(DistilledMemoryPayload.self, from: data)
+    }
+}
+
+// MARK: - Image Studio
+
+extension PrismCardSession {
+    /// Opens the Studio with this picture as `Original`. A new picture starts a new history.
+    @discardableResult
+    public func openImageStudio(with handoff: MiniBoxImageStudioHandoff, state: ChatImageStudioState? = nil) -> ChatImageStudioState {
+        let studio = state ?? imageStudio ?? ChatImageStudioState()
+        if studio.original?.imageData != handoff.imagePNGData || studio.versions.isEmpty { studio.load(handoff) }
+        else if let prompt = handoff.initialPrompt { studio.prompt = prompt }
+        imageStudio = studio
+        isImageStudioVisible = true
+        showSourcePreview = false
+        studioID = nil
+        return studio
+    }
+
+    /// Opens the Studio on the image this conversation already has. False when it has none.
+    @discardableResult
+    public func openImageStudioFromSource() -> Bool {
+        if imageStudio != nil {
+            isImageStudioVisible = true
+            showSourcePreview = false
+            studioID = nil
+            return true
+        }
+        guard let data = ingested.imagePNGData, !data.isEmpty else { return false }
+        openImageStudio(with: MiniBoxImageStudioHandoff(imagePNGData: data, sourceLabel: ingested.sourceAppName))
+        return true
+    }
+
+    /// Hides the Studio. The versions stay, so it opens again where it was.
+    public func closeImageStudio() {
+        imageStudio?.cancel()
+        isImageStudioVisible = false
+    }
+
+    /// One short line in the conversation for each Studio edit, so the history shows what was made and how.
+    func recordImageStudioTurn(prompt: String, version: ImageStudioVersion, elapsedSeconds: Double?, note: String?) {
+        let seconds = elapsedSeconds.map { String(format: " em %.1f s", $0) } ?? ""
+        var markdown = "**\(version.label)** pronta no Estúdio de Imagem com \(version.modelDisplayName)\(seconds)."
+        if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            markdown += "\n\n" + note
+        }
+        turns.append(PrismConversationTurn(
+            prompt: prompt,
+            displayPrompt: "Estúdio · " + prompt,
+            markdown: markdown,
+            metrics: "Estúdio de Imagem",
+            isRunning: false,
+            tier: .visualCanvas
+        ))
+        persistToStore()
+    }
+
+    /// Asks the normal Chat about the selected Studio version. HTML answers render live in the conversation.
+    func askChatAboutStudioImage(instruction: String, displayPrompt: String) {
+        if let version = imageStudio?.selectedVersion, version.imageData != ingested.imagePNGData {
+            updateIngestedSource(IngestedText(
+                text: ingested.text,
+                sourceAppName: ingested.sourceAppName,
+                method: ingested.method,
+                imagePNGData: version.imageData,
+                imagePixelSize: ChatImageStudioState.pixelSize(of: version.imageData)
+            ))
+        }
+        run(tier: .quickSummary, instruction: instruction, displayPrompt: displayPrompt,
+            executionProfile: resolvedExecutionProfile(for: chatMode.routingTier))
     }
 }
 

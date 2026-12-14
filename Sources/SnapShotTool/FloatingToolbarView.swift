@@ -77,6 +77,7 @@ public final class CaptureToolbarState {
     public var onSave: (@MainActor () -> Void)?
     public var onPin: (@MainActor () -> Void)?
     public var onAskPrism: (@MainActor () -> Void)?
+    public var onOpenImageStudio: (@MainActor () -> Void)?
     public var onSendToTicker: (@MainActor () -> Void)?
     var tickerDraft: SnapShotTickerDraft?
     public var onCancel: (@MainActor () -> Void)?
@@ -246,6 +247,15 @@ struct FloatingToolbarView: View {
                         onHoverChanged: { setTooltip($0) }
                     ) {
                         state.onAskPrism?()
+                    }
+
+                    HUDActionButton(
+                        symbol: "wand.and.stars.inverse",
+                        tooltip: CaptureHoverTooltip("Abrir no Estúdio de Imagem", keycap: "⌘E",
+                                                     detail: "Leva a captura com as anotações para editar com IA no Chat"),
+                        onHoverChanged: { setTooltip($0) }
+                    ) {
+                        state.onOpenImageStudio?()
                     }
 
                     HUDActionButton(

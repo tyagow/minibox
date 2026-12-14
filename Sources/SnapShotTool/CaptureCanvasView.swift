@@ -365,6 +365,7 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onSave = { [weak self] in self?.triggerSave() }
         toolbarState.onPin = { [weak self] in self?.triggerPin() }
         toolbarState.onAskPrism = { [weak self] in self?.triggerAskPrism() }
+        toolbarState.onOpenImageStudio = { [weak self] in self?.triggerOpenImageStudio() }
         toolbarState.onSendToTicker = { [weak self] in self?.triggerSendToTicker() }
         toolbarState.onCancel = { [weak self] in self?.triggerCancel() }
 
@@ -1323,6 +1324,9 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             case "i":
                 if selectionRect != nil { triggerAskPrism() }
                 return
+            case "e":
+                if selectionRect != nil { triggerOpenImageStudio() }
+                return
             case "a":
                 selectFullScreen()
                 return
@@ -1592,6 +1596,15 @@ public final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if case .pixelate = item.kind { return nil }
         }
         return toolbarState.probeSnapshot
+    }
+
+    /// Sends the selection, with its drawings and blurs, to the Veto Image Studio and closes the capture.
+    private func triggerOpenImageStudio() {
+        guard let (image, _) = exportSelectionImage() else { return }
+        let instruction = toolbarState.aiInstructionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SnapShotActions.openInStudio(image, source: sourceAppName.map { "SnapShot · \($0)" } ?? "SnapShot",
+                                           prompt: instruction.isEmpty ? nil : instruction) else { return }
+        triggerCancel()
     }
 
     private func triggerAskPrism() {

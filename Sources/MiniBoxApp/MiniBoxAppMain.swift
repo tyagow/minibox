@@ -24,6 +24,8 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
     private lazy var statusMenu = StatusMenuController(registry: registry, commands: commands)
     /// The news, and mini-apps of other people that have a view but no place in the rail.
     private var otherWindows: [String: NSWindow] = [:]
+    /// Observers of the Image Studio bus, kept for the life of the app.
+    private var imageStudioTokens: [NSObjectProtocol] = []
 
     static func main() {
         if CommandLine.arguments.contains("--smoke-check") { Foundation.exit(SmokeCheck.run()) }
@@ -73,6 +75,7 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
         }
         (registry.app(withID: "snapshot") as? SnapShotMiniApp)?.onOpenGallery = { [weak self] in self?.main.show(.snapshot) }
         (registry.app(withID: "prism") as? PrismMiniApp)?.onOpenMainWindow = { [weak self] in self?.main.show(.chat) }
+        wireImageStudio()
         if let tickerApp = registry.app(withID: "ticker") as? TickerMiniApp {
             tickerApp.onOpenConnections = { [weak self] in self?.showSettings(.agents) }
             tickerApp.onOpenAISettings = { [weak self] in self?.showSettings(.ai) }
@@ -121,6 +124,21 @@ final class MiniBoxApplicationDelegate: NSObject, NSApplicationDelegate {
 
     private func applyDockPolicy(showInDock: Bool) {
         NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+    }
+
+    /// SnapShot sends a picture on the bus; the Chat page opens with it in the Image Studio.
+    private func wireImageStudio() {
+        SnapShotActions.registerEntityActions()
+        imageStudioTokens.append(MiniBoxImageStudioBus.addReceiver { [weak self] handoff in
+            guard let self, let prism = self.registry.app(withID: "prism") as? PrismMiniApp else { return }
+            self.main.show(.chat)
+            prism.openImageStudio(handoff)
+        })
+        imageStudioTokens.append(NotificationCenter.default.addObserver(
+            forName: MiniBoxImageStudioBus.openImageSettingsNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showSettings(.ai, entry: MiniBoxImageStudioBus.imageSettingsEntryID) }
+        })
     }
 
     private func showSettings(_ pane: SettingsPane, entry: String? = nil, details: Bool = false) {

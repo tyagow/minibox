@@ -188,6 +188,7 @@ struct SnapShotPage: View {
         return MiniBoxToolDock(groups: [[
             .init(id: "copy", symbol: "doc.on.doc", title: "Copiar", color: Self.color) { SnapShotActions.copy(item, from: storage) },
             .init(id: "chat", symbol: "bubble.left", title: "Perguntar ao Chat", color: violet) { SnapShotActions.askChat(item, storage) },
+            .init(id: "studio", symbol: "wand.and.stars", title: "Abrir no Estúdio", color: violet) { SnapShotActions.openInStudio(item, storage) },
             .init(id: "radar", symbol: "dot.radiowaves.left.and.right", title: "Mandar ao Radar", color: coral) { SnapShotActions.sendToRadar(item) },
             .init(id: "pin", symbol: "pin", title: "Fixar na tela", color: MiniBoxTheme.signalAmber) { SnapShotActions.pin(item, storage) },
             .init(id: "draw", symbol: "pencil.tip", title: "Desenhar em cima", color: MiniBoxTheme.signalGreen) { onAnnotate(item) }
