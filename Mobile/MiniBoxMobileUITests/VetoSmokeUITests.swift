@@ -171,6 +171,8 @@ final class VetoSmokeUITests: XCTestCase {
         proceed.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '.ts.net'")).firstMatch
             .waitForExistence(timeout: 3), "A non-tailnet address must explain the .ts.net rule")
-        XCTAssertTrue(button("Tentar de novo").exists)
+        button("Tentar de novo").tap()
+        XCTAssertTrue(origin.waitForExistence(timeout: 3))
+        XCTAssertEqual(origin.value as? String, "https://mac.exemplo.com")
     }
 }

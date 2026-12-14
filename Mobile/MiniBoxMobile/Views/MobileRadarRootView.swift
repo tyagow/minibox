@@ -803,6 +803,18 @@ struct MobileQueueSheet: View {
 struct MobileSettingsSheet: View {
     @Environment(MobileRadarStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    static func permission(_ scope: String) -> String {
+        switch MobileScope(rawValue: scope) {
+        case .radarRead: "ler o Radar"
+        case .archiveWrite: "arquivar"
+        case .decisionRespond: "responder"
+        case .previewRead: "ver prévias"
+        case .conversationSync: "sincronizar conversas"
+        case .wakeRegister: "receber avisos"
+        case nil: scope
+        }
+    }
+
     @State private var confirmUnpair = false
     @State private var m5Origin = ""
     @State private var m5Model = ""
@@ -814,11 +826,11 @@ struct MobileSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Mac pareado") {
+                Section {
                     if let pairing = store.pairing {
-                        LabeledContent("Hub", value: pairing.hubName)
+                        LabeledContent("Nome", value: pairing.hubName)
                         LabeledContent("Endereço", value: pairing.origin.host ?? "")
-                        LabeledContent("Permissões", value: pairing.grantedScopes.joined(separator: ", "))
+                        LabeledContent("Permissões", value: pairing.grantedScopes.map(Self.permission).joined(separator: ", "))
                         if let expires = pairing.expiresAt {
                             LabeledContent("Expira", value: expires.formatted(date: .abbreviated, time: .omitted))
                         }
@@ -827,8 +839,11 @@ struct MobileSettingsSheet: View {
                     if !store.biometry.canSign {
                         Text(MobileBiometryStatus.readOnlyMessage).font(.footnote).foregroundStyle(MobileObsidian.amber)
                     }
+                } header: {
+                    Text("Mac pareado").foregroundStyle(Dusk.muted)
                 }
-                .listRowBackground(Dusk.navy.opacity(0.45))
+                .foregroundStyle(.white, Dusk.muted)
+                .listRowBackground(Dusk.navy.opacity(0.65))
                 Section {
                     Toggle("Radar na Ilha Dinâmica", isOn: $liveActivityOn)
                         .onChange(of: liveActivityOn) { _, on in
@@ -848,11 +863,11 @@ struct MobileSettingsSheet: View {
                         Text(reason).font(.footnote).foregroundStyle(MobileObsidian.amber)
                     }
                 } header: {
-                    Text("Atividade ao Vivo")
+                    Text("Atividade ao Vivo").foregroundStyle(Dusk.muted)
                 } footer: {
-                    Text("Mostra só contagens e horário. Nunca títulos, nomes ou links.")
+                    Text("Mostra só contagens e horário. Nunca títulos, nomes ou links.").foregroundStyle(Dusk.muted)
                 }
-                .listRowBackground(Dusk.navy.opacity(0.45))
+                .listRowBackground(Dusk.navy.opacity(0.65))
                 Section {
                     DisclosureGroup("Avançado · IA privada") {
                         if let m5 = store.inference {
@@ -888,14 +903,15 @@ struct MobileSettingsSheet: View {
                         Text("Conexão direta com o M5 Max via Tailscale.").font(.footnote)
                     }
                 }
-                .listRowBackground(Dusk.navy.opacity(0.45))
+                .listRowBackground(Dusk.navy.opacity(0.65))
                 Section {
                     Button("Desparear este iPhone", role: .destructive) { confirmUnpair = true }
-                        .foregroundStyle(MobileObsidian.coral)
+                        .foregroundStyle(MobileObsidian.ActionRole.destructive.ink)
+                        .listRowBackground(MobileObsidian.ActionRole.destructive.surface)
                 } footer: {
-                    Text("Apaga token, chave de assinatura, cache de provas e rascunhos deste aparelho.")
+                    Text("Remove o acesso ao Mac e apaga as chaves, as provas e os rascunhos deste iPhone.").foregroundStyle(Dusk.muted)
                 }
-                .listRowBackground(Dusk.navy.opacity(0.45))
+                .listRowBackground(Dusk.navy.opacity(0.65))
             }
             .scrollContentBackground(.hidden)
             .background(MobileDusk())

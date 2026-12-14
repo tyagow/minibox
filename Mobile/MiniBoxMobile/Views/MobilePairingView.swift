@@ -59,6 +59,7 @@ struct MobilePairingView: View {
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
         .background(MobileDusk())
         .foregroundStyle(.white)
@@ -68,9 +69,6 @@ struct MobilePairingView: View {
     }
 
     private var cameraInstruction: String {
-        #if DEBUG
-        if store.fixtureMode { return "Aponte a câmera para o QR no MiniBox do Mac" }
-        #endif
         return step == .intro ? "Toque para escanear o QR no MiniBox do Mac" : "Aponte a câmera para o QR no MiniBox do Mac"
     }
 
@@ -191,7 +189,7 @@ struct MobilePairingView: View {
                 .font(.subheadline)
                 .foregroundStyle(Dusk.muted)
             digits(code).frame(maxWidth: .infinity)
-            Text("Se o Mac mostra o mesmo código, aprove lá. Se for diferente, cancele: alguém pode estar no meio.")
+            Text("Se o código for igual, aprove no Mac. Se for diferente, cancele o pareamento.")
                 .font(.body)
                 .foregroundStyle(MobileObsidian.ink)
             HStack(spacing: MobileObsidian.Spacing.sm) {
@@ -216,7 +214,7 @@ struct MobilePairingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(MobileObsidian.ActionRole.warning.surface,
                             in: RoundedRectangle(cornerRadius: MobileObsidian.Radius.md, style: .continuous))
-            Button("Tentar de novo") { step = .intro }
+            Button("Tentar de novo") { step = manualOrigin.isEmpty ? .intro : .manual }
                 .buttonStyle(DuskButtonStyle())
         }
     }
@@ -306,8 +304,8 @@ struct MobilePairingView: View {
         switch error as? MobilePairingOfferError {
         case .unreadable?: return "Este QR não é de pareamento do Veto."
         case .unsupportedVersion?: return "Versão de pareamento incompatível. Atualize o Veto no Mac e no iPhone."
-        case .badOrigin(.notTailnetHost)?: return "Use o endereço MagicDNS da sua tailnet (termina em .ts.net)."
-        case .badOrigin?: return "Endereço inválido. Use só https://host[:porta], sem caminho nem parâmetros."
+        case .badOrigin(.notTailnetHost)?: return "Use o endereço do Mac no Tailscale. Ele termina em .ts.net."
+        case .badOrigin?: return "Use o endereço HTTPS do Mac, sem nada depois do nome e da porta."
         case .badSecret?: return "Código de pareamento inválido."
         case .expired?: return "O QR expirou. Gere um novo no Mac."
         case nil: return "Não foi possível ler o pareamento."

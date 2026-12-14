@@ -48,3 +48,8 @@ import Testing
     #expect(state.age(now: now.addingTimeInterval(59)) == "agora")
     #expect(state.age(now: now.addingTimeInterval(60)) == "1 min")
 }
+
+@Test @MainActor func settingsExplainKnownPermissionsWithoutHidingNewOnes() {
+    #expect(MobileSettingsSheet.permission("decision.respond") == "responder")
+    #expect(MobileSettingsSheet.permission("new.permission") == "new.permission")
+}
