@@ -25,6 +25,9 @@ struct TickerDock: View {
 
     private var store: TickerStore { controller.store }
     private var voice: TickerVoiceInputController { controller.decisionVoice }
+    private var privateQuestion: Bool {
+        controller.reader.mode(item) == .ask
+    }
     private var isOpen: Bool { item.isAnswerablePendingInteraction }
     private var text: String { draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var actions: [TickerCardAction] { isOpen ? item.interaction?.actions ?? [] : [] }
@@ -49,7 +52,7 @@ struct TickerDock: View {
     }
 
     private var shouldShowComposerDrawer: Bool {
-        if !progressiveHoverComposer { return true }
+        if privateQuestion || !progressiveHoverComposer { return true }
         return drawerRevealed || drawerPinnedOpen || !draft.inputText.isEmpty
             || draft.pendingInputActionID != nil || replyAction != nil
             || voice.state.isListening || focused == .note
@@ -85,7 +88,7 @@ struct TickerDock: View {
     private var classicDock: some View {
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             // Context chips appear only while the user writes, so the dock stays two rows at rest.
-            if !draft.inputText.isEmpty, prepared == nil, !draft.isSendingRemote {
+            if !privateQuestion, !draft.inputText.isEmpty, prepared == nil, !draft.isSendingRemote {
                 TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item))
             }
             field
@@ -169,10 +172,9 @@ struct TickerDock: View {
                             .miniBoxTooltip("Recolher conversa").accessibilityLabel("Recolher conversa")
                         }
                     }
-                    if draft.inputText.isEmpty {
-                        suggestions
-                    } else {
-                        TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item))
+                    if !privateQuestion {
+                        if draft.inputText.isEmpty { suggestions }
+                        else { TickerContextPicker(item: item, store: store, draft: draft, context: controller.context(for: item)) }
                     }
                     field
                 }
@@ -271,7 +273,7 @@ struct TickerDock: View {
     // MARK: - One tap instead of typing
 
     @ViewBuilder private var suggestions: some View {
-        if showsSuggestions {
+        if !privateQuestion && showsSuggestions && item.reportBody.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: metrics.space(8)) { suggestionPills }
                     .fixedSize().padding(.trailing, metrics.space(24))
@@ -324,7 +326,15 @@ struct TickerDock: View {
     }
 
     /// Row 1: field, `Sua IA | agente` toggle, the private model lock, mic and send, on one line.
-    private var field: some View {
+    @ViewBuilder private var field: some View {
+        if privateQuestion {
+            TickerPrivateQuestion(controller: controller, item: item).id(TickerReader.key(item))
+        } else {
+            conversationField
+        }
+    }
+
+    private var conversationField: some View {
         let listening = voice.state.isListening
         let isWorker = effectiveTarget == .worker
         let modelWidth = isGlass ? 640 * metrics.text : CGFloat.infinity
@@ -658,6 +668,13 @@ struct TickerDock: View {
 
     private func send(_ action: TickerCardAction, confirmed: Bool = false) {
         guard !draft.isSuperseded, !draft.isSendingRemote, !voice.state.isListening, voice.state != .requestingPermission else { return }
+        if privateQuestion && (action.requiresInput || !text.isEmpty) {
+            controller.reader.select(.decision, for: item)
+            if !text.isEmpty && !confirmed {
+                draft.prepare(.init(actionID: action.id, note: draft.inputText, confidenceLabel: ""), for: item)
+                return
+            }
+        }
         if action.requiresInput, !hasInput {
             draft.pendingInputActionID = action.id
             host.window?.makeKeyAndOrderFront(nil)

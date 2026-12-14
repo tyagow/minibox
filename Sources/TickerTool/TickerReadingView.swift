@@ -54,11 +54,9 @@ struct TickerReadingView: View {
     @State private var showUnchanged = false
     @State private var segments: [SentencePlayheadSegment] = []
     @State private var proof: SentenceProofAnchor?
-    @State private var expanded: Bool?
-    @State private var availableWidth: CGFloat = 0
-    private var layered: Bool { isGlass || desktop }
-    private var sideBySide: Bool { layered && availableWidth >= 730 * metrics.text }
-    private var showOriginalMarkdown: Bool { expanded ?? (sideBySide && !richBody.isEmpty) }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var mode: TickerReadingMode { reader.mode(item) }
+    private var showOriginalMarkdown: Bool { mode == .original }
     @State private var copied = false
     @State private var sceneHistory: VisualSceneReframeHistory?
     @State private var compiledSceneKey = ""
@@ -509,44 +507,49 @@ struct TickerReadingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.space(14)) {
-            let layout = sideBySide && showFullReport
-                ? AnyLayout(HStackLayout(alignment: .top, spacing: metrics.space(18)))
-                : AnyLayout(VStackLayout(alignment: .leading, spacing: metrics.space(16)))
-            layout {
-                highlights.frame(maxWidth: .infinity, alignment: .leading)
-                if showFullReport {
-                    if isGlass && !sideBySide { Rectangle().fill(RadarGlass.hairline).frame(height: 0.5) }
-                    document.frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            attachments
+            highlights
+            if showFullReport { document }
+            if mode == .summary || mode == .original { attachments }
+            else if mode == .decision { decisionSheetSection; passiveDecisionSection }
         }
         .foregroundStyle(palette.primaryText)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            if layered { availableWidth = width }
+        .onChange(of: showOriginalMarkdown) { _, value in
+            if value { showUnchanged = true }
+            onOriginalExpandedChange?(value)
+        }
+        .task(id: TickerReader.key(item)) {
+            await reader.prepare(item)
+            guard !Task.isCancelled, !reader.hasFailed(item) else { return }
+            let items = controller.displayItems
+            guard let current = items.firstIndex(where: { $0.id == item.id }) else { return }
+            for next in items.dropFirst(current + 1).prefix(2) {
+                guard !Task.isCancelled else { return }
+                await reader.prepare(next, idle: true)
+            }
         }
         .onChange(of: perspective) { _, lens in applyPerspective(lens) }
         .task(id: TickerReader.key(item)) {
             reader.read(item, prioritize: true)
-            expanded = nil
             let stories = controller.storyController
             await stories.update(controller.visibleItems)
             guard !Task.isCancelled else { return }
             delta = nil
-            showUnchanged = false
+            showUnchanged = true
             proof = nil
             if let story = stories.story(for: item.id) {
                 let changes = stories.baselineDiff(for: story.id)
                 delta = changes?.hasMaterialChange == true ? changes : nil
                 if controller.state.isUserEditing, controller.state.selectedItemID == item.id { stories.markSeen(story) }
             }
-            applyPerspective(perspective)
+            if !reader.hasChosenMode(item) { applyPerspective(perspective) }
         }
         .task(id: showFullReport ? TickerReader.key(item) : nil) {
             guard showFullReport else { return }
             let digest = reader.digest(for: item)
             // The section outline replaces the sentence scrubber for structured documents.
             let structured = digest?.hasOutline == true || digest?.hasTable == true
+                || richBody.contains("```") || richBody.contains("~~~")
+                || reader.index(item).chapters.contains { $0.compactCode != nil }
             if !structured {
                 segments = SentencePlayheadExtractor.extract(title: item.text, summary: reading?.sentence,
                                                               details: item.details, fullContent: item.fullContent)
@@ -555,29 +558,27 @@ struct TickerReadingView: View {
             }
             let key = TickerReader.key(item)
             // A document table already has its own complete, navigable rendering.
-            if compiledSceneKey != key, !richBody.isEmpty, digest?.hasTable != true {
+            if compiledSceneKey != key, !richBody.isEmpty, digest?.hasTable != true, !reader.index(item).chapters.contains(where: { $0.compactCode != nil }) {
                 let initial = VisualSceneCompiler.compileTier0(title: headlineText, body: richBody)
                 compiledSceneKey = key
                 sceneHistory = VisualSceneReframeHistory(current: initial)
             }
-            applyPerspective(perspective)
+            if mode == .original { applyPerspective(perspective) }
         }
     }
 
     private var highlights: some View {
-        VStack(alignment: .leading, spacing: metrics.space(isGlass ? 10 : 16)) {
+        VStack(alignment: .leading, spacing: metrics.space(isGlass ? 6 : 12)) {
             summary
                 .contentShape(Rectangle())
                 .onHover { hoveringSummary = $0 }
-                .animation(.easeOut(duration: 0.14), value: hoveringSummary)
-            if layered, let digest = reader.digest(for: item), !digest.points.isEmpty {
-                if isGlass { Rectangle().fill(RadarGlass.hairline).frame(height: 0.5) }
-                points(digest)
-            }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveringSummary)
+            TickerReadingLayers(item: item, controller: controller, proxy: scrollProxy, desktop: desktop)
+                .id(TickerReader.key(item))
             VStack(alignment: .leading, spacing: metrics.space(10)) {
                 missingRemote2WayNotice
                 if canAnswer { missing }
-                if richBody.isEmpty {
+                if richBody.isEmpty, mode == .summary {
                     if calmAntiSlop, item.interaction?.decisionSheet == nil, let presentation = effectivePresentation {
                         VetoPresentationView(presentation: presentation, palette: palette)
                     } else if let facts = reading?.facts, !facts.isEmpty {
@@ -587,7 +588,6 @@ struct TickerReadingView: View {
                 if hasInputBlocks {
                     TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
                 }
-                reportTools
                 storyHeader
             }
         }
@@ -604,7 +604,17 @@ struct TickerReadingView: View {
             if perspective == .sentences, !segments.isEmpty {
                 sentencesLens
             } else {
-                MiniBoxMarkdownView(markdown: richBody, accent: RadarGlass.amber, scrollProxy: scrollProxy, isGlass: isGlass)
+                let index = reader.index(item)
+                ForEach(index.chapters) { chapter in
+                    TickerReadingPassage(markdown: index.markdown(chapter, full: true))
+                        .id("chapter-\(chapter.id)")
+                        .onGeometryChange(for: Bool.self) { proxy in
+                            let frame = proxy.frame(in: .scrollView)
+                            return frame.minY <= 100 && frame.maxY > 100
+                        } action: { visible in
+                            if visible { reader.visit(item, chapter: chapter.id) }
+                        }
+                }
             }
             livingVisualCanvasSection
         }
@@ -648,9 +658,8 @@ struct TickerReadingView: View {
     private func applyPerspective(_ lens: VisualLensPerspective?) {
         guard let lens else { return }
         if !richBody.isEmpty, !showOriginalMarkdown {
-            expanded = true
+            reader.select(.original, for: item)
             showUnchanged = true
-            onOriginalExpandedChange?(true)
         }
         switch lens {
         case .original: showUnchanged = true
@@ -742,23 +751,21 @@ struct TickerReadingView: View {
 
     private var summary: some View {
         let isQuestion = item.interaction != nil
-        let hasBody = !richBody.isEmpty
-        let headline = headlineText
-        let digest = reader.digest(for: item)
-        return VStack(alignment: .leading, spacing: metrics.space(8)) {
+        let headline = TickerReadingIndex.plain(headlineText)
+        return VStack(alignment: .leading, spacing: metrics.space(4)) {
             if !calmAntiSlop {
-                HStack(spacing: metrics.space(8)) {
+                HStack(spacing: metrics.space(6)) {
                     if isGlass {
                         let placement = reader.placement(item)
                         Circle().fill(placement == .needsYou ? RadarGlass.edge : placement.color)
                             .frame(width: 10, height: 10).radarTransition(item.id, in: readingSpace)
                     }
                     (Text(item.source + " · ") + Text(item.updatedAt, style: .time)).fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(palette.tertiaryText).help("#" + item.channel)
-                    if isGlass, let digest, item.streamID == nil {
-                        summaryLabel(digest)
+                        .foregroundStyle(palette.tertiaryText).miniBoxTooltip(item.channel, side: .bottom)
+                    if canAnswer {
+                        Text("Precisa de você").foregroundStyle(RadarGlass.amber).fixedSize()
                     }
-                    if item.streamID != nil, item.isAnswerablePendingInteraction {
+                    if item.streamID != nil, !canAnswer, item.hasPendingInteraction {
                         Text("Pede confirmação")
                             .font(metrics.font(10.5, weight: .semibold))
                             .foregroundStyle(RadarGlass.metric)
@@ -777,11 +784,17 @@ struct TickerReadingView: View {
                                 accent: RadarGlass.amber
                             )
                         } label: {
-                            Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")
+                            Image(systemName: "line.3.horizontal.decrease").frame(width: 30, height: 30)
                         }
                         .foregroundStyle(palette.tertiaryText)
-                        .help("Cria uma regra visível em Ajustes → Radar")
+                        .miniBoxTooltip("Filtrar parecidos", side: .bottom)
                     }
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(original, forType: .string)
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 30, height: 30)
+                    }.miniBoxTooltip(copied ? "Copiado" : "Copiar mensagem", side: .bottom)
                     if isGlass {
                         TickerCardSourceTools(controller: controller, item: item)
                             .opacity(hoveringSummary ? 1 : 0)
@@ -789,23 +802,29 @@ struct TickerReadingView: View {
                             .accessibilityHidden(false)
                     } else {
                         Button { controller.archiveItem(item) } label: { Label("Arquivar", systemImage: "archivebox") }
-                            .foregroundStyle(palette.tertiaryText).help("Arquivar (E)")
+                            .foregroundStyle(palette.tertiaryText).miniBoxTooltip("Arquivar (E)", side: .bottom)
                     }
                 }
                 .font(metrics.font(.caption))
             }
             HStack(alignment: .top) {
                 Text(headline)
-                    .font(layered ? metrics.font(isGlass ? 24 : MiniBoxTheme.GlassShell.title, weight: isGlass ? .bold : .medium, design: controller.config.fontStyle.fontDesign)
-                                  : metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
+                    .font(metrics.font(24, weight: .semibold, design: controller.config.fontStyle.fontDesign))
                     .tracking(-0.4)
-                    .lineSpacing(metrics.space(2)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .lineLimit(2).minimumScaleFactor(0.78)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Spacer(minLength: 0)
                 if !isGlass { TickerCardSourceTools(controller: controller, item: item) }
             }
-            if let digest { brief(digest, headline: headline) }
-            else if isQuestion, let reading, reading.sentence != headline {
-                Text(reading.sentence).font(metrics.font(isGlass ? MiniBoxTheme.GlassShell.body : 15)).foregroundStyle(palette.secondaryText)
+            if mode == .summary, !richBody.isEmpty, let digest = reader.digest(for: item) {
+                let index = reader.index(item)
+                let lead = index.extract.sentence
+                let text = digest.sentence == headline || digest.sentence.isEmpty ? lead : digest.sentence
+                if !lead.isEmpty, lead != headline, index.chapters.first?.compactCode == nil {
+                    Text(text).font(metrics.font(15)).foregroundStyle(RadarGlass.secondary)
+                        .lineLimit(2, reservesSpace: true).minimumScaleFactor(0.93).contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: text)
+                }
             }
             if reader.placement(item) == .filtered {
                 HStack(spacing: metrics.space(8)) {
@@ -813,18 +832,8 @@ struct TickerReadingView: View {
                         .foregroundStyle(RadarGlass.filtered).textSelection(.enabled)
                     TickerPill(title: "Mostrar") { reader.setRescued(true, item) }
                 }.font(metrics.font(.caption)).foregroundStyle(palette.secondaryText)
-            } else if let note, !hasBody {
-                Text(note).font(metrics.font(.caption)).foregroundStyle(palette.tertiaryText)
             }
         }
-    }
-
-    private var note: String? {
-        if let reading {
-            return reading.isPartial ? "Mensagem muito longa: sua IA leu só o começo e o fim." : nil
-        }
-        if reader.isReading(item) { return "Sua IA local está lendo…" }
-        return reader.hasFailed(item) ? "Sua IA local não respondeu." : nil
     }
 
     /// Plain rows split by `white 0.07` hairlines: label in faint `#9AA3B2`, value in ink, medium, monospaced digits.
@@ -853,102 +862,6 @@ struct TickerReadingView: View {
                     .foregroundStyle(RadarGlass.amber)
                 if reader.hasAsked(item) { Text("Sua IA já pediu para \(item.source).").foregroundStyle(palette.secondaryText) }
             }.font(metrics.font(.callout)).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func summaryLabel(_ digest: TickerReportDigest) -> some View {
-        Label(digest.byAI ? "Resumo pela sua IA" : "Resumo automático",
-              systemImage: digest.byAI ? "sparkles" : "text.alignleft")
-            .font(metrics.font(isGlass ? .caption : .callout).weight(.medium))
-            .foregroundStyle(palette.tertiaryText)
-            .help(reading?.isPartial == true ? "Sua IA leu o começo e o fim do relatório." : "Resumo da mensagem")
-    }
-
-    private func brief(_ digest: TickerReportDigest, headline: String) -> some View {
-        VStack(alignment: .leading, spacing: metrics.space(12)) {
-            if !isGlass || calmAntiSlop || item.streamID != nil { summaryLabel(digest) }
-            if !digest.sentence.isEmpty, digest.sentence != headline {
-                Text(digest.sentence).font(metrics.font(15)).lineSpacing(metrics.space(2))
-                    .foregroundStyle(isGlass ? RadarGlass.secondary : palette.primaryText)
-                    .lineLimit(layered ? nil : 3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
-            if layered, !digest.metrics.isEmpty {
-                TickerMetricHighlights(facts: digest.metrics, compact: false).textSelection(.enabled)
-            } else if !digest.metrics.isEmpty {
-                TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(6)) {
-                    ForEach(Array(digest.metrics.enumerated()), id: \.offset) { _, fact in
-                        HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
-                            Text(fact.value).font(metrics.font(17, weight: .semibold)).monospacedDigit().foregroundStyle(RadarGlass.metric)
-                            Text(fact.name).font(metrics.font(.callout)).foregroundStyle(palette.secondaryText)
-                        }
-                        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(7))
-                        .background(palette.raised, in: RoundedRectangle(cornerRadius: metrics.corner(16)))
-                    }
-                }
-            }
-            if !layered { points(digest) }
-        }
-        .padding(.top, metrics.space(4))
-    }
-
-    private func points(_ digest: TickerReportDigest) -> some View {
-        Grid(alignment: .topLeading, horizontalSpacing: metrics.space(14), verticalSpacing: metrics.space(8)) {
-            ForEach(Array(digest.points.enumerated()), id: \.offset) { _, point in
-                GridRow {
-                    Text(point.label.isEmpty ? "•" : point.label)
-                        .font(metrics.font(13, weight: .semibold)).foregroundStyle(point.label == "Risco" ? RadarGlass.amber : palette.secondaryText)
-                    Text(point.text).font(metrics.font(14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder private var reportTools: some View {
-        let text = original
-        VStack(alignment: .leading, spacing: metrics.space(10)) {
-            HStack(spacing: metrics.space(14)) {
-                if !richBody.isEmpty {
-                    Button {
-                        expanded = !showOriginalMarkdown
-                        showUnchanged = true
-                        onOriginalExpandedChange?(showOriginalMarkdown)
-                    } label: {
-                        HStack(spacing: metrics.space(5)) {
-                            Image(systemName: showOriginalMarkdown ? "chevron.down" : "chevron.right")
-                                .font(.system(size: metrics.icon(10), weight: .semibold))
-                            Text(showOriginalMarkdown ? "Recolher" : "Ler tudo")
-                        }
-                        .foregroundStyle(palette.primaryText)
-                        .frame(minHeight: metrics.controlHeight(30))
-                    }
-                    .buttonStyle(.plain)
-                    .help(showOriginalMarkdown ? "Voltar ao resumo" : "Ler a mensagem completa")
-                }
-                Button {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(text, forType: .string)
-                } label: {
-                    Label(copied ? "Copiado" : "Copiar", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .foregroundStyle(copied ? RadarGlass.metric : palette.tertiaryText)
-                }
-                if calmAntiSlop, item.interaction == nil && reader.placement(item) == .goodToKnow {
-                    Button {
-                        let rule = reader.filterSimilar(to: item)
-                        ToastHUD.shared.show(
-                            title: "Regra salva no filtro",
-                            subtitle: rule.text,
-                            symbolName: "line.3.horizontal.decrease.circle",
-                            accent: RadarGlass.amber
-                        )
-                    } label: {
-                        Label("Filtrar parecidos", systemImage: "line.3.horizontal.decrease")
-                            .foregroundStyle(palette.tertiaryText)
-                    }
-                }
-                if !layered { Spacer(minLength: 0) }
-            }
-            .font(metrics.font(11.5, weight: .medium))
         }
     }
 }
