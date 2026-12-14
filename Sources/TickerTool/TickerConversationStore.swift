@@ -106,6 +106,7 @@ final class TickerConversationStore {
         CREATE TABLE events(seq INTEGER PRIMARY KEY, uid TEXT UNIQUE, card TEXT, agent TEXT,
           kind TEXT, author TEXT, body TEXT, stamp REAL, choice TEXT);
         CREATE INDEX by_card ON events(card,stamp,seq);
+        CREATE INDEX by_arrival ON events(card,seq);
         CREATE INDEX by_agent ON events(agent,stamp,seq);
         CREATE INDEX by_time ON events(stamp);
         CREATE VIRTUAL TABLE words USING fts5(author,body,choice,content='events',content_rowid='seq',
@@ -277,6 +278,11 @@ final class TickerConversationStore {
                              text: r[5], date: Date(timeIntervalSince1970: stamp), choice: r[7])
             }
         } catch { return [] }
+    }
+
+    func latestEventID(_ card: String) -> String {
+        let row = try? db?.sql("SELECT uid FROM events WHERE card=? ORDER BY seq DESC LIMIT 1", [card])
+        return row?.first?.first ?? ""
     }
 
     func timeline(_ card: String) -> [Event] {

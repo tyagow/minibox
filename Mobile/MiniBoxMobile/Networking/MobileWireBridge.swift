@@ -181,6 +181,7 @@ public struct MobileItemEvidenceSnakeWire: Decodable, Sendable {
     public let itemID: UUID
     public let revision: String
     public let canonicalBody: String
+    public let threadMessages: [MobileConversationLine]?
     public let bodyDigest: String
     public let source: String
     public let updatedAt: Date?
@@ -189,6 +190,7 @@ public struct MobileItemEvidenceSnakeWire: Decodable, Sendable {
         case revision, source
         case itemID = "item_id"
         case canonicalBody = "canonical_body"
+        case threadMessages = "thread_messages"
         case bodyDigest = "body_digest"
         case updatedAt = "updated_at"
     }
@@ -386,7 +388,8 @@ public enum MobileWireBridge {
 
     public static func evidence(from wire: MobileItemEvidenceSnakeWire) -> MobileEvidence {
         MobileEvidence(itemID: wire.itemID, revision: wire.revision, digest: wire.bodyDigest,
-                       body: wire.canonicalBody, sourceLabel: wire.source, capturedAt: wire.updatedAt)
+                       body: wire.canonicalBody, sourceLabel: wire.source, capturedAt: wire.updatedAt,
+                       conversation: wire.threadMessages)
     }
 
     public static func decisionSheet(from wire: MobileDecisionSheetSnakeWire) -> MobileDecisionSheet {

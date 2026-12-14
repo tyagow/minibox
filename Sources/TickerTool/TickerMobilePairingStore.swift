@@ -12,7 +12,7 @@ enum MobileFailure: Int, Error {
 /// signature, decision text or challenge is written to disk.
 @MainActor @Observable
 public final class TickerMobilePairingStore {
-    static let scopes = ["radar.read", "archive.write", "decision.respond", "preview.read"]
+    static let scopes = ["radar.read", "archive.write", "decision.respond", "preview.read", "conversation.sync"]
     public struct Device: Identifiable, Codable, Sendable {
         public let id: UUID
         public let name: String

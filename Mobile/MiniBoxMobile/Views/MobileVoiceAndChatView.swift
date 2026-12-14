@@ -267,6 +267,7 @@ struct MobileQuickChatSheet: View {
                         .font(.subheadline)
                         .foregroundStyle(MobileObsidian.muted)
                         .lineLimit(2)
+                    MobileConversationHistory(cardID: card.id)
                     if !store.hasInference {
                         Label("Pareie sua IA do M5 Max em Ajustes para perguntar. Nenhuma IA na nuvem é usada.",
                               systemImage: "cpu")
@@ -346,14 +347,16 @@ struct MobileQuickChatSheet: View {
     private func ask() {
         if let running = streaming {
             running.cancel()
-            streaming = nil
             return
         }
         guard let stream = store.askMyAI(question: question, about: card) else { return }
+        let prompt = question
+        question = ""
         answer = ""
         status = "Pensando no M5 Max…"
         streaming = Task {
             do {
+                await store.remember(prompt, question: true, card: card.id)
                 for try await delta in stream {
                     answer += delta
                     status = nil
@@ -365,7 +368,30 @@ struct MobileQuickChatSheet: View {
             } catch {
                 status = "Sua IA não respondeu. Tente de novo."
             }
+            if !answer.isEmpty {
+                await store.remember(answer, question: false, card: card.id)
+                answer = ""
+            }
             streaming = nil
+        }
+    }
+}
+
+struct MobileConversationHistory: View {
+    let cardID: UUID
+    @Environment(MobileRadarStore.self) private var store
+
+    var body: some View {
+        if let lines = store.evidence[cardID]?.conversation, !lines.isEmpty {
+            LazyVStack(alignment: .leading, spacing: MobileObsidian.Spacing.sm) {
+                ForEach(lines) { line in
+                    HStack {
+                        Text(line.author).fontWeight(.semibold)
+                        Text(line.timestamp, style: .time)
+                    }.font(.caption).foregroundStyle(MobileObsidian.muted)
+                    Text(line.text).foregroundStyle(MobileObsidian.ink).textSelection(.enabled)
+                }
+            }
         }
     }
 }

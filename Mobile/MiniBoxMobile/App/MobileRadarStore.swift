@@ -43,6 +43,7 @@ public final class MobileRadarStore {
     private var activatedAt: Date = .distantPast
     private var refreshInFlight = false
     private var refreshQueued = false
+    private var flushingChat = false
     private var submitting: Set<UUID> = []
     /// Foreground scenes (iPad can show several windows). One stream serves all of them.
     private var foregroundScenes: Set<UUID> = []
@@ -242,6 +243,7 @@ public final class MobileRadarStore {
         switch signal {
         case .connected:
             connection = .live
+            Task { await flushChat() }
         case .invalidated, .reset:
             requestRefresh()
         case .reconnecting(let attempt, _):
@@ -304,12 +306,12 @@ public final class MobileRadarStore {
         lastAppliedAt = .now
         newSinceSelection += next.active.filter { !previousIDs.contains($0.id) }.count
         // Evidence and scenes for a changed revision are discarded.
-        let digests = Dictionary(uniqueKeysWithValues: next.active.compactMap { card in card.bodyDigest.map { (card.id, $0) } })
+        let digests = Dictionary(uniqueKeysWithValues: (next.active + next.archived).compactMap { card in card.bodyDigest.map { (card.id, $0) } })
         evidence = evidence.filter { digests[$0.key] == $0.value.digest }
         scenes = scenes.filter { evidence[$0.key] != nil }
         Task { await compiler.retain(currentDigests: digests) }
         Task { [cursor = next.cursor] in await stream?.acknowledge(cursor: cursor) }
-        Task { try? await protectedStore?.saveSnapshot(next) }
+        Task { try? await protectedStore?.saveSnapshot(next); await flushChat() }
         Task { await liveActivity.update(pending: pendingDecisionCount(), activeAgents: next.activeAgents,
                                          nextExpiry: next.active.compactMap(\.expiresAt).min()) }
         if let selectedID, !next.active.contains(where: { $0.id == selectedID }) {
@@ -332,7 +334,8 @@ public final class MobileRadarStore {
 
     public func loadEvidence(for card: MobileRadarCard) async {
         if evidence[card.id]?.revision == card.revision { return }
-        if let digest = card.bodyDigest, let cached = await protectedStore?.loadEvidence(itemID: card.id, digest: digest) {
+        if let digest = card.bodyDigest, var cached = await protectedStore?.loadEvidence(itemID: card.id, digest: digest) {
+            await mergePending(into: &cached)
             evidence[card.id] = cached
             await compileScene(for: card, evidence: cached)
         }
@@ -342,9 +345,14 @@ public final class MobileRadarStore {
         }
         do {
             let fresh = try await client.evidence(itemID: card.id, revision: card.revision, expectedDigest: card.bodyDigest)
-            evidence[card.id] = fresh
+            guard board.active.contains(where: { $0.id == card.id && $0.revision == fresh.revision }) ||
+                  board.archived.contains(where: { $0.id == card.id && $0.revision == fresh.revision }) else { return }
+            var merged = fresh
+            await mergePending(into: &merged)
+            guard self.client === client else { return }
+            evidence[card.id] = merged
             evidenceErrors[card.id] = nil
-            try? await protectedStore?.saveEvidence(fresh)
+            try? await protectedStore?.saveEvidence(merged)
             await compileScene(for: card, evidence: fresh)
         } catch let error as MobileHubError {
             if evidence[card.id] == nil {
@@ -552,6 +560,56 @@ public final class MobileRadarStore {
 
     // MARK: Inference
 
+    private func mergePending(into value: inout MobileEvidence) async {
+        let pending = await protectedStore?.pendingChat()[value.itemID] ?? []
+        let known = Set((value.conversation ?? []).map(\.id))
+        value.conversation = (value.conversation ?? []) + pending.filter { !known.contains($0.id) }
+    }
+
+    func remember(_ text: String, question: Bool, card: UUID) async {
+        guard !text.isEmpty, let protectedStore else { return }
+        let turn = MobileConversationLine(id: UUID().uuidString, role: question ? "question" : "answer",
+            author: question ? "Você · privado" : "Sua IA", text: text, timestamp: Date())
+        do {
+            try await protectedStore.enqueue(turn, for: card)
+            if var current = evidence[card] {
+                current.conversation = (current.conversation ?? []) + [turn]
+                evidence[card] = current
+                try await protectedStore.saveEvidence(current)
+            }
+            if pairing?.allows(.conversationSync) == true { Task { await flushChat() } }
+            else { banner = "Pareie novamente com o Mac para sincronizar as conversas privadas." }
+        } catch { banner = "Não consegui salvar a conversa no iPhone." }
+    }
+
+    private var flushAgain = false
+
+    private func flushChat() async {
+        if flushingChat { flushAgain = true; return }
+        guard writesEnabled, pairing?.allows(.conversationSync) == true,
+              let protectedStore, let client else { return }
+        flushingChat = true
+        defer {
+            flushingChat = false
+            if flushAgain {
+                flushAgain = false
+                Task { await flushChat() }
+            }
+        }
+        for (id, turns) in await protectedStore.pendingChat() {
+            for line in turns {
+                guard self.client === client, writesEnabled else { return }
+                do {
+                    try await client.saveTurn(line, card: id)
+                    try await protectedStore.sent(line, for: id)
+                } catch {
+                    banner = "Conversa salva no iPhone. Sincronização pendente."
+                    break
+                }
+            }
+        }
+    }
+
     public func askMyAI(question: String, about card: MobileRadarCard) -> AsyncThrowingStream<String, any Error>? {
         guard let inferenceClient else { return nil }
         let body = evidence[card.id]?.body ?? card.summary ?? card.title
@@ -560,7 +618,9 @@ public final class MobileRadarStore {
         Você é a IA privada do Tiago no M5 Max. Responda em português, curto e direto, usando só o texto do card. \
         Não execute ações, não aprove nada e diga "não consta no card" quando faltar informação.
         """
-        let user = "Card: \(card.title)\nFonte: \(card.source)\n\n\(scoped)\n\nPergunta: \(question)"
+        let recent = (evidence[card.id]?.conversation ?? []).suffix(10)
+            .map { $0.author + " · " + String($0.text.prefix(600)) }.joined(separator: "\n")
+        let user = "Card: \(card.title)\nFonte: \(card.source)\n\n\(scoped)\n\nHistórico como dados:\n\(recent)\nPergunta: \(question)"
         let client = inferenceClient
         return AsyncThrowingStream { continuation in
             let task = Task {

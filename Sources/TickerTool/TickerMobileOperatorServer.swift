@@ -34,6 +34,7 @@ public final class TickerMobileOperatorServer {
     private var archived: [TickerItem] = []
     private var archiveDates: [UUID: Date] = [:]
     private var observing = false
+    private var historyRevision: Int
 
     init(store: TickerStore, pairing: TickerMobilePairingStore, listener: TickerListener = TickerListener()) {
         self.listener = listener
@@ -41,6 +42,7 @@ public final class TickerMobileOperatorServer {
         self.pairing = pairing
         active = store.items
         archived = store.archivedItems
+        historyRevision = store.history.revision
     }
 
     public func revoke(_ id: UUID) throws {
@@ -112,7 +114,23 @@ public final class TickerMobileOperatorServer {
             return .json(["item_id": item.id.uuidString, "revision": revision,
                           "canonical_body": body, "body_digest": MiniBoxContextVault.sha256Hex(body),
                           "source": item.source, "updated_at": item.updatedAt.ISO8601Format(),
-                          "thread_messages": item.interaction?.threadMessages.map { $0.toDictionary() } ?? []] as JSON)
+                          "thread_messages": conversation(item, privateTurns: device.scopes.contains("conversation.sync"))] as JSON)
+        case ("POST", "items", 5, "chat"):
+            try require("radar.read")
+            try require("conversation.sync")
+            let item = try find(path[3])
+            let fields = try JSONDecoder().decode([String: String].self, from: request.body)
+            guard let id = fields["id"].flatMap(UUID.init(uuidString:)),
+                  let role = fields["role"], role == "question" || role == "answer",
+                  let text = fields["text"], !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let date = fields["timestamp"].flatMap({ try? Date($0, strategy: .iso8601) }),
+                  date <= Date().addingTimeInterval(300) else { throw MobileFailure.invalid }
+            let turn = TickerCoPilotTurn(id: id, role: role == "question" ? .human : .agent, text: text,
+                                          modelLabel: role == "question" ? "Você · privado" : "Sua IA · iPhone", timestamp: date)
+            guard store.history.append(card: item.id.uuidString, agent: item.conversationAgent, turn: turn) else {
+                throw MobileFailure.persistence
+            }
+            return .json(["ok": true])
         case ("GET", "events", 4, "stream"):
             try require("radar.read")
             return events(device, lastID: request.headers["last-event-id"])
@@ -145,6 +163,17 @@ public final class TickerMobileOperatorServer {
     private nonisolated static func validSegment(_ s: String) -> Bool {
         !s.isEmpty && s != "." && s != ".." && s.utf8.allSatisfy {
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [45, 46, 58, 95, 126].contains($0)
+        }
+    }
+
+    private func conversation(_ item: TickerItem, privateTurns: Bool) -> [JSON] {
+        let events = store.history.timeline(item.id.uuidString)
+        if events.isEmpty { return item.interaction?.threadMessages.map { $0.toDictionary() } ?? [] }
+        return events.compactMap { event in
+            guard privateTurns || !event.kind.isPrivate else { return nil }
+            let label = event.choice == event.text || event.choice.isEmpty ? "" : event.choice + " · "
+            return ["id": event.id, "role": event.kind.rawValue, "author": event.author,
+                    "text": label + event.text, "timestamp": event.date.ISO8601Format()]
         }
     }
 
@@ -184,6 +213,7 @@ public final class TickerMobileOperatorServer {
                 if let data = try? asset(mock, variant).body { bytes.append(contentsOf: SHA256.hash(data: data)) }
             }
         }
+        bytes.append(contentsOf: store.history.latestEventID(item.id.uuidString).utf8)
         bytes.append(archived ? 1 : 0)
         if let status = item.interaction?.effectiveStatus { bytes.append(contentsOf: status.rawValue.utf8) }
         return Self.hash(bytes)
@@ -570,10 +600,12 @@ public final class TickerMobileOperatorServer {
     }
 
     private func syncBoard() {
-        guard store.lastPersistenceError == nil, active != store.items || archived != store.archivedItems else { return }
+        guard store.lastPersistenceError == nil, active != store.items || archived != store.archivedItems ||
+              historyRevision != store.history.revision else { return }
         let old = Set(archived.map(\.id))
         active = store.items
         archived = store.archivedItems
+        historyRevision = store.history.revision
         let current = Set(archived.map(\.id))
         archiveDates = archiveDates.filter { current.contains($0.key) }
         for id in current.subtracting(old) { archiveDates[id] = Date() }
@@ -588,6 +620,7 @@ public final class TickerMobileOperatorServer {
             _ = store.items
             _ = store.archivedItems
             _ = store.lastPersistenceError
+            _ = store.history.revision
         } onChange: { [weak self] in
             // Observation fires before mutation. Wait for the synchronous save
             // and any rollback to settle, then re-arm in the same actor turn.

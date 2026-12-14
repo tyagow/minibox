@@ -67,6 +67,7 @@ struct MobileCardStageView: View {
             if let mock = card.visualMock {
                 MobileVisualMockDeckView(card: card, mock: mock)
             }
+            MobileConversationHistory(cardID: card.id)
             if let receipt = store.receipts[card.id] ?? card.receiptPhase {
                 MobileReceiptTrack(phase: receipt)
             }
