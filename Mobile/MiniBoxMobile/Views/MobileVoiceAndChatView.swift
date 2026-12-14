@@ -512,6 +512,13 @@ struct MobileComposer: View {
         }
         .sheet(item: $target) { selected in MobileQuickChatSheet(card: selected, initialQuestion: draft) }
         .onChange(of: target) { _, _ in editing = false }
+        // A draft belongs to the card it was written about. When the user moves to another card,
+        // the question must not travel with it: clear the text, the dictation and the "Sobre" line.
+        .onChange(of: card?.id) { _, _ in
+            draft = ""
+            if listening { voice.cancel(); listening = false }
+            editing = false
+        }
         .onDisappear { if listening { voice.cancel(); listening = false } }
     }
 }
