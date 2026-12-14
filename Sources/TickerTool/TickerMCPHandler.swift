@@ -524,8 +524,13 @@ public final class TickerMCPHandler {
         let baseURL = resolvedBaseURL(for: request)
         let extraTools = principal.scope.allowsBridgedTools ? MiniBoxMCPRegistry.shared.tools : []
         let requiresAuth = config.requireAuthToken || config.allowExternalBind || Self.hasRemoteIngress(request)
+        var instructions = config.agentInstructions
+        instructions.customNotes += "\n" + TickerProtocolContract.originInstructions
+        if let remote = principalStore.tailnetURL {
+            instructions.customNotes += "\nAnother Mac must use \(remote)/mcp with its own Keychain bearer. Pair in Ajustes → Agentes → Conectar outro Mac. Never use 127.0.0.1 on another Mac."
+        }
         return TickerInstructionPackSnapshot(
-            instructions: config.agentInstructions,
+            instructions: instructions,
             mcpEndpointURL: "\(baseURL)/mcp",
             restEndpointURL: "\(baseURL)/api/items",
             instructionsEndpointURL: "\(baseURL)/api/v1/instructions",
@@ -645,6 +650,21 @@ public final class TickerMCPHandler {
         }
 
         let cleanPath = Self.cleanPath(from: request.path)
+
+        // The only unauthenticated write is an in-memory challenge exchange through Tailscale Serve.
+        if cleanPath == "/api/v1/pair/mac" {
+            let headers = ["Cache-Control": "no-store"]
+            guard request.method == "POST", request.path == cleanPath, request.isLoopback,
+                  request.headers["origin"] == nil, request.headers["cookie"] == nil,
+                  request.headers["x-forwarded-proto"]?.lowercased() == "https",
+                  let authority = request.headers["x-forwarded-host"] ?? request.headers["host"],
+                  let host = Self.parseHostHeader(authority), Self.isTailscaleHostHeader(host),
+                  request.body.count <= 256, let code = request.json?["code"] as? String,
+                  let token = principalStore.redeem(code: code, host: host) else {
+                return .early(.json(["error": "Pairing unavailable"], statusCode: 403, statusText: "Forbidden", extraHeaders: headers))
+            }
+            return .early(.json(["token": token], extraHeaders: headers))
+        }
 
         // 3. Public health check (does not expose board contents or secrets)
         if request.method == "GET" && (cleanPath == "/health" || cleanPath == "/") {
@@ -1542,7 +1562,12 @@ public final class TickerMCPHandler {
             let snapshot = makeInstructionSnapshot(for: request, principal: principal)
             let templates = templateStore.allTemplates
             if format == "skill" || format == "skill.md" {
-                response = mcpToolResponse(text: MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL), isError: false)
+                var guide = MiniBoxAgentSkillInstaller.canonicalSkillMarkdown(baseURL: baseURL)
+                guide += "\n" + TickerProtocolContract.originInstructions
+                if let remote = principalStore.tailnetURL {
+                    guide += "\nOther Macs use \(remote)/mcp with their own Keychain bearer."
+                }
+                response = mcpToolResponse(text: guide, isError: false)
                 activitySummary = "Served minibox-2way skill"
             } else if format == "markdown" || format == "md" || format == "text" {
                 let md = TickerInstructionPackBuilder.enrichedClaudeMarkdownSnippet(
@@ -2295,6 +2320,11 @@ public final class TickerMCPHandler {
         defaultSource: String,
         remoteTailscalePeerIP: String? = nil
     ) -> Result<PostedItemResult, CardCreationError> {
+        let origin = TickerReplyOrigin(arguments["origin"])
+        if arguments["origin"] != nil && origin == nil {
+            return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
+                                              summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
+        }
         guard let rawText = Self.nonEmptyString(arguments["text"]) else {
             return .failure(CardCreationError(
                 message: "Error: 'text' is required and cannot be empty.",
@@ -2585,7 +2615,7 @@ public final class TickerMCPHandler {
             ttlMinutes: ttlMinutes,
             pinned: pinned,
             interaction: builtInteraction,
-            principal: principal
+            principal: principal, origin: origin
         ) else {
             return .failure(CardCreationError(
                 message: "Error: could not create ticker item.",
@@ -2613,6 +2643,11 @@ public final class TickerMCPHandler {
         synthesizeDefaultAskActionsIfEmpty: Bool,
         remoteTailscalePeerIP: String? = nil
     ) -> Result<CreatedInteractionResult, CardCreationError> {
+        let origin = TickerReplyOrigin(arguments["origin"])
+        if arguments["origin"] != nil && origin == nil {
+            return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
+                                              summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
+        }
         guard let rawText = Self.nonEmptyString(arguments["text"]) else {
             return .failure(CardCreationError(
                 message: "Error: 'text' is required and cannot be empty.",
@@ -2920,7 +2955,7 @@ public final class TickerMCPHandler {
             ttlMinutes: ttlMinutes,
             pinned: pinned,
             interaction: interaction,
-            principal: principal
+            principal: principal, origin: origin
         ) else {
             return .failure(CardCreationError(
                 message: "Error: could not persist interactive ticker item.",
@@ -3480,7 +3515,7 @@ public final class TickerMCPHandler {
             pinned: pinned,
             isRead: isRead,
             receipt: parsedReceiptPhase.map { .init(phase: $0, declaredByAgent: true, detail: receiptDetail) },
-            principal: principal
+            indexHistory: parsedReceiptPhase == nil, principal: principal
         ) else {
             if existing != nil {
                 return .json(["error": "Persistence error"], statusCode: 500, statusText: "Internal Server Error")
@@ -3931,6 +3966,11 @@ public final class TickerMCPHandler {
                        "description": "Optional local session. Reuse on every call, including polls and receipts."]
         properties["session_id"] = session
         properties["agent_id"] = session
+        if let name = definition["name"] as? String, ["ticker_post", "ticker_post_interactive", "ticker_ask"].contains(name) {
+            properties["origin"] = ["type": "object", "description": TickerProtocolContract.originInstructions,
+                "required": ["app"], "properties": ["app": ["type": "string"], "environment_id": ["type": "string"],
+                    "thread_id": ["type": "string"], "url": ["type": "string"]]] as [String: Any]
+        }
         schema["properties"] = properties
         var result = definition
         result["inputSchema"] = schema

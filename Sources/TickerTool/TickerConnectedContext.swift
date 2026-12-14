@@ -236,10 +236,12 @@ struct TickerConnectedContext {
 @MainActor
 struct TickerInferenceConsent {
     private let validate: () -> Bool
+    let history: TickerConversationStore?
 
     init(vault: MiniBoxContextVault = .shared, draft: TickerDecisionSession.Draft? = nil,
          store: TickerStore? = nil, bus: MiniBoxUnifiedSurfaceBus = .shared,
          expectedContext: String? = nil) {
+        history = store?.history
         let injection = vault.injection.text
         let references = draft?.references ?? []
         func resolved() -> TickerConnectedContext? {

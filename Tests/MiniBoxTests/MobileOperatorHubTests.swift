@@ -85,6 +85,11 @@ struct MobileOperatorHubTests {
         let device = try loaded.authenticate("Bearer " + token)
         #expect(loaded.hubID == hub.pairing.hubID)
         #expect(throws: MobileFailure.unauthorized) { try loaded.authenticate("Bearer " + token, now: device.expiresAt) }
+        let item = try #require(store.post(text: "Compartilhado"))
+        store.history.append(card: item.id.uuidString, agent: item.conversationAgent, turn: .init(role: .human, text: "Privado"))
+        let evidence = try await call("/api/items/\(item.id)/evidence", token)
+        #expect((evidence["thread_messages"] as? [JSON])?.compactMap { $0["text"] as? String } == ["Compartilhado"])
+        _ = try await call("/api/items/\(item.id)/chat", token, [:], status: 403)
         _ = try await call("/api/items/\(UUID())/archive", token, [:], method: "PUT", status: 403)
         let browser = await hub.handle(.init(method: "GET", path: "/api/items",
             headers: ["Origin": "null", "Authorization": "Bearer " + token]))
@@ -131,6 +136,15 @@ struct MobileOperatorHubTests {
         restore["operation_id"] = UUID().uuidString
         _ = try await call(path + "/archive", token, restore, method: "PUT")
         #expect(store.items.first?.id == item.id && store.archivedItems.isEmpty)
+        let turn: JSON = ["id": UUID().uuidString, "role": "question", "text": "Posso revisar depois?",
+                          "timestamp": Date().ISO8601Format()]
+        _ = try await call(path + "/chat", token, turn)
+        _ = try await call(path + "/chat", token, turn)
+        let updated = try await call(path + "/evidence", token)
+        let turns = try #require(updated["thread_messages"] as? [JSON])
+        #expect(turns.filter { $0["role"] as? String == "question" }.count == 1)
+        #expect(updated["revision"] as? String != revision)
+        #expect(updated["body_digest"] as? String == evidence["body_digest"] as? String)
     }
 
     private func question() throws -> TickerItem {

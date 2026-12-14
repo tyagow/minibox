@@ -2505,7 +2505,7 @@ public final class TickerResponseBroker {
             responder: responder
         )
 
-        let persisted = store.updateInteraction(interactionID: interactionID) { state in
+        let persisted = store.updateInteraction(interactionID: interactionID, indexHistory: item.streamID != nil) { state in
             state.status = .responded
             // The agent must be able to reopen the question with the facts the user asked for.
             if response.asksForContext { state.multiTurn = true }
@@ -2516,10 +2516,15 @@ public final class TickerResponseBroker {
             let note = response.inputText ?? ""
             let values = response.selectedChoices.sorted { $0.key < $1.key }.flatMap(\.value)
                 + response.formValues.sorted { $0.key < $1.key }.map(\.value).filter { $0 != note && !$0.isEmpty }
-            let turnText = ([note] + values).filter { !$0.isEmpty }.joined(separator: " · ")
+            let decisions = response.decisionAnswers.sorted { $0.key < $1.key }.map {
+                [$0.key, $0.value.choice.rawValue, $0.value.note].compactMap { $0 }.joined(separator: " · ")
+            }
+            let review = response.visualPins.map { "#\($0.number) \($0.comment)" }
+            let extra = decisions + review + response.checkedIDs.values.flatMap { $0 } + [response.selectedVariantID].compactMap { $0 }
+            let turnText = ([note] + values + extra).filter { !$0.isEmpty }.joined(separator: " · ")
             state.threadMessages.append(
                 TickerThreadMessage(
-                    role: .human,
+                    id: response.id, role: .human,
                     author: responder,
                     text: turnText.isEmpty ? matchedAction.label : turnText,
                     actionLabel: matchedAction.label,
@@ -2554,6 +2559,8 @@ public final class TickerResponseBroker {
             notFound: false,
             forbidden: false
         )
+        // Check listeners before removing synchronous waiters. The wake itself runs after this commit.
+        if let persisted { store.wake.autoWake(persisted, store: store, broker: self) }
         _ = resumeAllWaiters(for: interactionID, outcome: outcome)
 
         let streamEvent = TickerResponseStreamEvent(
@@ -2650,7 +2657,7 @@ public final class TickerResponseBroker {
             inputText: [earlier.inputText, words].compactMap { $0 }.joined(separator: "\n"), formValues: earlier.formValues,
             checkedIDs: earlier.checkedIDs, selectedChoices: earlier.selectedChoices,
             respondedAt: earlier.respondedAt, responder: earlier.responder)
-        let saved = store.updateInteraction(interactionID: state.interactionID) { next in
+        let saved = store.updateInteraction(interactionID: state.interactionID, indexHistory: false) { next in
             next.response = both
             next.threadMessages.append(.init(role: .human, author: both.responder, text: words))
         }
@@ -2954,7 +2961,7 @@ public final class TickerResponseBroker {
         var closedOpenCardWithoutHumanResponse = false
 
         // Single atomic write mutating item (`fullContent`, `isRead`) AND `interaction` together!
-        let persistedItem = store.updateItemAndInteraction(interactionID: interactionID) { itemState, state in
+        let persistedItem = store.updateItemAndInteraction(interactionID: interactionID, indexHistory: interaction.response == nil) { itemState, state in
             state.threadMessages.append(
                 TickerThreadMessage(
                     role: .agent,
@@ -3765,7 +3772,7 @@ struct TickerSecretStorage: Sendable {
 
     func read(_ account: String) -> String? {
         if let testStore { return testStore.secret(forPrincipalID: account) }
-        if Self.useKeychain { return try? readKeychain(account) }
+        if Self.useKeychain || account.hasPrefix("mac_") { return try? readKeychain(account) }
         return MiniBoxProtectedSecretStore.shared.readMigratingLegacyKeychain(
             service: service, account: account,
             legacyRead: { try readKeychain(account) },
@@ -3777,7 +3784,7 @@ struct TickerSecretStorage: Sendable {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return remove(account) }
         if let testStore { return testStore.setSecret(trimmed, forPrincipalID: account) }
-        guard Self.useKeychain else {
+        guard Self.useKeychain || account.hasPrefix("mac_") else {
             try? MiniBoxProtectedSecretStore.shared.save(token: trimmed, service: service, account: account)
             return
         }
@@ -3792,7 +3799,7 @@ struct TickerSecretStorage: Sendable {
 
     func remove(_ account: String) {
         if let testStore { return testStore.removeSecret(forPrincipalID: account) }
-        if Self.useKeychain {
+        if Self.useKeychain || account.hasPrefix("mac_") {
             SecItemDelete(query(account) as CFDictionary)
         } else {
             MiniBoxProtectedSecretStore.shared.delete(service: service, account: account)
@@ -3885,6 +3892,42 @@ public final class TickerPrincipalStore {
     }
 
     public private(set) var principals: [TickerPrincipalRecord] = []
+    public private(set) var pairing: TickerMacPairing?
+    private static let tailnetKey = "minibox.ticker.pairedHost"
+    var tailnetURL: String? {
+        guard let raw = defaults.string(forKey: Self.tailnetKey),
+              let host = MiniBoxAgentSkillInstaller.tailscaleHostname(raw) else { return nil }
+        return "https://\(host):14789"
+    }
+
+    public func beginPairing(name: String, host: String, now: Date = Date()) {
+        pairing = TickerMacPairing(name: name, host: host, now: now)
+    }
+
+    public func cancelPairing() { pairing = nil }
+
+    func redeem(code: String, host: String, now: Date = Date()) -> String? {
+        guard var challenge = pairing, challenge.expires > now else { pairing = nil; return nil }
+        guard host == challenge.host else { return nil }
+        guard code.utf8.count == 8, Self.constantTimeEquals(code, challenge.code) else {
+            challenge.attempts += 1
+            pairing = challenge.attempts < 5 ? challenge : nil
+            return nil
+        }
+        pairing = nil
+        let id = "mac_" + UUID().uuidString
+        let token = Self.generatePrincipalToken()
+        secretStore.setSecret(token, forPrincipalID: id)
+        guard secretStore.secret(forPrincipalID: id) == token else {
+            secretStore.removeSecret(forPrincipalID: id)
+            return nil
+        }
+        principals.insert(.init(id: id, name: challenge.name, scope: .tickerOnly,
+                                tokenPrefix: "", createdAt: now), at: 0)
+        defaults.set(host, forKey: Self.tailnetKey)
+        save()
+        return token
+    }
 
     private let defaults: UserDefaults
     private let secretStore: any TickerPrincipalSecretStore

@@ -194,6 +194,7 @@ struct TickerCardSourceTools: View {
         let topic = TickerSavedTopic(item)
         let saved = reader.savedTopics.contains(topic)
         HStack(spacing: 0) {
+            TickerHistoryButton(controller: controller, item: item)
             TickerSourceButton(reader: reader, name: item.sourceName)
             MiniBoxBarButton(icon: saved ? "bookmark.fill" : "bookmark", (saved ? "Remover vista " : "Salvar vista ") + topic.title,
                              color: TickerTheme.radar, isOn: saved) {

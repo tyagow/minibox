@@ -34,6 +34,7 @@ public enum MobileScope: String, Codable, Sendable, CaseIterable {
     case archiveWrite = "archive.write"
     case decisionRespond = "decision.respond"
     case previewRead = "preview.read"
+    case conversationSync = "conversation.sync"
     case wakeRegister = "wake.register"
 }
 
@@ -270,6 +271,14 @@ public struct MobileRadarCard: Codable, Equatable, Hashable, Sendable, Identifia
     }
 }
 
+public struct MobileConversationLine: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let role: String
+    public let author: String
+    public let text: String
+    public let timestamp: Date
+}
+
 /// The immutable evidence body for one item revision. `body` is indexed byte-for-byte.
 public struct MobileEvidence: Codable, Equatable, Sendable {
     public let itemID: UUID
@@ -278,8 +287,11 @@ public struct MobileEvidence: Codable, Equatable, Sendable {
     public let body: String
     public let sourceLabel: String
     public let capturedAt: Date?
+    public var conversation: [MobileConversationLine]?
 
-    public init(itemID: UUID, revision: String, digest: String, body: String, sourceLabel: String, capturedAt: Date?) {
+    public init(itemID: UUID, revision: String, digest: String, body: String, sourceLabel: String, capturedAt: Date?,
+                conversation: [MobileConversationLine]? = nil) {
+        self.conversation = conversation
         self.itemID = itemID
         self.revision = revision
         self.digest = digest

@@ -331,6 +331,11 @@ public actor MobileHubClient {
         return MobileWireBridge.board(from: try decode(MobileBoardSnapshotSnakeWire.self, data))
     }
 
+    func saveTurn(_ line: MobileConversationLine, card: UUID) async throws {
+        let data = try encode(["id": line.id, "role": line.role, "text": line.text, "timestamp": line.timestamp.ISO8601Format()])
+        _ = try await perform(makeRequest("POST", ["api", "items", card.uuidString, "chat"], body: data))
+    }
+
     /// `GET /api/items/{uuid}/evidence` at one revision. The digest is checked before use.
     public func evidence(itemID: UUID, revision: String, expectedDigest: String?) async throws -> MobileEvidence {
         let request = try makeRequest("GET", ["api", "items", itemID.uuidString, "evidence"],

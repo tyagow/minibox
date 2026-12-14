@@ -16,6 +16,7 @@ struct TickerInboxResponseEntry: Codable, Sendable {
     var deliveredVia: String?
     var deliveredAt: Date?
     var acknowledgedAt: Date?
+    var terminalAt: Date?
     var terminalPhase: String?
     var terminalDetail: String?
 
@@ -39,6 +40,7 @@ struct TickerInboxResponseEntry: Codable, Sendable {
     mutating func acknowledge(phase: String, detail: String?, at date: Date) {
         acknowledgedAt = acknowledgedAt ?? date
         if phase != "received" {
+            terminalAt = terminalAt ?? date
             terminalPhase = phase
             terminalDetail = detail
         }
@@ -71,9 +73,11 @@ struct TickerInboxResponseEntry: Codable, Sendable {
 /// File order is commit order, including when timestamps coincide.
 @MainActor
 struct TickerResponseInboxStore {
-    private let url: URL
+    let url: URL
+    private let board: TickerStore
 
     init(board: TickerStore) {
+        self.board = board
         let basename = board.storageURL.deletingPathExtension().lastPathComponent
         let name = basename == "ticker-board" ? "ticker" : board.storageURL.lastPathComponent
         url = board.storageURL.deletingLastPathComponent().appendingPathComponent("\(name)-response-inbox.json")
@@ -121,6 +125,8 @@ struct TickerResponseInboxStore {
             entries.append(newEntry)
         }
         try save(entries)
+        board.history.sync(board.items + board.archivedItems)
+        board.history.record(entries.filter { $0.responseID == entry.responseID })
     }
 
     func markDelivered(_ ids: Set<UUID>, via: String, at date: Date, interactionID: String? = nil) throws {
@@ -132,7 +138,10 @@ struct TickerResponseInboxStore {
             entries[i].deliveredVia = via
             changed = true
         }
-        if changed { try save(entries) }
+        if changed {
+            try save(entries)
+            board.history.record(entries.filter { ids.contains($0.responseID) })
+        }
     }
 
     /// Use the pre-reply state because a continued thread clears its current response.

@@ -162,6 +162,10 @@ struct MobileSettingsView: View {
 
             Toggle("Modo somente leitura (iPhone só vê o Radar, sem aprovar)", isOn: $readOnly)
                 .font(scale.font(.callout))
+            Text(readOnly ? "As conversas privadas ficam fora da sincronização." :
+                "O iPhone também poderá ler e salvar conversas privadas dos cartões.")
+                .font(scale.font(.callout)).foregroundStyle(SettingsLook.muted)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: scale.space(10)) {
                 Button {

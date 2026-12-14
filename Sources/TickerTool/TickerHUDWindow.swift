@@ -176,7 +176,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
             scene: isShared ? .shared : FluidSceneCoordinator(defaults: defaults)
         )
         if let data = defaults.data(forKey: Self.talkModelKey),
-           let decoded = try? JSONDecoder().decode(MiniBoxAIProfile.self, from: data) {
+           let decoded = try? JSONDecoder().decode(MiniBoxAIProfile.self, from: data), MiniBoxPrivateEndpoint.isPrivate(decoded) {
             selectedTalkModel = decoded
         }
         voice.onTranscript = { [weak self] text, _ in self?.command = text }
@@ -197,7 +197,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
     }
 
     private func saveTalkModel() {
-        guard let selectedTalkModel else {
+        guard let selectedTalkModel, MiniBoxPrivateEndpoint.isPrivate(selectedTalkModel) else {
             defaults.removeObject(forKey: Self.talkModelKey)
             return
         }

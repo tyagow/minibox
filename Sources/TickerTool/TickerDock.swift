@@ -18,7 +18,6 @@ struct TickerDock: View {
     var progressiveHoverComposer: Bool = false
     var onDrawerExpandedChange: ((Bool) -> Void)? = nil
     @State private var host = TickerHostWindowBox()
-    @State private var copied = false
     @State private var showModelName = false
     @State private var drawerRevealed = false
     @State private var drawerPinnedOpen = true
@@ -28,12 +27,6 @@ struct TickerDock: View {
     private var voice: TickerVoiceInputController { controller.decisionVoice }
     private var isOpen: Bool { item.isAnswerablePendingInteraction }
     private var text: String { draft.inputText.trimmingCharacters(in: .whitespacesAndNewlines) }
-    /// The open question stays frozen, but receipts advance in place.
-    private var live: TickerItem {
-        guard !item.hasPendingInteraction, let current = store.items.first(where: { $0.id == item.id }),
-              current.interaction?.response?.id == item.interaction?.response?.id else { return item }
-        return current
-    }
     private var actions: [TickerCardAction] { isOpen ? item.interaction?.actions ?? [] : [] }
     /// A template may also offer a separate, explicit submit action.
     private var replyAction: TickerCardAction? { TickerDecisionSession.Draft.replyAction(in: actions) }
@@ -48,7 +41,7 @@ struct TickerDock: View {
         HStack(spacing: metrics.space(9)) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: metrics.icon(20), weight: .semibold))
                 .foregroundStyle(MiniBoxTheme.signalGreen).symbolEffect(.bounce, value: checks)
-            Text("Enviado para \(item.source)").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
+            Text("Resposta salva no Radar").font(metrics.font(.body).weight(.semibold)).foregroundStyle(palette.primaryText)
         }
         .miniBoxGlassLabel()
         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(44))
@@ -78,6 +71,7 @@ struct TickerDock: View {
         .onChange(of: item.id) { _, _ in
             // Always default back to private AI on card change so messages never accidentally route to a worker.
             controller.talkTarget = .localAI
+            controller.resetExternalModel()
             drawerRevealed = false
             drawerPinnedOpen = true
         }
@@ -270,63 +264,8 @@ struct TickerDock: View {
 
     // MARK: - Status
 
-    @ViewBuilder
     private var status: some View {
-        let state = live.interaction
-        if TickerReceiptLine.needsPeriodicRefresh(for: state) {
-            TimelineView(.periodic(from: .now, by: 5)) { time in
-                statusContent(state: live.interaction, now: time.date)
-            }
-        } else {
-            statusContent(state: state, now: Date())
-        }
-    }
-
-    @ViewBuilder
-    private func statusContent(state: TickerInteractionState?, now: Date) -> some View {
-        if !item.canReachSender {
-            Text("Sem sessão para enviar mensagens ao remetente. Você pode conversar com sua IA.")
-                .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if (state?.ownerPrincipalID ?? item.authenticatedPrincipalID) == "local", state?.response == nil {
-            Text("Sem sessão individual. A resposta vai para a caixa local compartilhada.")
-                .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        if let line = TickerReceiptLine.evaluate(for: state, sender: item.source, isListening: isListening(state), now: now) {
-            HStack(spacing: metrics.space(7)) {
-                Circle().fill(line.tone.color).frame(width: 7, height: 7)
-                Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
-                if line.tone == .waiting, item.streamID == nil, let state, let response = state.response {
-                    Button(copied ? "Copiado" : "Copiar para a IA") { copy(response, of: state) }
-                        .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
-                }
-            }.font(metrics.font(12))
-        }
-    }
-
-    private func isListening(_ state: TickerInteractionState?) -> Bool {
-        guard let state else { return false }
-        if let streamID = item.streamID {
-            if case .connected = TickerRemoteStreamManager.shared.connectionState(for: streamID) {
-                return true
-            }
-            return false
-        }
-        let broker = TickerResponseBroker.shared
-        return broker.hasLiveListener(for: state)
-            || broker.hasActiveListeners(for: state.interactionID, ownerPrincipalID: state.ownerPrincipalID)
-    }
-
-    private func copy(_ response: TickerUserResponse, of state: TickerInteractionState) {
-        var words = "[MiniBox 2-Way Reply] interaction_id=\(state.interactionID) response_id=\(response.id.uuidString) action=\(response.actionID) note=\(response.inputText ?? "")"
-        let fields = response.toDictionary().filter { ["form_values", "selected_choices", "checked_ids"].contains($0.key) }
-        if !response.formValues.isEmpty || !response.selectedChoices.isEmpty || !response.checkedIDs.isEmpty,
-           let data = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys) {
-            words += "\n" + String(decoding: data, as: UTF8.self)
-        }
-        NSPasteboard.general.clearContents()
-        copied = NSPasteboard.general.setString(words, forType: .string)
+        TickerDeliveryStatus(store: store, palette: palette, item: item)
     }
 
     // MARK: - One tap instead of typing
@@ -530,7 +469,7 @@ struct TickerDock: View {
                 }
             }
 
-            Section("Nuvem (API)") {
+            Section("Nuvem · só este pedido e a conversa do cartão") {
                 ForEach(cloudBackends, id: \.self) { backend in
                     let hasKey = MiniBoxAIKeyVault.resolveKey(for: backend.vaultProvider) != nil
                     if hasKey {
@@ -559,7 +498,7 @@ struct TickerDock: View {
                 }
             }
 
-            Section("CLI local (sem chave API)") {
+            Section("Ferramentas externas · só este pedido e a conversa do cartão") {
                 ForEach(cliBackends, id: \.self) { backend in
                     let models = MiniBoxModelCatalog.curatedModels(for: backend)
                     Menu(backend.shortName) {
@@ -870,7 +809,7 @@ struct TickerReceiptLine: Equatable {
         }
     }
 
-    /// Transport proves that the agent read the words. Only the agent itself can say that it is working or done.
+    /// A transport write proves delivery. The agent must explicitly report reading or acting.
     static func evaluate(for state: TickerInteractionState?, sender: String, isListening: Bool, now: Date = Date()) -> Self? {
         guard let state else { return nil }
         let detail = (state.agentReceipt?.detail).flatMap { $0.isEmpty ? nil : ": " + $0 } ?? ""
@@ -888,15 +827,15 @@ struct TickerReceiptLine: Equatable {
         case .completed: return .init(tone: .done, text: isQuestion ? "\(sender) respondeu" : "Concluído" + detail)
         case .failed: return .init(tone: .failed, text: "Falhou" + detail)
         case .received where state.agentReceipt?.declaredByAgent == true:
-            return .init(tone: .live, text: "\(sender) está trabalhando nisso · " + ago(state.agentReceipt?.updatedAt, now) + detail)
+            return .init(tone: .live, text: "\(sender) confirmou leitura · " + ago(state.agentReceipt?.updatedAt, now) + detail)
         default:
-            if let read = state.deliveredToAgentAt ?? (state.agentReceipt != nil ? state.agentReceipt?.updatedAt : nil) {
+            if let read = state.deliveredToAgentAt {
                 return .init(tone: now.timeIntervalSince(read) < 120 ? .live : .waiting,
-                             text: "\(sender) leu \(ago(read, now)). " + (isQuestion ? "Esperando a resposta" : "Ainda não confirmou"))
+                             text: "Entregue a \(sender) \(ago(read, now)). Leitura pendente")
             }
             if isListening { return .init(tone: .live, text: "Entregando para \(sender)…") }
             let error = state.deliveryError.map { " (\($0))" } ?? ""
-            return .init(tone: .waiting, text: "Salvo. \(sender) não está ouvindo agora e recebe quando voltar" + error)
+            return .init(tone: .waiting, text: "Não entregue. \(sender) não está ouvindo agora" + error)
         }
     }
 
@@ -911,5 +850,94 @@ struct TickerReceiptLine: Equatable {
         let seconds = max(0, Int(date.timeIntervalSince(now)))
         if seconds < 60 { return "em \(seconds) s" }
         return seconds < 3600 ? "em \(seconds / 60) min" : "em \(seconds / 3600) h"
+    }
+}
+
+/// Shared by the reading window and the inline composer.
+struct TickerDeliveryStatus: View {
+    @Environment(\.miniboxScale) private var metrics
+    @State private var copied = false
+    let store: TickerStore
+    let palette: TickerHUDPalette
+    let item: TickerItem
+    /// The open question stays frozen, but receipts advance in place.
+    private var live: TickerItem {
+        guard !item.hasPendingInteraction, let current = store.items.first(where: { $0.id == item.id }),
+              current.interaction?.response?.id == item.interaction?.response?.id else { return item }
+        return current
+    }
+    @ViewBuilder
+    var body: some View {
+        let state = live.interaction
+        if TickerReceiptLine.needsPeriodicRefresh(for: state) {
+            TimelineView(.periodic(from: .now, by: 5)) { time in
+                statusContent(state: live.interaction, now: time.date)
+            }
+        } else {
+            statusContent(state: state, now: Date())
+        }
+    }
+
+    @ViewBuilder
+    private func statusContent(state: TickerInteractionState?, now: Date) -> some View {
+        if !item.canReachSender {
+            Text("Sem sessão para enviar mensagens ao remetente. Você pode conversar com sua IA.")
+                .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if (state?.ownerPrincipalID ?? item.authenticatedPrincipalID) == "local", state?.response == nil {
+            Text("Sem sessão individual. A resposta vai para a caixa local compartilhada.")
+                .font(metrics.font(12)).foregroundStyle(palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let line = TickerReceiptLine.evaluate(for: state, sender: item.source, isListening: isListening(state), now: now) {
+            TickerCardActionFlowLayout(spacing: metrics.space(7), lineSpacing: metrics.space(5)) {
+                HStack(spacing: metrics.space(6)) {
+                    Circle().fill(line.tone.color).frame(width: 7, height: 7)
+                    Text(line.text).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                }
+                if line.tone == .waiting, item.streamID == nil, let state, let response = state.response {
+                    if live.wakeKey != nil, state.deliveredToAgentAt == nil {
+                        Button("Encaminhar ao T3") {
+                            let target = live
+                            Task { await store.wake.forward(target, responseID: response.id, store: store) }
+                        }
+                        .disabled(store.wake.sending.contains(response.id))
+                        .foregroundStyle(MiniBoxTheme.actionToken(for: .positive).foregroundColor)
+                        .help("Chamar a conversa original para buscar esta resposta no Radar")
+                    }
+                    Button(copied ? "Copiado" : item.origin == nil ? "Copiar para a IA" : "Copiar e abrir") {
+                        copy(response, of: state)
+                        if copied, let origin = item.origin { NSWorkspace.shared.open(origin.link) }
+                    }
+                        .foregroundStyle(.mint).help("Se \(item.source) não buscar, cole na conversa dela")
+                }
+            }.font(metrics.font(12))
+        }
+    }
+
+    private func isListening(_ state: TickerInteractionState?) -> Bool {
+        guard let state else { return false }
+        if let streamID = item.streamID {
+            if case .connected = TickerRemoteStreamManager.shared.connectionState(for: streamID) {
+                return true
+            }
+            return false
+        }
+        let broker = TickerResponseBroker.shared
+        return broker.hasActiveListeners(for: state.interactionID, ownerPrincipalID: state.ownerPrincipalID)
+    }
+
+    private func copy(_ response: TickerUserResponse, of state: TickerInteractionState) {
+        var words = "[MiniBox 2-Way Reply] interaction_id=\(state.interactionID) response_id=\(response.id.uuidString) action=\(response.actionID) note=\(response.inputText ?? "")"
+        let fields = response.toDictionary().filter {
+            ["form_values", "selected_choices", "checked_ids", "selected_variant_id", "visual_pins", "decision_answers"].contains($0.key)
+        }
+        if !response.formValues.isEmpty || !response.selectedChoices.isEmpty || !response.checkedIDs.isEmpty ||
+            response.selectedVariantID != nil || !response.visualPins.isEmpty || !response.decisionAnswers.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys) {
+            words += "\n" + String(decoding: data, as: UTF8.self)
+        }
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(words, forType: .string)
     }
 }

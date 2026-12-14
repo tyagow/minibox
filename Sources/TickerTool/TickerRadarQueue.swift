@@ -115,7 +115,7 @@ extension TickerHUDController {
     func open(_ item: TickerItem, byUser: Bool = true) {
         guard let current = store.activeItems.first(where: { $0.id == item.id }) else { closeDetail(); return }
         // A whisper about one card never keeps talking over another.
-        if state.selectedItemID != item.id { handsFree.cancelWhisper() }
+        if state.selectedItemID != item.id { handsFree.cancelWhisper(); resetExternalModel() }
         if incomingDecisionID == item.id { incomingDecisionID = nil }
         selectionGeneration += 1
         decisionVoice.stopListening(commitFinal: false)

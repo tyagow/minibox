@@ -588,6 +588,7 @@ public enum TickerInstructionPackBuilder {
         var lines = [
             "Live rules: GET \(snapshot.instructionsEndpointURL)",
             "Updates: POST \(snapshot.restEndpointURL)",
+            TickerProtocolContract.originInstructions,
             "- Topics: \(ins.topicsOfInterest)",
             "- Urgency: \(ins.urgentCriteria)",
             "- Channels: \(ins.preferredChannels)",
@@ -971,6 +972,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
     public var fullContent: String?
     public var source: String
     public var authenticatedPrincipalID: String?
+    public var origin: TickerReplyOrigin?
     public var authenticatedSource: String?
     public var channel: String
     public var category: String?
@@ -1051,7 +1053,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, text, details, fullContent, source, channel, category, messageType, priority
-        case authenticatedPrincipalID, authenticatedSource
+        case authenticatedPrincipalID, authenticatedSource, origin
         case incidentStatus, visual, interaction, streamID
         case urlString, dedupeKey, symbolName, createdAt, updatedAt, expiresAt, isPinned, isRead, lastRemoteIncomingDigest
     }
@@ -1063,6 +1065,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         self.details = try c.decodeIfPresent(String.self, forKey: .details)
         self.fullContent = Self.sanitizeFullContent(try c.decodeIfPresent(String.self, forKey: .fullContent))
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "Board"
+        origin = try c.decodeIfPresent(TickerReplyOrigin.self, forKey: .origin)
         authenticatedPrincipalID = try c.decodeIfPresent(String.self, forKey: .authenticatedPrincipalID)
         authenticatedSource = try c.decodeIfPresent(String.self, forKey: .authenticatedSource)
         self.channel = Self.normalizeChannel(try c.decodeIfPresent(String.self, forKey: .channel))
@@ -1092,6 +1095,7 @@ public struct TickerItem: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(details, forKey: .details)
         try c.encodeIfPresent(fullContent, forKey: .fullContent)
         try c.encode(source, forKey: .source)
+        try c.encodeIfPresent(origin, forKey: .origin)
         try c.encodeIfPresent(authenticatedPrincipalID, forKey: .authenticatedPrincipalID)
         try c.encodeIfPresent(authenticatedSource, forKey: .authenticatedSource)
         try c.encode(channel, forKey: .channel)
@@ -1709,6 +1713,8 @@ public final class TickerStore {
     private func reconcileBoard() { decisions.reconcile(items) }
     public private(set) var feeds: [TickerFeedSubscription] = []
     public private(set) var lastPersistenceError: String? = nil
+    let history: TickerConversationStore
+    let wake = TickerReplyWake()
     public let storageURL: URL
     public let feedsStorageURL: URL
     @ObservationIgnored
@@ -1929,12 +1935,14 @@ public final class TickerStore {
         feedsStorageURL: URL? = nil
     ) {
         self.storageURL = storageURL
+        history = TickerConversationStore(boardURL: storageURL)
         decisions = TickerDecisionSession()
         self.feedsStorageURL = feedsStorageURL ?? storageURL
             .deletingLastPathComponent()
             .appendingPathComponent("ticker-feeds.json", isDirectory: false)
         decisions.store = self
         load()
+        history.open(items: items + archivedItems, inboxURL: TickerResponseInboxStore(board: self).url)
         reconcileBoard()
         loadFeeds()
     }
@@ -2032,6 +2040,7 @@ public final class TickerStore {
     @discardableResult
     public func updateInteraction(
         interactionID: String,
+        indexHistory: Bool = true,
         _ mutate: (inout TickerInteractionState) -> Void
     ) -> TickerItem? {
         let cleaned = interactionID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2044,7 +2053,7 @@ public final class TickerStore {
         mutate(&state)
         items[idx].interaction = state
         items[idx].updatedAt = Date()
-        if !save() {
+        if !save(indexHistory: indexHistory) {
             items[idx] = previous
             return nil
         }
@@ -2056,6 +2065,7 @@ public final class TickerStore {
     @discardableResult
     public func updateItemAndInteraction(
         interactionID: String,
+        indexHistory: Bool = true,
         mutate: (inout TickerItem, inout TickerInteractionState) -> Void
     ) -> TickerItem? {
         guard let idx = items.firstIndex(where: { $0.interaction?.interactionID == interactionID }),
@@ -2068,7 +2078,7 @@ public final class TickerStore {
         item.interaction = state
         item.updatedAt = Date()
         items[idx] = item
-        if !save() {
+        if !save(indexHistory: indexHistory) {
             items[idx] = previous
             return nil
         }
@@ -2124,7 +2134,8 @@ public final class TickerStore {
         ttlMinutes: Int? = nil,
         pinned: Bool = false,
         interaction: TickerInteractionState? = nil,
-        principal: TickerAuthenticatedPrincipal? = nil
+        principal: TickerAuthenticatedPrincipal? = nil,
+        origin: TickerReplyOrigin? = nil
     ) -> TickerPostOutcome? {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
@@ -2172,6 +2183,8 @@ public final class TickerStore {
                 return nil
             }
             var candidate = existing
+            if let origin, let existing = candidate.origin, existing != origin { return nil }
+            candidate.origin = origin ?? candidate.origin
             candidate.authenticatedPrincipalID = principal?.id
             candidate.authenticatedSource = principal?.displayName
             candidate.text = cleaned
@@ -2218,6 +2231,7 @@ public final class TickerStore {
             let substantiveChanged = candidate.text != existing.text
                 || candidate.details != existing.details
                 || candidate.fullContent != existing.fullContent
+                || candidate.origin != existing.origin
                 || candidate.source != existing.source
                 || candidate.authenticatedPrincipalID != existing.authenticatedPrincipalID
                 || candidate.authenticatedSource != existing.authenticatedSource
@@ -2313,6 +2327,7 @@ public final class TickerStore {
             interaction: interaction
         )
 
+        item.origin = origin
         item.authenticatedPrincipalID = principal?.id
         item.authenticatedSource = principal?.displayName
         item.lastRemoteIncomingDigest = incomingRemoteDigest
@@ -2389,6 +2404,7 @@ public final class TickerStore {
         pinned: Bool? = nil,
         isRead: Bool? = nil,
         receipt: TickerAgentReceipt? = nil,
+        indexHistory: Bool = true,
         principal: TickerAuthenticatedPrincipal? = nil
     ) -> TickerItem? {
         let index: Int?
@@ -2436,7 +2452,7 @@ public final class TickerStore {
         let previous = items[idx]
         item.updatedAt = Date()
         items[idx] = item
-        guard save() else {
+        guard save(indexHistory: indexHistory) else {
             items[idx] = previous
             return nil
         }
@@ -2473,10 +2489,10 @@ public final class TickerStore {
         let messageText = response.inputText?.trimmingCharacters(in: .whitespacesAndNewlines)
         interaction.threadMessages.append(
             TickerThreadMessage(
-                role: .human,
+                id: response.id, role: .human,
                 author: "Você",
                 text: (messageText?.isEmpty == false ? messageText! : response.actionLabel),
-                actionLabel: response.actionLabel
+                actionLabel: response.actionLabel, timestamp: response.respondedAt
             )
         )
         item.interaction = interaction
@@ -2730,6 +2746,7 @@ public final class TickerStore {
 
     public func reload() {
         load()
+        history.open(items: items + archivedItems, inboxURL: TickerResponseInboxStore(board: self).url)
         reconcileBoard()
         loadFeeds()
         MiniBoxCalmRadar.shared.notifyChanged()
@@ -2762,7 +2779,7 @@ public final class TickerStore {
     }
 
     @discardableResult
-    private func save() -> Bool {
+    private func save(indexHistory: Bool = true) -> Bool {
         let fm = FileManager.default
         let dir = storageURL.deletingLastPathComponent()
         do {
@@ -2776,6 +2793,7 @@ public final class TickerStore {
                 ? encoder.encode(items)
                 : encoder.encode(Board(items: items, archivedItems: archivedItems, archivedRemoteFingerprints: archivedRemoteFingerprints))
             try data.write(to: storageURL, options: .atomic)
+            if indexHistory { history.sync(items + archivedItems) }
             lastPersistenceError = nil
             reconcileBoard()
             MiniBoxCalmRadar.shared.notifyChanged()
