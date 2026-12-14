@@ -29,6 +29,8 @@ struct TickerFocusDeck: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var navigating: Bool
+    @FocusState private var focusedWing: UUID?
+    @State private var hoveredWing: UUID?
     let controller: TickerHUDController
     let palette: TickerHUDPalette
     let items: [TickerItem]
@@ -37,33 +39,31 @@ struct TickerFocusDeck: View {
         let order = controller.focusOrder
         let news = items.filter { controller.reader.placement($0) == .goodToKnow }
         GeometryReader { proxy in
-            let width = max(1, proxy.size.width - metrics.space(88))
-            let compact = proxy.size.height < 620 * metrics.text
+            let compact = proxy.size.height < max(640, 520 * metrics.text)
+            let inset: CGFloat = compact ? 8 : 28
+            let margin: CGFloat = proxy.size.width < 800 ? 20 : 42
+            let width = max(1, proxy.size.width - 2 * margin)
             ScrollView {
-                VStack(alignment: .leading, spacing: compact ? 12 : 20) {
-                    heading(order)
+                VStack(alignment: .leading, spacing: compact ? 8 : 16) {
                     if order.items.isEmpty {
-                        TickerRadarEmpty(title: "Nenhuma decisão espera você")
-                            .frame(maxWidth: .infinity, minHeight: 120)
+                        TickerRadarEmpty(title: "Nenhuma decisão pendente")
+                            .frame(maxHeight: .infinity)
                     } else {
+                        heading(order)
                         cards(order, width: width)
-                            .id(reduceMotion ? order.item(at: 0)?.id : nil)
-                            .transition(.opacity)
-                            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.84),
+                            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.90),
                                        value: order.item(at: 0)?.id)
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
                     if !news.isEmpty {
                         title("Vale saber")
                         chips(news, width: width)
                     }
                 }
-                .frame(width: width)
-                .frame(minHeight: max(0, proxy.size.height - (compact ? 20 : 86)), alignment: .top)
-                .padding(.top, compact ? 10 : 48)
-                .padding(.bottom, compact ? 10 : 38)
-                .padding(.leading, metrics.space(32))
-                .padding(.trailing, metrics.space(56))
+                .frame(width: width, alignment: .leading)
+                .frame(minHeight: max(0, proxy.size.height - 2 * inset))
+                .padding(.vertical, inset)
+                .padding(.horizontal, margin)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -82,7 +82,8 @@ struct TickerFocusDeck: View {
     }
 
     private func title(_ name: String) -> some View {
-        Text(name).font(metrics.font(24, weight: .medium)).shadow(color: .black, radius: 4, y: 1)
+        Text(name).font(metrics.font(23, weight: .medium))
+            .foregroundStyle(RadarGlass.secondary).shadow(color: .black.opacity(0.5), radius: 2, y: 1)
     }
 
     private func heading(_ order: TickerFocusOrder) -> some View {
@@ -90,46 +91,65 @@ struct TickerFocusDeck: View {
             title("Precisa de você")
             Spacer()
             if order.items.count > 1 {
-                MiniBoxBarButton(icon: "chevron.left", "Decisão à esquerda") { _ = move(order, by: 1) }
-                Text("\(order.index + 1) de \(order.items.count)").monospacedDigit()
-                MiniBoxBarButton(icon: "chevron.right", "Decisão à direita") { _ = move(order, by: -1) }
+                HStack(spacing: 4) {
+                    MiniBoxBarButton(icon: "chevron.left", "Decisão à esquerda", keycap: "←") { _ = move(order, by: 1) }
+                    Text("\(order.index + 1) de \(order.items.count)").monospacedDigit()
+                        .font(metrics.font(.body)).foregroundStyle(RadarGlass.secondary)
+                    MiniBoxBarButton(icon: "chevron.right", "Decisão à direita", keycap: "→") { _ = move(order, by: -1) }
+                }
+                .background(RadarGlass.row, in: Capsule())
             }
         }
     }
 
     private func cards(_ order: TickerFocusOrder, width: CGFloat) -> some View {
-        let narrow = width < 820 * metrics.text
-        let frontWidth = narrow ? width : min(width * 0.58, max(536 * metrics.text, width * 0.50))
-        let wingWidth = (width - frontWidth) / 2 + metrics.space(18)
-        let layers = narrow ? Array(order.layers.prefix(1)) : order.layers
+        let narrow = width < 800
+        let compact = width < 960 * metrics.text
+        // Leave room for the actions and the three figures before showing full side previews.
+        let typeFactor: CGFloat = width < 720 * metrics.text ? 0.80 : (compact ? 0.90 : 1)
+        let scale = MiniBoxScaleMetrics(text: max(min(metrics.text, 1), metrics.text * typeFactor),
+                                        density: compact ? .compact : metrics.density)
+        let frontWidth = narrow ? max(1, width - (order.items.count > 1 ? 64 : 0))
+            : min(width * 0.64, max(520 * scale.text, width * 0.50))
+        let wingWidth = (width - frontWidth) / 2 + 18
+        let wingScale: CGFloat = !narrow && wingWidth < 240 ? 0.78 : 0.86
+        let layers = order.layers
         return ZStack {
             ForEach(layers) { item in
                 let front = item.id == layers.first?.id
                 let side: CGFloat = front ? 0 : item.id == order.item(at: 1)?.id ? -1 : 1
-                let scale: CGFloat = front ? 1 : 0.86
-                let card = TickerRadarRow(controller: controller, palette: palette, item: item, layout: front ? .front : .wing)
-                    .frame(width: front ? frontWidth : wingWidth / scale)
-                    .scaleEffect(scale)
-                    .blur(radius: front ? 0 : 0.5)
-                    .rotationEffect(.degrees(Double(-side * 1.6)))
-                    .opacity(front ? 1 : 0.94)
+                let size: CGFloat = front ? 1 : wingScale
+                let rim = RoundedRectangle(cornerRadius: narrow ? 24 : scale.corner(32), style: .continuous)
                 Group {
-                    if front {
-                        card
+                    if narrow && !front {
+                        // Only the edge is visible here. Do not crop words or show a partial button.
+                        rim.fill(RadarGlass.surface)
+                            .overlay(rim.strokeBorder(RadarGlass.hairline, lineWidth: 1))
+                            .frame(height: 366)
                     } else {
-                        // A side card is one target. Its preview buttons must never answer a decision.
-                        card.disabled(true).allowsHitTesting(false).accessibilityHidden(true).drawingGroup()
-                            .overlay {
-                                Button {
-                                    controller.focusPreviewID = item.id
-                                    navigating = true
-                                } label: {
-                                    Color.clear.contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain).accessibilityLabel("Ver " + controller.line(item))
-                            }
+                        TickerRadarRow(controller: controller, palette: palette, item: item, layout: front ? .front : .wing)
+                            .environment(\.miniboxScale, scale)
+                            .disabled(!front).allowsHitTesting(front).accessibilityHidden(!front)
                     }
                 }
+                .frame(width: front ? frontWidth : wingWidth / size)
+                .overlay {
+                    // The whole preview only brings the card forward. It cannot send a reply.
+                    if !front {
+                        Button {
+                            controller.focusPreviewID = item.id
+                            navigating = true
+                        } label: {
+                            rim.strokeBorder(focusedWing == item.id || hoveredWing == item.id ? RadarGlass.amber : .clear, lineWidth: 2)
+                                .contentShape(rim)
+                        }
+                        .buttonStyle(.plain).focusEffectDisabled().focused($focusedWing, equals: item.id)
+                        .onHover { inside in hoveredWing = inside ? item.id : nil }
+                        .accessibilityLabel("Ver " + controller.line(item))
+                    }
+                }
+                .scaleEffect(size)
+                .rotationEffect(.degrees(Double(-side * 2)))
                 .offset(x: side * (width - wingWidth) / 2)
                 .zIndex(front ? 1 : 0)
             }
@@ -138,16 +158,18 @@ struct TickerFocusDeck: View {
     }
 
     private func chips(_ news: [TickerItem], width: CGFloat) -> some View {
-        let gap = metrics.space(18)
-        let chipWidth = min(width, max(250 * metrics.text, (width - 3 * gap) / 4))
+        let gap = metrics.space(14)
+        let columns = min(4, max(1, floor((width + gap) / (225 * metrics.text + gap))))
+        let chipWidth = (width + gap) / columns - gap
         return ScrollView(.horizontal) {
             LazyHStack(spacing: gap) {
                 ForEach(news) { item in
                     TickerRadarRow(controller: controller, palette: palette, item: item, layout: .chip)
                         .frame(width: chipWidth)
                 }
-            }
+            }.scrollTargetLayout()
         }
+        .scrollTargetBehavior(.viewAligned)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .fixedSize(horizontal: false, vertical: true)
     }
