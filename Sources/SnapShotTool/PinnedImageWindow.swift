@@ -12,7 +12,10 @@ public final class PinnedImageManager {
 
     public func pin(image: CGImage, initialScreenRect: NSRect) {
         let id = UUID()
-        let hostScreen = NSScreen.screens.first(where: { $0.frame.intersects(initialScreenRect) })
+        let center = NSPoint(x: initialScreenRect.midX, y: initialScreenRect.midY)
+        let hostScreen = NSScreen.screens.first(where: { $0.frame.contains(center) })
+            ?? NSScreen.screens.first(where: { $0.frame.intersects(initialScreenRect) })
+            ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
         let displayID = hostScreen?.displayID ?? CGMainDisplayID()
@@ -27,7 +30,7 @@ public final class PinnedImageManager {
         )
 
         let panel = PinnedPanel(
-            contentRect: rect,
+            contentRect: hostScreen.map { FluidSpatialLayout.clamp(rect, to: $0.visibleFrame, margin: 0) } ?? rect,
             styleMask: [.borderless, .resizable, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -121,6 +124,7 @@ private struct PinnedImageView: View {
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .frame(width: 24)
+                        .miniBoxTooltip("Mais ações").accessibilityLabel("Mais ações")
                     }
                     action("xmark", "Fechar", onClose)
                 }
@@ -165,7 +169,7 @@ private struct PinnedImageView: View {
         Button(action: perform) { icon(symbol) }
             .buttonStyle(.plain)
             .accessibilityLabel(title)
-            .help(title)
+            .miniBoxTooltip(title)
     }
 
     private func icon(_ symbol: String) -> some View {

@@ -1183,16 +1183,20 @@ struct QuadrantBlock: View {
                 }
             }
             ForEach(Array(spec.points.enumerated()), id: \.offset) { i, p in
-                marker(i, p, labelLeading: xs.unit(p.x.value) > 0.82).position(point(p))
+                let center = point(p)
+                marker(i, p, center: center, width: size.width).position(center)
             }
         }
         .frame(width: size.width, height: size.height)
     }
 
-    private func marker(_ i: Int, _ p: Quadrant2DSpec.Point, labelLeading: Bool) -> some View {
+    private func marker(_ i: Int, _ p: Quadrant2DSpec.Point, center: CGPoint, width: CGFloat) -> some View {
+        let labelLeading = center.x > width / 2
         let isOn = hoveredIndex == i || pickedIndex == i || ctx.selected == p.x.span
         let dot = 11 * metrics.text
         let hit = max(28, dot + 14)
+        let gap = dot / 2 + 5 * metrics.text
+        let available = max(1, (labelLeading ? center.x : width - center.x) - gap)
         return Button {
             pickedIndex = i
             ctx.select(p.x.span)
@@ -1210,8 +1214,8 @@ struct QuadrantBlock: View {
                 Text(p.x.label)
                     .font(metrics.font(.caption).weight(p.isPareto ? .semibold : .regular))
                     .foregroundStyle(p.isPareto ? P.ink.color : P.muted.color)
-                    .lineLimit(1).fixedSize()
-                    .offset(x: (hit / 2 + dot / 2 + 5 * metrics.text) * (labelLeading ? -1 : 1))
+                    .lineLimit(1).frame(width: available, alignment: labelLeading ? .trailing : .leading)
+                    .offset(x: (hit / 2 + gap) * (labelLeading ? -1 : 1))
                     .allowsHitTesting(false)
             }
         }
@@ -1220,6 +1224,7 @@ struct QuadrantBlock: View {
             hoveredIndex = inside ? i : (hoveredIndex == i ? nil : hoveredIndex)
             ctx.hover(p.x.span, inside)
         }
+        .help(p.x.label)
         .accessibilityLabel("\(p.x.label): \(spec.xAxis) \(MiniBoxVisualCanvasFormat.display(p.x)), \(spec.yAxis) \(MiniBoxVisualCanvasFormat.display(p.y))")
     }
 
@@ -1591,8 +1596,8 @@ public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDeleg
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(
-            width: max(980, (visible.width * 0.90).rounded()),
-            height: max(640, (visible.height * 0.88).rounded())
+            width: min(visible.width - 28, max(980, (visible.width * 0.90).rounded())),
+            height: min(visible.height - 24, max(640, (visible.height * 0.88).rounded()))
         )
         let origin = NSPoint(
             x: (visible.midX - size.width / 2).rounded(),
@@ -1600,6 +1605,7 @@ public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDeleg
         )
 
         if let existing = window {
+            existing.minSize = NSSize(width: min(900, size.width), height: min(600, size.height))
             existing.title = "Teatro · \(title)"
             if !existing.styleMask.contains(.fullScreen) {
                 existing.setFrame(NSRect(origin: origin, size: size), display: false)
@@ -1628,7 +1634,7 @@ public final class MiniBoxVisualTheaterWindowController: NSObject, NSWindowDeleg
         win.isReleasedWhenClosed = false
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
-        win.minSize = NSSize(width: 900, height: 600)
+        win.minSize = NSSize(width: min(900, size.width), height: min(600, size.height))
         win.collectionBehavior = [.fullScreenPrimary, .moveToActiveSpace]
         win.delegate = self
         let host = NSHostingView(rootView: AnyView(root))

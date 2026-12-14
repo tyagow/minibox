@@ -91,7 +91,7 @@ struct SnapShotPage: View {
             HStack(spacing: metrics.space(8)) {
                 if !(showReplay && !isGlass) && count > 0 { search }
                 if !(showReplay && !isGlass) {
-                    CaptureModePicker(selection: $captureMode, compact: true, showsFloatingTooltip: false)
+                    CaptureModePicker(selection: $captureMode, compact: true)
                         .onChange(of: captureMode) { _, mode in mode.save() }
                 }
                 if !isGlass {

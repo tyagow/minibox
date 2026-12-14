@@ -236,7 +236,7 @@ struct PrismModelCommandOverlay: View {
             Button(action: dismiss) {
                 Image(systemName: "xmark").frame(width: 24, height: 24)
                     .background(.white.opacity(0.08), in: Circle())
-            }.accessibilityLabel("Fechar")
+            }.help("Fechar (Esc)").accessibilityLabel("Fechar")
         }
         .padding(.horizontal, metrics.space(15)).padding(.vertical, metrics.space(12))
     }

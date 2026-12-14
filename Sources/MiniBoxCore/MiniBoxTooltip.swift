@@ -1,0 +1,175 @@
+import AppKit
+import SwiftUI
+
+public extension View {
+    /// A tooltip outside the SwiftUI clip hierarchy, including on nonactivating capture panels.
+    func miniBoxTooltip(_ text: String, edge: VerticalEdge = .top) -> some View {
+        modifier(TooltipModifier(text: text, edge: edge))
+    }
+}
+
+// Only mount AppKit for the current target. Idle buttons stay pure SwiftUI, including in ImageRenderer.
+private struct TooltipModifier: ViewModifier {
+    let text: String
+    let edge: VerticalEdge
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if hovering { TooltipAnchor(text: text, edge: edge).allowsHitTesting(false) }
+            }
+            .onHover { hovering = $0 }
+            .onDisappear { hovering = false }
+    }
+}
+
+enum MiniBoxTooltipPlacement {
+    /// AppKit screen coordinates. Prefer the requested edge, then the opposite, then a free side.
+    static func origin(anchor: CGRect, size: CGSize, visible: CGRect, edge: VerticalEdge = .top) -> CGPoint {
+        let gap: CGFloat = 8
+        let x = anchor.midX - size.width / 2
+        let y = anchor.midY - size.height / 2
+        let above = CGPoint(x: x, y: anchor.maxY + gap)
+        let below = CGPoint(x: x, y: anchor.minY - gap - size.height)
+        var candidates = edge == .top ? [above, below] : [below, above]
+        candidates.append(CGPoint(x: anchor.maxX + gap, y: y))
+        candidates.append(CGPoint(x: anchor.minX - gap - size.width, y: y))
+        let frames = candidates.map { FluidSpatialLayout.clamp(CGRect(origin: $0, size: size), to: visible, margin: 6) }
+        return (frames.first { !$0.intersects(anchor.insetBy(dx: -4, dy: -4)) } ?? frames[0]).origin
+    }
+}
+
+struct MiniBoxTooltipPill: View {
+    @Environment(\.miniboxScale) private var metrics
+    let text: String
+    let maxWidth: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(9), style: .continuous)
+        let token = MiniBoxTheme.actionToken(for: .secondary)
+        let font = NSFont.systemFont(ofSize: 11.5 * metrics.text, weight: .medium)
+        let natural = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        let width = min(maxWidth, natural + 2 * metrics.space(10) + 2)
+        Text(verbatim: text)
+            .font(Font(font))
+            .foregroundStyle(token.foregroundColor)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, metrics.space(10))
+            .padding(.vertical, metrics.space(6))
+            .frame(width: width, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(token.backgroundColor.opacity(0.97), in: shape)
+            .overlay(shape.strokeBorder(token.borderColor))
+    }
+}
+
+private struct TooltipAnchor: NSViewRepresentable {
+    @Environment(\.miniboxScale) var metrics
+    let text: String
+    let edge: VerticalEdge
+
+    func makeNSView(context: Context) -> TooltipView { TooltipView() }
+
+    func updateNSView(_ view: TooltipView, context: Context) {
+        if !view.text.isEmpty && (view.text != text || view.metrics != metrics) { view.dismiss() }
+        view.text = text
+        view.edge = edge
+        view.metrics = metrics
+    }
+
+    static func dismantleNSView(_ view: TooltipView, coordinator: ()) { view.dismiss() }
+}
+
+private final class TooltipView: NSView {
+    private static weak var active: TooltipView?
+    private static let dismissalEvents = [
+        NSWindow.willMoveNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+        NSWindow.willCloseNotification, NSWindow.didChangeScreenNotification, NSWindow.didMiniaturizeNotification,
+        NSWindow.didResignKeyNotification, NSWindow.didChangeOcclusionStateNotification
+    ]
+    private var delay: Task<Void, Never>?
+    private var panel: NSPanel?
+    private var monitor: Any?
+    var text = ""
+    var edge: VerticalEdge = .top
+    var metrics = MiniBoxScaleMetrics()
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidHide() { super.viewDidHide(); dismiss() }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        dismiss()
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, Self.active !== self else { return }
+        Self.active?.dismiss()
+        Self.active = self
+        for name in Self.dismissalEvents {
+            NotificationCenter.default.addObserver(self, selector: #selector(cancel), name: name, object: window)
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            self?.dismiss()
+            return event
+        }
+        delay = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            self?.show()
+        }
+    }
+
+    @objc private func cancel(_ notification: Notification) { dismiss() }
+
+    func dismiss() {
+        guard Self.active === self else { return }
+        Self.active = nil
+        delay?.cancel()
+        delay = nil
+        for name in Self.dismissalEvents {
+            NotificationCenter.default.removeObserver(self, name: name, object: window)
+        }
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let panel {
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            self.panel = nil
+        }
+    }
+
+    private func show() {
+        let mouse = NSEvent.mouseLocation
+        guard !text.isEmpty, let window, window.isVisible, !isHiddenOrHasHiddenAncestor,
+              visibleRect.contains(convert(window.convertPoint(fromScreen: mouse), from: nil)),
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? window.screen
+        else { return dismiss() }
+
+        let visible = screen.visibleFrame
+        let anchor = window.convertToScreen(convert(visibleRect, to: nil))
+        let pill = MiniBoxTooltipPill(text: text, maxWidth: min(360 * metrics.text, visible.width - 12))
+        let host = NSHostingView(rootView: pill.environment(\.miniboxScale, metrics))
+        let size = host.fittingSize
+        let origin = MiniBoxTooltipPlacement.origin(anchor: anchor, size: size, visible: visible, edge: edge)
+        // minibox-audit:ignore APPKIT-004 -- click-through tooltip
+        let tip = NSPanel(contentRect: CGRect(origin: origin, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                          backing: .buffered, defer: false)
+        tip.isOpaque = false
+        tip.backgroundColor = .clear
+        tip.ignoresMouseEvents = true
+        tip.hasShadow = true
+        tip.hidesOnDeactivate = false
+        tip.level = window.level
+        tip.animationBehavior = .none
+        tip.contentView = host
+        tip.alphaValue = 0
+        panel = tip
+        window.addChildWindow(tip, ordered: .above)
+        tip.orderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+            tip.animator().alphaValue = 1
+        }
+    }
+}

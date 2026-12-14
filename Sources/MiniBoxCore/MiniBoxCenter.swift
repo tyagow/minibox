@@ -322,6 +322,7 @@ struct MiniBoxCenterDot: View {
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: active)
         .animation(.easeOut(duration: 0.2), value: success)
+        .miniBoxTooltip("Central do Veto")
         .accessibilityLabel("Central do Veto")
         .accessibilityValue([model.badge > 0 ? "\(model.badge) esperando você" : "", model.working ? "Pensando" : "", success ? "Concluído" : ""]
             .filter { !$0.isEmpty }.joined(separator: ", "))
@@ -497,6 +498,8 @@ struct MiniBoxCenterBloom: View {
         // The name starts near its icon and slides out.
         let gap = (layout.radius * max(1, drop.size) + 8 * layout.scale) - (1 - drop.name) * 12 * layout.scale
         let isOtherHot = model.hot != nil && !isHot
+        let anchor = CGPoint(x: point.x + side.x * gap, y: point.y + side.y * gap)
+        let area = CGRect(origin: .zero, size: layout.area.size)
         Button { model.onPick(index) } label: {
             bubble(action, isHot, layout).frame(width: layout.radius * 2, height: layout.radius * 2)
                 .animation(quick, value: isHot)
@@ -513,8 +516,15 @@ struct MiniBoxCenterBloom: View {
                     .animation(quick, value: isHot)
                     .opacity(isOtherHot && side.isVertical && layout.form == .row ? 0.35 : 1)
                     .animation(quick, value: isOtherHot)
+                    .visualEffect { content, proxy in
+                        let x = anchor.x - (1 - side.x) * proxy.size.width / 2
+                        let y = anchor.y - (1 - side.y) * proxy.size.height / 2
+                        let frame = CGRect(origin: CGPoint(x: x, y: y), size: proxy.size)
+                        let safe = FluidSpatialLayout.clamp(frame, to: area, margin: 8)
+                        return content.offset(x: safe.minX - x, y: safe.minY - y)
+                    }
             }
-            .position(x: point.x + side.x * gap, y: point.y + side.y * gap)
+            .position(anchor)
             .opacity(drop.name)
             .zIndex(isHot ? 3 : 1)
             .accessibilityHidden(true)
@@ -574,6 +584,7 @@ struct MiniBoxCenterBloom: View {
                     .foregroundStyle(isHot ? action.color : .white.opacity(0.62))
             }
         }
+        .frame(maxWidth: MiniBoxCenterLayout.nameLength * layout.scale)
         .fixedSize()
         .padding(.horizontal, (isStacked && !isHot ? 8 : 11) * layout.scale).padding(.vertical, 5.5 * layout.scale)
         .background(isHot ? Ink.lifted : Ink.body.opacity(0.94), in: RoundedRectangle(cornerRadius: 12 * layout.scale, style: .continuous))

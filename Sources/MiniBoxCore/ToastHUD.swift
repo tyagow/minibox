@@ -58,10 +58,9 @@ public final class ToastHUD {
 
         let hosting = NSHostingView(rootView: contentView)
         let fittingSize = hosting.fittingSize
-        let size = NSSize(width: max(220, fittingSize.width), height: max(46, fittingSize.height))
-
-        let screen = Self.activeScreen()
-        let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let visibleFrame = Self.activeScreen()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let size = NSSize(width: min(visibleFrame.width - 24, max(220, fittingSize.width)),
+                          height: max(46, fittingSize.height))
         let origin = NSPoint(
             x: visibleFrame.midX - size.width / 2,
             y: visibleFrame.minY + 64

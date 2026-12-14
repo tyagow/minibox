@@ -49,40 +49,8 @@ struct ChatActionItem: Identifiable {
     let action: () -> Void
 
     var helpText: String {
-        hint.isEmpty ? title : "\(title) · \(hint)"
-    }
-}
-
-/// Calm Obsidian floating tooltip rendered above a hovered or suggested ghost icon.
-struct ChatActionTooltip: View {
-    @Environment(\.miniboxScale) private var metrics
-    let title: String
-    let hint: String
-    let accent: Color?
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: metrics.corner(8), style: .continuous)
-        HStack(spacing: metrics.space(6)) {
-            Text(title)
-                .font(metrics.font(11.5, weight: .semibold))
-                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-            if !hint.isEmpty {
-                Text(hint)
-                    .font(metrics.font(10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(MiniBoxTheme.Obsidian.faint)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            }
-        }
-        .lineLimit(1)
-        .padding(.horizontal, metrics.space(9))
-        .frame(height: metrics.controlHeight(26))
-        .background(ChatStyle.raised, in: shape)
-        .overlay(shape.strokeBorder(accent?.opacity(0.32) ?? Color.white.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-        .fixedSize()
-        .allowsHitTesting(false)
+        let name = isSuggested ? "Usar \(title)?" : title
+        return hint.isEmpty ? name : "\(name) · \(hint)"
     }
 }
 
@@ -156,22 +124,10 @@ struct ChatGhostActionBar: View {
         .buttonStyle(.plain)
         .disabled(item.isDisabled)
         .opacity(item.isDisabled ? 0.38 : 1)
-        .help(item.helpText)
+        .miniBoxTooltip(item.helpText)
         .accessibilityLabel(item.title)
         .accessibilityHint(item.hint)
         .accessibilityAddTraits(item.isOn ? .isSelected : [])
-        .overlay(alignment: .top) {
-            if isHot || (item.isSuggested && hovered == nil) {
-                ChatActionTooltip(
-                    title: item.isSuggested ? "Usar \(item.title)?" : item.title,
-                    hint: item.hint,
-                    accent: item.isSuggested ? item.color : nil
-                )
-                .offset(y: -(metrics.controlHeight(26) + metrics.space(6)))
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
-            }
-        }
-        .zIndex(isHot ? 20 : 0)
         .onHover { inside in
             if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
         }

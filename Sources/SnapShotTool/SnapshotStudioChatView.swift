@@ -262,7 +262,6 @@ public final class SnapshotStudioRailState {
     @ObservationIgnored public var onRunPreset: (@MainActor (String) -> Void)?
     @ObservationIgnored public var onResetStudioFX: (@MainActor () -> Void)?
     @ObservationIgnored public var onClose: (@MainActor () -> Void)?
-    @ObservationIgnored public var onHoverTooltip: (@MainActor (CaptureHoverTooltip?) -> Void)?
 
     // MARK: - Tools Tab Callbacks
 
@@ -456,7 +455,6 @@ public struct SnapshotStudioChatView: View {
             if state.voice.state.isListening || state.voice.state == .requestingPermission {
                 state.voice.stopListening(commitFinal: false)
             }
-            state.onHoverTooltip?(nil)
         }
     }
 
@@ -506,8 +504,7 @@ public struct SnapshotStudioChatView: View {
                 tint: MiniBoxTheme.Obsidian.muted,
                 hoverTint: MiniBoxTheme.actionToken(for: .destructive).foregroundColor,
                 size: 28,
-                tooltip: CaptureHoverTooltip("Fechar Estúdio", keycap: "Esc"),
-                onHoverTooltip: { state.onHoverTooltip?($0) }
+                tooltip: CaptureHoverTooltip("Fechar Estúdio", keycap: "Esc")
             ) {
                 state.onClose?()
             }
@@ -601,16 +598,7 @@ public struct SnapshotStudioChatView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
             .buttonStyle(.plain)
-            .onHover { hovering in
-                state.onHoverTooltip?(
-                    hovering
-                        ? CaptureHoverTooltip(
-                            "Provedor e Modelo IA",
-                            detail: "Troca instantânea inline sobre a captura"
-                        )
-                        : nil
-                )
-            }
+            .miniBoxTooltip(CaptureHoverTooltip("Provedor e Modelo IA", detail: "Troca instantânea inline sobre a captura").text)
             .accessibilityLabel("Selecionar provedor e modelo IA")
 
             if state.isProviderPickerOpen {
@@ -789,7 +777,7 @@ public struct SnapshotStudioChatView: View {
             .foregroundStyle(MiniBoxTheme.Obsidian.faint)
             .frame(width: 18, height: 18)
             .contentShape(Rectangle())
-            .onHover { hovering in state.onHoverTooltip?(hovering ? CaptureHoverTooltip(label) : nil) }
+            .miniBoxTooltip(label)
             .accessibilityLabel(label)
     }
 
@@ -832,8 +820,7 @@ public struct SnapshotStudioChatView: View {
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(SnapshotStudioRailState.defaultPresets) { preset in
                             StudioPresetCard(
-                                preset: preset,
-                                onHoverTooltip: { state.onHoverTooltip?($0) }
+                                preset: preset
                             ) {
                                 state.runPreset(preset)
                             }
@@ -939,13 +926,7 @@ public struct SnapshotStudioChatView: View {
                             .padding(.vertical, 3.5)
                         }
                         .buttonStyle(StudioGhostButtonStyle(cornerRadius: 999))
-                        .onHover { hovering in
-                            state.onHoverTooltip?(
-                                hovering
-                                    ? CaptureHoverTooltip("Desfazer alterações deste turno", detail: "Restaura anotações e efeitos anteriores")
-                                    : nil
-                            )
-                        }
+                        .miniBoxTooltip(CaptureHoverTooltip("Desfazer alterações deste turno", detail: "Restaura anotações e efeitos anteriores").text)
                     }
                 }
             }
@@ -1388,7 +1369,7 @@ public struct SnapshotStudioChatView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Fechar aviso de voz")
+                    .miniBoxTooltip("Fechar aviso de voz").accessibilityLabel("Fechar aviso de voz")
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -1432,16 +1413,7 @@ public struct SnapshotStudioChatView: View {
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(StudioGhostButtonStyle(cornerRadius: 7))
-                .onHover { hovering in
-                    state.onHoverTooltip?(
-                        hovering
-                            ? CaptureHoverTooltip(
-                                "Idioma da voz: \(state.voice.language.displayName)",
-                                detail: "Clique para alternar entre PT e EN"
-                            )
-                            : nil
-                    )
-                }
+                .miniBoxTooltip(CaptureHoverTooltip("Idioma da voz: \(state.voice.language.displayName)", detail: "Clique para alternar entre PT e EN").text)
                 .accessibilityLabel("Alternar idioma da voz")
 
                 // Voice dictation mic button
@@ -1466,16 +1438,7 @@ public struct SnapshotStudioChatView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .onHover { hovering in
-                    state.onHoverTooltip?(
-                        hovering
-                            ? CaptureHoverTooltip(
-                                isListening ? "Parar ditado por voz" : "Ditar por voz (\(state.voice.language.shortLabel))",
-                                detail: "Transcreve ao vivo direto no campo de prompt"
-                            )
-                            : nil
-                    )
-                }
+                .miniBoxTooltip(CaptureHoverTooltip(isListening ? "Parar ditado por voz" : "Ditar por voz (\(state.voice.language.shortLabel))", detail: "Transcreve ao vivo direto no campo de prompt").text)
                 .accessibilityLabel(isListening ? "Parar ditado por voz" : "Iniciar ditado por voz")
 
                 // Send prompt button
@@ -1493,13 +1456,7 @@ public struct SnapshotStudioChatView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!state.canSubmitDraft)
-                .onHover { hovering in
-                    state.onHoverTooltip?(
-                        hovering
-                            ? CaptureHoverTooltip("Enviar ao Estúdio IA", keycap: "Enter")
-                            : nil
-                    )
-                }
+                .miniBoxTooltip(CaptureHoverTooltip("Enviar ao Estúdio IA", keycap: "Enter").text)
                 .accessibilityLabel("Enviar instrução ao Estúdio IA")
             }
         }
@@ -1543,8 +1500,7 @@ public struct SnapshotStudioChatView: View {
                             symbol: "list.number",
                             keycap: "N",
                             isActive: state.stepBadgeCount > 0,
-                            tooltip: CaptureHoverTooltip("Legenda automática 1, 2, 3", keycap: "N", detail: "Lê o texto sob cada pino numerado e copia bullets"),
-                            onHoverTooltip: { state.onHoverTooltip?($0) }
+                            tooltip: CaptureHoverTooltip("Legenda automática 1, 2, 3", keycap: "N", detail: "Lê o texto sob cada pino numerado e copia bullets")
                         ) {
                             state.onCopyStepReview?()
                         }
@@ -1554,8 +1510,7 @@ public struct SnapshotStudioChatView: View {
                             symbol: "viewfinder.rectangular",
                             keycap: "F",
                             isActive: false,
-                            tooltip: CaptureHoverTooltip("Auto-Enquadrar", keycap: "F", detail: "Ajusta o recorte ao card principal com margem simétrica"),
-                            onHoverTooltip: { state.onHoverTooltip?($0) }
+                            tooltip: CaptureHoverTooltip("Auto-Enquadrar", keycap: "F", detail: "Ajusta o recorte ao card principal com margem simétrica")
                         ) {
                             state.onAutoFrame?()
                         }
@@ -1565,8 +1520,7 @@ public struct SnapshotStudioChatView: View {
                             symbol: "rectangle.stack.badge.plus",
                             keycap: "⌘",
                             isActive: state.stitchedCount > 0,
-                            tooltip: CaptureHoverTooltip("Costura Multi-Monitor", keycap: "⌘", detail: "Guarda e une até 4 recortes em uma única imagem"),
-                            onHoverTooltip: { state.onHoverTooltip?($0) }
+                            tooltip: CaptureHoverTooltip("Costura Multi-Monitor", keycap: "⌘", detail: "Guarda e une até 4 recortes em uma única imagem")
                         ) {
                             state.onStitchAdd?()
                         }
@@ -1583,8 +1537,7 @@ public struct SnapshotStudioChatView: View {
                                 detail: state.hasGhostReference
                                     ? "Sobrepõe o último print com cortina e diff"
                                     : "Copie ou fixe (⌘P) um print antes para habilitar"
-                            ),
-                            onHoverTooltip: { state.onHoverTooltip?($0) }
+                            )
                         ) {
                             state.onToggleGhost?()
                         }
@@ -1594,8 +1547,7 @@ public struct SnapshotStudioChatView: View {
                             symbol: state.isWatchingRegion ? "eye.slash" : "eye.trianglebadge.exclamationmark",
                             keycap: "W",
                             isActive: state.isWatchingRegion,
-                            tooltip: CaptureHoverTooltip("Vigia de Região", keycap: "W", detail: "Monitora mudanças visuais e alerta o Radar"),
-                            onHoverTooltip: { state.onHoverTooltip?($0) }
+                            tooltip: CaptureHoverTooltip("Vigia de Região", keycap: "W", detail: "Monitora mudanças visuais e alerta o Radar")
                         ) {
                             if state.isWatchingRegion {
                                 state.onStopWatch?()
@@ -1609,8 +1561,7 @@ public struct SnapshotStudioChatView: View {
                             symbol: "scope",
                             keycap: "X",
                             isActive: state.hasProbeSnapshot,
-                            tooltip: CaptureHoverTooltip("Raio-X do Elemento", keycap: "X", detail: "Inspeciona Accessibility API + OCR visível"),
-                            onHoverTooltip: { state.onHoverTooltip?($0) }
+                            tooltip: CaptureHoverTooltip("Raio-X do Elemento", keycap: "X", detail: "Inspeciona Accessibility API + OCR visível")
                         ) {
                             state.onProbeElement?()
                         }
@@ -1620,8 +1571,7 @@ public struct SnapshotStudioChatView: View {
                             symbol: "arrow.up.and.down.and.arrow.left.and.right",
                             keycap: "⌘⇧",
                             isActive: state.isRelocateMode || state.relocationCount > 0,
-                            tooltip: CaptureHoverTooltip("Arraste a Correção", keycap: "⌘⇧", detail: "Move o elemento fotografado e mede Δx / Δy em pt"),
-                            onHoverTooltip: { state.onHoverTooltip?($0) }
+                            tooltip: CaptureHoverTooltip("Arraste a Correção", keycap: "⌘⇧", detail: "Move o elemento fotografado e mede Δx / Δy em pt")
                         ) {
                             state.onToggleRelocateMode?()
                         }
@@ -1681,13 +1631,7 @@ public struct SnapshotStudioChatView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .onHover { hovering in
-                            state.onHoverTooltip?(
-                                hovering
-                                    ? CaptureHoverTooltip("Abrir no Chat completo", keycap: "⌘I", detail: "Leva imagem + anotações para a janela de Chat")
-                                    : nil
-                            )
-                        }
+                        .miniBoxTooltip(CaptureHoverTooltip("Abrir no Chat completo", keycap: "⌘I", detail: "Leva imagem + anotações para a janela de Chat").text)
 
                         Button {
                             state.onSendToRadar?()
@@ -1710,13 +1654,7 @@ public struct SnapshotStudioChatView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .onHover { hovering in
-                            state.onHoverTooltip?(
-                                hovering
-                                    ? CaptureHoverTooltip("Mandar ao Radar", detail: "Abre o resumo estruturado para o Veto Radar")
-                                    : nil
-                            )
-                        }
+                        .miniBoxTooltip(CaptureHoverTooltip("Mandar ao Radar", detail: "Abre o resumo estruturado para o Veto Radar").text)
                     }
                 }
             }
@@ -1730,8 +1668,7 @@ public struct SnapshotStudioChatView: View {
             symbol: mode.symbolName,
             keycap: nil,
             isActive: false,
-            tooltip: CaptureHoverTooltip("Extrair \(mode.title)", detail: "Reconhece via Apple Vision e copia limpo"),
-            onHoverTooltip: { state.onHoverTooltip?($0) }
+            tooltip: CaptureHoverTooltip("Extrair \(mode.title)", detail: "Reconhece via Apple Vision e copia limpo")
         ) {
             state.onExtractStructured?(mode)
         }
@@ -1849,7 +1786,6 @@ private struct StudioSegmentedTabButton: View {
 
 private struct StudioPresetCard: View {
     let preset: SnapshotStudioRailState.CreativePreset
-    let onHoverTooltip: (CaptureHoverTooltip?) -> Void
     let action: () -> Void
 
     @State private var isHovering = false
@@ -1893,12 +1829,8 @@ private struct StudioPresetCard: View {
             withAnimation(MiniBoxTheme.hoverAnimation) {
                 isHovering = hovering
             }
-            onHoverTooltip(
-                hovering
-                    ? CaptureHoverTooltip(preset.title, detail: preset.prompt)
-                    : nil
-            )
         }
+        .miniBoxTooltip(CaptureHoverTooltip(preset.title, detail: preset.prompt).text)
         .accessibilityLabel(preset.title)
     }
 }
@@ -1910,7 +1842,6 @@ private struct StudioToolTile: View {
     let isActive: Bool
     var disabled: Bool = false
     let tooltip: CaptureHoverTooltip
-    let onHoverTooltip: (CaptureHoverTooltip?) -> Void
     let action: () -> Void
 
     @State private var isHovering = false
@@ -1974,8 +1905,8 @@ private struct StudioToolTile: View {
             withAnimation(MiniBoxTheme.hoverAnimation) {
                 isHovering = hovering
             }
-            onHoverTooltip(hovering ? tooltip : nil)
         }
+        .miniBoxTooltip(tooltip.text)
         .accessibilityLabel(tooltip.title)
     }
 }
@@ -1986,7 +1917,6 @@ private struct StudioIconButton: View {
     let hoverTint: Color
     let size: CGFloat
     let tooltip: CaptureHoverTooltip
-    let onHoverTooltip: (CaptureHoverTooltip?) -> Void
     let action: () -> Void
 
     @State private var isHovering = false
@@ -2012,8 +1942,8 @@ private struct StudioIconButton: View {
             withAnimation(MiniBoxTheme.hoverAnimation) {
                 isHovering = hovering
             }
-            onHoverTooltip(hovering ? tooltip : nil)
         }
+        .miniBoxTooltip(tooltip.text)
         .accessibilityLabel(tooltip.title)
     }
 }

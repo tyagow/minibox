@@ -661,7 +661,8 @@ public struct MiniBoxVisualMockReviewView: View {
     /// including coincident pins clamped near canvas corners.
     static func resolvedPinCenters(_ markers: [MiniBoxVisualPin], in size: CGSize) -> [String: CGPoint] {
         guard size.width > 0, size.height > 0 else { return [:] }
-        let margin: CGFloat = 14
+        // Leave the active ring and the shadow inside the clipped preview.
+        let margin: CGFloat = 24
         let minDistance: CGFloat = 32
         let clampX: (CGFloat) -> CGFloat = { max(margin, min(max(margin, size.width - margin), $0)) }
         let clampY: (CGFloat) -> CGFloat = { max(margin, min(max(margin, size.height - margin), $0)) }
@@ -760,7 +761,7 @@ public struct MiniBoxVisualMockReviewView: View {
                     .shadow(color: .black.opacity(0.32), radius: 4, y: 2)
                     .animation(reduceMotion ? nil : MiniBoxTheme.hoverAnimation, value: active)
             }
-            .help(pin.note).accessibilityLabel("Comentário \(pin.number), \(pin.note)")
+            .help(pin.note.isEmpty ? "Editar comentário" : pin.note).accessibilityLabel("Comentário \(pin.number), \(pin.note)")
             .focused($focusedBadge, equals: pin.id)
             .onHover { hover(pin, $0) }
             .popover(isPresented: Binding(

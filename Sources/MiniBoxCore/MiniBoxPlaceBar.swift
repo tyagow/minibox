@@ -115,7 +115,7 @@ public struct MiniBoxBarButton: View {
         self.action = action
     }
 
-    /// The name stays available to VoiceOver, in native `.help`, and in an instant Obsidian hover tooltip at every window width.
+    /// Keep the name available to VoiceOver and on hover at every window width.
     public init(icon symbol: String, _ title: String, keycap: String = "", color: Color = MiniBoxTheme.Obsidian.ink,
                 isOn: Bool = false, tooltipAlignment: Alignment = .bottomTrailing, action: @escaping () -> Void) {
         self.init(title, symbol: symbol, keycap: keycap, color: color, isOn: isOn, isIconOnly: true,
@@ -164,16 +164,8 @@ public struct MiniBoxBarButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(([help.isEmpty ? title : help, keycap].filter { !$0.isEmpty }).joined(separator: " · "))
+        .miniBoxTooltip(helpText, edge: tooltipAlignment.vertical == .top ? .top : .bottom)
         .accessibilityLabel(title).accessibilityAddTraits(isOn ? .isSelected : [])
-        .overlay(alignment: tooltipAlignment) {
-            if isIconOnly && isHovering {
-                hoverTooltip
-                    .offset(y: side + 6)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
-            }
-        }
-        .zIndex(isHovering ? 50 : 0)
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .onHover { inside in
             isHovering = inside
@@ -181,29 +173,8 @@ public struct MiniBoxBarButton: View {
         }
     }
 
-    private var hoverTooltip: some View {
-        let labelText = help.isEmpty ? title : help
-        return HStack(spacing: metrics.space(6)) {
-            Text(labelText)
-                .font(metrics.font(11.5, weight: .semibold))
-                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-            if !keycap.isEmpty {
-                Text(keycap)
-                    .font(metrics.font(10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(MiniBoxTheme.Obsidian.muted)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            }
-        }
-        .lineLimit(1)
-        .padding(.horizontal, metrics.space(9))
-        .frame(height: metrics.controlHeight(26))
-        .background(Color(red: 0.14, green: 0.16, blue: 0.21), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-        .fixedSize()
-        .allowsHitTesting(false)
+    var helpText: String {
+        [title, help == title ? "" : help, keycap].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private var side: CGFloat {

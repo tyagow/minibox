@@ -50,6 +50,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         )
 
         if let existing = window {
+            existing.minSize = NSSize(width: min(900, size.width), height: min(600, size.height))
             existing.title = "Teatro · \(item.source)"
             if existing.styleMask.contains(.fullScreen) {
                 existing.toggleFullScreen(nil)
@@ -80,7 +81,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         win.isReleasedWhenClosed = false
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(MiniBoxTheme.Obsidian.canvas)
-        win.minSize = NSSize(width: 900, height: 600)
+        win.minSize = NSSize(width: min(900, size.width), height: min(600, size.height))
         // Stay on the current Space, above floating Radar panels, and never yank the user between Spaces.
         win.level = .floating
         win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -107,7 +108,7 @@ final class TickerTheaterWindowController: NSObject, NSWindowDelegate {
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         if let restored = frameBeforeEdgeToEdge {
             frameBeforeEdgeToEdge = nil
-            win.setFrame(restored, display: true, animate: true)
+            win.setFrame(FluidSpatialLayout.clamp(restored, to: visible, margin: 0), display: true, animate: true)
         } else {
             frameBeforeEdgeToEdge = win.frame
             win.setFrame(visible, display: true, animate: true)

@@ -11,7 +11,6 @@ public struct CaptureModePicker: View {
 
     @Binding public var selection: SnapShotCaptureMode
     public var compact: Bool
-    public var showsFloatingTooltip: Bool
     public var onSelect: (@MainActor (SnapShotCaptureMode) -> Void)?
 
     @State private var hoveredMode: SnapShotCaptureMode?
@@ -19,26 +18,17 @@ public struct CaptureModePicker: View {
     public init(
         selection: Binding<SnapShotCaptureMode>,
         compact: Bool = false,
-        showsFloatingTooltip: Bool = true,
         onSelect: (@MainActor (SnapShotCaptureMode) -> Void)? = nil
     ) {
         self._selection = selection
         self.compact = compact
-        self.showsFloatingTooltip = showsFloatingTooltip
         self.onSelect = onSelect
     }
 
     public var body: some View {
-        VStack(spacing: metrics.space(8)) {
-            capsuleBar
-
-            if showsFloatingTooltip, let hoveredMode {
-                floatingTooltip(for: hoveredMode)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
-            }
-        }
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.84), value: selection)
-        .animation(.easeOut(duration: 0.13), value: hoveredMode)
+        capsuleBar
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.84), value: selection)
+            .animation(.easeOut(duration: 0.13), value: hoveredMode)
     }
 
     private var capsuleBar: some View {
@@ -113,49 +103,10 @@ public struct CaptureModePicker: View {
                 hoveredMode = nil
             }
         }
-        .help("\(mode.title) (\(mode.keycapHint)) — \(mode.tooltip)")
+        .miniBoxTooltip("\(mode.title) (\(mode.keycapHint)) — \(mode.tooltip)", edge: .bottom)
         .accessibilityLabel(mode.title)
         .accessibilityHint(mode.tooltip)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-    }
-
-    private func floatingTooltip(for mode: SnapShotCaptureMode) -> some View {
-        HStack(spacing: metrics.space(6)) {
-            Text(mode.title)
-                .font(metrics.font(11.5, weight: .semibold))
-                .foregroundStyle(MiniBoxTheme.Obsidian.ink)
-
-            Text(mode.keycapHint)
-                .font(metrics.font(10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Palette.accentBlue)
-                .padding(.horizontal, metrics.space(5))
-                .padding(.vertical, metrics.space(1.5))
-                .background(
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-                )
-
-            Text("·")
-                .font(metrics.font(11, weight: .medium))
-                .foregroundStyle(MiniBoxTheme.Obsidian.faint)
-
-            Text(mode.tooltip)
-                .font(metrics.font(11.5, weight: .regular))
-                .foregroundStyle(MiniBoxTheme.Obsidian.muted)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, metrics.space(11))
-        .padding(.vertical, metrics.space(6))
-        .background(
-            Capsule(style: .continuous)
-                .fill(Palette.tooltipFill)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(Palette.outerRim, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.36), radius: 10, x: 0, y: 4)
-        .allowsHitTesting(false)
     }
 
     private func select(_ mode: SnapShotCaptureMode) {
@@ -167,8 +118,6 @@ public struct CaptureModePicker: View {
         // SnapShot signature crystal blue (#74CBE8, WCAG > 9:1 on dark glass)
         static let accentBlue = Color(red: 0.455, green: 0.796, blue: 0.910)
         static let glassBacking = Color(red: 0.055, green: 0.062, blue: 0.082).opacity(0.92)
-        static let tooltipFill = Color(red: 0.068, green: 0.076, blue: 0.098).opacity(0.95)
-
         static let topSheen = LinearGradient(
             stops: [
                 .init(color: Color.white.opacity(0.085), location: 0.0),
