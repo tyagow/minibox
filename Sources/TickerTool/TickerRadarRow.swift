@@ -255,7 +255,7 @@ struct TickerRadarRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .miniBoxTooltip("Arquivar (E)").accessibilityLabel("Arquivar")
+            .miniBoxIconLabel(name: "Arquivar", shortcut: "E")
             .padding(.top, metrics.space(7)).padding(.trailing, metrics.space(6))
             .opacity(isHovered ? 1 : 0).allowsHitTesting(isHovered)
             .accessibilityHidden(!isHovered)
@@ -409,8 +409,9 @@ extension TickerRadarRow {
                         .help("Mostrar esta mensagem na lista")
                 }
                 TickerCardSourceTools(controller: controller, item: item)
-                MiniBoxBarButton(icon: "archivebox", "Arquivar") { controller.archiveItem(item) }
+                MiniBoxBarButton(icon: "archivebox", "Arquivar", keycap: "E") { controller.archiveItem(item) }
             }
+            .environment(\.miniBoxBarTooltipSide, .top)
             .padding(.horizontal, 4).background(RadarGlass.popover, in: Capsule())
             .overlay(Capsule().strokeBorder(RadarGlass.hairline, lineWidth: 0.5))
             .padding(.trailing, front ? 28 : 10).padding(.top, decision ? 5 : 0)

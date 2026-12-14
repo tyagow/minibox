@@ -231,7 +231,7 @@ private struct TickerTheaterStageView: View {
                              keycap: "⌘⇧F", action: onToggleNativeFullScreen)
                 .keyboardShortcut("f", modifiers: [.command, .shift])
             if controller.store.items.contains(where: { $0.id == item.id }) {
-                MiniBoxBarButton(icon: "archivebox", "Arquivar card e fechar o Teatro") {
+                MiniBoxBarButton(icon: "archivebox", "Arquivar e fechar o Teatro") {
                     controller.archiveItem(item)
                     onClose()
                 }

@@ -277,7 +277,7 @@ struct TickerRecapView: View {
             .frame(width: metrics.icon(22), height: metrics.controlHeight(26)).contentShape(Rectangle())
             .onHover { inside in hovered = inside ? item.id : hovered == item.id ? nil : hovered }
             .onTapGesture { controller.open(item) }
-            .miniBoxTooltip(help).accessibilityLabel(help).accessibilityAddTraits(.isButton)
+            .miniBoxIconLabel(name: help).accessibilityAddTraits(.isButton)
     }
 }
 
@@ -366,8 +366,8 @@ struct TickerDecisionBar: View {
                     .foregroundStyle(RadarGlass.metric)
             }
             Spacer(minLength: 0)
-            step("chevron.left", "Anterior (K)", -1, isOn: index > 0)
-            step("chevron.right", "Próxima (J)", 1, isOn: index < queue.count - 1)
+            step("chevron.left", "Anterior", -1, isOn: index > 0)
+            step("chevron.right", "Próxima", 1, isOn: index < queue.count - 1)
         }
         .font(metrics.font(.callout).weight(.medium))
         .shadow(color: .black, radius: 3, y: 1).padding(.horizontal, metrics.space(18)).frame(height: metrics.controlHeight(36))
@@ -378,7 +378,8 @@ struct TickerDecisionBar: View {
             Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
         }
-        .foregroundStyle(palette.secondaryText).opacity(isOn ? 1 : 0.3).disabled(!isOn).miniBoxTooltip(title, edge: .bottom).accessibilityLabel(title)
+        .foregroundStyle(palette.secondaryText).opacity(isOn ? 1 : 0.3).disabled(!isOn)
+        .miniBoxIconLabel(name: title, shortcut: offset < 0 ? "K" : "J", side: .bottom)
     }
 }
 

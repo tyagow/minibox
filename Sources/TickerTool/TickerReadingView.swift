@@ -789,14 +789,14 @@ struct TickerReadingView: View {
                             Image(systemName: "line.3.horizontal.decrease").frame(width: 30, height: 30)
                         }
                         .foregroundStyle(palette.tertiaryText)
-                        .miniBoxTooltip("Filtrar parecidos", side: .bottom)
+                        .miniBoxIconLabel(name: "Filtrar mensagens parecidas", side: .bottom)
                     }
                     Button {
                         NSPasteboard.general.clearContents()
                         copied = NSPasteboard.general.setString(original, forType: .string)
                     } label: {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 30, height: 30)
-                    }.miniBoxTooltip(copied ? "Copiado" : "Copiar mensagem", side: .bottom)
+                    }.miniBoxIconLabel(name: copied ? "Copiado" : "Copiar mensagem", side: .bottom)
                     if isGlass {
                         TickerCardSourceTools(controller: controller, item: item)
                             .opacity(hoveringSummary ? 1 : 0)
@@ -804,7 +804,7 @@ struct TickerReadingView: View {
                             .accessibilityHidden(false)
                     } else {
                         Button { controller.archiveItem(item) } label: { Label("Arquivar", systemImage: "archivebox") }
-                            .foregroundStyle(palette.tertiaryText).miniBoxTooltip("Arquivar (E)", side: .bottom)
+                            .foregroundStyle(palette.tertiaryText).miniBoxTooltip("Arquivar · E", side: .bottom)
                     }
                 }
                 .font(metrics.font(.caption))

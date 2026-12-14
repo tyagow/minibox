@@ -160,7 +160,7 @@ struct TickerAgentSpace: View {
                 .textFieldStyle(.plain).onSubmit { if !searchMode { ask(query) } }
             if !searchMode {
                 if busy { ProgressView().controlSize(.small) }
-                else { MiniBoxBarButton(icon: "arrow.up.circle.fill", "Perguntar à sua IA", color: RadarGlass.metric) { ask(query) } }
+                else { MiniBoxBarButton(icon: "arrow.up.circle.fill", "Perguntar à sua IA", keycap: "Enter", color: RadarGlass.metric, tooltipAlignment: .top) { ask(query) } }
             }
         }
         .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(42))

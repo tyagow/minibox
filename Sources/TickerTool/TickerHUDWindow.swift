@@ -1140,7 +1140,7 @@ private struct TickerQuickPostView: View {
                         .background(Circle().fill(palette.card))
                 }
                 .buttonStyle(.plain)
-                .miniBoxTooltip("Fechar").accessibilityLabel("Fechar")
+                .miniBoxIconLabel(name: "Fechar", shortcut: "Esc", side: .bottom)
             }
             .miniBoxWindowDragHandle()
 
