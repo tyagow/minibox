@@ -70,6 +70,9 @@ struct ReplaySettingsView: View {
                     Button("Adicionar app…") { addApp() }.buttonStyle(SettingsButtonStyle(kind: .normal))
                 }.padding(.top, scale.space(6))
             }
+            Toggle("Busca no Replay", isOn: Binding(get: { replay.isSearchEnabled }, set: { replay.setSearchEnabled($0) }))
+            Text("Lê o texto das telas neste Mac para achar um momento com ⌘F. Nada sai do Mac. Desligar apaga o índice.")
+                .foregroundStyle(SettingsLook.muted)
             Toggle("Apagar ao entrar em repouso", isOn: binding(\.wipeOnSleep))
             Toggle("Apagar ao sair do Veto", isOn: binding(\.wipeOnQuit))
             Button {
