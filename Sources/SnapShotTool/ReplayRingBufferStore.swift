@@ -67,7 +67,14 @@ actor ReplayRingBufferStore {
         index.filter { $0.url.lastPathComponent.hasPrefix("filtered-") }.sorted { $0.start < $1.start }
     }
 
-    func publish(tempURL: URL, displayID: String, start: Date, end: Date, generation: Int) throws {
+    func publish(tempURL: URL, displayID: String, start: Date, end: Date, generation: Int,
+                 telemetry: ReplayPipelineTelemetry? = nil) throws {
+        let cpuStart = telemetry != nil ? ReplayPipelineTelemetry.threadCpuNowNs() : 0
+        defer {
+            if let telemetry {
+                telemetry.recordWrite(cpuNs: ReplayPipelineTelemetry.threadCpuNowNs() &- cpuStart)
+            }
+        }
         guard generation == self.generation else {
             try? files.removeItem(at: tempURL)
             return
