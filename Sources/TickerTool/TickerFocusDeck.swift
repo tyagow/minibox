@@ -179,8 +179,8 @@ struct TickerFocusDeck: View {
     }
 
     private func chips(_ news: [TickerItem], width: CGFloat) -> some View {
-        let gap = metrics.space(14)
-        let columns = min(4, max(1, floor((width + gap) / (225 * metrics.text + gap))))
+        let gap: CGFloat = 14
+        let columns = min(4, max(1, floor((width + gap) / (270 + gap))))
         let chipWidth = (width + gap) / columns - gap
         return ScrollView(.horizontal) {
             LazyHStack(spacing: gap) {
@@ -193,5 +193,25 @@ struct TickerFocusDeck: View {
         .scrollTargetBehavior(.viewAligned)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Try the full headline first, then the longest whole words that fit in two lines.
+struct TickerFocusHeadline: View {
+    let title: String
+
+    var body: some View {
+        Text(title).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).hidden()
+            .overlay(alignment: .topLeading) {
+                ViewThatFits(in: .vertical) {
+                    Text(title).fixedSize(horizontal: false, vertical: true)
+                    ForEach(title.indices.filter { title[$0].isWhitespace }.reversed(), id: \.self) { end in
+                        Text(String(title[..<end]) + "…").fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text("…")
+                }
+            }
+            .accessibilityElement(children: .ignore).accessibilityLabel(title)
     }
 }

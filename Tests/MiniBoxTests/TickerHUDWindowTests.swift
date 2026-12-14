@@ -173,6 +173,17 @@ struct TickerHUDWindowTests {
         }
     }
 
+    @Test func focusNewsEndsOnAWholeWord() throws {
+        func pixels(_ title: some View) throws -> Data {
+            let view = title.font(.system(size: 19, weight: .semibold)).frame(width: 120, alignment: .leading)
+            let image = try #require(ImageRenderer(content: view).cgImage)
+            return try #require(image.dataProvider?.data as Data?)
+        }
+        let actual = try pixels(TickerFocusHeadline(title: "Publicar amanhã com segurança"))
+        let expected = try pixels(Text("Publicar\namanhã…"))
+        #expect(actual == expected)
+    }
+
     @Test func restingGlassRowHasNoToolIcons() throws {
         try isolated { hud, _ in
             let item = try #require(hud.store.post(text: "Informe"))

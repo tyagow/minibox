@@ -497,7 +497,7 @@ extension TickerRadarRow {
 
     private var glassHeadline: some View {
         let line = controller.line(item)
-        let size: CGFloat = front ? 32 : wing ? 19 : layout == .chip ? 16 : decision ? 21 : 16
+        let size: CGFloat = front ? 32 : wing ? 19 : layout == .chip ? 14 : decision ? 21 : 16
         let dot = metrics.icon(front ? 15 : 8)
         let baseline = dot / 2 + size * metrics.text * 0.34
         return HStack(alignment: .firstTextBaseline, spacing: metrics.space(front ? 14 : 10)) {
@@ -505,11 +505,17 @@ extension TickerRadarRow {
                 .radarTransition(item.id, in: readingSpace)
                 .alignmentGuide(.firstTextBaseline) { _ in baseline }
                 .opacity(!current.isRead || controller.incomingDecisionID == item.id ? 1 : 0)
-            Text(line.isEmpty ? item.text : line)
-                .font(metrics.font(size, weight: decision ? .bold : .semibold, design: controller.config.fontStyle.fontDesign))
-                .lineLimit(front || wing || layout == .chip ? 2 : nil)
-                .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            let title = line.isEmpty ? item.text : line
+            Group {
+                if layout == .chip {
+                    TickerFocusHeadline(title: title)
+                } else {
+                    Text(title).lineLimit(front || wing ? 2 : nil).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(metrics.font(size, weight: decision ? .bold : .semibold, design: controller.config.fontStyle.fontDesign))
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -650,7 +656,7 @@ extension TickerRadarRow {
             Spacer(minLength: 0)
             metadata.padding(.leading, metrics.space(18))
         }
-        .padding(.horizontal, metrics.space(18)).padding(.vertical, 14).frame(height: max(126, 112 * metrics.text))
+        .padding(14).frame(height: max(126, 112 * metrics.text))
         .background(RadarGlass.surface, in: shape)
         .overlay(shape.strokeBorder(MiniBoxTheme.GlassShell.composerRim, lineWidth: 0.5))
     }
