@@ -249,12 +249,15 @@ struct ImageStudioSlimLibrary: View {
             StudioToolButton(symbol: "plus", name: "Importar imagens", tooltipSide: .trailing, size: 40) {
                 ImageStudioDrop.importPanel(state: state)
             }
+            if !library.items.isEmpty {
             Capsule(style: .circular).fill(StudioDusk.hairline).frame(width: 26, height: 1).padding(.vertical, 2)
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 8) {
                         ForEach(visible) { item in
-                            LibraryThumb(item: item, library: library, isOpen: item.id == state.selectedVersion?.id, isSelected: false,
+                            // A selection made in the floating library stays visible on the strip.
+                            LibraryThumb(item: item, library: library, isOpen: item.id == state.selectedVersion?.id,
+                                         isSelected: state.librarySelection.isMultiple && state.librarySelection.ids.contains(item.id),
                                          compact: true,
                                          onClick: { withAnimation(StudioDusk.spring(reduceMotion)) { state.open(item) } },
                                          menu: {
@@ -284,9 +287,11 @@ struct ImageStudioSlimLibrary: View {
                     withAnimation(StudioDusk.spring(reduceMotion)) { reader.scrollTo(id) }
                 }
             }
+            }
         }
         .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // With no pictures the strip hugs its two buttons instead of standing as an empty glass column.
+        .frame(maxWidth: .infinity, maxHeight: library.items.isEmpty ? nil : .infinity, alignment: .top)
         .studioPanel()
         .overlay {
             if isDropTargeted {
@@ -298,6 +303,7 @@ struct ImageStudioSlimLibrary: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
             ImageStudioDrop.accept(providers, state: state)
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .onAppear { library.loadIfNeeded() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Biblioteca, \(library.items.count) imagens")
@@ -334,9 +340,9 @@ private struct LibraryThumb<Menu: View>: View {
                 }
                 .overlay(alignment: .topLeading) {
                     if isSelected {
-                        Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(StudioDusk.pearlInk)
-                            .frame(width: 20, height: 20).background(Circle().fill(StudioDusk.accent))
-                            .padding(5)
+                        Image(systemName: "checkmark").font(.system(size: compact ? 7 : 9, weight: .heavy)).foregroundStyle(StudioDusk.pearlInk)
+                            .frame(width: compact ? 15 : 20, height: compact ? 15 : 20).background(Circle().fill(StudioDusk.accent))
+                            .padding(compact ? 3 : 5)
                     }
                 }
                 .shadow(color: lit ? StudioDusk.accent.opacity(0.55) : .black.opacity(isHovering ? 0.45 : 0.22),

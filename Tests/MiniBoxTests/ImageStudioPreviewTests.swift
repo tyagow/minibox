@@ -148,6 +148,8 @@ struct ImageStudioPreviewTests {
 
     enum Scenario: String, CaseIterable {
         case vazia, umaImagem = "uma-imagem", sessenta, versoes, comparar, recorte, gerando, erro, recolhida, selecao
+        /// The full library floating over the canvas, opened from the slim strip (only below 900 pt).
+        case biblioteca = "biblioteca-aberta"
         var mockName: String { self == .recorte || self == .selecao ? "B-estudio-recorte.png" : "A-estudio-biblioteca.png" }
     }
 
@@ -170,7 +172,7 @@ struct ImageStudioPreviewTests {
         defer { for root in roots { try? FileManager.default.removeItem(at: root) } }
         let sizes = [NSSize(width: 1070, height: 910), NSSize(width: 1400, height: 900), NSSize(width: 760, height: 700)]
         for scenario in Scenario.allCases {
-            for size in sizes {
+            for size in sizes where scenario != .biblioteca || size.width < ImageStudioSidebarMetrics.slimBelow {
                 defaults.removeObject(forKey: "minibox.prism.studioSidebarCollapsed")
                 let setup = Self.setup(defaults, store: store)
                 roots.append(setup.root)
@@ -183,6 +185,10 @@ struct ImageStudioPreviewTests {
                 case .sessenta:
                     try Self.fill(setup.library, count: 60)
                     if let item = setup.library.items.dropFirst(4).first { state.open(item) }
+                case .biblioteca:
+                    try Self.fill(setup.library, count: 24)
+                    try Self.openFamily(state)
+                    state.isLibraryPeeking = true
                 case .versoes, .comparar, .recolhida, .gerando, .erro:
                     try Self.fill(setup.library, count: 24)
                     try Self.openFamily(state)

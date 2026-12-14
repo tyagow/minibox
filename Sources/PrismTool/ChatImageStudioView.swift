@@ -273,6 +273,8 @@ public final class ChatImageStudioState {
     /// What the root of a new family is: a capture by default, an import when the user brings a file.
     @ObservationIgnored private var rootOrigin: ImageStudioLibraryItem.Origin = .capture
     @ObservationIgnored public private(set) var lastReceipt: ImageStudioTrashReceipt?
+    /// The full library floating over the canvas in a narrow window, opened from the slim strip. Never saved.
+    public var isLibraryPeeking = false
     /// The library picture being opened. The canvas shows its thumbnail until the full file arrives.
     public private(set) var openingItem: ImageStudioLibraryItem?
     @ObservationIgnored private var openTask: Task<Void, Never>?
@@ -1137,8 +1139,6 @@ struct ChatImageStudioView: View {
     @State private var isRenaming = false
     @State private var renameText = ""
     @State private var liveSidebarWidth: CGFloat?
-    /// The full library floating over the canvas, opened from the slim strip. It never changes the saved choice.
-    @State private var isPeeking = false
     @State private var isDropTargeted = false
     @State private var resizeWidthText = ""
     @FocusState private var promptFocused: Bool
@@ -1166,8 +1166,8 @@ struct ChatImageStudioView: View {
                         .padding(.leading, ImageStudioSidebarMetrics.inset)
                         .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 } else if mode == .slim, let library = state.library {
-                    ImageStudioSlimLibrary(state: state, library: library, isPeeking: isPeeking) {
-                        withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { isPeeking.toggle() }
+                    ImageStudioSlimLibrary(state: state, library: library, isPeeking: state.isLibraryPeeking) {
+                        withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { state.isLibraryPeeking.toggle() }
                     }
                     .frame(width: sidebarWidth)
                     .padding(.vertical, 12)
@@ -1182,13 +1182,13 @@ struct ChatImageStudioView: View {
                 }
             }
             .overlay(alignment: .topLeading) {
-                if mode == .slim, isPeeking, let library = state.library {
+                if mode == .slim, state.isLibraryPeeking, let library = state.library {
                     peek(library, width: min(ImageStudioSidebarMetrics.clamp(state.sidebarWidth), available - column - 48))
                         .padding(.leading, column)
                         .transition(.opacity)
                 }
             }
-            .onChange(of: mode) { _, _ in isPeeking = false }
+            .onChange(of: mode) { _, _ in state.isLibraryPeeking = false }
         }
         .background { if !glassShell { ImageStudioBackdrop() } }
         .preferredColorScheme(.dark)
@@ -1213,10 +1213,10 @@ struct ChatImageStudioView: View {
         ZStack(alignment: .topLeading) {
             Color.black.opacity(0.32)
                 .contentShape(Rectangle())
-                .onTapGesture { withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { isPeeking = false } }
+                .onTapGesture { withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { state.isLibraryPeeking = false } }
                 .accessibilityHidden(true)
             ImageStudioSidebar(state: state, library: library, now: now ?? Date(), onRename: { _ in
-                isPeeking = false
+                state.isLibraryPeeking = false
                 startRename()
             })
             .frame(width: max(ImageStudioSidebarMetrics.minWidth, width))
@@ -1224,7 +1224,7 @@ struct ChatImageStudioView: View {
             .padding(.leading, 8)
             .shadow(color: .black.opacity(0.45), radius: 24, x: 8)
             .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
-            Button("") { withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { isPeeking = false } }
+            Button("") { withAnimation(StudioDusk.spring(reduceMotion, response: 0.32)) { state.isLibraryPeeking = false } }
                 .keyboardShortcut(.cancelAction)
                 .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
         }
