@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import MiniBoxCore
+@testable import TickerTool
 
 /// An invented agent report shaped like the long ones the Radar receives:
 /// a title, the requester's own words, a "what changed" table, proofs, risks and a request.
@@ -59,6 +60,31 @@ struct TheaterReadingTests {
         let huge = MiniBoxTheaterType.make(width: 5_000)
         #expect(huge.title <= 40 && huge.body <= 22)
         #expect(MiniBoxTheaterType.make(width: .nan).body == 17)
+    }
+
+    @Test(arguments: [800.0, 1_000, 1_440, 1_920, 2_560, 3_440])
+    func readingColumnStaysNarrowOnWideScreens(width: Double) {
+        let layout = MiniBoxTheaterType.layout(stage: width, padding: 22, gap: 22, text: 1)
+        #expect(layout.column <= MiniBoxTheaterType.readingColumn)
+        #expect(layout.column > 0)
+        let content = layout.column + (layout.rail.map { $0 + 22 } ?? 0)
+        #expect(content <= min(width, MiniBoxTheaterType.maxStageWidth) - 44)
+        for body in [17.0, 22, 30] {
+            #expect(EvidenceClaimsBlock.readingWidth(body: body) <= MiniBoxTheaterType.readingMeasure)
+        }
+    }
+
+    @Test func theaterOpensAsAWindowNotAFullScreenSlab() {
+        let screens: [(NSRect, NSSize)] = [
+            (NSRect(x: 0, y: 0, width: 3_440, height: 1_415), NSSize(width: 1_320, height: 960)),
+            (NSRect(x: 0, y: 0, width: 1_080, height: 1_895), NSSize(width: 976, height: 960)),
+            (NSRect(x: 0, y: 0, width: 1_440, height: 875), NSSize(width: 1_296, height: 768)),
+        ]
+        for (visible, expected) in screens {
+            let size = TickerTheaterWindowController.openingSize(in: visible)
+            #expect(size == expected)
+            #expect(size.width < visible.width && size.height < visible.height)
+        }
     }
 
     @Test func pinnedProofKeepsAThirdOfATallStage() {

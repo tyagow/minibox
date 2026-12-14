@@ -100,6 +100,19 @@ public struct MiniBoxTheaterType: Equatable, Sendable {
     public let boost: CGFloat
     /// The stage stays centered past this width so lines stay readable.
     public static let maxStageWidth: CGFloat = 1_680
+    /// Longest line of report text, so the eye never travels across a wide screen.
+    public static let readingMeasure: CGFloat = 720
+    /// The reading column: the measure plus the card's own padding.
+    public static let readingColumn: CGFloat = 760
+
+    /// Column widths for the centered stage: the reading column never passes `readingColumn`.
+    public static func layout(stage: CGFloat, padding: CGFloat, gap: CGFloat, text: CGFloat) -> (column: CGFloat, rail: CGFloat?) {
+        let stage = stage.isFinite ? max(0, min(stage, maxStageWidth)) : 0
+        if let split = MiniBoxVisualCanvasView.theaterSplit(width: stage, padding: padding, gap: gap, text: text) {
+            return (min(split.canvas, readingColumn), split.rail)
+        }
+        return (min(max(0, stage - padding * 2), readingColumn), nil)
+    }
 
     public static func make(width: CGFloat) -> Self {
         let w = width.isFinite ? max(0, min(width, maxStageWidth)) : 0
@@ -377,22 +390,23 @@ public struct MiniBoxVisualCanvasView: View {
 
     private var theater: some View {
         let type = theaterType
-        let split = Self.theaterSplit(width: stageWidth, padding: theaterPadding, gap: metrics.space(22), text: metrics.text)
+        let railGap = metrics.space(22)
+        let layout = MiniBoxTheaterType.layout(stage: stageWidth, padding: theaterPadding, gap: railGap, text: metrics.text)
+        let content = layout.column + (layout.rail.map { $0 + railGap } ?? 0)
         return VStack(alignment: .leading, spacing: metrics.space(18)) {
             theaterTopBar(type)
-            if let split {
-                HStack(alignment: .top, spacing: metrics.space(22)) {
-                    ScrollView(.vertical) { stageColumn(width: split.canvas, boost: type.boost).padding(.bottom, metrics.space(8)) }
-                        .frame(width: split.canvas)
+            if let rail = layout.rail {
+                HStack(alignment: .top, spacing: railGap) {
+                    ScrollView(.vertical) { stageColumn(width: layout.column, boost: type.boost).padding(.bottom, metrics.space(8)) }
+                        .frame(width: layout.column)
                     ScrollView(.vertical) { proofRail }
-                        .frame(width: split.rail)
+                        .frame(width: rail)
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             } else {
-                // Narrow or portrait: the reading fills the stage and the proof stays pinned below it.
-                let inner = max(0, stageWidth - theaterPadding * 2)
+                // Narrow or portrait: the reading fills the column and the proof stays pinned below it.
                 VStack(alignment: .leading, spacing: metrics.space(16)) {
-                    ScrollView(.vertical) { stageColumn(width: inner, boost: type.boost).padding(.bottom, metrics.space(8)) }
+                    ScrollView(.vertical) { stageColumn(width: layout.column, boost: type.boost).padding(.bottom, metrics.space(8)) }
                         .frame(maxHeight: .infinity)
                     ScrollView(.vertical) { proofRail }
                         .frame(height: Self.pinnedRailHeight(stage: stageHeight))
@@ -400,8 +414,10 @@ public struct MiniBoxVisualCanvasView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
             }
         }
+        // Headline, lenses and content share one centered column instead of hugging the left edge.
+        .frame(width: content, alignment: .topLeading)
+        .frame(maxHeight: .infinity, alignment: .top)
         .padding(theaterPadding)
-        .frame(maxWidth: MiniBoxTheaterType.maxStageWidth, maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { stageHeight = $0 }
         .background(MiniBoxTheaterGlass.stage)
@@ -583,7 +599,7 @@ public struct MiniBoxVisualCanvasView: View {
                 }
                 .foregroundStyle(token.foregroundColor)
                 Text("relatado \(item.claimed) · calculado \(item.computed) de \(item.expression)")
-                    .font(metrics.font(.mono).weight(.medium)).monospacedDigit()
+                    .font(metrics.font(.callout).weight(.medium)).monospacedDigit()
                     .foregroundStyle(P.ink.color)
                     .fixedSize(horizontal: false, vertical: true)
                 if let line = document.slice(for: item.span) {
@@ -1158,7 +1174,7 @@ struct MagnitudeBarsBlock: View {
         let label = Text(bar.label).font(metrics.font(.callout).weight(.medium))
             .foregroundStyle(bar.isUnknown ? P.muted.color : P.ink.color).lineLimit(2)
         let value = Text(bar.quantity.map(MiniBoxVisualCanvasFormat.display) ?? "")
-            .font(metrics.font(.mono).weight(.semibold)).monospacedDigit()
+            .font(metrics.font(.callout).weight(.semibold)).monospacedDigit()
             .foregroundStyle(P.ink.color).lineLimit(1).fixedSize()
         return Button { ctx.select(bar.span) } label: {
             Group {
@@ -1350,7 +1366,7 @@ struct QuadrantBlock: View {
                     CanvasEpistemicPill(tag: .observed)
                 }
                 Text("\(spec.xAxis) \(MiniBoxVisualCanvasFormat.display(p.x)) · \(spec.yAxis) \(MiniBoxVisualCanvasFormat.display(p.y))")
-                    .font(metrics.font(.mono)).monospacedDigit().foregroundStyle(P.ink.color)
+                    .font(metrics.font(.callout)).monospacedDigit().foregroundStyle(P.ink.color)
                     .fixedSize(horizontal: false, vertical: true)
                 if let line = ctx.document.slice(for: p.x.span) {
                     Text("\(MiniBoxVisualCanvasFormat.reference(p.x.span, in: ctx.document)): “\(MiniBoxPlainText.line(line))”")
@@ -1604,12 +1620,12 @@ struct EvidenceClaimsBlock: View {
             }
             CanvasPillButton(title: "Próxima frase", symbol: "chevron.right", style: .action(.secondary), iconOnly: true) { _ = move(1) }
             Text("\(current + 1)/\(count)")
-                .font(metrics.font(.mono)).monospacedDigit().foregroundStyle(P.muted.color).fixedSize()
+                .font(metrics.font(.callout)).monospacedDigit().foregroundStyle(P.muted.color).fixedSize()
         }
     }
 
-    /// About 80 characters per line at the current reading size.
-    static func readingWidth(body: CGFloat) -> CGFloat { (body * 46).rounded() }
+    /// About 80 characters per line at the current reading size, never past the stage's reading measure.
+    static func readingWidth(body: CGFloat) -> CGFloat { min(MiniBoxTheaterType.readingMeasure, (body * 46).rounded()) }
 
     private func readingList(current: Int) -> some View {
         let body = MiniBoxScaleMetrics.Style.body.rawValue
