@@ -364,7 +364,7 @@ extension TickerRadarRow {
             HStack(spacing: 0) {
                 if filtered {
                     TickerPill(title: "Mostrar", action: rescue)
-                        .miniBoxTooltip("Mostrar esta mensagem na lista")
+                        .help("Mostrar esta mensagem na lista")
                 }
                 TickerCardSourceTools(controller: controller, item: item)
                 MiniBoxBarButton(icon: "archivebox", "Arquivar") { controller.archiveItem(item) }
@@ -554,7 +554,7 @@ extension TickerRadarRow {
         .frame(maxWidth: .infinity, minHeight: metrics.controlHeight(46), alignment: .leading)
         .background(RadarGlass.row)
         .overlay(alignment: .bottom) { Rectangle().fill(palette.divider).frame(height: 0.5) }
-        .miniBoxTooltip(reason)
+        .help(reason)
     }
 
     private var brief: some View {

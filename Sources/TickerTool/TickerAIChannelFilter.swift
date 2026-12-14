@@ -310,7 +310,7 @@ struct TickerAIChannelTabs: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .miniBoxTooltip(help)
+        .help(help)
         .accessibilityLabel(help)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

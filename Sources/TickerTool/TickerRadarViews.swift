@@ -257,7 +257,7 @@ struct TickerRecapView: View {
             .frame(width: metrics.icon(22), height: metrics.controlHeight(26)).contentShape(Rectangle())
             .onHover { inside in hovered = inside ? item.id : hovered == item.id ? nil : hovered }
             .onTapGesture { controller.open(item) }
-            .miniBoxTooltip(help).accessibilityLabel(help).accessibilityAddTraits(.isButton)
+            .help(help).accessibilityLabel(help).accessibilityAddTraits(.isButton)
     }
 }
 
@@ -358,7 +358,7 @@ struct TickerDecisionBar: View {
             Image(systemName: symbol).font(.system(size: metrics.icon(13), weight: .semibold))
                 .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(28)).contentShape(Rectangle())
         }
-        .foregroundStyle(palette.secondaryText).opacity(isOn ? 1 : 0.3).disabled(!isOn).miniBoxTooltip(title).accessibilityLabel(title)
+        .foregroundStyle(palette.secondaryText).opacity(isOn ? 1 : 0.3).disabled(!isOn).help(title).accessibilityLabel(title)
     }
 }
 
