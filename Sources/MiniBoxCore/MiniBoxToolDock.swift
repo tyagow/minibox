@@ -9,10 +9,6 @@ public struct MiniBoxDockItem: Identifiable {
     public let isOn: Bool
     /// One selected item per group. Its highlight glides from icon to icon.
     let isExclusive: Bool
-    var helpText: String {
-        let name = isSuggested ? "Usar \(title)?" : title
-        return hint.isEmpty ? name : "\(name) · \(hint)"
-    }
     let isSuggested: Bool
     let isDisabled: Bool
     let action: () -> Void
@@ -115,14 +111,15 @@ public struct MiniBoxToolDock: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(item.isDisabled).opacity(item.isDisabled ? 0.4 : 1)
-        .miniBoxTooltip(item.helpText, edge: labelEdge)
+        .miniBoxIconLabel(name: item.isSuggested ? "Usar \(item.title)?" : item.title,
+                          shortcut: item.hint, side: labelEdge == .top ? .top : .bottom)
         .onHover { inside in
             if inside {
                 hovered = item.id
                 bounce(item)
             } else if hovered == item.id { hovered = nil }
         }
-        .accessibilityLabel(item.title).accessibilityHint(item.hint)
+        .accessibilityHint(item.hint)
         .accessibilityAddTraits(item.isOn ? .isSelected : [])
     }
 

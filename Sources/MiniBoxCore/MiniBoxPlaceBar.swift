@@ -175,17 +175,14 @@ public struct MiniBoxBarButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .miniBoxTooltip(helpText, side: tooltipSide ?? (tooltipAlignment.vertical == .top ? .top : .bottom))
-        .accessibilityLabel(title).accessibilityAddTraits(isOn ? .isSelected : [])
+        .miniBoxIconLabel(name: title, shortcut: keycap, side: tooltipSide ?? (tooltipAlignment.vertical == .top ? .top : .bottom))
+        .accessibilityHint(help)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .onHover { inside in
             isHovering = inside
             if inside, !reduceMotion { bounces += 1 }
         }
-    }
-
-    var helpText: String {
-        [title, help == title ? "" : help, keycap].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private var side: CGFloat {

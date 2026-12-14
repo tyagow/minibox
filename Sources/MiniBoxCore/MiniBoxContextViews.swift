@@ -64,7 +64,7 @@ public struct MiniBoxContextButton: View {
             Image(systemName: "square.stack.3d.up").frame(width: metrics.controlHeight(24), height: metrics.controlHeight(26))
         }
         .buttonStyle(.plain)
-        .help("Skills & Contexto")
+        .miniBoxIconLabel(name: "Abrir contexto")
         .popover(isPresented: $presenting) {
             MiniBoxContextPanel(inPopover: true)
         }
@@ -112,7 +112,7 @@ public struct MiniBoxContextPanel: View {
             } else {
                 MiniBoxPopoverSection(title: "Biblioteca", trailing: {
                     if vault.scanning { ProgressView().controlSize(.small) }
-                    Button { vault.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("Atualizar arquivos")
+                    Button { vault.refresh() } label: { Image(systemName: "arrow.clockwise") }.miniBoxIconLabel(name: "Atualizar arquivos", side: .bottom)
                     Button("Novo bloco") { editing = .init(title: "", body: "") }
                 }) {
                     TextField("Buscar @skill, contexto ou persona", text: $search)
@@ -131,7 +131,7 @@ public struct MiniBoxContextPanel: View {
                                     Spacer()
                                     Button { vault.setDirectories(vault.directories.filter { $0 != path }) } label: {
                                         Image(systemName: "minus.circle")
-                                    }.buttonStyle(.plain).help("Remover pasta da busca").accessibilityLabel("Remover pasta da busca")
+                                    }.buttonStyle(.plain).miniBoxIconLabel(name: "Remover pasta da busca")
                                 }
                             }
                             Button("Adicionar pasta…") {
@@ -181,12 +181,12 @@ public struct MiniBoxContextPanel: View {
             }
             Button { vault.toggle(entry, pin: true) } label: {
                 Image(systemName: entry.pinned ? "pin.fill" : "pin")
-            }.help(entry.pinned ? "Desafixar" : "Fixar")
+            }.miniBoxIconLabel(name: entry.pinned ? "Desafixar" : "Fixar")
             Button { editing = entry } label: {
                 Image(systemName: entry.path == nil ? "pencil" : "eye")
-            }.help("Ver conteúdo")
+            }.miniBoxIconLabel(name: entry.path == nil ? "Editar" : "Ver conteúdo")
             if entry.path == nil {
-                Button { deleting = entry } label: { Image(systemName: "trash") }.help("Excluir")
+                Button { deleting = entry } label: { Image(systemName: "trash") }.miniBoxIconLabel(name: "Excluir")
             }
         }.buttonStyle(.plain)
     }

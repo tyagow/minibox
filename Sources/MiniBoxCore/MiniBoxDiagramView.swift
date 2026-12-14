@@ -244,7 +244,8 @@ public struct MiniBoxDiagramView: View {
                 .frame(width: metrics.controlHeight(34), height: metrics.controlHeight(30))
                 .background(.white.opacity(0.08), in: Capsule()).contentShape(Capsule())
         }
-        .buttonStyle(.plain).disabled(isDisabled).opacity(isDisabled ? 0.35 : 1).help(title).accessibilityLabel(title)
+        .buttonStyle(.plain).disabled(isDisabled).opacity(isDisabled ? 0.35 : 1)
+            .miniBoxIconLabel(name: title, shortcut: symbol == "chevron.left" ? "←" : "→")
     }
 
     private func copyImage() {

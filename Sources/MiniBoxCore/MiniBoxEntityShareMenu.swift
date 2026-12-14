@@ -85,7 +85,7 @@ public struct MiniAppEntityShareMenu: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize(horizontal: true, vertical: false)
-            .help("Send this \(kind.rawValue) to another MiniBox mini-app")
+            .miniBoxIconLabel(name: "Enviar para outro app")
         }
     }
 }

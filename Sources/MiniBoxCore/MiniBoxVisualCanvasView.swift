@@ -743,7 +743,7 @@ struct CanvasPillButton: View {
                 if !iconOnly {
                     Text(title).font(metrics.font(.callout).weight(.semibold)).lineLimit(1)
                 }
-                if !hint.isEmpty {
+                if !hint.isEmpty && !iconOnly {
                     Text(hint).font(metrics.font(.micro).monospaced()).opacity(0.85)
                 }
             }
@@ -755,8 +755,7 @@ struct CanvasPillButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(hint.isEmpty ? title : "\(title) (\(hint))")
-        .accessibilityLabel(title)
+        .miniBoxIconLabel(name: title, shortcut: hint)
         .onHover { inside in
             if reduceMotion { isHovering = inside } else { withAnimation(MiniBoxTheme.hoverAnimation) { isHovering = inside } }
         }
@@ -1448,7 +1447,7 @@ struct EvidenceClaimsBlock: View {
     private func scrubber(count: Int, current: Int) -> some View {
         let height = metrics.controlHeight(28)
         return HStack(spacing: metrics.space(8)) {
-            CanvasPillButton(title: "Frase anterior", symbol: "chevron.left", style: .action(.secondary), iconOnly: true) { _ = move(-1) }
+            CanvasPillButton(title: "Frase anterior", symbol: "chevron.left", hint: "←", style: .action(.secondary), iconOnly: true) { _ = move(-1) }
             ZStack {
                 Capsule().fill(P.inset.color).frame(height: 4)
                 GeometryReader { geo in
@@ -1489,7 +1488,7 @@ struct EvidenceClaimsBlock: View {
                 @unknown default: break
                 }
             }
-            CanvasPillButton(title: "Próxima frase", symbol: "chevron.right", style: .action(.secondary), iconOnly: true) { _ = move(1) }
+            CanvasPillButton(title: "Próxima frase", symbol: "chevron.right", hint: "→", style: .action(.secondary), iconOnly: true) { _ = move(1) }
             Text("\(current + 1)/\(count)")
                 .font(metrics.font(.mono)).monospacedDigit().foregroundStyle(P.muted.color).fixedSize()
         }
