@@ -427,7 +427,7 @@ public final class TickerAILayerEngine {
             case .failed: return "Falhou"
             case .completed: return "Concluído"
             case .received where interaction.agentReceipt?.declaredByAgent == true: return "IA recebeu"
-            default: return "Aguardando a IA"
+            default: return interaction.deliveredToAgentAt == nil ? "Resposta salva" : "Resposta entregue"
             }
         }
         let text = item.text.uppercased()

@@ -120,6 +120,8 @@ public final class TickerReader {
     private typealias Job = (key: String, item: TickerItem, isRetry: Bool)
     @ObservationIgnored private var queue: [Job] = []
     @ObservationIgnored private let retryDelay: Duration
+    @ObservationIgnored private let timeout: Duration
+    @ObservationIgnored private var digests: [String: (reading: MiniBoxReading?, digest: TickerReportDigest)] = [:]
     @ObservationIgnored private(set) var worker: Task<Void, Never>?
     @ObservationIgnored private let infer: Inference
     /// The real model runs one inference at a time across the app. A test's own `infer` reaches no model,
@@ -137,7 +139,7 @@ public final class TickerReader {
     }
 
     /// Tests pass their own `infer`. Without it, a test run never reaches a model.
-    init(cacheURL: URL? = nil, retryDelay: Duration = .seconds(20), defaults: UserDefaults? = nil, infer: Inference? = nil) {
+    init(cacheURL: URL? = nil, retryDelay: Duration = .seconds(20), timeout: Duration = .seconds(20), defaults: UserDefaults? = nil, infer: Inference? = nil) {
         self.defaults = defaults
         if let data = defaults?.data(forKey: Self.rulesKey) {
             sourceRules = (try? JSONDecoder().decode([String: TickerSourceRule].self, from: data)) ?? [:]
@@ -146,6 +148,7 @@ public final class TickerReader {
             savedTopics = (try? JSONDecoder().decode([TickerSavedTopic].self, from: data)) ?? []
         }
         self.retryDelay = retryDelay
+        self.timeout = timeout
         self.cacheURL = cacheURL
         self.infer = infer ?? TickerReader.localAnswer
         gate = infer == nil ? .shared : TickerLocalInferenceGate()
@@ -169,6 +172,19 @@ public final class TickerReader {
     private static var keys: [UUID: (parts: [String], key: String)] = [:]
 
     func reading(for item: TickerItem) -> MiniBoxReading? { saved.readings[Self.key(item)] }
+    /// Rows and the opened card share one extract per content revision, replaced when inference finishes.
+    func digest(for item: TickerItem) -> TickerReportDigest? {
+        let key = Self.key(item)
+        let reading = saved.readings[key]
+        if let cached = digests[key], cached.reading == reading { return cached.digest }
+        let body = item.reportBody
+        guard !body.isEmpty else { return nil }
+        let digest = TickerReportDigest(body: body, reading: reading)
+        if digests.count >= Self.maxReadings { digests.removeAll() }
+        digests[key] = (reading, digest)
+        return digest
+    }
+
     func isReading(_ item: TickerItem) -> Bool { pending.contains(Self.key(item)) }
     func hasFailed(_ item: TickerItem) -> Bool { failed.contains(Self.key(item)) }
     @ObservationIgnored private var asked: Set<UUID> = []
@@ -308,8 +324,13 @@ public final class TickerReader {
         return clean.count > 48 ? String(clean.prefix(47)) + "…" : clean
     }
 
-    func read(_ item: TickerItem) {
+    func read(_ item: TickerItem, prioritize: Bool = false) {
         let key = Self.key(item)
+        if prioritize, let index = queue.firstIndex(where: { $0.key == key }) {
+            let selected = queue.remove(at: index)
+            queue.append(selected)
+            return
+        }
         guard isLive, saved.readings[key] == nil, pending.insert(key).inserted else { return }
         failed.remove(key)
         enqueue((key, item, false))
@@ -330,7 +351,18 @@ public final class TickerReader {
                 let systemPrompt = MiniBoxReading.instructions(with: self.saved.rules)
                 let evidence = await Task.detached { Self.evidence(job.item) }.value
                 let prompt = "MENSAGEM:\n" + evidence.text
-                let answer = await self.gate.withPermit { await self.infer(systemPrompt, prompt) }
+                let answer = await self.gate.withPermit {
+                    // One deadline covers streaming and any retry on the second private endpoint.
+                    await withTaskGroup(of: String?.self) { group in
+                        group.addTask { [infer = self.infer] in await infer(systemPrompt, prompt) }
+                        group.addTask { [timeout = self.timeout] in
+                            try? await Task.sleep(for: timeout)
+                            return nil
+                        }
+                        defer { group.cancelAll() }
+                        return await group.next() ?? nil
+                    }
+                }
                 let reading = await Task.detached {
                     answer.flatMap { MiniBoxReading.parse($0, source: prompt, isPartial: evidence.isPartial) }
                 }.value
@@ -429,12 +461,12 @@ public final class TickerReader {
             result = try? await MiniBoxAIRunner.shared.complete(
                 profile: preferred, systemPrompt: system, userPrompt: evidence, temperature: 0.2,
                 enableThinking: false,
-                allowCloudFallback: false, privateFallback: route.local, acceptsSplashModel: accepts, onPartial: nil
+                allowCloudFallback: false, privateFallback: route.local, acceptsSplashModel: accepts, onPartial: { _ in }
             )
         } else {
             result = try? await MiniBoxAIRunner.shared.complete(
                 profile: route.local, systemPrompt: system, userPrompt: evidence, temperature: 0.2,
-                disableThinking: true, allowFallback: false, allowCloudFallback: false, acceptsSplashModel: accepts, onPartial: nil
+                disableThinking: true, allowFallback: false, allowCloudFallback: false, acceptsSplashModel: accepts, onPartial: { _ in }
             )
         }
         guard let result else { return nil }

@@ -716,9 +716,9 @@ private struct TickerSurfaceContent: View {
         }.id(item.id)
     }
 
-    @ViewBuilder private func message(_ item: TickerItem) -> some View {
+    @ViewBuilder private func message(_ item: TickerItem, proxy: ScrollViewProxy) -> some View {
         if view == .paths, item.hasPendingInteraction { TickerPathsView(controller: controller, palette: palette, item: item) }
-        else { TickerReadingView(item: item, controller: controller, palette: palette) }
+        else { TickerReadingView(item: item, controller: controller, palette: palette, scrollProxy: proxy) }
     }
 
     private static let talkEnd = "talk"
@@ -730,7 +730,7 @@ private struct TickerSurfaceContent: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: metrics.space(22)) {
-                        message(item)
+                        message(item, proxy: proxy)
                         TickerConversationView(controller: controller, palette: palette, item: item)
                             .padding(.bottom, metrics.space(4)).id(Self.talkEnd)
                     }
@@ -738,15 +738,10 @@ private struct TickerSurfaceContent: View {
                     .padding(inset).frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                // A new reading changes the height above the conversation, so it moves the newest line too.
-                .task(id: "\(controller.talkSize(item))\(reader.reading(for: item)?.sentence ?? "")") {
-                    guard controller.talkSize(item) > 0 else { return }
-                    // The dock and the window change height with the same event. Scroll when both are in place.
-                    for wait in [60, 320] {
-                        try? await Task.sleep(for: .milliseconds(wait))
-                        guard !Task.isCancelled else { return }
-                        proxy.scrollTo(Self.talkEnd, anchor: .bottom)
-                    }
+                // Opening an existing thread starts at the brief. Only new turns scroll to the reply.
+                .onChange(of: controller.talkSize(item)) { previous, current in
+                    guard current > previous else { return }
+                    proxy.scrollTo(Self.talkEnd, anchor: .bottom)
                 }
             }
             // Alone the dock is an elevated band with a lit top edge. On the glass shell it floats on the page,

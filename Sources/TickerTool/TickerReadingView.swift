@@ -9,9 +9,10 @@ struct TickerReadingView: View {
     let item: TickerItem
     let controller: TickerHUDController
     let palette: TickerHUDPalette
+    var scrollProxy: ScrollViewProxy? = nil
     var suppressDetachedLens: FluidLensKind? = nil
     var suppressDecisionSheet: Bool = false
-    /// Modo Livre calm anti-slop mode: renders the compiled `VetoPresentation` first and collapses raw sender prose behind "Original".
+    /// Modo Livre supplies its own header.
     var calmAntiSlop: Bool = false
     var onOriginalExpandedChange: ((Bool) -> Void)? = nil
     /// Compact Modo Livre card with little height: the sentence playhead is hidden so its dots never clip.
@@ -20,7 +21,6 @@ struct TickerReadingView: View {
     @State private var showUnchanged = false
     @State private var segments: [SentencePlayheadSegment] = []
     @State private var proof: SentenceProofAnchor?
-    @State private var showRawSource = false
     @State private var showOriginalMarkdown = false
     @State private var copied = false
     @State private var sceneHistory: VisualSceneReframeHistory?
@@ -31,19 +31,7 @@ struct TickerReadingView: View {
     private var reading: MiniBoxReading? { reader.reading(for: item) }
     private var canAnswer: Bool { item.isAnswerablePendingInteraction }
 
-    private var richBody: String {
-        let title = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let details = item.details?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let full = item.fullContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var parts: [String] = []
-        if !details.isEmpty, details != title, !full.contains(details) {
-            parts.append(details)
-        }
-        if !full.isEmpty, full != title {
-            parts.append(full)
-        }
-        return parts.joined(separator: "\n\n")
-    }
+    private var richBody: String { item.reportBody }
 
     private var original: String {
         [item.text, item.details, item.fullContent].compactMap { $0 }.joined(separator: "\n\n")
@@ -55,7 +43,7 @@ struct TickerReadingView: View {
         let hasChart = v.series != nil && suppressDetachedLens != .chart
         let hasDiagram = v.diagramMermaid != nil && suppressDetachedLens != .diagram
         // Avoid duplicating KPI cards when living visual canvas or VetoPresentation already rendered structured metrics in calm mode.
-        let showMetrics = !v.metrics.isEmpty && suppressDetachedLens != .metrics && !(calmAntiSlop && (shouldShowLivingVisualCanvas || effectivePresentation != nil))
+        let showMetrics = !v.metrics.isEmpty && suppressDetachedLens != .metrics && !(calmAntiSlop && richBody.isEmpty && effectivePresentation != nil)
         let hasExtra = !v.timeline.isEmpty || !v.tags.isEmpty || v.imageURL != nil
         return hasBlocks || hasChart || hasDiagram || showMetrics || hasExtra
     }
@@ -365,10 +353,7 @@ struct TickerReadingView: View {
                 facts: facts.map { .init(name: $0.name, value: $0.value) }
             )
         }
-        guard !richBody.isEmpty else { return nil }
-        let title = controller.engine.cleanLayer1Title(for: item, followsThread: false)
-        let synth = VetoPresentationCompiler.synthesizeDeterministic(title: title, body: richBody, isDecision: canAnswer)
-        return synth.hasStructuredBody ? synth : nil
+        return nil
     }
 
     private var needsDecisionWithoutRemoteActions: Bool {
@@ -414,7 +399,7 @@ struct TickerReadingView: View {
         }
     }
 
-    private var showFullReport: Bool { delta == nil || showUnchanged }
+    private var showFullReport: Bool { showOriginalMarkdown && (delta == nil || showUnchanged) }
 
     @ViewBuilder private var storyHeader: some View {
         let stories = controller.storyController
@@ -442,7 +427,7 @@ struct TickerReadingView: View {
                 }
             }
         }
-        if let delta {
+        if let delta, showOriginalMarkdown {
             VStack(alignment: .leading, spacing: metrics.space(6)) {
                 Button { showUnchanged.toggle() } label: {
                     Label(showUnchanged ? "Só o que mudou" : "O que mudou",
@@ -486,79 +471,50 @@ struct TickerReadingView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.space(calmAntiSlop ? 16 : 14)) {
-            storyHeader
+        VStack(alignment: .leading, spacing: metrics.space(14)) {
             summary
-            if Self.showsSentencePlayhead(segmentCount: segments.count, perspective: perspective,
-                                          showFullReport: showFullReport, isHeightConstrained: isHeightConstrained) {
-                TickerSentencePlayheadView(segments: segments, highlightedProof: proof) { proof = $0 }
-                    .id(TickerReader.key(item))
-                if let proof {
-                    proofStrip(proof)
-                }
-            }
-            if perspective == .sentences, !segments.isEmpty {
-                sentencesLens
-            }
             missingRemote2WayNotice
-            if calmAntiSlop {
-                if canAnswer { missing }
-                decisionSheetSection
-                passiveDecisionSection
-                visualMockSection
-                localPrototypeSection
-                if shouldShowLivingVisualCanvas {
-                    livingVisualCanvasSection
-                } else if item.interaction?.decisionSheet == nil, let presentation = effectivePresentation {
+            if canAnswer { missing }
+            if richBody.isEmpty {
+                if calmAntiSlop, item.interaction?.decisionSheet == nil, let presentation = effectivePresentation {
                     VetoPresentationView(presentation: presentation, palette: palette)
-                }
-                if hasVisualOrReadOnlyBlocks {
-                    TickerDynamicCardView(
-                        item: item,
-                        style: palette.visualStyle,
-                        store: store,
-                        section: .evidenceOnly,
-                        suppressDetachedLens: suppressDetachedLens
-                    )
-                }
-                if hasInputBlocks {
-                    TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
-                }
-                if showFullReport { calmOriginalDisclosure }
-            } else {
-                if richBody.isEmpty, let facts = reading?.facts, !facts.isEmpty {
+                } else if let facts = reading?.facts, !facts.isEmpty {
                     factGrid(facts)
                 }
-                if canAnswer { missing }
-                decisionSheetSection
-                passiveDecisionSection
-                visualMockSection
-                localPrototypeSection
-                if shouldShowLivingVisualCanvas {
-                    livingVisualCanvasSection
+            }
+            if hasInputBlocks {
+                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
+            }
+            reportTools
+            storyHeader
+            if showFullReport {
+                if Self.showsSentencePlayhead(segmentCount: segments.count, perspective: perspective,
+                                              showFullReport: showFullReport, isHeightConstrained: isHeightConstrained) {
+                    TickerSentencePlayheadView(segments: segments, highlightedProof: proof) { proof = $0 }
+                        .id(TickerReader.key(item))
+                    if let proof { proofStrip(proof) }
                 }
-                // Natural top-to-bottom page flow: visual evidence -> Markdown page -> interactive inputs above buttons.
-                if hasVisualOrReadOnlyBlocks {
-                    TickerDynamicCardView(
-                        item: item,
-                        style: palette.visualStyle,
-                        store: store,
-                        section: .evidenceOnly,
-                        suppressDetachedLens: suppressDetachedLens
-                    )
+                if perspective == .sentences, !segments.isEmpty {
+                    sentencesLens
+                } else {
+                    MiniBoxMarkdownView(markdown: richBody, accent: TickerTheme.radar, scrollProxy: scrollProxy)
                 }
-                if showFullReport, !richBody.isEmpty {
-                    renderedBody
-                }
-                if hasInputBlocks {
-                    TickerDynamicCardView(item: item, style: palette.visualStyle, store: store, section: .inputsOnly)
-                }
-                footerTools
+                livingVisualCanvasSection
+            }
+            decisionSheetSection
+            passiveDecisionSection
+            visualMockSection
+            localPrototypeSection
+            if hasVisualOrReadOnlyBlocks {
+                TickerDynamicCardView(item: item, style: palette.visualStyle, store: store,
+                                      section: .evidenceOnly, suppressDetachedLens: suppressDetachedLens)
             }
         }
         .foregroundStyle(palette.primaryText)
         .onChange(of: perspective) { _, lens in applyPerspective(lens) }
         .task(id: TickerReader.key(item)) {
+            reader.read(item, prioritize: true)
+            showOriginalMarkdown = false
             let stories = controller.storyController
             await stories.update(controller.visibleItems)
             guard !Task.isCancelled else { return }
@@ -570,13 +526,23 @@ struct TickerReadingView: View {
                 delta = changes?.hasMaterialChange == true ? changes : nil
                 if controller.state.isUserEditing, controller.state.selectedItemID == item.id { stories.markSeen(story) }
             }
-            segments = SentencePlayheadExtractor.extract(title: item.text, summary: reading?.sentence,
-                                                          details: item.details, fullContent: item.fullContent)
-            reader.read(item)
+            applyPerspective(perspective)
+        }
+        .task(id: showFullReport ? TickerReader.key(item) : nil) {
+            guard showFullReport else { return }
+            let digest = reader.digest(for: item)
+            // The section outline replaces the sentence scrubber for structured documents.
+            let structured = digest?.hasOutline == true || digest?.hasTable == true
+            if !structured {
+                segments = SentencePlayheadExtractor.extract(title: item.text, summary: reading?.sentence,
+                                                              details: item.details, fullContent: item.fullContent)
+            } else {
+                segments = []
+            }
             let key = TickerReader.key(item)
-            if compiledSceneKey != key, !richBody.isEmpty {
-                let title = controller.engine.cleanLayer1Title(for: item, followsThread: false)
-                let initial = VisualSceneCompiler.compileTier0(title: title, body: richBody)
+            // A document table already has its own complete, navigable rendering.
+            if compiledSceneKey != key, !richBody.isEmpty, digest?.hasTable != true {
+                let initial = VisualSceneCompiler.compileTier0(title: headlineText, body: richBody)
                 compiledSceneKey = key
                 sceneHistory = VisualSceneReframeHistory(current: initial)
             }
@@ -610,15 +576,18 @@ struct TickerReadingView: View {
     /// Applies a voice or remembered lens; a lens the card cannot show leaves the automatic view in place.
     private func applyPerspective(_ lens: VisualLensPerspective?) {
         guard let lens else { return }
+        if !richBody.isEmpty, !showOriginalMarkdown {
+            showOriginalMarkdown = true
+            showUnchanged = true
+            onOriginalExpandedChange?(true)
+        }
         switch lens {
-        case .original:
-            if calmAntiSlop {
-                if !richBody.isEmpty, !showOriginalMarkdown {
-                    showOriginalMarkdown = true
-                    onOriginalExpandedChange?(true)
-                }
-            } else {
-                showRawSource = true
+        case .original: showUnchanged = true
+        case .sentences:
+            showUnchanged = true
+            if segments.isEmpty {
+                segments = SentencePlayheadExtractor.extract(title: item.text, summary: reading?.sentence,
+                                                              details: item.details, fullContent: item.fullContent)
             }
         case .diff:
             showUnchanged = false
@@ -704,12 +673,7 @@ struct TickerReadingView: View {
         let isQuestion = item.interaction != nil
         let hasBody = !richBody.isEmpty
         let headline = headlineText
-        let showQuickDigest: Bool = {
-            guard let sentence = reading?.sentence.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !sentence.isEmpty,
-                  sentence.lowercased() != headline.lowercased() else { return false }
-            return isQuestion || richBody.count > 260
-        }()
+        let digest = reader.digest(for: item)
         return VStack(alignment: .leading, spacing: metrics.space(8)) {
             if !calmAntiSlop {
                 HStack(spacing: metrics.space(8)) {
@@ -752,14 +716,9 @@ struct TickerReadingView: View {
                 Spacer(minLength: 0)
                 TickerCardSourceTools(controller: controller, item: item)
             }
-            if showQuickDigest, let reading {
-                // Editorial prose, no rule beside it.
-                Text(reading.sentence)
-                    .font(metrics.font(15, weight: .regular))
-                    .foregroundStyle(palette.secondaryText)
-                    .lineSpacing(metrics.space(3))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+            if let digest { brief(digest, headline: headline) }
+            else if isQuestion, let reading, reading.sentence != headline {
+                Text(reading.sentence).font(metrics.font(15)).foregroundStyle(palette.secondaryText)
             }
             if reader.placement(item) == .filtered {
                 HStack(spacing: metrics.space(8)) {
@@ -809,39 +768,63 @@ struct TickerReadingView: View {
         }
     }
 
-    // MARK: - Rendered Markdown body
-
-    @ViewBuilder private var renderedBody: some View {
-        // One continuous page: no outer card and no stroke. A hairline separates it from visuals or forms above.
+    private func brief(_ digest: TickerReportDigest, headline: String) -> some View {
         VStack(alignment: .leading, spacing: metrics.space(12)) {
-            if hasVisualOrReadOnlyBlocks || hasInputBlocks {
-                Rectangle().fill(palette.line).frame(height: 1)
+            Label(digest.byAI ? "Resumo pela sua IA" : "Resumo automático",
+                  systemImage: digest.byAI ? "sparkles" : "text.alignleft")
+                .font(metrics.font(.callout).weight(.medium))
+                .foregroundStyle(palette.tertiaryText)
+                .help(reading?.isPartial == true ? "Sua IA leu o começo e o fim do relatório." : "Resumo da mensagem")
+            if !digest.sentence.isEmpty, digest.sentence != headline {
+                Text(digest.sentence).font(metrics.font(15)).lineSpacing(metrics.space(2))
+                    .lineLimit(3).textSelection(.enabled)
             }
-            MiniBoxMarkdownView(markdown: richBody, accent: TickerTheme.radar)
-                .padding(.vertical, metrics.space(2))
+            if !digest.metrics.isEmpty {
+                TickerCardActionFlowLayout(spacing: metrics.space(8), lineSpacing: metrics.space(6)) {
+                    ForEach(Array(digest.metrics.enumerated()), id: \.offset) { _, fact in
+                        HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
+                            Text(fact.value).font(metrics.font(17, weight: .semibold)).monospacedDigit()
+                            Text(fact.name).font(metrics.font(.callout)).foregroundStyle(palette.secondaryText)
+                        }
+                        .padding(.horizontal, metrics.space(12)).padding(.vertical, metrics.space(7))
+                        .background(palette.raised, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
+                    }
+                }
+            }
+            Grid(alignment: .topLeading, horizontalSpacing: metrics.space(14), verticalSpacing: metrics.space(8)) {
+                ForEach(Array(digest.points.enumerated()), id: \.offset) { _, point in
+                    GridRow {
+                        Text(point.label.isEmpty ? "•" : point.label)
+                            .font(metrics.font(13, weight: .semibold)).foregroundStyle(palette.secondaryText)
+                        Text(point.text).font(metrics.font(14)).lineLimit(2).textSelection(.enabled)
+                    }
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, metrics.space(4))
     }
 
-    // MARK: - Quiet Anti-Slop Original Disclosure (Modo Livre)
-
-    @ViewBuilder private var calmOriginalDisclosure: some View {
+    @ViewBuilder private var reportTools: some View {
         let text = original
-        let lines = max(1, richBody.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count)
         VStack(alignment: .leading, spacing: metrics.space(10)) {
             HStack(spacing: metrics.space(14)) {
                 if !richBody.isEmpty {
                     Button {
                         showOriginalMarkdown.toggle()
+                        showUnchanged = true
                         onOriginalExpandedChange?(showOriginalMarkdown)
                     } label: {
                         HStack(spacing: metrics.space(5)) {
                             Image(systemName: showOriginalMarkdown ? "chevron.down" : "chevron.right")
                                 .font(.system(size: metrics.icon(10), weight: .semibold))
-                            Text(lines == 1 ? "Original · 1 linha" : "Original · \(lines) linhas")
+                            Text(showOriginalMarkdown ? "Recolher" : "Ler tudo")
                         }
-                        .foregroundStyle(palette.tertiaryText)
+                        .foregroundStyle(palette.primaryText)
+                        .padding(.horizontal, metrics.space(12)).frame(minHeight: metrics.controlHeight(30))
+                        .background(palette.raised, in: Capsule())
                     }
+                    .buttonStyle(.plain)
+                    .help(showOriginalMarkdown ? "Voltar ao resumo" : "Ler a mensagem completa")
                 }
                 Button {
                     NSPasteboard.general.clearContents()
@@ -850,7 +833,7 @@ struct TickerReadingView: View {
                     Label(copied ? "Copiado" : "Copiar", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .foregroundStyle(copied ? MiniBoxTheme.signalGreen : palette.tertiaryText)
                 }
-                if item.interaction == nil && reader.placement(item) == .goodToKnow {
+                if calmAntiSlop, item.interaction == nil && reader.placement(item) == .goodToKnow {
                     Button {
                         let rule = reader.filterSimilar(to: item)
                         ToastHUD.shared.show(
@@ -867,56 +850,6 @@ struct TickerReadingView: View {
                 Spacer(minLength: 0)
             }
             .font(metrics.font(11.5, weight: .medium))
-
-            if showOriginalMarkdown, !richBody.isEmpty {
-                VStack(alignment: .leading, spacing: metrics.space(12)) {
-                    Rectangle().fill(palette.line).frame(height: 1)
-                    MiniBoxMarkdownView(markdown: richBody, accent: TickerTheme.radar)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    // MARK: - Quiet utilities (copy + optional raw source)
-
-    @ViewBuilder private var footerTools: some View {
-        let text = original
-        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
-        VStack(alignment: .leading, spacing: metrics.space(8)) {
-            HStack(spacing: metrics.space(12)) {
-                Button {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(text, forType: .string)
-                } label: {
-                    Label(copied ? "Copiado" : "Copiar", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .foregroundStyle(copied ? MiniBoxTheme.signalGreen : palette.tertiaryText)
-                }
-                .help("Copiar o texto original")
-
-                if !richBody.isEmpty {
-                    Button { showRawSource.toggle() } label: {
-                        HStack(spacing: metrics.space(5)) {
-                            Image(systemName: showRawSource ? "chevron.down" : "chevron.right").imageScale(.small)
-                            Text(lines == 1 ? "Texto bruto" : "Texto bruto (\(lines) linhas)")
-                        }
-                        .foregroundStyle(palette.tertiaryText)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .font(metrics.font(11.5, weight: .medium))
-
-            if showRawSource {
-                Text(verbatim: text)
-                    .font(metrics.font(.mono))
-                    .foregroundStyle(palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(metrics.space(12))
-                    .background(palette.card, in: RoundedRectangle(cornerRadius: metrics.corner(9)))
-            }
         }
     }
 }
