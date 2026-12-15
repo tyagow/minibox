@@ -207,7 +207,7 @@ struct TickerWakePreference: View {
 
     var body: some View {
         Toggle("Chamar esta conversa do T3 ao responder", isOn: Binding(get: { !disabled }, set: { disabled = !$0 }))
-            .toggleStyle(.switch).font(metrics.font(.caption))
+            .toggleStyle(.miniBoxLabeledSwitch).font(metrics.font(.caption))
             .help("Avisa pelo T3 deste Mac quando a IA não estiver ouvindo. Envia só o identificador da resposta. " + origin.link.absoluteString)
     }
 }

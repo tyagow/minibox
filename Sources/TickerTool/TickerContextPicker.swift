@@ -18,6 +18,7 @@ struct TickerContextPicker: View {
                     .background(.mint.opacity(0.12), in: Capsule())
                     .overlay(Capsule().strokeBorder(.mint.opacity(0.28)))
             }
+            .buttonStyle(.plain)
             .foregroundStyle(.mint)
             .popover(isPresented: $picking) { picker.miniBoxPopoverGlass() }
             ForEach(context.sources.filter { $0.id.source != "prism" }) { source in
@@ -48,7 +49,7 @@ struct TickerContextPicker: View {
                 for source in sources { remove(source.id) }
             } label: { Image(systemName: "xmark").font(metrics.iconFont(9, weight: .bold)) }
             .miniBoxIconLabel(name: "Remover \(label)")
-        }.padding(.horizontal, metrics.space(9)).padding(.vertical, metrics.space(5)).background(.secondary.opacity(0.13), in: Capsule())
+        }.buttonStyle(.plain).padding(.horizontal, metrics.space(9)).padding(.vertical, metrics.space(5)).background(.secondary.opacity(0.13), in: Capsule())
     }
 
     private func remove(_ ref: MiniBoxContextReference) {

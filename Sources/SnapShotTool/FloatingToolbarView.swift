@@ -737,7 +737,9 @@ struct SnapShotTickerPreview: View {
                     Text("O Radar está desligado. Ligue nos ajustes.").foregroundStyle(.secondary)
                 }
                 Spacer()
+                // Drawn push buttons: the AppKit ones keep 13 pt whatever the text size (docs/DESIGN_SYSTEM.md §4).
                 Button("Cancelar") { dismiss() }
+                    .buttonStyle(.miniBoxSecondary)
                     .keyboardShortcut(.cancelAction)
                 Button("Enviar") {
                     guard sendStructuredOrPlain() else {
@@ -747,7 +749,8 @@ struct SnapShotTickerPreview: View {
                     dismiss()
                     draft.onSent()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.miniBoxPrimary)
+                .keyboardShortcut(.defaultAction)
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }

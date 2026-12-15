@@ -65,7 +65,8 @@ public struct MiniBoxPopoverShell<Content: View>: View {
         }
         .font(metrics.font(.body))
         .foregroundStyle(.primary)
-        .buttonStyle(.automatic)
+        // A button without its own style is a drawn push button that grows with the text (the AppKit one keeps 13 pt).
+        .buttonStyle(.miniBoxSecondary)
         .background { if let fill { Rectangle().fill(fill) } else { MiniBoxGlassBackdrop(.popover) } }
         .environment(\.miniboxIsGlassShell, true)
         .preferredColorScheme(.dark)

@@ -65,7 +65,8 @@ extension ChatView {
                 }
             }
             .font(metrics.font(.callout))
-            .buttonStyle(.bordered)
+            // Drawn push buttons that grow with the text (the AppKit bordered button keeps 13 pt).
+            .buttonStyle(.miniBoxSecondary)
             .padding(metrics.space(8))
             .frame(maxWidth: .infinity)
             .background(MiniBoxTheme.signalAmber.opacity(0.08))

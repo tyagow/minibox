@@ -545,8 +545,8 @@ struct TickerDock: View {
             .frame(minWidth: metrics.controlHeight(28), minHeight: metrics.controlHeight(28))
             .background(.white.opacity(showModelName ? 0.08 : 0), in: Capsule()).contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        // Drawn label: the system borderless menu drops the capsule and draws the name at 13 pt.
+        .miniBoxDrawnMenu()
         .fixedSize()
         .miniBoxIconLabel(name: info.isCloud ? "Trocar IA na nuvem · \(info.label)" : "Trocar IA · \(info.label)")
     }

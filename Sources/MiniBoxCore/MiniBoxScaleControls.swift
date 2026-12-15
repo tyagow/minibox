@@ -244,7 +244,7 @@ public struct MiniBoxScaleButton: View {
                 Text("Auto-ajustar à janela")
                 Spacer()
                 Toggle("Auto-ajustar à janela", isOn: Binding(get: { store.preference.autoScaleWithWindow },
-                    set: { store.set(autoScaleWithWindow: $0) })).toggleStyle(.switch).labelsHidden()
+                    set: { store.set(autoScaleWithWindow: $0) })).toggleStyle(.miniBoxSwitch)
             }
             MiniBoxPopoverFooter {
                 Button("Restaurar padrão") { store.replace(with: .init()) }

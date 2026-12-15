@@ -221,7 +221,8 @@ struct TickerTheaterStageView: View {
                         .font(metrics.font(.headline))
                         .foregroundStyle(palette.secondaryText)
                     Button("Fechar Teatro", action: onClose)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.miniBoxPrimary)
+                        .keyboardShortcut(.defaultAction)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

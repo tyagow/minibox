@@ -141,6 +141,7 @@ struct TickerSourceEditor: View {
                 changed.keywords = value
                 reader.setRule(changed)
             }))
+            .textFieldStyle(.miniBoxField)
             Text("Pedidos seus, perguntas abertas e itens fixados continuam visíveis.")
                 .font(metrics.font(.caption)).foregroundStyle(RadarGlass.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
