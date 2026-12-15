@@ -585,25 +585,13 @@ struct AudioBriefPlayerHUDView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 3) {
-                            Text(config.languageMode == .auto ? "AUTO · \(languageBadge)" : languageBadge)
-                                .font(metrics.font(9.5, weight: .bold, design: .monospaced))
-                            Image(systemName: "chevron.down")
-                                .font(metrics.font(7, weight: .bold))
-                        }
-                        .foregroundStyle(AudioBriefTheme.accent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(AudioBriefTheme.accent.opacity(0.18))
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(AudioBriefTheme.accent.opacity(0.35), lineWidth: 0.6)
+                        AudioBriefMenuLabel(
+                            title: config.languageMode == .auto ? "AUTO · \(languageBadge)" : languageBadge,
+                            form: .badge,
+                            ink: AudioBriefTheme.accent
                         )
                     }
-                    .menuStyle(.borderlessButton)
+                    .audioBriefMenuStyle()
                     .fixedSize()
                     .disabled(!canPlay)
                     .help("Switch briefing language (Auto / PT-BR / English)")

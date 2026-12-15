@@ -66,31 +66,52 @@ struct AudioBriefVoicePicker: View {
 }
 
 /// The closed state of an Audio Brief menu, drawn like the small system pop-up (fill, padding, ↕ glyph) but with
-/// text that follows the text size, so the engine and voice menus grow with the rest of the player.
+/// text that follows the text size, so the engine, voice and language menus grow with the rest of the player.
+/// One drawn label and one glyph for all three: a `.borderlessButton` menu style adds its own arrow and drops the label's
+/// background, which drew "⌄ AUTO · PT-BR ⌄" with no capsule.
 struct AudioBriefMenuLabel: View {
+    /// `field` fills a column (engine, voice); `badge` is a capsule as wide as its words (the header's language).
+    enum Form { case field, badge }
+
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.isEnabled) private var isEnabled
     let title: String
+    var form: Form = .field
+    var ink: Color = .white
 
     var body: some View {
-        HStack(spacing: 4) {
+        switch form {
+        case .field:
+            content(font: metrics.font(11), glyph: metrics.font(9, weight: .semibold), spacing: 4)
+                .padding(.leading, 9)
+                .padding(.trailing, 7)
+                .frame(height: 20 * metrics.text)
+                .background(
+                    RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.small * metrics.text, style: .continuous)
+                        .fill(Color.white.opacity(0.075))
+                )
+                .contentShape(Rectangle())
+        case .badge:
+            content(font: metrics.font(10, weight: .bold, design: .monospaced), glyph: metrics.font(8, weight: .bold), spacing: 3)
+                .padding(.horizontal, 7)
+                .frame(height: 18 * metrics.text)
+                .background(Capsule(style: .circular).fill(MiniBoxTheme.VetoGlass.smoke))
+                .overlay(Capsule(style: .circular).strokeBorder(MiniBoxTheme.Obsidian.line, lineWidth: 0.7))
+                .contentShape(Capsule(style: .circular))
+        }
+    }
+
+    private func content(font: Font, glyph: Font, spacing: CGFloat) -> some View {
+        HStack(spacing: spacing) {
             Text(title)
-                .font(metrics.font(11))
+                .font(font)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: 0)
+            if form == .field { Spacer(minLength: 0) }
             Image(systemName: "chevron.up.chevron.down")
-                .font(metrics.font(9, weight: .semibold))
+                .font(glyph)
         }
-        .foregroundStyle(.white.opacity(isEnabled ? 0.9 : 0.4))
-        .padding(.leading, 9)
-        .padding(.trailing, 7)
-        .frame(height: 20 * metrics.text)
-        .background(
-            RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.small * metrics.text, style: .continuous)
-                .fill(Color.white.opacity(0.075))
-        )
-        .contentShape(Rectangle())
+        .foregroundStyle(ink.opacity(isEnabled ? (form == .field ? 0.9 : 1) : 0.4))
     }
 }
 
