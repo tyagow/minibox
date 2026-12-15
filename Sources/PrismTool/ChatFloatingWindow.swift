@@ -233,7 +233,9 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
         let current = prompt.isEmpty ? target?.session : nil
         let isWaiting = current.map { $0.turns.isEmpty && !$0.isEphemeral && !$0.hasSource } ?? false
         let session = isWaiting ? current ?? ChatCoordinator.blank() : ChatCoordinator.blank()
-        if !session.hasDraft { configure(session, mode: mode, title: title, folder: workspacePath, usesPi: preferPiFullPower) }
+        if !session.hasDraft {
+            configure(session, mode: mode, title: title, folder: workspacePath, usesPi: preferPiFullPower, keepsFolder: isWaiting)
+        }
         present(session)
         target?.commandFocusTrigger += 1
         if startVoiceListening { target?.voiceStartTrigger += 1 }
@@ -251,14 +253,17 @@ final class ChatFloatingWindow: NSObject, NSWindowDelegate {
                     displayPrompt: displayPrompt ?? parsed.displayPrompt, useWebSearch: mode.usesLiveWebSearch)
     }
 
-    private func configure(_ session: PrismCardSession, mode: PrismChatMode, title: String?, folder: String?, usesPi: Bool) {
+    /// `keepsFolder` is true for the user's own waiting chat: the folder (and its Pi agent) attached there stays unless
+    /// this entry brings its own folder. The voice shortcut and "Chat vazio" took it away before (Tiago, 2026-12-14).
+    private func configure(_ session: PrismCardSession, mode: PrismChatMode, title: String?, folder: String?, usesPi: Bool,
+                           keepsFolder: Bool) {
         session.setChatMode(mode)
         if let title = title?.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             session.setExplicitTitle(title.count > 76 ? title.prefix(74).trimmingCharacters(in: .whitespaces) + "…" : title)
         }
         // Another program without a folder must not inherit the folder or the Pi agent of the last one.
-        if folder != nil || session.workspacePath != nil { session.setWorkspacePath(folder, autoEnableFullPower: !usesPi) }
-        if folder == nil, !usesPi, session.profileOverride?.backend == .piCLI { session.setProfileOverride(nil) }
+        if folder != nil || (!keepsFolder && session.workspacePath != nil) { session.setWorkspacePath(folder, autoEnableFullPower: !usesPi) }
+        if folder == nil, !usesPi, !keepsFolder, session.profileOverride?.backend == .piCLI { session.setProfileOverride(nil) }
         guard usesPi else { return }
         if PrismWorkspaceStore.isPiCLIInstalled() { session.activatePiFullPower() } else {
             // Without Pi the evidence stays on this Mac. Return never sends it to a cloud.
