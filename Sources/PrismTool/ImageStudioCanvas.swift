@@ -31,8 +31,12 @@ struct ImageStudioCanvasLayout: Equatable {
     static func inspectorWidth(text: CGFloat) -> CGFloat {
         (inspectorWidth + 220 * (min(max(text, 1), 1.6) - 1)).rounded()
     }
-    /// Below this canvas width the inspector floats over the picture instead of taking a column.
+    /// From this canvas width the inspector takes its full width beside the tools, the picture and the rail. Narrower,
+    /// it still takes a column (W16Y: it never floats over the picture): the library and an automatic chat step aside, or
+    /// the inspector waits for a wider window.
     static let inspectorColumnMin: CGFloat = 960
+    /// The picture always keeps at least this much width: a narrow window pushes the panels, never the picture away.
+    static let minViewport: CGFloat = 320
 
     static func make(canvas: CGSize, imageAspect: CGFloat?, showsRail: Bool, showsStrip: Bool,
                      showsTools: Bool = false, inspector: CGFloat = 0) -> ImageStudioCanvasLayout {
@@ -60,6 +64,18 @@ struct ImageStudioCanvasLayout: Equatable {
                                        composer: composer, tools: tools, inspector: panel)
     }
 
+    /// Where the picture sits on the canvas at `zoom` (1 = fit) moved by `pan`. It grows past the fitted box into the
+    /// whole viewport; the part that passes the viewport is cut. Canvas coordinates.
+    func picture(zoom: CGFloat, pan: CGSize) -> CGRect {
+        ImageStudioViewport.pictureRect(fit: hero.size, viewport: heroArea.size, zoom: zoom, pan: pan)
+            .offsetBy(dx: heroArea.minX, dy: heroArea.minY)
+    }
+
+    /// The part of the picture that shows: the picture cut to the viewport. Canvas coordinates.
+    func visiblePicture(zoom: CGFloat, pan: CGSize) -> CGRect {
+        picture(zoom: zoom, pan: pan).intersection(heroArea)
+    }
+
     static func fit(_ aspect: CGFloat, in box: CGRect) -> CGRect {
         var width = box.width, height = width / aspect
         if height > box.height { height = box.height; width = height * aspect }
@@ -71,6 +87,197 @@ struct ImageStudioCanvasLayout: Equatable {
 
     static func composerMode(_ width: CGFloat) -> ComposerMode {
         width >= 880 ? .wide : width >= 600 ? .medium : .compact
+    }
+}
+
+// MARK: - Window frame: library, canvas, chat
+
+/// How the conversation shows beside the Estúdio. The user's choice; the width of the window decides what `.auto` means.
+public enum ImageStudioChatDockChoice: String, Sendable {
+    /// A column in a wide window, the slim bar in a narrow one.
+    case auto
+    /// A column at every width: the picture moves over to make room.
+    case expanded
+    /// The slim bar at every width.
+    case collapsed
+}
+
+extension ImageStudioCanvasLayout {
+    /// The conversation's place: nowhere, the slim bar, or a column of the given width. Never over the canvas.
+    enum ChatDock: Equatable {
+        case none
+        case slim
+        case column(CGFloat)
+
+        var width: CGFloat {
+            switch self {
+            case .none: 0
+            case .slim: ImageStudioCanvasLayout.chatSlimWidth
+            case .column(let width): width
+            }
+        }
+    }
+
+    /// The three columns of the Estúdio window, left to right, in window points (top-left). Pure, so it is tested
+    /// without a window: the library, the canvas and the chat sit side by side and never overlap.
+    struct Frame: Equatable {
+        var libraryMode: ImageStudioSidebarMetrics.Mode
+        /// The library's column, with its inset. Nil when hidden.
+        var library: CGRect?
+        var canvas: CGRect
+        var dock: ChatDock
+        /// The chat's column or slim bar. Nil when the chat is closed.
+        var chat: CGRect?
+        /// The inspector's column width inside the canvas; 0 when it does not show.
+        var inspector: CGFloat
+        /// True when the inspector is open but the window has no room for it even after the chat stepped aside.
+        var inspectorBlocked: Bool
+    }
+
+    static let chatSlimWidth: CGFloat = 52
+    static let chatMinWidth: CGFloat = 300
+    static let chatMaxWidth: CGFloat = 560
+    static let chatDefaultWidth: CGFloat = 360
+    /// Below this window width an automatic chat is the slim bar, so the picture keeps the room.
+    static let chatColumnBelow: CGFloat = 900
+    /// The canvas keeps at least this much width beside an automatic chat column, and `expandedCanvasMin` beside one the
+    /// user expanded on purpose.
+    static let chatCanvasMin: CGFloat = 560
+    /// The tools, the rail and their margins (160 pt) plus the picture's minimum.
+    static let expandedCanvasMin: CGFloat = 2 * (margin + railWidth + gap) + minViewport
+    /// The narrowest chat column, in a window that has no more room for it.
+    static let chatFloor: CGFloat = 220
+
+    /// The stored chat width kept between its limits and the room the window leaves.
+    static func clampChat(_ width: CGFloat, window: CGFloat, canvasMin: CGFloat = chatCanvasMin) -> CGFloat {
+        let value = width.isFinite && width > 0 ? width : chatDefaultWidth
+        let room = window - canvasMin
+        let upper = max(chatFloor, min(chatMaxWidth, room))
+        return min(upper, max(min(chatMinWidth, upper), value)).rounded(.down)
+    }
+
+    static func dock(window: CGFloat, hasChat: Bool, isOpen: Bool, choice: ImageStudioChatDockChoice, width: CGFloat) -> ChatDock {
+        guard hasChat, isOpen else { return .none }
+        switch choice {
+        case .collapsed: return .slim
+        case .expanded: return .column(clampChat(width, window: window, canvasMin: expandedCanvasMin))
+        case .auto: return window >= chatColumnBelow ? .column(clampChat(width, window: window)) : .slim
+        }
+    }
+
+    /// The room the picture has in a canvas of `width` with the tools and the rail beside it.
+    static func viewportWidth(canvas width: CGFloat, hasPicture: Bool, inspector: CGFloat) -> CGFloat {
+        let side = hasPicture ? 2 * (railWidth + gap) : 0
+        return width - 2 * margin - side - (inspector > 0 ? inspector + gap : 0)
+    }
+
+    static func frame(size: CGSize, hasLibrary: Bool, libraryCollapsed: Bool, libraryWidth: CGFloat,
+                      hasChat: Bool, chatOpen: Bool, chatChoice: ImageStudioChatDockChoice, chatWidth: CGFloat,
+                      hasPicture: Bool, inspectorOpen: Bool, inspectorWidth wanted: CGFloat) -> Frame {
+        let width = max(1, size.width), height = max(1, size.height)
+        func build(_ dock: ChatDock, slimLibrary: Bool = false) -> (Frame, needsRoom: Bool) {
+            let available = width - dock.width
+            let isColumn = if case .column = dock { true } else { false }
+            var mode = ImageStudioSidebarMetrics.mode(available: available, collapsed: libraryCollapsed, hasLibrary: hasLibrary,
+                                                      drawerOpen: isColumn)
+            if slimLibrary, mode == .full { mode = .slim }
+            let libraryColumn: CGFloat = switch mode {
+            case .full: ImageStudioSidebarMetrics.clamp(libraryWidth, available: available) + ImageStudioSidebarMetrics.inset
+            case .slim: ImageStudioSidebarMetrics.slimWidth + ImageStudioSidebarMetrics.inset
+            case .hidden: 0
+            }
+            let canvasWidth = max(1, available - libraryColumn)
+            var inspector: CGFloat = 0, blocked = false, needsRoom = false
+            if hasPicture, inspectorOpen, wanted > 0 {
+                let room = viewportWidth(canvas: canvasWidth, hasPicture: true, inspector: 0) - gap - minViewport
+                // Never narrower than its width: the inspector's width keeps whole words at every text size.
+                if room >= wanted {
+                    inspector = wanted
+                } else {
+                    needsRoom = true
+                    blocked = true
+                }
+            }
+            let frame = Frame(libraryMode: mode,
+                              library: libraryColumn > 0 ? CGRect(x: 0, y: 0, width: libraryColumn, height: height) : nil,
+                              canvas: CGRect(x: libraryColumn, y: 0, width: canvasWidth, height: height),
+                              dock: dock,
+                              chat: dock == .none ? nil : CGRect(x: libraryColumn + canvasWidth, y: 0, width: dock.width, height: height),
+                              inspector: inspector, inspectorBlocked: blocked)
+            return (frame, needsRoom)
+        }
+        let dock = Self.dock(window: width, hasChat: hasChat, isOpen: chatOpen, choice: chatChoice, width: chatWidth)
+        // The inspector the user opened wins over what the width chose on its own: first the full library becomes its
+        // slim strip, then an automatic chat column folds to its slim bar.
+        var best = build(dock)
+        if best.needsRoom, best.0.libraryMode == .full {
+            let next = build(dock, slimLibrary: true)
+            if next.0.inspector >= best.0.inspector { best = next }
+        }
+        if best.needsRoom, chatChoice == .auto, case .column = dock {
+            for next in [build(.slim), build(.slim, slimLibrary: true)] where next.0.inspector > best.0.inspector
+                || (next.0.inspector == best.0.inspector && !next.needsRoom && best.needsRoom) {
+                best = next
+                if !next.needsRoom { break }
+            }
+        }
+        return best.0
+    }
+}
+
+// MARK: - Viewport: zoom and pan
+
+/// The picture in its viewport (all the free room of the canvas, not the fitted box). Zoom 1 is fit: the largest size
+/// that shows the whole picture. The picture's middle sits at the viewport's middle moved by `pan`. Pure and top-left,
+/// in viewport points.
+enum ImageStudioViewport {
+    static let minZoom: CGFloat = 0.25
+    static let maxZoom: CGFloat = 8
+
+    static func clampZoom(_ zoom: CGFloat) -> CGFloat {
+        guard zoom.isFinite else { return 1 }
+        return min(maxZoom, max(minZoom, zoom))
+    }
+
+    static func pictureRect(fit: CGSize, viewport: CGSize, zoom: CGFloat, pan: CGSize) -> CGRect {
+        let width = fit.width * zoom, height = fit.height * zoom
+        return CGRect(x: viewport.width / 2 + pan.width - width / 2, y: viewport.height / 2 + pan.height - height / 2,
+                      width: width, height: height)
+    }
+
+    /// How far the picture may move: while it is larger than the viewport no edge comes inside; smaller, it stays centered.
+    static func clampPan(_ pan: CGSize, fit: CGSize, viewport: CGSize, zoom: CGFloat) -> CGSize {
+        let maxX = max(0, (fit.width * zoom - viewport.width) / 2), maxY = max(0, (fit.height * zoom - viewport.height) / 2)
+        return CGSize(width: min(maxX, max(-maxX, pan.width.isFinite ? pan.width : 0)),
+                      height: min(maxY, max(-maxY, pan.height.isFinite ? pan.height : 0)))
+    }
+
+    /// True when the picture passes the viewport on some side, so a scroll or a drag moves it.
+    static func canPan(fit: CGSize, viewport: CGSize, zoom: CGFloat) -> Bool {
+        fit.width * zoom > viewport.width + 0.5 || fit.height * zoom > viewport.height + 0.5
+    }
+
+    /// Changes the zoom while the picture point under `anchor` (viewport points) stays under it, then keeps the pan valid.
+    static func zoom(to newZoom: CGFloat, from oldZoom: CGFloat, pan: CGSize, anchor: CGPoint,
+                     fit: CGSize, viewport: CGSize) -> (zoom: CGFloat, pan: CGSize) {
+        let zoom = clampZoom(newZoom)
+        let ratio = zoom / max(0.0001, oldZoom)
+        let center = CGPoint(x: viewport.width / 2 + pan.width, y: viewport.height / 2 + pan.height)
+        let moved = CGPoint(x: anchor.x - (anchor.x - center.x) * ratio, y: anchor.y - (anchor.y - center.y) * ratio)
+        let raw = CGSize(width: moved.x - viewport.width / 2, height: moved.y - viewport.height / 2)
+        return (zoom, clampPan(raw, fit: fit, viewport: viewport, zoom: zoom))
+    }
+
+    /// The zoom at which one pixel of the picture is one point on screen ("tamanho real").
+    static func actualSize(pixels: CGSize, fit: CGSize) -> CGFloat {
+        guard fit.width > 0, pixels.width > 0 else { return 1 }
+        return clampZoom(pixels.width / fit.width)
+    }
+
+    /// Double click: from fit to the real size (or 200% for a picture smaller than the viewport), from anything else to fit.
+    static func toggled(_ zoom: CGFloat, actual: CGFloat) -> CGFloat {
+        guard abs(zoom - 1) < 0.01 else { return 1 }
+        return actual > 1.1 ? actual : 2
     }
 }
 
@@ -105,49 +312,82 @@ enum StudioImageCache {
 
 // MARK: - Hero
 
-/// The picture: zoom and pan, the before/after curtain or side by side, the selection, the mask brush and the crop,
-/// in a rounded glass frame.
+/// The picture in its viewport: zoom and pan, the before/after curtain or side by side, the selection, the mask brush
+/// and the crop, in a rounded glass frame around the part that shows. The viewport is all the free room of the canvas,
+/// so a zoomed picture grows past its fitted box until it fills the viewport, then pans (W16Y).
 struct ImageStudioHeroView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var state: ChatImageStudioState
     let version: ImageStudioVersion
-    let size: CGSize
+    /// All the free room of the canvas for the picture.
+    let viewport: CGSize
+    /// The picture at fit (zoom 1), centered in the viewport.
+    let fit: CGSize
+
+    /// Side by side and the crop show the whole picture: they ignore the zoom.
+    private var showsWhole: Bool { state.cropRect != nil || (state.pro.isSideBySide && state.compareVersion != nil) }
 
     var body: some View {
         let image = StudioImageCache.image(version)
-        let shown = CGSize(width: size.width * state.zoom, height: size.height * state.zoom)
-        let shape = RoundedRectangle(cornerRadius: StudioDusk.cardRadius + 2, style: .continuous)
-        ZStack {
-            if state.pro.isSideBySide, state.cropRect == nil, let before = state.compareVersion {
-                sideBySide(before: before, after: version)
-                    .transition(.opacity)
-            } else {
-                ImageStudioStage(state: state, image: image, size: shown, frame: size)
-                    .offset(state.pro.pan)
-                    .frame(width: size.width, height: size.height)
-                    .id(version.id)
-                    .transition(.opacity)
+        let zoom = showsWhole ? 1 : state.zoom
+        let pan = showsWhole ? .zero : state.pro.pan
+        let picture = ImageStudioViewport.pictureRect(fit: fit, viewport: viewport, zoom: zoom, pan: pan)
+        let bounds = CGRect(origin: .zero, size: viewport)
+        let visible = picture.intersection(bounds).isNull ? CGRect(x: viewport.width / 2, y: viewport.height / 2, width: 0, height: 0)
+            : picture.intersection(bounds)
+        let radius = StudioDusk.cardRadius + 2
+        let frameShape = StudioFrameShape(rect: visible, radius: radius)
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                if state.pro.isSideBySide, state.cropRect == nil, let before = state.compareVersion {
+                    sideBySide(before: before, after: version, size: picture.size)
+                        .offset(x: picture.minX, y: picture.minY)
+                        .transition(.opacity)
+                } else {
+                    ImageStudioStage(state: state, image: image, size: picture.size, fit: fit, viewport: viewport,
+                                     visible: visible.offsetBy(dx: -picture.minX, dy: -picture.minY))
+                        .offset(x: picture.minX, y: picture.minY)
+                        .id(version.id)
+                        .transition(.opacity)
+                }
+                if state.cropRect != nil {
+                    ImageStudioCropOverlay(state: state, size: picture.size,
+                                           imagePixels: ChatImageStudioState.pixelSize(of: version.imageData) ?? picture.size)
+                        .offset(x: picture.minX, y: picture.minY)
+                        .transition(.opacity)
+                }
             }
-            if state.cropRect != nil {
-                ImageStudioCropOverlay(state: state, size: size,
-                                       imagePixels: ChatImageStudioState.pixelSize(of: version.imageData) ?? size)
-                    .transition(.opacity)
-            }
+            .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
+            .background(frameShape.fill(Color.black.opacity(0.25)).shadow(color: .black.opacity(0.5), radius: 30, y: 16))
+            .clipShape(frameShape)
+            .overlay(frameShape.stroke(StudioDusk.rim, lineWidth: 0.75))
+            if state.cropRect == nil { compareTags.frame(width: visible.width).offset(x: visible.minX, y: visible.minY) }
         }
-        .frame(width: size.width, height: size.height)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(StudioDusk.rim, lineWidth: 0.75))
-        .background(shape.fill(Color.black.opacity(0.25)).shadow(color: .black.opacity(0.5), radius: 30, y: 16))
-        .overlay(alignment: .topLeading) { if state.cropRect == nil { compareTags } }
+        .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
         .background {
             ImageStudioKeyCatcher(onCommand: { state.perform($0) }, onScroll: { delta in
-                guard state.zoom > 1 else { return false }
-                state.panBy(delta, frame: size)
+                guard !showsWhole, ImageStudioViewport.canPan(fit: fit, viewport: viewport, zoom: state.zoom) else { return false }
+                state.panBy(delta, fit: fit, viewport: viewport)
+                return true
+            }, onZoom: { factor, anchor in
+                guard !showsWhole else { return false }
+                state.zoom(by: factor, at: anchor, fit: fit, viewport: viewport)
+                return true
+            }, onDoubleClick: { point in
+                guard !showsWhole, state.pro.tool == .select, !state.isComparingBeforeAfter,
+                      bounds.contains(point) else { return false }
+                withAnimation(StudioDusk.motion(reduceMotion)) {
+                    state.toggleZoom(at: point, fit: fit, viewport: viewport,
+                                     pixels: ChatImageStudioState.pixelSize(of: version.imageData) ?? fit)
+                }
                 return true
             })
         }
         .onChange(of: state.zoom) { _, zoom in
-            state.pro.pan = ChatImageStudioState.clampPan(state.pro.pan, frame: size, zoom: zoom)
+            state.pro.pan = ImageStudioViewport.clampPan(state.pro.pan, fit: fit, viewport: viewport, zoom: zoom)
+        }
+        .onChange(of: viewport) { _, viewport in
+            state.pro.pan = ImageStudioViewport.clampPan(state.pro.pan, fit: fit, viewport: viewport, zoom: state.zoom)
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.24), value: version.id)
         .animation(StudioDusk.motion(reduceMotion), value: state.cropRect != nil)
@@ -155,7 +395,7 @@ struct ImageStudioHeroView: View {
     }
 
     /// A and B next to each other, each fitted in its half, with its name on top.
-    private func sideBySide(before: ImageStudioVersion, after: ImageStudioVersion) -> some View {
+    private func sideBySide(before: ImageStudioVersion, after: ImageStudioVersion, size: CGSize) -> some View {
         HStack(spacing: 2) {
             ForEach([before, after], id: \.id) { side in
                 ZStack {
@@ -197,14 +437,33 @@ struct ImageStudioHeroView: View {
     }
 }
 
+/// The rounded frame around the part of the picture that shows. It animates its rectangle, so a zoom grows the frame
+/// smoothly from the fitted box to the whole viewport.
+struct StudioFrameShape: Shape {
+    var rect: CGRect
+    var radius: CGFloat
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(AnimatablePair(rect.minX, rect.minY), AnimatablePair(rect.width, rect.height)) }
+        set { rect = CGRect(x: newValue.first.first, y: newValue.first.second, width: newValue.second.first, height: newValue.second.second) }
+    }
+
+    func path(in _: CGRect) -> Path {
+        Path(roundedRect: rect, cornerRadius: min(radius, rect.width / 2, rect.height / 2), style: .continuous)
+    }
+}
+
 /// The picture at its shown size: the layer mix or the adjusted preview, the selection, the curtain and the mask brush.
 /// Points go to the state in 0...1 image space. One gesture layer does what the tool says.
 struct ImageStudioStage: View {
     @Bindable var state: ChatImageStudioState
     let image: NSImage?
     let size: CGSize
-    /// The frame of the hero, for panning.
-    var frame: CGSize = .zero
+    /// The picture at fit and its viewport, for panning.
+    var fit: CGSize = .zero
+    var viewport: CGSize = .zero
+    /// The part of the picture that shows, in the picture's own points: the curtain's handle stays in it.
+    var visible: CGRect? = nil
     @State private var isDraggingStroke = false
     @State private var panStart: CGSize?
 
@@ -272,7 +531,7 @@ struct ImageStudioStage: View {
     private var cursor: NSCursor {
         if state.pro.isSpacePanning { return panStart == nil ? .openHand : .closedHand }
         switch state.pro.tool {
-        case .select: return state.zoom > 1 ? .openHand : .arrow
+        case .select: return ImageStudioViewport.canPan(fit: fit, viewport: viewport, zoom: state.zoom) ? .openHand : .arrow
         case .magic, .lasso, .brush, .erase: return .crosshair
         case .crop: return .arrow
         }
@@ -291,9 +550,9 @@ struct ImageStudioStage: View {
         if state.pro.isSpacePanning || state.pro.tool == .select {
             let start = panStart ?? state.pro.pan
             panStart = start
-            state.pro.pan = ChatImageStudioState.clampPan(CGSize(width: start.width + value.translation.width,
-                                                                 height: start.height + value.translation.height),
-                                                          frame: frame, zoom: state.zoom)
+            state.pro.pan = ImageStudioViewport.clampPan(CGSize(width: start.width + value.translation.width,
+                                                                height: start.height + value.translation.height),
+                                                         fit: fit, viewport: viewport, zoom: state.zoom)
             return
         }
         switch state.pro.tool {
@@ -333,6 +592,9 @@ struct ImageStudioStage: View {
 
     private func curtain(before: NSImage) -> some View {
         let x = size.width * state.splitPosition
+        // The handle stays in the part that shows, so a zoomed picture never hides it.
+        let shown = visible ?? CGRect(origin: .zero, size: size)
+        let handleX = min(max(x, shown.minX + 17), max(shown.minX + 17, shown.maxX - 17))
         return ZStack(alignment: .topLeading) {
             Image(nsImage: before).resizable().interpolation(.high)
                 .frame(width: size.width, height: size.height)
@@ -345,7 +607,7 @@ struct ImageStudioStage: View {
                 .overlay(Image(systemName: "arrow.left.and.right").font(.system(size: 11, weight: .bold)).foregroundStyle(StudioDusk.ink))
                 .frame(width: 34, height: 34)
                 .shadow(color: .black.opacity(0.45), radius: 8)
-                .offset(x: x - 17, y: size.height / 2 - 17)
+                .offset(x: handleX - 17, y: shown.midY - 17)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .contentShape(Rectangle())
