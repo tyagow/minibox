@@ -17,6 +17,12 @@ Formato de cada entrada: `### O que mudou` com itens `- `, e `### Como testar` c
 
 ### O que mudou
 
+### Como testar
+
+## Build 496 · 15/12/2026 11:55
+
+### O que mudou
+
 - Chat em janela estreita com texto grande: nada mais fica cortado na direita. A sua pergunta, a imagem com o botão de expandir e a caixa de mensagem cabem na coluna.
 - A caixa de mensagem passa os ícones que não cabem para uma segunda linha, em vez de empurrar a janela.
 - A barra da página (Preview, Código, zoom) também quebra em duas linhas, e o botão de expandir fica sempre à vista, no canto.
