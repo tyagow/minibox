@@ -31,6 +31,10 @@ public enum ImageStudioKeyCommand: Equatable, Sendable {
 struct ImageStudioKeyCatcher: NSViewRepresentable {
     let onCommand: @MainActor (ImageStudioKeyCommand) -> Bool
     let onScroll: @MainActor (CGSize) -> Bool
+    /// A pinch or a ⌘-scroll over the view: the zoom factor and the point under the pointer (top-left, view points).
+    var onZoom: @MainActor (CGFloat, CGPoint) -> Bool = { _, _ in false }
+    /// A double click over the view, at its point (top-left, view points).
+    var onDoubleClick: @MainActor (CGPoint) -> Bool = { _ in false }
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -41,6 +45,8 @@ struct ImageStudioKeyCatcher: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.onCommand = onCommand
         context.coordinator.onScroll = onScroll
+        context.coordinator.onZoom = onZoom
+        context.coordinator.onDoubleClick = onDoubleClick
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) { coordinator.detach() }
@@ -50,6 +56,8 @@ struct ImageStudioKeyCatcher: NSViewRepresentable {
     @MainActor final class Coordinator {
         var onCommand: @MainActor (ImageStudioKeyCommand) -> Bool
         var onScroll: @MainActor (CGSize) -> Bool
+        var onZoom: @MainActor (CGFloat, CGPoint) -> Bool = { _, _ in false }
+        var onDoubleClick: @MainActor (CGPoint) -> Bool = { _ in false }
         private weak var view: NSView?
         private var monitor: Any?
 
@@ -60,7 +68,7 @@ struct ImageStudioKeyCatcher: NSViewRepresentable {
 
         func attach(to view: NSView) {
             self.view = view
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .scrollWheel]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .scrollWheel, .magnify, .leftMouseDown]) { [weak self] event in
                 MainActor.assumeIsolated { self?.handle(event) ?? false } ? nil : event
             }
         }
@@ -70,12 +78,34 @@ struct ImageStudioKeyCatcher: NSViewRepresentable {
             monitor = nil
         }
 
+        /// The event's point in the view, top-left, or nil when it is outside the view.
+        private func point(_ event: NSEvent, in view: NSView) -> CGPoint? {
+            let local = view.convert(event.locationInWindow, from: nil)
+            guard view.bounds.contains(local) else { return nil }
+            return CGPoint(x: local.x, y: view.isFlipped ? local.y : view.bounds.height - local.y)
+        }
+
         private func handle(_ event: NSEvent) -> Bool {
             guard let view, let window = view.window, event.window === window else { return false }
-            if event.type == .scrollWheel {
-                let point = view.convert(event.locationInWindow, from: nil)
-                guard view.bounds.contains(point), !event.modifierFlags.contains(.command) else { return false }
+            switch event.type {
+            case .scrollWheel:
+                guard let point = point(event, in: view) else { return false }
+                if event.modifierFlags.contains(.command) {
+                    let factor = MiniBoxVisualZoomMath.scrollMagnification(deltaY: event.scrollingDeltaY,
+                                                                           precise: event.hasPreciseScrollingDeltas)
+                    return onZoom(factor, point)
+                }
                 return onScroll(CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
+            case .magnify:
+                guard let point = point(event, in: view) else { return false }
+                return onZoom(1 + event.magnification, point)
+            case .leftMouseDown:
+                // The click itself goes on to the picture; the second one of a pair also toggles the zoom.
+                guard event.clickCount == 2, let point = point(event, in: view) else { return false }
+                _ = onDoubleClick(point)
+                return false
+            default:
+                break
             }
             // A field or a text view with focus keeps its keys.
             if window.firstResponder is NSText || window.firstResponder is NSTextView { return false }
@@ -134,15 +164,30 @@ extension ChatImageStudioState {
         return true
     }
 
-    /// Moves the zoomed picture, kept so an edge never leaves its frame.
-    public func panBy(_ delta: CGSize, frame: CGSize) {
-        pro.pan = Self.clampPan(CGSize(width: pro.pan.width + delta.width, height: pro.pan.height + delta.height), frame: frame, zoom: zoom)
+    /// Moves the zoomed picture, kept so an edge never comes inside the viewport.
+    public func panBy(_ delta: CGSize, fit: CGSize, viewport: CGSize) {
+        pro.pan = ImageStudioViewport.clampPan(CGSize(width: pro.pan.width + delta.width, height: pro.pan.height + delta.height),
+                                               fit: fit, viewport: viewport, zoom: zoom)
     }
 
-    nonisolated static func clampPan(_ pan: CGSize, frame: CGSize, zoom: CGFloat) -> CGSize {
-        let maxX = max(0, (frame.width * zoom - frame.width) / 2), maxY = max(0, (frame.height * zoom - frame.height) / 2)
-        return CGSize(width: min(maxX, max(-maxX, pan.width.isFinite ? pan.width : 0)),
-                      height: min(maxY, max(-maxY, pan.height.isFinite ? pan.height : 0)))
+    /// A pinch step: the zoom grows by `factor` and the point under `anchor` stays under the pointer.
+    public func zoom(by factor: CGFloat, at anchor: CGPoint, fit: CGSize, viewport: CGSize) {
+        guard factor.isFinite, factor > 0 else { return }
+        let next = ImageStudioViewport.zoom(to: zoom * factor, from: zoom, pan: pro.pan, anchor: anchor, fit: fit, viewport: viewport)
+        pro.pan = next.pan
+        zoom = next.zoom
+    }
+
+    /// Double click: fit ↔ real size, at the point clicked.
+    public func toggleZoom(at anchor: CGPoint, fit: CGSize, viewport: CGSize, pixels: CGSize) {
+        let target = ImageStudioViewport.toggled(zoom, actual: ImageStudioViewport.actualSize(pixels: pixels, fit: fit))
+        if target == 1 {
+            zoomToFit()
+            return
+        }
+        let next = ImageStudioViewport.zoom(to: target, from: zoom, pan: pro.pan, anchor: anchor, fit: fit, viewport: viewport)
+        pro.pan = next.pan
+        zoom = next.zoom
     }
 }
 

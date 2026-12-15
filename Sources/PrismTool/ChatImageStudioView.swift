@@ -190,6 +190,7 @@ public final class ChatImageStudioState {
     public static let resolutionDefaultsKey = MiniBoxImageProviderStore.resolutionDefaultsKey
     public static let sidebarWidthKey = "minibox.prism.studioSidebarWidth"
     public static let sidebarCollapsedKey = "minibox.prism.studioSidebarCollapsed"
+    public static let chatDockWidthKey = "minibox.prism.studioChatWidth"
     public static let exportFormatKey = "minibox.prism.studioExportFormat"
     public static let exportScaleKey = "minibox.prism.studioExportScale"
 
@@ -236,8 +237,19 @@ public final class ChatImageStudioState {
     // Direction
     public var lens: ImageStudioLens = .auto
     public var light: ImageStudioLight = .natural
-    /// The glass drawer on the right with the conversation and its live HTML.
+    /// The conversation's column on the right (W16Y: it pushes the picture, never covers it).
     public var isChatDrawerOpen = false
+    /// Column or slim bar: the user's choice. `.auto` lets the width decide. Never saved: a new Estúdio starts on auto.
+    public var chatDock: ImageStudioChatDockChoice = .auto
+    /// The stored width of the chat column. The layout clamps it to the window.
+    public var chatDockWidth: CGFloat {
+        didSet {
+            let clamped = min(ImageStudioCanvasLayout.chatMaxWidth, max(ImageStudioCanvasLayout.chatMinWidth,
+                                                                        chatDockWidth.isFinite ? chatDockWidth : ImageStudioCanvasLayout.chatDefaultWidth)).rounded()
+            if clamped != chatDockWidth { chatDockWidth = clamped }
+            if oldValue != clamped { defaults.set(Double(clamped), forKey: Self.chatDockWidthKey) }
+        }
+    }
     public var prompt = ""
     public internal(set) var isGenerating = false
     public internal(set) var progressMessage: String?
@@ -316,6 +328,9 @@ public final class ChatImageStudioState {
         isSidebarCollapsed = defaults.bool(forKey: Self.sidebarCollapsedKey)
         let width = defaults.double(forKey: Self.sidebarWidthKey)
         sidebarWidth = ImageStudioSidebarMetrics.clamp(width > 0 ? CGFloat(width) : ImageStudioSidebarMetrics.defaultWidth)
+        let chatWidth = defaults.double(forKey: Self.chatDockWidthKey)
+        chatDockWidth = chatWidth > 0 ? min(ImageStudioCanvasLayout.chatMaxWidth, max(ImageStudioCanvasLayout.chatMinWidth, CGFloat(chatWidth)))
+            : ImageStudioCanvasLayout.chatDefaultWidth
         exportFormat = defaults.string(forKey: Self.exportFormatKey).flatMap(ImageStudioExportFormat.init(rawValue:)) ?? .png
         exportScale = defaults.string(forKey: Self.exportScaleKey).flatMap(ImageStudioExportScale.init(rawValue:)) ?? .original
     }
@@ -732,9 +747,25 @@ public final class ChatImageStudioState {
 
     // MARK: Zoom
 
-    public func zoomIn() { zoom = min(8, (zoom * 1.25 * 100).rounded() / 100) }
-    public func zoomOut() { zoom = max(0.25, (zoom / 1.25 * 100).rounded() / 100) }
-    public func zoomToFit() { zoom = 1 }
+    /// Opens the conversation where its answer can be read: a column, also in a narrow window (the picture moves over).
+    public func revealChat() {
+        isChatDrawerOpen = true
+        if chatDock != .auto { chatDock = .expanded }
+    }
+
+    /// ⌘= and ⌘−: a step around the middle of the viewport (the pan grows with the picture, so the middle stays put).
+    public func zoomIn() { stepZoom(to: min(ImageStudioViewport.maxZoom, (zoom * 1.25 * 100).rounded() / 100)) }
+    public func zoomOut() { stepZoom(to: max(ImageStudioViewport.minZoom, (zoom / 1.25 * 100).rounded() / 100)) }
+    public func zoomToFit() {
+        zoom = 1
+        pro.pan = .zero
+    }
+
+    private func stepZoom(to next: CGFloat) {
+        let ratio = next / max(0.0001, zoom)
+        pro.pan = CGSize(width: pro.pan.width * ratio, height: pro.pan.height * ratio)
+        zoom = next
+    }
 
     // MARK: Mask
 
@@ -1160,7 +1191,8 @@ enum ImageStudioSidebarMetrics {
 // MARK: - View
 
 /// The Estúdio: the Biblioteca on the left, the picture in the middle with its versions under it, the tools on the right,
-/// and one composer at the bottom, all in dusk glass. The conversation slides in as a glass drawer only when asked.
+/// and one composer at the bottom, all in dusk glass. The conversation, when asked, takes its own column on the right
+/// (or a slim bar in a narrow window): it pushes the picture, never covers it (W16Y).
 struct ChatImageStudioView: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1182,25 +1214,39 @@ struct ChatImageStudioView: View {
     @State private var isRenaming = false
     @State private var renameText = ""
     @State private var liveSidebarWidth: CGFloat?
+    @State private var liveChatWidth: CGFloat?
     @State private var isDropTargeted = false
     @State private var resizeWidthText = ""
     @FocusState private var promptFocused: Bool
     @Environment(\.imageStudioHidesDrawerContent) private var hidesDrawerContent
     @FocusState private var renameFocused: Bool
 
+    /// The pro tools, the rail and the inspector show only with a picture on the canvas and no crop open.
+    private var showsPro: Bool { state.openingItem == nil && state.selectedVersion != nil && state.cropRect == nil }
+
+    /// The three columns for this window: library, canvas and chat, side by side (W16Y: the chat never covers the canvas).
+    private func studioFrame(_ size: CGSize) -> ImageStudioCanvasLayout.Frame {
+        ImageStudioCanvasLayout.frame(size: size, hasLibrary: state.library != nil, libraryCollapsed: state.isSidebarCollapsed,
+                                      libraryWidth: liveSidebarWidth ?? state.sidebarWidth,
+                                      hasChat: drawer != nil, chatOpen: state.isChatDrawerOpen, chatChoice: state.chatDock,
+                                      chatWidth: liveChatWidth ?? state.chatDockWidth,
+                                      hasPicture: state.selectedVersion != nil && state.openingItem == nil,
+                                      inspectorOpen: showsPro && state.pro.isInspectorOpen,
+                                      inspectorWidth: ImageStudioCanvasLayout.inspectorWidth(text: metrics.text))
+    }
+
     var body: some View {
         GeometryReader { proxy in
-            let drawerWidth = state.isChatDrawerOpen && drawer != nil ? min(440, max(340, (proxy.size.width * 0.32).rounded())) : 0
-            let available = proxy.size.width - drawerWidth
-            let mode = ImageStudioSidebarMetrics.mode(available: available, collapsed: state.isSidebarCollapsed,
-                                                      hasLibrary: state.library != nil, drawerOpen: drawerWidth > 0)
+            let frame = studioFrame(proxy.size)
+            let available = proxy.size.width - frame.dock.width
+            let mode = frame.libraryMode
             let sidebarWidth: CGFloat = switch mode {
             case .full: ImageStudioSidebarMetrics.clamp(liveSidebarWidth ?? state.sidebarWidth, available: available)
             case .slim: ImageStudioSidebarMetrics.slimWidth
             case .hidden: 0
             }
-            let column = mode == .hidden ? 0 : sidebarWidth + ImageStudioSidebarMetrics.inset
-            let canvas = CGSize(width: max(1, available - column), height: proxy.size.height)
+            let column = frame.library?.width ?? 0
+            let canvas = frame.canvas.size
             HStack(spacing: 0) {
                 if mode == .full, let library = state.library {
                     ImageStudioSidebar(state: state, library: library, now: now ?? Date(), onRename: { _ in startRename() })
@@ -1218,12 +1264,25 @@ struct ChatImageStudioView: View {
                     .padding(.leading, ImageStudioSidebarMetrics.inset)
                     .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 }
-                canvasView(canvas)
+                canvasView(canvas, frame: frame)
                     .frame(width: canvas.width, height: canvas.height)
                     .clipped()
-                if drawerWidth > 0, let drawer {
-                    drawerPanel(drawer).frame(width: drawerWidth).studioRegion("drawer")
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                if let drawer {
+                    switch frame.dock {
+                    case .column(let width):
+                        drawerPanel(drawer)
+                            .frame(width: width)
+                            .overlay(alignment: .leading) { chatResizeHandle(window: proxy.size.width) }
+                            .studioRegion("drawer")
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    case .slim:
+                        chatSlimBar
+                            .frame(width: ImageStudioCanvasLayout.chatSlimWidth)
+                            .studioRegion("drawer")
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    case .none:
+                        EmptyView()
+                    }
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -1239,6 +1298,7 @@ struct ChatImageStudioView: View {
         .preferredColorScheme(.dark)
         .animation(StudioDusk.spring(reduceMotion, response: 0.38), value: state.isSidebarCollapsed)
         .animation(StudioDusk.motion(reduceMotion), value: state.isChatDrawerOpen)
+        .animation(StudioDusk.motion(reduceMotion), value: state.chatDock)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: state.isGenerating)
         .animation(StudioDusk.motion(reduceMotion), value: state.selectedVersionID)
         .onAppear {
@@ -1301,25 +1361,25 @@ struct ChatImageStudioView: View {
 
     // MARK: Canvas
 
-    private func canvasView(_ canvas: CGSize) -> some View {
+    private func canvasView(_ canvas: CGSize, frame: ImageStudioCanvasLayout.Frame) -> some View {
         let opening = state.library.flatMap { library in state.openingItem.map { (library, $0) } }
         let version = opening == nil ? state.selectedVersion : nil
         let showsPro = version != nil && state.cropRect == nil
-        let inspectorColumn = showsPro && state.pro.isInspectorOpen && canvas.width >= ImageStudioCanvasLayout.inspectorColumnMin
-        let inspectorFloats = showsPro && state.pro.isInspectorOpen && !inspectorColumn
         // Side by side shows two pictures in one frame, so the frame is twice as wide for its height.
         let pairs = showsPro && state.pro.isSideBySide && state.compareVersion != nil
         let aspect = opening.flatMap { Self.aspect(of: $0.1) } ?? version.flatMap(StudioImageCache.aspect).map { pairs ? $0 * 2 : $0 }
+        // The inspector always takes a column (W16Y): the frame already made the room for it, or it does not show.
         let layout = ImageStudioCanvasLayout.make(canvas: canvas, imageAspect: aspect,
                                                   showsRail: version != nil, showsStrip: opening == nil && state.versions.count > 1,
                                                   showsTools: version != nil,
-                                                  inspector: inspectorColumn ? ImageStudioCanvasLayout.inspectorWidth(text: metrics.text) : 0)
+                                                  inspector: showsPro ? frame.inspector : 0)
         return ZStack(alignment: .topLeading) {
             if let version {
-                ImageStudioHeroView(state: state, version: version, size: layout.hero.size)
-                    .overlay { if state.isGenerating { GeneratingVeil() } }
-                    .frame(width: layout.hero.width, height: layout.hero.height)
-                    .offset(x: layout.hero.minX, y: layout.hero.minY)
+                // The whole free room is the picture's viewport: zoom grows the picture into it, then pans.
+                ImageStudioHeroView(state: state, version: version, viewport: layout.heroArea.size, fit: layout.hero.size)
+                    .frame(width: layout.heroArea.width, height: layout.heroArea.height)
+                    .studioRegion("viewport")
+                    .offset(x: layout.heroArea.minX, y: layout.heroArea.minY)
                     .transition(.opacity)
             } else if let opening {
                 openingStage(opening.0, opening.1)
@@ -1341,8 +1401,7 @@ struct ChatImageStudioView: View {
                     .offset(x: layout.heroArea.minX, y: layout.heroArea.minY)
                     .allowsHitTesting(false)
             }
-            statusPills(layout, hasImage: version != nil)
-            header(layout)
+            header(layout, frame: frame)
                 .studioRegion("header")
                 .frame(width: layout.header.width, height: layout.header.height)
                 .offset(x: layout.header.minX, y: layout.header.minY)
@@ -1355,6 +1414,7 @@ struct ChatImageStudioView: View {
             }
             if let tools = layout.tools {
                 ImageStudioToolPalette(state: state)
+                    .studioRegion("tools")
                     .frame(width: tools.width, height: tools.height, alignment: .top)
                     .offset(x: tools.minX, y: tools.minY)
                     .transition(.move(edge: .leading).combined(with: .opacity))
@@ -1362,21 +1422,15 @@ struct ChatImageStudioView: View {
             if let panel = layout.inspector {
                 ImageStudioInspector(state: state, session: session, onConfigure: onConfigure)
                     .frame(width: panel.width, height: panel.height)
+                    .studioRegion("inspector")
                     .offset(x: panel.minX, y: panel.minY)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else if inspectorFloats {
-                let width = min(ImageStudioCanvasLayout.inspectorWidth(text: metrics.text), max(220, layout.heroArea.width - 24))
-                ImageStudioInspector(state: state, session: session, onConfigure: onConfigure) {
-                    withAnimation(StudioDusk.motion(reduceMotion)) { state.pro.isInspectorOpen = false }
-                }
-                .frame(width: width, height: max(200, layout.heroArea.height - 12))
-                .offset(x: layout.heroArea.maxX - width - 6, y: layout.heroArea.minY + 6)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
             if let strip = layout.strip {
                 ImageStudioVersionStrip(state: state, cache: state.library?.thumbnails ?? Self.memoryThumbnails)
                     .frame(maxWidth: strip.width)
                     .fixedSize(horizontal: false, vertical: true)
+                    .studioRegion("strip")
                     .frame(width: strip.width, height: strip.height)
                     .offset(x: strip.minX, y: strip.minY)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1408,9 +1462,24 @@ struct ChatImageStudioView: View {
 
     // MARK: Header
 
-    private func header(_ layout: ImageStudioCanvasLayout) -> some View {
-        HStack(spacing: 10) {
-            if state.library != nil, drawer == nil || !state.isChatDrawerOpen {
+    /// What the header says instead of the title while it matters: the work in progress, a problem, or the brush's
+    /// options (a tool options bar, as in pro editors). Nil when there is nothing to say. Never drawn over the picture.
+    private enum HeaderStatus: Equatable { case progress, error(String), brush }
+
+    /// The brush's size and "Limpar" show here only while the inspector, which has its own brush size, is hidden:
+    /// one control for one thing.
+    private func headerStatus(inspectorShows: Bool) -> HeaderStatus? {
+        if state.isGenerating { return .progress }
+        if let error = state.lastError ?? state.library?.lastError { return .error(error) }
+        if state.isMaskBrushActive, state.selectedVersion != nil, state.cropRect == nil, !inspectorShows { return .brush }
+        return nil
+    }
+
+    private func header(_ layout: ImageStudioCanvasLayout, frame: ImageStudioCanvasLayout.Frame) -> some View {
+        let chatIsColumn = if case .column = frame.dock { true } else { false }
+        let headerStatus = headerStatus(inspectorShows: layout.inspector != nil)
+        return HStack(spacing: 10) {
+            if state.library != nil, !chatIsColumn {
                 StudioToolButton(symbol: "sidebar.left", name: state.isSidebarCollapsed ? "Mostrar a biblioteca" : "Esconder a biblioteca", shortcut: "⌃⌘B",
                                  tooltipSide: .bottom, isOn: !state.isSidebarCollapsed) {
                     withAnimation(StudioDusk.spring(reduceMotion, response: 0.38)) { state.isSidebarCollapsed.toggle() }
@@ -1420,33 +1489,59 @@ struct ChatImageStudioView: View {
             if state.cropRect != nil {
                 cropBar(compact: layout.header.width < 600)
             } else if let version = state.selectedVersion {
-                titleChip(version)
+                if let status = headerStatus { statusView(status) } else { titleChip(version) }
                 Spacer(minLength: 8)
                 // A narrow canvas gives the room to the title; zoom stays on pinch and ⌘= / ⌘− / ⌘0.
                 if layout.header.width >= 600 { zoomPill }
                 zoomKeys
                 historyButtons
             } else {
-                Text("Estúdio").font(metrics.font(17, weight: .semibold)).foregroundStyle(StudioDusk.ink)
+                if let status = headerStatus {
+                    statusView(status)
+                } else {
+                    Text("Estúdio").font(metrics.font(17, weight: .semibold)).foregroundStyle(StudioDusk.ink)
+                }
                 Spacer(minLength: 8)
             }
             if state.cropRect == nil, state.selectedVersion != nil {
-                StudioToolButton(symbol: "sidebar.right", name: state.pro.isInspectorOpen ? "Esconder o painel" : "Mostrar o painel",
-                                 tooltipSide: .bottom, isOn: state.pro.isInspectorOpen) {
-                    withAnimation(StudioDusk.motion(reduceMotion)) { state.pro.isInspectorOpen.toggle() }
+                StudioToolButton(symbol: "sidebar.right",
+                                 name: frame.inspectorBlocked ? "Painel: a janela está estreita demais" :
+                                     state.pro.isInspectorOpen ? "Esconder o painel" : "Mostrar o painel",
+                                 tooltipSide: .bottom, isOn: state.pro.isInspectorOpen && !frame.inspectorBlocked) {
+                    withAnimation(StudioDusk.motion(reduceMotion)) {
+                        // No room for the open panel: the click makes the room (the chat folds to its bar) instead of closing it.
+                        if frame.inspectorBlocked, case .column = frame.dock { state.chatDock = .collapsed } else { state.pro.isInspectorOpen.toggle() }
+                    }
                 }
             }
             if state.cropRect == nil {
-                StudioToolButton(symbol: "bubble.left.and.text.bubble.right", name: "Chat e HTML", tooltipSide: .bottom,
-                                 isOn: drawer != nil && state.isChatDrawerOpen) {
-                    if drawer == nil { onOpenChat() } else { state.isChatDrawerOpen.toggle() }
-                }
+                StudioToolButton(symbol: "bubble.left.and.text.bubble.right",
+                                 name: state.isChatDrawerOpen && drawer != nil ? "Fechar a conversa" : "Abrir a conversa", shortcut: "⌃⌘C",
+                                 tooltipSide: .bottom, isOn: drawer != nil && state.isChatDrawerOpen, action: toggleChat)
+                    .keyboardShortcut("c", modifiers: [.command, .control])
                 if drawer != nil {
                     StudioToolButton(symbol: "xmark", name: "Fechar o Estúdio", tooltipSide: .bottom, action: onClose)
                 }
             }
         }
         .frame(maxHeight: .infinity, alignment: .center)
+    }
+
+    private func toggleChat() {
+        guard drawer != nil else { return onOpenChat() }
+        withAnimation(StudioDusk.motion(reduceMotion)) { state.isChatDrawerOpen.toggle() }
+    }
+
+    @ViewBuilder private func statusView(_ status: HeaderStatus) -> some View {
+        Group {
+            switch status {
+            case .progress: progressPill
+            case .error(let message): errorPill(message)
+            case .brush: brushRow
+            }
+        }
+        .layoutPriority(-1)
+        .transition(.opacity)
     }
 
     private func titleChip(_ version: ImageStudioVersion) -> some View {
@@ -1822,21 +1917,6 @@ struct ChatImageStudioView: View {
 
     // MARK: Progress, errors and the brush
 
-    @ViewBuilder private func statusPills(_ layout: ImageStudioCanvasLayout, hasImage: Bool) -> some View {
-        let anchor = hasImage ? CGPoint(x: layout.hero.midX, y: layout.hero.maxY - 34) : CGPoint(x: layout.composer.midX, y: layout.composer.minY - 30)
-        VStack(spacing: 8) {
-            if state.isMaskBrushActive, hasImage { brushRow.transition(.opacity.combined(with: .move(edge: .bottom))) }
-            if state.isGenerating {
-                progressPill.transition(.opacity.combined(with: .move(edge: .bottom)))
-            } else if let error = state.lastError ?? state.library?.lastError {
-                errorPill(error).transition(.opacity)
-            }
-        }
-        .frame(maxWidth: max(200, min(560, layout.heroArea.width - 24)))
-        .fixedSize(horizontal: false, vertical: true)
-        .position(x: anchor.x, y: anchor.y)
-    }
-
     private var progressPill: some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small).tint(StudioDusk.accent)
@@ -1856,17 +1936,18 @@ struct ChatImageStudioView: View {
     private func errorPill(_ message: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(StudioDusk.danger)
-            Text(message).font(metrics.font(12.5)).foregroundStyle(StudioDusk.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Text(message).font(metrics.font(12.5)).foregroundStyle(StudioDusk.ink).lineLimit(1)
+                .miniBoxTooltip(message, edge: .bottom)
             Spacer(minLength: 4)
             if state.providerNeedingKey != nil {
                 Button("Conectar", action: onConfigure).buttonStyle(.miniBoxPrimary).controlSize(.large)
             }
-            StudioToolButton(symbol: "xmark", name: "Fechar o aviso", tooltipSide: .top, size: 30) {
+            StudioToolButton(symbol: "xmark", name: "Fechar o aviso", tooltipSide: .bottom, size: 30) {
                 state.dismissError()
                 state.library?.lastError = nil
             }
         }
-        .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 8)
+        .padding(.leading, 16).padding(.trailing, 8).frame(height: 46)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(red: 0.20, green: 0.09, blue: 0.13).opacity(0.94)))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(StudioDusk.danger.opacity(0.45), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
@@ -2086,20 +2167,27 @@ struct ChatImageStudioView: View {
         switch preset.target {
         case .image: state.generateOrEdit(prompt: preset.prompt, session: session)
         case .chatHTML:
-            state.isChatDrawerOpen = drawer != nil
+            if drawer != nil { state.revealChat() }
             onAskChat(preset.prompt, preset.title)
         }
     }
 
-    // MARK: Chat / HTML drawer
+    // MARK: Chat column
 
+    /// The conversation in its own column on the right: the canvas ends where it begins, so nothing of it covers the
+    /// picture. Its left edge resizes it; the header folds it to the slim bar or closes it.
     private func drawerPanel(_ content: AnyView) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(StudioDusk.accent)
-                Text("Chat · HTML").font(metrics.font(13, weight: .semibold)).foregroundStyle(StudioDusk.ink)
+                Text("Conversa").font(metrics.font(13, weight: .semibold)).foregroundStyle(StudioDusk.ink)
                 Spacer()
-                StudioToolButton(symbol: "xmark", name: "Fechar a gaveta", tooltipSide: .bottom, size: 30) { state.isChatDrawerOpen = false }
+                StudioToolButton(symbol: "sidebar.squares.right", name: "Recolher a conversa", tooltipSide: .bottom, size: 30) {
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.chatDock = .collapsed }
+                }
+                StudioToolButton(symbol: "xmark", name: "Fechar a conversa", shortcut: "⌃⌘C", tooltipSide: .bottom, size: 30) {
+                    withAnimation(StudioDusk.motion(reduceMotion)) { state.isChatDrawerOpen = false }
+                }
             }
             .padding(.horizontal, 14).frame(height: 48)
             Rectangle().fill(StudioDusk.hairline).frame(height: 1)
@@ -2111,7 +2199,53 @@ struct ChatImageStudioView: View {
         // Whatever the conversation asks for, it stays inside its column: never over the rail or past the window.
         .clipShape(RoundedRectangle(cornerRadius: StudioDusk.panelRadius, style: .continuous))
         .studioPanel()
-        .padding(12)
+        .padding(.vertical, 12).padding(.trailing, 12)
+    }
+
+    /// The folded conversation: a slim bar that keeps its place on the right. One click opens it as a column, which
+    /// pushes the picture over instead of covering it.
+    private var chatSlimBar: some View {
+        VStack(spacing: 8) {
+            StudioToolButton(symbol: "bubble.left.and.text.bubble.right", name: "Abrir a conversa ao lado", tooltipSide: .leading,
+                             isOn: true) {
+                withAnimation(StudioDusk.motion(reduceMotion)) { state.chatDock = .expanded }
+            }
+            Rectangle().fill(StudioDusk.hairline).frame(width: 22, height: 1)
+            StudioToolButton(symbol: "xmark", name: "Fechar a conversa", shortcut: "⌃⌘C", tooltipSide: .leading, size: 30) {
+                withAnimation(StudioDusk.motion(reduceMotion)) { state.isChatDrawerOpen = false }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 8)
+        .frame(maxHeight: .infinity)
+        .studioGlass(Capsule(style: .circular))
+        .padding(.vertical, 12).padding(.trailing, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Conversa recolhida")
+    }
+
+    /// The left edge of the chat column: drag to resize, double click for the standard width.
+    private func chatResizeHandle(window: CGFloat) -> some View {
+        Color.clear
+            .frame(width: 12)
+            .contentShape(Rectangle())
+            .offset(x: -6)
+            .onContinuousHover { phase in
+                switch phase {
+                case .active: NSCursor.resizeLeftRight.set()
+                case .ended: NSCursor.arrow.set()
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { value in
+                let start = state.chatDockWidth
+                liveChatWidth = ImageStudioCanvasLayout.clampChat(start - value.translation.width, window: window,
+                                                                  canvasMin: ImageStudioCanvasLayout.expandedCanvasMin)
+            }.onEnded { _ in
+                if let width = liveChatWidth { state.chatDockWidth = width }
+                liveChatWidth = nil
+            })
+            .onTapGesture(count: 2) { state.chatDockWidth = ImageStudioCanvasLayout.chatDefaultWidth }
+            .accessibilityLabel("Largura da conversa")
     }
 }
 
