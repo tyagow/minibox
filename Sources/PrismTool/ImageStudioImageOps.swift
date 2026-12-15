@@ -14,6 +14,10 @@ public enum ImageStudioLocalEdit: Equatable, Sendable {
     case resize(CGSize)
     /// The same pixels as a new version.
     case duplicate
+    /// Exposure, contrast, color, sharpness and vignette, baked in.
+    case adjust(ImageStudioAdjustments)
+    /// Only the selection, on a transparent background.
+    case isolate(ImageStudioMask)
 
     /// The short line the version keeps as its prompt.
     public var title: String {
@@ -23,6 +27,8 @@ public enum ImageStudioLocalEdit: Equatable, Sendable {
         case .crop: "Recortar"
         case .resize(let size): "Redimensionar para \(Int(size.width))×\(Int(size.height))"
         case .duplicate: "Cópia"
+        case .adjust(let adjustments): adjustments.summary
+        case .isolate: "Isolar a seleção"
         }
     }
 }
@@ -85,6 +91,8 @@ public enum ImageStudioImageOps {
         case .crop(let rect): result = crop(image, normalized: rect)
         case .resize(let size): result = resize(image, to: size)
         case .duplicate: result = image
+        case .adjust(let adjustments): result = adjustments.apply(to: image)
+        case .isolate(let mask): result = cutout(image, mask: mask)
         }
         return result.flatMap { encode($0, as: .png) }
     }

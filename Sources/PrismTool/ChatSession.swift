@@ -569,6 +569,14 @@ public final class PrismCardSession {
         }
     }
 
+    /// True when a first answer comes as the calm digest (a status, the one thing that matters, what to ignore).
+    /// The Estúdio's chat is a conversation about the picture, never that Radar-style digest.
+    func usesCalmDigest(instruction: String?, tier: PrismTier, useWebSearch: Bool = false) -> Bool {
+        let asked = instruction?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        return !asked && imageStudio == nil && tier == .quickSummary && !useWebSearch
+            && PrismReadingMode.current().usesCalmStructuredPrompt
+    }
+
     public func run(
         tier: PrismTier? = nil,
         instruction: String? = nil,
@@ -634,11 +642,8 @@ public final class PrismCardSession {
             loadedSystemInstructions = [loadedSystemInstructions, note].compactMap { $0 }.joined(separator: "\n\n")
         }
         let activeWorkspacePath = workspacePath
-        let shouldUseCalmMode = normalizedPrompt == nil
-            && effectiveTier == .quickSummary
-            && !useWebSearch
-            && priorContext.isEmpty
-            && PrismReadingMode.current().usesCalmStructuredPrompt
+        let shouldUseCalmMode = priorContext.isEmpty
+            && usesCalmDigest(instruction: normalizedPrompt, tier: effectiveTier, useWebSearch: useWebSearch)
 
         // A search sends words to the web. Private evidence stays here unless the user chose the web mode.
         let canUseTools = normalizedPrompt != nil && !isTickerDraft && (useWebSearch || injection?.text.isEmpty ?? true)

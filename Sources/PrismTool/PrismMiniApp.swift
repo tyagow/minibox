@@ -1106,6 +1106,25 @@ final class PrismStudioPlaceModel {
     var session: PrismCardSession?
     var emptyState: ChatImageStudioState?
 
+    /// Opens the chat drawer beside the picture, in the Estúdio: the conversation moves into the Chat's main window state,
+    /// which this place then draws. Nothing moves the window to another place.
+    func openChat(_ state: ChatImageStudioState, chat: ChatCoordinator, ask: ((PrismCardSession) -> Void)? = nil) {
+        let chatSession = chat.main.session.imageStudio != nil && chat.main.session.isImageStudioVisible ? chat.main.session : nil
+        // A file opened on the empty stage or a first generation has no conversation yet.
+        if chatSession == nil, session == nil, let original = state.original {
+            let handoff = MiniBoxImageStudioHandoff(imagePNGData: original.imageData, sourceLabel: state.sourceLabel)
+            session = Self.session(for: handoff, state: state)
+            emptyState = nil
+        }
+        guard let target = chatSession ?? session else { return }
+        state.isChatDrawerOpen = true
+        ask?(target)
+        if target !== chat.main.session {
+            chat.show(target, in: chat.main)
+            session = nil
+        }
+    }
+
     /// Loads the latest capture once; with none, keeps one empty stage.
     func prepare(chatHasStudio: Bool, latest: (@MainActor () -> MiniBoxImageStudioHandoff?)?) {
         guard !chatHasStudio, session == nil else { return }
@@ -1147,33 +1166,23 @@ struct PrismStudioPlace: View {
 
     var body: some View {
         ZStack {
-            if let state {
-                ChatImageStudioView(state: state, session: session, onOpenChat: { showChat(state) },
+            if chatSession != nil {
+                // The conversation opens as the Estúdio's own drawer, here: the window stays on the Estúdio.
+                ChatView(chat: chat, window: chat.main)
+            } else if let state {
+                ChatImageStudioView(state: state, session: session, onOpenChat: { place.openChat(state, chat: chat) },
                                     onAskChat: { instruction, title in
-                    showChat(state) { $0.askChatAboutStudioImage(instruction: instruction, displayPrompt: title) }
+                    place.openChat(state, chat: chat) { $0.askChatAboutStudioImage(instruction: instruction, displayPrompt: title) }
                 })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { place.prepare(chatHasStudio: chatSession != nil, latest: latest) }
+        .onChange(of: chatSession == nil) { wasGone, isGone in
+            // "Fechar o Estúdio" leaves the picture: the conversation about it goes on in the Chat.
+            if !wasGone, isGone { onOpenChat() }
+        }
         .onDrop(of: [.fileURL], isTargeted: nil, perform: drop)
-    }
-
-    private func showChat(_ state: ChatImageStudioState, ask: ((PrismCardSession) -> Void)? = nil) {
-        // A file opened on the empty stage or a first generation has no conversation yet.
-        if session == nil, let original = state.original {
-            let handoff = MiniBoxImageStudioHandoff(imagePNGData: original.imageData, sourceLabel: state.sourceLabel)
-            place.session = PrismStudioPlaceModel.session(for: handoff, state: state)
-            place.emptyState = nil
-        }
-        guard let session else { onOpenChat(); return }
-        state.isChatDrawerOpen = true
-        ask?(session)
-        if session !== chat.main.session {
-            chat.show(session, in: chat.main)
-            place.session = nil
-        }
-        onOpenChat()
     }
 
     private func drop(_ providers: [NSItemProvider]) -> Bool {

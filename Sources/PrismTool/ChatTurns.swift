@@ -128,10 +128,22 @@ extension ChatView {
             if !session.hasSource {
                 welcome
             } else {
-                VStack(spacing: metrics.space(12)) {
-                    Text("Pronto para ler: " + sourceLabel).foregroundStyle(MiniBoxTheme.Obsidian.muted)
-                    Button("Resumir") { session.run(tier: .quickSummary, includeVault: true) }.buttonStyle(ChatPrimaryButton())
-                }.font(metrics.font(.body)).miniBoxGlassTile(accent: prismAccent)
+                if session.imageStudio != nil {
+                    // The Estúdio's chat talks about the picture; it never triages it like a Radar card.
+                    VStack(spacing: metrics.space(12)) {
+                        Text("Pergunte sobre a imagem ou peça uma ideia de edição.").foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                            .multilineTextAlignment(.center)
+                        Button("Descrever a imagem") {
+                            session.run(tier: .quickSummary, instruction: "Descreva esta imagem em poucas frases e diga o que daria para melhorar nela.",
+                                        displayPrompt: "Descrever a imagem")
+                        }.buttonStyle(ChatPrimaryButton())
+                    }.font(metrics.font(.body)).miniBoxGlassTile(accent: prismAccent)
+                } else {
+                    VStack(spacing: metrics.space(12)) {
+                        Text("Pronto para ler: " + sourceLabel).foregroundStyle(MiniBoxTheme.Obsidian.muted)
+                        Button("Resumir") { session.run(tier: .quickSummary, includeVault: true) }.buttonStyle(ChatPrimaryButton())
+                    }.font(metrics.font(.body)).miniBoxGlassTile(accent: prismAccent)
+                }
             }
         } else {
             PrismStickyScroll(anchor: "prism-thread-bottom", turn: session.turns.last, count: session.turns.count, focus: window.focusTurn) {
@@ -231,7 +243,7 @@ extension ChatView {
                     }
                 } else if !turn.isRunning, plain, let report = turn.deSlopReport {
                     PrismDeSlopView(report: report)
-                } else if !turn.isRunning, readingMode != .classic, plain, let brief = turn.calmBrief {
+                } else if !turn.isRunning, readingMode != .classic, plain, session.imageStudio == nil, let brief = turn.calmBrief {
                     PrismCalmBriefView(brief: brief, mode: readingMode, accent: prismAccent)
                 } else {
                     PrismRichMarkdownView(segments: segments, isRunning: turn.isRunning,
@@ -408,14 +420,16 @@ extension ChatView {
                 ToastHUD.shared.show(title: "Salvo na memória", symbolName: "bookmark.fill", accent: prismAccent)
             })
         }
-        let reading = turn.calmBrief == nil ? [] : PrismReadingMode.allCases.map { mode in
+        // The Estúdio's chat shows every answer as plain chat text, so it has no reading modes.
+        let reading = turn.calmBrief == nil || session.imageStudio != nil ? [] : PrismReadingMode.allCases.map { mode in
             ChatActionItem(id: id + mode.rawValue, symbol: mode.symbolName, title: mode.label, hint: mode.description,
                            color: PrismChatMode.deep.color, isOn: readingMode == mode, isExclusive: true, calmWhenOn: true) { readingModeRaw = mode.rawValue }
         }
         // Resting icons use the secondary text ink (muted), so every action passes 4.5:1 without hover.
         let restingColor = isHovered ? MiniBoxTheme.Obsidian.ink : MiniBoxTheme.Obsidian.muted
         return VStack(alignment: .leading, spacing: metrics.space(6)) {
-            HStack(spacing: metrics.space(6)) {
+            // Wraps in a narrow column (the Estúdio's drawer) instead of pushing past its edge.
+            FlowWrapRow(spacing: metrics.space(6)) {
                 ChatGhostActionBar(
                     groups: [actions, reading].filter { !$0.isEmpty },
                     hovered: $window.hoveredTool,

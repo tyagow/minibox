@@ -45,8 +45,9 @@ struct ChatView: View {
     var sessionStore: PrismSessionStore { PrismSessionStore.shared }
     var isEmptyQuickChat: Bool { session.turns.isEmpty && !session.hasSource }
     /// Share wide windows between the question and its answer. The side document has its own split.
+    /// Never inside the Estúdio's drawer: `width` is the whole window there, not the drawer.
     var sideBySideTurn: Bool {
-        isGlassShell && !needsArtifactSpace && width - (showsInlineList ? listWidth : 54) >= 920 * metrics.text
+        isGlassShell && !needsArtifactSpace && !isStudioFullBleed && width - (showsInlineList ? listWidth : 54) >= 920 * metrics.text
     }
 
     var readingWidth: CGFloat { isGlassShell ? .infinity : 690 * metrics.text }
@@ -54,7 +55,8 @@ struct ChatView: View {
     var listWidth: CGFloat { (150 + 96 * metrics.text).rounded() }
     private var needsArtifactSpace: Bool { session.studioID != nil }
     private var fitsList: Bool { width - listWidth >= (needsArtifactSpace ? 760 : 300 + 120 * metrics.text) }
-    var showsInlineList: Bool { window.showsList && fitsList }
+    /// The Estúdio takes the whole page, so the list steps aside while it is open.
+    var showsInlineList: Bool { window.showsList && fitsList && !isStudioFullBleed }
 
     // MARK: - Header of the floating window
 
@@ -368,7 +370,7 @@ struct ChatView: View {
     }
 
     /// The Image Studio takes the whole page: no chat rail beside the darkroom.
-    private var isStudioFullBleed: Bool { session.imageStudio != nil && session.isImageStudioVisible }
+    var isStudioFullBleed: Bool { session.imageStudio != nil && session.isImageStudioVisible }
 
     private var spring: Animation? { reduceMotion || !isSettled ? nil : MiniBoxTheme.Motion.settle }
 
