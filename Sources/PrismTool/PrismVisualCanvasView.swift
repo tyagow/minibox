@@ -346,7 +346,7 @@ public struct PrismVisualCanvasView: View {
 
     // Only our isolated WebKit client can run the viewport controls. Generated SVG and
     // HTML keep content scripts disabled. SVG fitting also works before Mermaid loads.
-    static let zoomScript = """
+    nonisolated static let zoomScript = """
     (() => {
       const surface = document.getElementById('surface');
       const scene = document.getElementById('scene');
