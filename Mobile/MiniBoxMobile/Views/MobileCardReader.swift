@@ -12,6 +12,8 @@ struct MobileCardReader: View {
         let proofSpans: (MobileProofFocus) -> Void
         let ask: (MobileRadarCard) -> Void
         let review: (MobileRadarCard, MobileRadarAction?) -> Void
+        /// Opens the reply sheet for a free-text answer ("Comentar").
+        let comment: (MobileRadarCard, MobileRadarAction) -> Void
         let archive: (MobileRadarCard) -> Void
     }
 
@@ -130,8 +132,11 @@ private struct MobileReaderPullKey: PreferenceKey {
 // MARK: - Bottom bar
 
 /// Fixed under the thumb, the same structure for every card (A · Manchete):
-/// - a decision: its choices on top, then Prova · Ouvir · Perguntar · Arquivar (Arquivar dimmed, it says why);
-/// - a plain update: Arquivar is the main button on top, then Prova · Ouvir · Perguntar.
+/// - a decision: one full-width primary choice, the other choices side by side or stacked, "Mais" for the rest,
+///   "Comentar" as a quiet field; then Prova · Ouvir · Perguntar · Arquivar (Arquivar asks before it drops the question);
+/// - a decision sheet or visual review: one "Revisar" button that opens it;
+/// - nothing to decide (an update, an expired round, a round without options): the state in words, then Arquivar
+///   as the main button, then Prova · Ouvir · Perguntar.
 struct MobileReaderBar: View {
     let card: MobileRadarCard
     let brief: MobileAudioBriefPlayer
@@ -144,9 +149,20 @@ struct MobileReaderBar: View {
         let archiveIsMain = band == .archive
         VStack(spacing: 10) {
             if band == .decision {
-                MobileReviewButtons(card: card, large: true) { actions.review(card, $0) }
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                if let sheet = card.decisionSheet {
+                    Button { actions.review(card, nil) } label: {
+                        Label("Revisar \(sheet.items.count) \(sheet.items.count == 1 ? "decisão" : "decisões")",
+                              systemImage: "checklist")
+                    }
+                    .buttonStyle(VetoButtonStyle(primary: true, tall: true))
+                    .dynamicTypeSize(...MobileDecisionActionArea.maxTextSize)
+                } else {
+                    MobileDecisionActionArea(card: card,
+                                             choose: { actions.review(card, $0) },
+                                             comment: { actions.comment(card, $0) })
+                }
             } else if archiveIsMain {
+                MobileQuestionStatus(card: card)
                 mainArchive
             }
             HStack(spacing: 6) {
@@ -156,7 +172,7 @@ struct MobileReaderBar: View {
                     brief.toggle(card: card, spec: store.scenes[card.id]?.current.spec)
                 }
                 tool("Perguntar", "bubble.left.and.text.bubble.right.fill") { actions.ask(card) }
-                if !archiveIsMain { archiveTool }
+                if !archiveIsMain && band != .tools { archiveTool }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
@@ -185,22 +201,10 @@ struct MobileReaderBar: View {
         .accessibilityHint("Arquiva e mostra Desfazer por 5 segundos")
     }
 
-    /// In the tool row Arquivar only appears when it is not the main action, so it is dimmed and explains.
+    /// In the tool row Arquivar only appears beside an open decision: it works, and asks "Arquivar sem decidir?" first.
     private var archiveTool: some View {
-        Button { actions.archive(card) } label: {
-            VStack(spacing: 3) {
-                Image(systemName: "archivebox.fill").font(.system(size: 18, weight: .semibold)).frame(height: 24)
-                Text("Arquivar").font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(Veto.mist)
-            .frame(maxWidth: .infinity, minHeight: 54)
-            .background(Veto.ActionRole.secondary.surface.opacity(0.6),
-                        in: RoundedRectangle(cornerRadius: Veto.Radius.lg, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel("Arquivar")
-        .accessibilityHint(MobileThumbActions.archive(for: card) == nil ? MobileThumbActions.archiveRefusal(for: card)
-                                                                        : "Arquiva e mostra Desfazer por 5 segundos")
+        tool("Arquivar", "archivebox.fill") { actions.archive(card) }
+            .accessibilityHint(MobileThumbActions.archiveHint(for: card))
     }
 
     private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {

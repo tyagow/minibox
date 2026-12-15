@@ -36,8 +36,10 @@ public final class MobileRadarStore {
     public var theaterMode = false
     /// The 5 s "Arquivado · Desfazer" window. The card is hidden locally and committed when it ends.
     public private(set) var archiveUndo: MobileArchiveUndo?
-    /// A short notice in the same place as the undo bar (for example why an item cannot be archived).
+    /// A short notice in the same place as the undo bar (for example that Arquivar needs the Mac).
     public private(set) var notice: String?
+    /// An answerable round waiting for "Arquivar sem decidir?". Every surface shows the same confirmation.
+    public var archiveConfirmation: MobileRadarCard?
     /// Where a tapped notification asked the app to go. The phone shell consumes it once.
     public var route: MobileRoute?
 
@@ -559,13 +561,19 @@ public final class MobileRadarStore {
     // MARK: Archive
 
     /// Archive with a 5 s undo: the card leaves the list at once, the Mac is told when the window ends.
-    /// Returns false (and says why in `notice`) when the Mac would refuse.
+    /// `MiniBoxArchivePolicy` decides: a question that cannot be answered (expired, closed, no options) never blocks;
+    /// an answerable round first sets `archiveConfirmation` and returns false until the person says yes.
     @discardableResult
-    public func archive(_ card: MobileRadarCard) -> Bool {
+    public func archive(_ card: MobileRadarCard, confirmed: Bool = false) -> Bool {
         guard MobileThumbActions.archive(for: card) != nil else {
-            show(notice: MobileThumbActions.archiveRefusal(for: card))
+            show(notice: MobileThumbActions.archiveHint(for: card))
             return false
         }
+        if MobileThumbActions.archiveVerdict(for: card) == .confirmFirst, !confirmed {
+            archiveConfirmation = card
+            return false
+        }
+        archiveConfirmation = nil
         guard canArchiveNow else {
             show(notice: "Arquivar exige conexão com o Mac.")
             return false
@@ -573,14 +581,14 @@ public final class MobileRadarStore {
         commitArchiveNow()
         notice = nil
         pendingArchive.insert(card.id)
-        let undo = MobileArchiveUndo(card: card, window: archiveUndoWindow)
+        let undo = MobileArchiveUndo(card: card, window: archiveUndoWindow, confirmed: confirmed)
         archiveUndo = undo
         let window = archiveUndoWindow
         archiveTimer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(window)) } catch { return }
             guard let self, self.archiveUndo?.id == undo.id else { return }
             self.archiveUndo = nil
-            await self.commitArchive(card)
+            await self.commitArchive(undo)
         }
         return true
     }
@@ -600,7 +608,7 @@ public final class MobileRadarStore {
         archiveTimer?.cancel()
         archiveTimer = nil
         archiveUndo = nil
-        Task { await commitArchive(undo.card) }
+        Task { await commitArchive(undo) }
     }
 
     private var canArchiveNow: Bool {
@@ -610,7 +618,11 @@ public final class MobileRadarStore {
         return writesEnabled && pairing?.allows(.archiveWrite) == true && client != nil
     }
 
-    private func commitArchive(_ card: MobileRadarCard) async {
+    /// Tells the Mac. A round the phone showed as open carries `confirmed_open_question` (the person said yes, or the
+    /// phone already showed it as expired). If the Mac's revision moved on (the round expired or changed meanwhile),
+    /// the phone reads the board again and retries once with the fresh revision, unless the card now needs a new "yes".
+    private func commitArchive(_ undo: MobileArchiveUndo) async {
+        let card = undo.card
         #if DEBUG
         if fixtureMode {
             board = MobileBoard(active: board.active.filter { $0.id != card.id }, archived: [card] + board.archived,
@@ -624,21 +636,60 @@ public final class MobileRadarStore {
             banner = "Arquivar exige conexão com o Mac."
             return
         }
-        do {
-            if let committed = try await client.setArchived(true, itemID: card.id, revision: card.revision,
-                                                            operationID: UUID()) {
-                apply(committed)
-            } else {
-                requestRefresh()
+        defer { pendingArchive.remove(card.id) }
+        var target = card
+        for attempt in 0..<2 {
+            do {
+                if let committed = try await client.setArchived(true, itemID: target.id, revision: target.revision,
+                                                                operationID: UUID(),
+                                                                confirmedOpenQuestion: Self.archiveConfirmation(for: target,
+                                                                                                                undo: undo)) {
+                    apply(committed)
+                } else {
+                    requestRefresh()
+                }
+                notifications.clear(card.id)
+                return
+            } catch let error as MobileHubError where error == .conflict && attempt == 0 {
+                guard let fresh = await freshCard(card.id) else { return }
+                // A round that came back to life needs a new "yes"; anything else is archived as the person asked.
+                if MobileThumbActions.archiveVerdict(for: fresh) == .confirmFirst, !undo.confirmed {
+                    banner = "O item mudou no Mac e voltou para o Radar."
+                    return
+                }
+                target = fresh
+            } catch let error as MobileHubError {
+                banner = error == .conflict ? "O item mudou no Mac e voltou para o Radar." : error.message
+                if error == .conflict { requestRefresh() }
+                return
+            } catch {
+                banner = MobileHubError.transport("").message
+                return
             }
-            notifications.clear(card.id)
-        } catch let error as MobileHubError {
-            banner = error == .conflict ? "O item mudou no Mac e voltou para o Radar." : error.message
-            if error == .conflict { requestRefresh() }
-        } catch {
-            banner = MobileHubError.transport("").message
         }
-        pendingArchive.remove(card.id)
+    }
+
+    /// `confirmed_open_question` for one archive: only for a round the phone showed as open or expired.
+    nonisolated static func archiveConfirmation(for card: MobileRadarCard, undo: MobileArchiveUndo,
+                                                now: Date = .now) -> Bool? {
+        switch card.question(at: now) {
+        case .answerable: undo.confirmed ? true : nil
+        // The phone's clock may run ahead of the Mac's by a few seconds: an expired round was seen as expired.
+        case .expired: true
+        case .none, .closed, .noOptions: nil
+        }
+    }
+
+    /// Reads the board once more and returns the card if it is still active.
+    private func freshCard(_ id: UUID) async -> MobileRadarCard? {
+        guard let client else { return nil }
+        do {
+            let next = try await client.snapshot()
+            apply(next)
+        } catch {
+            return nil
+        }
+        return board.active.first { $0.id == id }
     }
 
     private func show(notice text: String) {
@@ -680,9 +731,10 @@ public final class MobileRadarStore {
 
     /// Explicit restore from the archive list (archiving goes through `archive(_:)` and its undo window).
     public func setArchived(_ archived: Bool, card: MobileRadarCard) async {
-        let allowed = archived ? (card.canArchive && !card.isPendingDecision) : card.isArchived
+        let allowed = archived ? (MobileThumbActions.archive(for: card) != nil
+                                  && MobileThumbActions.archiveVerdict(for: card) == .archive) : card.isArchived
         guard allowed else {
-            banner = archived ? MobileThumbActions.archiveRefusal(for: card) : "Este item não está arquivado."
+            banner = archived ? MobileThumbActions.archiveHint(for: card) : "Este item não está arquivado."
             return
         }
         guard writesEnabled, pairing?.allows(.archiveWrite) == true, let client else {

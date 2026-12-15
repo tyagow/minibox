@@ -11,23 +11,59 @@ enum MobileRadarFixtures {
         var evidence: [UUID: MobileEvidence] = [:]
         func add(_ source: String, _ title: String, _ summary: String? = nil,
                  actions: [String] = [], read: Bool = false, body: String = "",
-                 conversation: [MobileConversationLine] = []) {
+                 conversation: [MobileConversationLine] = [], comment: Bool = false,
+                 round: String? = nil, expired: Bool = false) {
             let id = UUID()
-            let pending = !actions.isEmpty
+            let pending = !actions.isEmpty || comment
             let updated = now.addingTimeInterval(-Double(cards.count))
             let content = [summary, body].compactMap { $0 }.joined(separator: "\n")
             let digest = MobileDigest.sha256Hex(Data(content.utf8))
-            let choices = actions.enumerated().map { index, label in
+            var choices = actions.enumerated().map { index, label in
                 MobileRadarAction(id: String(index), label: label, role: index == 0 && actions.count > 1 ? .primary : .secondary,
-                                  requiresHold: label == "Publicar", requiresEvidence: false, requiresInput: actions.count == 1)
+                                  requiresHold: label == "Publicar", requiresEvidence: false,
+                                  requiresInput: actions.count == 1 && !comment)
             }
+            if comment {
+                choices.append(MobileRadarAction(id: "need_more_context", label: "Comentar", role: .secondary,
+                                                 requiresHold: false, requiresEvidence: false, requiresInput: true))
+            }
+            let question = round != nil || pending
             cards.append(MobileRadarCard(id: id, revision: "1", source: source, title: title, summary: summary,
-                createdAt: updated, updatedAt: updated, isPendingDecision: pending,
-                interactionID: pending ? id.uuidString : nil, roundID: nil, expiresAt: nil, actions: choices,
+                createdAt: updated, updatedAt: updated, isPendingDecision: pending && round == nil,
+                interactionID: question ? id.uuidString : nil, roundID: nil,
+                expiresAt: expired ? now.addingTimeInterval(-300) : nil, actions: round == nil ? choices : [],
                 bodyDigest: digest, decisionSheet: nil, visualMock: nil, receiptPhase: nil,
-                canArchive: !pending, isArchived: false, isRead: read))
+                canArchive: true, isArchived: false, isRead: read, roundStatus: round))
             evidence[id] = MobileEvidence(itemID: id, revision: "1", digest: digest, body: content,
                 sourceLabel: source, capturedAt: updated, conversation: conversation)
+        }
+        // The decision band with 2, 4 and 6 choices plus Comentar, and the two cards that only offer Arquivar.
+        let bandScreens: [String: [String]] = [
+            "actions2": ["Publicar", "Esperar"],
+            "actions4": ["Publicar agora", "Esperar", "Adiar 1 dia", "Cancelar"],
+            "actions6": ["Publicar agora", "Esperar", "Adiar 1 dia", "Só para a equipe", "Dividir em duas", "Cancelar"]
+        ]
+        if let labels = bandScreens[screen] {
+            add("Claude Code", "Publicar a versão 2.4 agora?", """
+                O salvamento automático passou nos testes e já protege os rascunhos de 38 pessoas.
+                Testes: 212/212 · Reversão: 1 clique · Pessoas: 38
+                """, actions: labels, comment: true)
+            return (MobileBoard(active: cards, archived: [], activeAgents: 1, serverTime: now, cursor: "preview"), evidence)
+        }
+        if screen == "comment" {
+            add("Codex", "Renomear a pasta de fotos de teste?", "A pasta tem 120 fotos inventadas para a demonstração.",
+                actions: ["Renomear", "Manter"], comment: true)
+            return (MobileBoard(active: cards, archived: [], activeAgents: 1, serverTime: now, cursor: "preview"), evidence)
+        }
+        if screen == "expired" {
+            add("Codex", "Publicar a galeria de teste ontem?", "A janela para responder terminou há 5 minutos.",
+                actions: ["Publicar", "Esperar"], expired: true)
+            return (MobileBoard(active: cards, archived: [], activeAgents: 1, serverTime: now, cursor: "preview"), evidence)
+        }
+        if screen == "noOptions" {
+            add("Gemini", "Escolher o nome do álbum de teste?", "O agente enviou a pergunta sem nenhuma opção.",
+                round: "pending")
+            return (MobileBoard(active: cards, archived: [], activeAgents: 1, serverTime: now, cursor: "preview"), evidence)
         }
         if screen == "fourActions" {
             add("Estúdio", "Qual capa usar no app de teste?", "Escolha uma das opções.",

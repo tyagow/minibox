@@ -15,7 +15,7 @@ private func card(_ title: String, summary: String? = nil, source: String = "Cla
                            createdAt: date, updatedAt: date, isPendingDecision: pending,
                            interactionID: pending ? id.uuidString : nil, roundID: nil, expiresAt: nil, actions: actions,
                            bodyDigest: nil, decisionSheet: nil, visualMock: nil, receiptPhase: nil,
-                           canArchive: !pending, isArchived: false, isRead: read)
+                           canArchive: true, isArchived: false, isRead: read)
 }
 
 private let publish = MobileRadarAction(id: "publish", label: "Publicar", role: .primary, requiresHold: false,
@@ -94,8 +94,10 @@ struct MobileThumbActionsTests {
         let main = MobileThumbActions.main(for: item, now: now)
         #expect(main.label == "Publicar")
         #expect(main.intent == .review(actionID: "publish"))
-        #expect(MobileThumbActions.archive(for: item) == nil, "Open decisions are not archived: the Mac refuses")
-        #expect(MobileThumbActions.archiveRefusal(for: item).contains("Decida"))
+        #expect(MobileThumbActions.archive(for: item)?.intent == .archive, "Archive is never impossible")
+        #expect(MobileThumbActions.archiveVerdict(for: item, now: now) == .confirmFirst,
+                "An open, answerable decision asks before it is archived")
+        #expect(MobileThumbActions.archiveHint(for: item, now: now).contains("confirmação"))
     }
 
     @Test func swipeRightOnAReplyOpensTheReplyReview() {

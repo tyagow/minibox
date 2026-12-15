@@ -102,9 +102,11 @@ struct MobileHeadlineView: View {
     }
 
     @ViewBuilder private var chip: some View {
-        if card.isPendingDecision {
-            let live = card.isAnswerable(at: .now)
-            Label(live ? "Precisa de você" : "Rodada expirada", systemImage: live ? "hand.raised.fill" : "clock.badge.xmark")
+        let question = card.question(at: .now)
+        if question == .answerable || question == .expired || question == .noOptions {
+            let live = question == .answerable
+            Label(live ? "Precisa de você" : question == .expired ? "Expirou" : "Sem opções",
+                  systemImage: live ? "hand.raised.fill" : question == .expired ? "clock.badge.xmark" : "checklist.unchecked")
                 .font(.footnote.weight(.bold))
                 .foregroundStyle(live ? Veto.coral : Veto.mist)
                 .padding(.horizontal, 11).padding(.vertical, 5)

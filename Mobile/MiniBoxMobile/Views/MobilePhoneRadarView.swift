@@ -21,6 +21,7 @@ struct MobilePhoneRadarView: View {
     @State private var chatCard: MobileRadarCard?
     @State private var decisionCard: MobileRadarCard?
     @State private var choice: MobileRadarAction?
+    @State private var commentTarget: MobileCommentTarget?
     @State private var showQueue = false
     @State private var showSettings = false
     @FocusState private var searchFocused: Bool
@@ -71,7 +72,9 @@ struct MobilePhoneRadarView: View {
         .background(VetoStage())
         .buttonStyle(.plain)
         .modifier(MobileSheets(proof: $proof, chatCard: $chatCard, decisionCard: $decisionCard,
-                               showQueue: $showQueue, showSettings: $showSettings, choice: choice))
+                               showQueue: $showQueue, showSettings: $showSettings, comment: $commentTarget,
+                               choice: choice))
+        .modifier(MobileArchiveConfirmation { card in performArchive(card, in: store.visibleCards, confirmed: true) })
         .onChange(of: store.selectedID) { _, id in
             store.prefetchAround(id)
             if showQueue && !focus { opened = id }
@@ -93,8 +96,23 @@ struct MobilePhoneRadarView: View {
             guard store.fixtureMode else { return }
             switch MobileRadarFixtures.screen {
             case "focus": focus = true
-            case "card", "long", "fourActions", "thread": opened = cards.first?.id
-            case "reply": decisionCard = cards.first { $0.actions.contains(where: \.requiresInput) }
+            case "card", "long", "fourActions", "thread", "actions2", "actions4", "actions6", "expired", "noOptions":
+                opened = cards.first?.id
+            case "comment":
+                if let card = cards.first, let action = card.actions.first(where: \.requiresInput) {
+                    opened = card.id
+                    Task { try? await Task.sleep(for: .seconds(1)); commentTarget = MobileCommentTarget(card: card, action: action) }
+                }
+            case "reply":
+                if let card = cards.first(where: { $0.actions.contains(where: \.requiresInput) }),
+                   let action = card.actions.first(where: \.requiresInput) {
+                    commentTarget = MobileCommentTarget(card: card, action: action)
+                }
+            case "archiveConfirm":
+                if let card = cards.first(where: { $0.isAnswerable(at: .now) }) {
+                    opened = card.id
+                    Task { try? await Task.sleep(for: .seconds(1)); performArchive(card, in: cards) }
+                }
             case "chat": chatCard = cards.first
             case "markdown":
                 if let first = cards.first {
@@ -131,6 +149,7 @@ struct MobilePhoneRadarView: View {
             proofSpans: { proof = $0 },
             ask: { chatCard = $0 },
             review: { card, action in review(card, action) },
+            comment: { card, action in commentTarget = MobileCommentTarget(card: card, action: action) },
             archive: { card in performArchive(card, in: store.visibleCards) })
     }
 
@@ -150,10 +169,10 @@ struct MobilePhoneRadarView: View {
     }
 
     /// Archive keeps the reader open on the neighbor, so the next item is one glance away.
-    private func performArchive(_ card: MobileRadarCard, in cards: [MobileRadarCard]) {
-        let index = cards.firstIndex(of: card)
+    private func performArchive(_ card: MobileRadarCard, in cards: [MobileRadarCard], confirmed: Bool = false) {
+        let index = cards.firstIndex(where: { $0.id == card.id })
         let neighbor = index.flatMap { i in cards.indices.contains(i + 1) ? cards[i + 1] : (i > 0 ? cards[i - 1] : nil) }
-        guard store.archive(card) else { return }
+        guard store.archive(card, confirmed: confirmed) else { return }
         if opened == card.id {
             withAnimation(animation) { opened = neighbor?.id }
         }
@@ -177,7 +196,12 @@ struct MobilePhoneRadarView: View {
 
     private func review(_ card: MobileRadarCard, _ action: MobileRadarAction?) {
         store.selectedID = card.id
-        if card.visualMock != nil || (card.decisionSheet == nil && card.actions.isEmpty) { open(card); return }
+        if card.visualMock != nil || !card.isAnswerable(at: .now) { open(card); return }
+        // A free-text answer gets the reply sheet, never a field squeezed among the buttons.
+        if let action, action.requiresInput, card.decisionSheet == nil {
+            commentTarget = MobileCommentTarget(card: card, action: action)
+            return
+        }
         choice = action
         decisionCard = card
     }

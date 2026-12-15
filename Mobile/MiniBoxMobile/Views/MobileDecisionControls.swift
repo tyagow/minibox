@@ -612,7 +612,8 @@ struct MobileDecisionPanel: View {
     }
 }
 
-/// An inline choice only opens review. The same hold, proof and signature gates apply.
+/// The decision cue of a list row. Up to 2 short choices keep the 2-tap path (choice, then confirm);
+/// more choices, a long label, a sheet or a reply collapse into one "Revisar" button. Comentar is never a row pill.
 struct MobileReviewButtons: View {
     let card: MobileRadarCard
     var compact = false
@@ -621,31 +622,37 @@ struct MobileReviewButtons: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let grid = !compact && type < .xxLarge && (3...4).contains(card.actions.count)
-            && card.actions.allSatisfy { $0.label.count <= 12 }
-        if card.decisionSheet != nil || card.visualMock != nil || card.actions.isEmpty
-            || (!grid && card.actions.count > 2) || card.actions.contains(where: { $0.label.count > 24 }) {
-            Button("Revisar") { review(nil) }
-                .buttonStyle(VetoButtonStyle(primary: true, compact: compact, tall: large))
-        } else if grid {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) { choices }
-        } else if compact || type.isAccessibilitySize {
-            VStack(spacing: compact ? 0 : 6) { choices }
+        let choices = Self.rowChoices(card)
+        if choices.isEmpty || (type.isAccessibilitySize && choices.count > 1) {
+            button("Revisar", primary: true) { review(nil) }
         } else {
-            HStack(spacing: 10) { choices }
+            VStack(spacing: 6) {
+                ForEach(choices) { action in
+                    button(action.label, primary: action.role == .primary || choices.count == 1) { review(action) }
+                }
+            }
         }
     }
 
-    private var choices: some View {
-        ForEach(card.actions) { action in
-            Button(action.label) { review(action) }
-                .buttonStyle(VetoButtonStyle(primary: action.role == .primary, compact: compact, tall: large))
-                .accessibilityHint("Abre a revisão antes de confirmar")
-        }
+    private func button(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(VetoButtonStyle(primary: primary, compact: compact, tall: large))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityHint("Abre a revisão antes de confirmar")
+    }
+
+    /// The choices a row may show as buttons; empty means "Revisar".
+    static func rowChoices(_ card: MobileRadarCard) -> [MobileRadarAction] {
+        guard card.decisionSheet == nil, card.visualMock == nil else { return [] }
+        let choices = card.actions.filter { !MobileActionLayout.isComment($0) }
+        guard (1...2).contains(choices.count),
+              choices.allSatisfy({ !$0.requiresInput && $0.label.count <= 10 }) else { return [] }
+        return choices
     }
 }
 
-private extension MobileRadarStore {
+extension MobileRadarStore {
     var decisionUnavailableReason: String {
         if case .offline = connection { return "Sem conexão com o Mac. Só leitura." }
         if !writesEnabled { return "Aguardando atualização do Mac. Só leitura." }

@@ -151,9 +151,12 @@ public struct MobileRadarItemSnakeWire: Decodable, Sendable {
     public let decisionSheet: MobileDecisionSheetSnakeWire?
     public let visualMock: MobileVisualMockSnakeWire?
     public let receiptPhase: String?
+    /// The round's own status ("pending", "expired", "responded"…). Absent from older Macs.
+    public let interactionStatus: String?
 
     enum CodingKeys: String, CodingKey {
         case id, revision, source, channel, text, summary, details, actions
+        case interactionStatus = "interaction_status"
         case updatedAt = "updated_at"
         case archivedAt = "archived_at"
         case isRead = "is_read"
@@ -205,11 +208,15 @@ public struct MobileArchiveSnakeRequest: Encodable, Sendable {
     public let archived: Bool
     public let operationID: UUID
     public let expectedRevision: String
+    /// Sent only for a round the phone showed as open: the person confirmed "Arquivar sem decidir?"
+    /// (or saw it as expired). Omitted for every other card.
+    public var confirmedOpenQuestion: Bool?
 
     enum CodingKeys: String, CodingKey {
         case archived
         case operationID = "operation_id"
         case expectedRevision = "expected_revision"
+        case confirmedOpenQuestion = "confirmed_open_question"
     }
 }
 
@@ -395,9 +402,11 @@ public enum MobileWireBridge {
             decisionSheet: wire.decisionSheet.map(decisionSheet(from:)),
             visualMock: wire.visualMock.map(visualMock(from:)),
             receiptPhase: wire.receiptPhase.flatMap(MobileReceiptPhase.init(rawValue:)),
-            canArchive: !wire.hasPendingInteraction && !isArchived,
+            // MiniBoxArchivePolicy: every active card can be archived; an answerable round only asks first.
+            canArchive: !isArchived && wire.archivedAt == nil,
             isArchived: isArchived || wire.archivedAt != nil,
-            isRead: wire.isRead, isPinned: wire.isPinned
+            isRead: wire.isRead, isPinned: wire.isPinned,
+            roundStatus: wire.interactionID == nil ? nil : wire.interactionStatus
         )
     }
 
@@ -439,8 +448,10 @@ public enum MobileWireBridge {
 
     // MARK: Writes
 
-    public static func archiveRequest(archived: Bool, operationID: UUID, revision: String) -> MobileArchiveSnakeRequest {
-        MobileArchiveSnakeRequest(archived: archived, operationID: operationID, expectedRevision: revision)
+    public static func archiveRequest(archived: Bool, operationID: UUID, revision: String,
+                                      confirmedOpenQuestion: Bool? = nil) -> MobileArchiveSnakeRequest {
+        MobileArchiveSnakeRequest(archived: archived, operationID: operationID, expectedRevision: revision,
+                                  confirmedOpenQuestion: confirmedOpenQuestion)
     }
 
     public static func challengeRequest(operationID: UUID, actionID: String, revision: String,

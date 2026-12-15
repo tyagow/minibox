@@ -319,17 +319,21 @@ public struct VetoButtonStyle: ButtonStyle {
     var compact = false
     /// The reader's bottom band: 52 pt choices, as tall as the main Arquivar.
     var tall = false
+    /// A semantic tone for a non-primary capsule (for example `.destructive`): its own surface, ink and border.
+    var tone: Veto.ActionRole?
 
-    public init(primary: Bool = false, compact: Bool = false, tall: Bool = false) {
+    public init(primary: Bool = false, compact: Bool = false, tall: Bool = false, tone: Veto.ActionRole? = nil) {
         self.primary = primary
         self.compact = compact
         self.tall = tall
+        self.tone = tone
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let tone = primary || !enabled ? nil : self.tone
+        return configuration.label
             .font(compact ? .subheadline.weight(.semibold) : .headline)
-            .foregroundStyle(enabled ? (primary ? Veto.darkInk : Veto.ink) : Veto.mist)
+            .foregroundStyle(enabled ? (primary ? Veto.darkInk : tone?.ink ?? Veto.ink) : Veto.mist)
             .multilineTextAlignment(.center)
             .lineLimit(compact ? 1 : 2)
             .minimumScaleFactor(compact ? 0.75 : 1)
@@ -340,10 +344,11 @@ public struct VetoButtonStyle: ButtonStyle {
                 if enabled && primary {
                     Capsule().fill(Veto.pearlFill)
                 } else {
-                    Capsule().fill(Veto.ActionRole.secondary.surface.opacity(enabled ? 1 : 0.6))
+                    Capsule().fill((tone ?? .secondary).surface.opacity(enabled ? 1 : 0.6))
                 }
             }
-            .overlay(Capsule().strokeBorder(enabled ? (primary ? Veto.ActionRole.primary.border : Veto.hairline) : .white.opacity(0.08),
+            .overlay(Capsule().strokeBorder(enabled ? (primary ? Veto.ActionRole.primary.border : tone?.border ?? Veto.hairline)
+                                                    : .white.opacity(0.08),
                                             lineWidth: max(1 / scale, 0.5)))
             .frame(minHeight: 44)
             .contentShape(Rectangle())
