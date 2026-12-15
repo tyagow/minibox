@@ -3,6 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="MiniBox"
+# The name people see (menu bar, permission prompts, the macOS capture indicator). The bundle, the binary and
+# /Applications/MiniBox.app keep their names so permissions and the updater keep working.
+DISPLAY_NAME="Veto"
 BUNDLE_ID="com.tiago.minibox"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/${APP_NAME}.app"
@@ -100,9 +103,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>${APP_NAME}</string>
+    <string>${DISPLAY_NAME}</string>
     <key>CFBundleDisplayName</key>
-    <string>${APP_NAME}</string>
+    <string>${DISPLAY_NAME}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -121,11 +124,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>MiniBox uses Screen Recording permission for its SnapShot screenshot and annotation mini-app.</string>
+    <string>Veto uses Screen Recording for screenshots you take and, only while you turn it on, for Replay.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>MiniBox uses the microphone for optional voice commands in the Ticker HUD Assistant.</string>
+    <string>Veto uses the microphone only when you dictate to the Radar or the Chat.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>MiniBox uses macOS Speech Recognition to transcribe optional voice commands for Ticker HUD layouts and widget filters.</string>
+    <string>Veto uses Speech Recognition to turn what you dictate into text.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
