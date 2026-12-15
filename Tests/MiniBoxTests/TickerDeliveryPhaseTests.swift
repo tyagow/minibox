@@ -1060,11 +1060,15 @@ struct TickerDeliveryPhaseTests {
             written.append(url.path)
         }
 
-        // 1. Before / After comparison board (old grey "Não entregue..." vs new queued & unclaimed across 280/420/640 pt)
+        // 1. Before / After comparison board (old grey "Não entregue..." vs new 5.1 phases + reroute + persistent bar row)
         let queuedEval = try #require(samples.first { $0.id == "queued" }).evaluation
+        let wakingQueuedEval = try #require(samples.first { $0.id == "waking-queued" }).evaluation
+        let deliveredEval = try #require(samples.first { $0.id == "delivered" }).evaluation
         let unclaimedEval = try #require(samples.first { $0.id == "unclaimed" }).evaluation
+        let demoSessions = [TickerRerouteSession(principalID: "local:codex-demo", lastSeen: Self.t0)]
+
         let beforeAfterBoard = VStack(alignment: .leading, spacing: 18) {
-            Text("Veto 2-Way Gen 5 · Antes vs Depois (Vidro · 280 / 420 / 640 pt)")
+            Text("Veto 2-Way Gen 5.1 · Antes vs Depois (Vidro · 280 / 420 / 640 pt)")
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
             ForEach(widths, id: \.self) { width in
@@ -1077,13 +1081,41 @@ struct TickerDeliveryPhaseTests {
                             Self.legacyBeforeLine()
                                 .frame(width: width, alignment: .leading)
                         }
-                        Self.labeledSection("DEPOIS · Na fila (12 s · sem erro)") {
+                        Self.labeledSection("DEPOIS · Na fila (12 s · leitura ainda não confirmada)") {
                             TickerDeliveryTrack(evaluation: queuedEval, onWake: {}, onCopy: {})
                                 .frame(width: width, alignment: .leading)
                         }
-                        Self.labeledSection("DEPOIS · Ninguém buscou (2 min · escalonamento)") {
-                            TickerDeliveryTrack(evaluation: unclaimedEval, onWake: {}, onCopy: {})
+                        Self.labeledSection("DEPOIS · IA ocupada (aviso na fila do T3)") {
+                            TickerDeliveryTrack(evaluation: wakingQueuedEval, onWake: {}, onCopy: {})
                                 .frame(width: width, alignment: .leading)
+                        }
+                        Self.labeledSection("DEPOIS · Entregue ao ouvinte (azul calmo, nunca verde)") {
+                            TickerDeliveryTrack(evaluation: deliveredEval, onWake: {}, onCopy: {})
+                                .frame(width: width, alignment: .leading)
+                        }
+                        Self.labeledSection("DEPOIS · Ninguém buscou (2 min · com reenvio para sessão ativa)") {
+                            TickerDeliveryTrack(
+                                evaluation: unclaimedEval,
+                                rerouteSessions: demoSessions,
+                                onWake: {},
+                                onRerouteToSession: { _ in },
+                                onCopy: {}
+                            )
+                            .frame(width: width, alignment: .leading)
+                        }
+                        Self.labeledSection("DEPOIS · Linha persistente de atenção na barra (pós-120 s)") {
+                            TickerOverdueAttentionRow(
+                                source: "Agente Demo",
+                                evaluation: unclaimedEval,
+                                extraCount: 1,
+                                compact: false,
+                                onOpen: {},
+                                onDismiss: {}
+                            )
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(MiniBoxTheme.VetoGlass.row, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+                            .frame(width: width, alignment: .leading)
                         }
                     }
                 }
@@ -1093,33 +1125,27 @@ struct TickerDeliveryPhaseTests {
         .background { Self.glassStage(step: .glass) }
         try writePNG(beforeAfterBoard, to: outputDir.appendingPathComponent("before-after-compare.png"))
 
-        // 2. Full 8-phase + legacy sheets at 280, 420 and 640 pt (Vidro)
+        // 2. Full generation-5.1 + legacy sheets at 280, 420 and 640 pt across Vidro, Fosco and Sólido
+        for step in MiniBoxTransparency.allCases {
+            for width in widths {
+                let sheet = Self.allPhasesSheet(
+                    title: "Gen 5.1 · Todas as fases · \(Int(width)) pt · \(step.title)",
+                    samples: samples,
+                    rerouteSessions: demoSessions,
+                    width: width,
+                    step: step
+                )
+                try writePNG(sheet, to: outputDir.appendingPathComponent("all-phases-\(Int(width))pt-\(step.rawValue).png"))
+            }
+        }
+
+        // 3. Side-by-side Vidro vs Fosco vs Sólido comparison across key 5.1 phases at 280, 420 and 640 pt
+        let keySamples = samples.filter {
+            ["waking-queued", "delivered", "unclaimed", "received", "failed"].contains($0.id)
+        }
         for width in widths {
-            let sheet = Self.allPhasesSheet(
-                title: "Todas as fases · \(Int(width)) pt · Vidro",
-                samples: samples,
-                width: width,
-                step: .glass
-            )
-            try writePNG(sheet, to: outputDir.appendingPathComponent("all-phases-\(Int(width))pt-vidro.png"))
-        }
-
-        // 3. Full 8-phase sheets at 420 pt in Fosco and Sólido
-        for step in [MiniBoxTransparency.frosted, .solid] {
-            let sheet = Self.allPhasesSheet(
-                title: "Todas as fases · 420 pt · \(step.title)",
-                samples: samples,
-                width: 420,
-                step: step
-            )
-            try writePNG(sheet, to: outputDir.appendingPathComponent("all-phases-420pt-\(step.rawValue).png"))
-        }
-
-        // 4. Side-by-side Vidro vs Fosco vs Sólido comparison across key phases at 280 and 640 pt
-        let keySamples = samples.filter { ["queued", "unclaimed", "received", "failed"].contains($0.id) }
-        for width in [CGFloat(280), CGFloat(640)] {
             let glassCompare = VStack(alignment: .leading, spacing: 16) {
-                Text("Vidro vs Fosco vs Sólido · \(Int(width)) pt")
+                Text("Gen 5.1 · Vidro vs Fosco vs Sólido · \(Int(width)) pt")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(MiniBoxTheme.VetoGlass.primary)
                 HStack(alignment: .top, spacing: 14) {
@@ -1131,8 +1157,10 @@ struct TickerDeliveryPhaseTests {
                             ForEach(keySamples, id: \.id) { sample in
                                 TickerDeliveryTrack(
                                     evaluation: sample.evaluation,
-                                    onWake: sample.id == "unclaimed" ? {} : nil,
-                                    onCopy: sample.id == "unclaimed" ? {} : nil
+                                    rerouteSessions: sample.evaluation.needsEscalation ? demoSessions : [],
+                                    onWake: sample.evaluation.needsEscalation ? {} : nil,
+                                    onRerouteToSession: sample.evaluation.needsEscalation ? { _ in } : nil,
+                                    onCopy: sample.evaluation.needsEscalation ? {} : nil
                                 )
                                 .frame(width: width, alignment: .leading)
                             }
@@ -1148,32 +1176,44 @@ struct TickerDeliveryPhaseTests {
             try writePNG(glassCompare, to: outputDir.appendingPathComponent("glass-modes-\(Int(width))pt.png"))
         }
 
-        // 5. Narrow width (< 260 pt) wrap check: 220 pt vs 280 pt
+        // 4. Narrow width (< 260 pt) wrap check: 220 pt vs 280 pt
         let narrowWrap = HStack(alignment: .top, spacing: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("220 pt (< 260 pt · só frase)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(MiniBoxTheme.VetoGlass.tertiary)
-                TickerDeliveryTrack(evaluation: queuedEval)
+                TickerDeliveryTrack(evaluation: deliveredEval)
                     .frame(width: 220, alignment: .leading)
-                TickerDeliveryTrack(evaluation: unclaimedEval, onWake: {}, onCopy: {})
-                    .frame(width: 220, alignment: .leading)
+                TickerDeliveryTrack(
+                    evaluation: unclaimedEval,
+                    rerouteSessions: demoSessions,
+                    onWake: {},
+                    onRerouteToSession: { _ in },
+                    onCopy: {}
+                )
+                .frame(width: 220, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("280 pt (>= 260 pt · trilha 5 etapas)")
+                Text("280 pt (>= 260 pt · trilha com horários)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(MiniBoxTheme.VetoGlass.tertiary)
-                TickerDeliveryTrack(evaluation: queuedEval)
+                TickerDeliveryTrack(evaluation: deliveredEval)
                     .frame(width: 280, alignment: .leading)
-                TickerDeliveryTrack(evaluation: unclaimedEval, onWake: {}, onCopy: {})
-                    .frame(width: 280, alignment: .leading)
+                TickerDeliveryTrack(
+                    evaluation: unclaimedEval,
+                    rerouteSessions: demoSessions,
+                    onWake: {},
+                    onRerouteToSession: { _ in },
+                    onCopy: {}
+                )
+                .frame(width: 280, alignment: .leading)
             }
         }
         .padding(18)
         .background { Self.glassStage(step: .glass) }
         try writePNG(narrowWrap, to: outputDir.appendingPathComponent("narrow-wrap-220-vs-280pt.png"))
 
-        // 6. Individual PNG per phase × 3 widths (plus legacy old line at 3 widths)
+        // 5. Individual PNG per phase × 3 widths (plus legacy old line & overdue bar row at 3 widths)
         for width in widths {
             let legacyCard = Self.legacyBeforeLine()
                 .frame(width: width, alignment: .leading)
@@ -1181,11 +1221,33 @@ struct TickerDeliveryPhaseTests {
                 .background { Self.glassStage(step: .glass) }
             try writePNG(legacyCard, to: phasesDir.appendingPathComponent("old-nao-entregue-\(Int(width))pt.png"))
 
+            let overdueRowCard = TickerOverdueAttentionRow(
+                source: "Agente Demo",
+                evaluation: unclaimedEval,
+                extraCount: 0,
+                compact: false,
+                onOpen: {},
+                onDismiss: {}
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(MiniBoxTheme.VetoGlass.row, in: RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.card, style: .continuous))
+            .frame(width: width, alignment: .leading)
+            .padding(12)
+            .background { Self.glassStage(step: .glass) }
+            try writePNG(overdueRowCard, to: phasesDir.appendingPathComponent("overdue-bar-row-\(Int(width))pt.png"))
+
             for sample in samples {
+                let isEscalated = sample.evaluation.needsEscalation
                 let card = TickerDeliveryTrack(
                     evaluation: sample.evaluation,
-                    onWake: sample.id == "unclaimed" ? {} : nil,
-                    onCopy: sample.id == "unclaimed" ? {} : nil
+                    rerouteSessions: isEscalated ? demoSessions : [],
+                    rerouteFeedback: sample.id == "unclaimed-after-handoff"
+                        ? TickerRerouteFeedback.evaluate(succeeded: false, targetPrincipalID: "local:codex-demo")
+                        : nil,
+                    onWake: isEscalated ? {} : nil,
+                    onRerouteToSession: isEscalated ? { _ in } : nil,
+                    onCopy: isEscalated ? {} : nil
                 )
                 .frame(width: width, alignment: .leading)
                 .padding(12)
@@ -1211,9 +1273,11 @@ struct TickerDeliveryPhaseTests {
 
     private static func inventedPhaseEvaluations() -> [PhaseSample] {
         let sender = "Agente Demo"
+        let wakeAt = t0.addingTimeInterval(1)
         let deliveredAt = t0.addingTimeInterval(1)
         let receivedAt = t0.addingTimeInterval(3)
         let doneAt = t0.addingTimeInterval(19)
+        let nextRetry = t0.addingTimeInterval(300)
 
         return [
             PhaseSample(
@@ -1227,7 +1291,7 @@ struct TickerDeliveryPhaseTests {
             ),
             PhaseSample(
                 id: "queued",
-                title: "Na fila",
+                title: "Na fila (leitura ainda não confirmada)",
                 evaluation: TickerDeliveryPhase.evaluate(
                     TickerDeliveryFacts(sender: sender, status: .responded, respondedAt: t0),
                     now: t0.addingTimeInterval(12),
@@ -1235,35 +1299,120 @@ struct TickerDeliveryPhaseTests {
                 )
             ),
             PhaseSample(
-                id: "waking",
-                title: "Chamando",
+                id: "waking-started",
+                title: "Chamando no T3 (started)",
                 evaluation: TickerDeliveryPhase.evaluate(
-                    TickerDeliveryFacts(sender: sender, status: .responded, respondedAt: t0, wakeRequestedAt: t0.addingTimeInterval(1)),
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        wakeRequestedAt: wakeAt,
+                        wakeResult: "started",
+                        wakeAttempts: 1,
+                        nextRecoveryAt: t0.addingTimeInterval(60)
+                    ),
                     now: t0.addingTimeInterval(5),
                     timeZone: utc
                 )
             ),
             PhaseSample(
-                id: "unclaimed",
-                title: "Ninguém buscou",
+                id: "waking-queued",
+                title: "IA ocupada (aviso na fila do T3)",
                 evaluation: TickerDeliveryPhase.evaluate(
-                    TickerDeliveryFacts(sender: sender, status: .responded, respondedAt: t0),
-                    now: t0.addingTimeInterval(120),
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        wakeRequestedAt: wakeAt,
+                        wakeResult: "queued",
+                        wakeAttempts: 1
+                    ),
+                    now: t0.addingTimeInterval(5),
+                    timeZone: utc
+                )
+            ),
+            PhaseSample(
+                id: "waking-refused",
+                title: "Aviso recusado no T3 (pedido pendente)",
+                evaluation: TickerDeliveryPhase.evaluate(
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        wakeRequestedAt: wakeAt,
+                        wakeResult: "refused_pending_request",
+                        wakeAttempts: 1
+                    ),
+                    now: t0.addingTimeInterval(5),
+                    timeZone: utc
+                )
+            ),
+            PhaseSample(
+                id: "waking-failed",
+                title: "Falha ao chamar no T3",
+                evaluation: TickerDeliveryPhase.evaluate(
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        wakeRequestedAt: wakeAt,
+                        wakeResult: "failed",
+                        wakeAttempts: 1,
+                        nextRecoveryAt: t0.addingTimeInterval(60)
+                    ),
+                    now: t0.addingTimeInterval(5),
                     timeZone: utc
                 )
             ),
             PhaseSample(
                 id: "delivered",
-                title: "Entregue",
+                title: "Entregue ao ouvinte · leitura pendente (azul calmo)",
                 evaluation: TickerDeliveryPhase.evaluate(
-                    TickerDeliveryFacts(sender: sender, status: .responded, respondedAt: t0, deliveredAt: deliveredAt, deliveredVia: "t3"),
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        deliveredAt: deliveredAt,
+                        deliveredVia: "inbox_wait"
+                    ),
                     now: t0.addingTimeInterval(10),
                     timeZone: utc
                 )
             ),
             PhaseSample(
+                id: "unclaimed",
+                title: "Ninguém buscou (com reenvio)",
+                evaluation: TickerDeliveryPhase.evaluate(
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        nextRecoveryAt: nextRetry
+                    ),
+                    now: t0.addingTimeInterval(120),
+                    timeZone: utc
+                )
+            ),
+            PhaseSample(
+                id: "unclaimed-after-handoff",
+                title: "Escalonado após entrega ao ouvinte (sem recibo)",
+                evaluation: TickerDeliveryPhase.evaluate(
+                    TickerDeliveryFacts(
+                        sender: sender,
+                        status: .responded,
+                        respondedAt: t0,
+                        deliveredAt: deliveredAt,
+                        deliveredVia: "inbox_wait",
+                        nextRecoveryAt: nextRetry,
+                        redeliveryCount: 1
+                    ),
+                    now: t0.addingTimeInterval(75),
+                    timeZone: utc
+                )
+            ),
+            PhaseSample(
                 id: "received",
-                title: "Recebido",
+                title: "Recebido (verde · confirmado pelo agente)",
                 evaluation: TickerDeliveryPhase.evaluate(
                     TickerDeliveryFacts(
                         sender: sender,
@@ -1281,7 +1430,7 @@ struct TickerDeliveryPhaseTests {
             ),
             PhaseSample(
                 id: "completed",
-                title: "Feito",
+                title: "Feito (horário desconhecido como —)",
                 evaluation: TickerDeliveryPhase.evaluate(
                     TickerDeliveryFacts(
                         sender: sender,
@@ -1380,6 +1529,7 @@ struct TickerDeliveryPhaseTests {
     private static func allPhasesSheet(
         title: String,
         samples: [PhaseSample],
+        rerouteSessions: [TickerRerouteSession],
         width: CGFloat,
         step: MiniBoxTransparency
     ) -> some View {
@@ -1394,11 +1544,17 @@ struct TickerDeliveryPhaseTests {
             }
 
             ForEach(samples, id: \.id) { sample in
+                let isEscalated = sample.evaluation.needsEscalation
                 labeledSection(sample.title) {
                     TickerDeliveryTrack(
                         evaluation: sample.evaluation,
-                        onWake: sample.id == "unclaimed" ? {} : nil,
-                        onCopy: sample.id == "unclaimed" ? {} : nil
+                        rerouteSessions: isEscalated ? rerouteSessions : [],
+                        rerouteFeedback: sample.id == "unclaimed-after-handoff"
+                            ? TickerRerouteFeedback.evaluate(succeeded: false, targetPrincipalID: "local:codex-demo")
+                            : nil,
+                        onWake: isEscalated ? {} : nil,
+                        onRerouteToSession: isEscalated ? { _ in } : nil,
+                        onCopy: isEscalated ? {} : nil
                     )
                     .frame(width: width, alignment: .leading)
                 }
