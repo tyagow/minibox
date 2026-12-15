@@ -428,7 +428,7 @@ struct Veto2WayDeliveryE2ETests {
         try await f.until { f.broker.activeWaiterCount == 1 }
         f.keys.removeAll()
         let blocked = try await f.mcp("ticker_heartbeat", beat, status: 403)
-        #expect((blocked["error"] as? String)?.contains("Radar") == true)
+        #expect((blocked["error"] as? String)?.contains("Ajustes → Agentes → Sessões das IAs") == true)
         _ = try f.commit(id)
         #expect(try await waiting.value == 1)
         try await f.until { f.board.items.first?.interaction?.deliveredToAgentAt != nil }
@@ -459,7 +459,7 @@ struct Veto2WayDeliveryE2ETests {
             return handler.handle(.init(method: "POST", path: "/api/items", body: try JSONSerialization.data(withJSONObject: args)))
         }
         let blocked = try post("renamed")
-        #expect(blocked.statusCode == 403 && String(decoding: blocked.body, as: UTF8.self).contains("Radar"))
+        #expect(blocked.statusCode == 403 && String(decoding: blocked.body, as: UTF8.self).contains("Ajustes → Agentes → Sessões das IAs"))
         _ = broker.cancelInteraction(interactionID: id, principalID: "local:asker", store: restarted)
         #expect(try post("renamed").statusCode == 201)
         broker.resetSessionKey(principalID: "local:renamed")

@@ -4126,6 +4126,20 @@ public final class TickerPrincipalStore {
         return key
     }
 
+    /// Local sessions that can lock themselves out: those with a session key or a bound T3 thread.
+    /// Sorted, without the "local:" prefix, for the reset rows in Settings.
+    public func resettableSessionIDs() -> [String] {
+        var ids = Set<String>()
+        for (key, value) in defaults.dictionaryRepresentation() {
+            if key.hasPrefix("minibox.ticker.session.local:") {
+                ids.insert(String(key.dropFirst("minibox.ticker.session.local:".count)))
+            } else if key.hasPrefix("minibox.ticker.origin."), let owner = value as? String, owner.hasPrefix("local:") {
+                ids.insert(String(owner.dropFirst(6)))
+            }
+        }
+        return ids.sorted()
+    }
+
     func clearSessionKeyAndOrigins(_ id: String) {
         defaults.removeObject(forKey: "minibox.ticker.session." + id)
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("minibox.ticker.origin.") && defaults.string(forKey: key) == id {

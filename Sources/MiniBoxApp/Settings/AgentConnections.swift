@@ -17,20 +17,26 @@ final class AgentConnections {
     let config: TickerConfigStore
     private(set) var links: [MiniBoxAgentTarget: Link] = [:]
     private(set) var roundTrip = RoundTrip.never
+    /// The hosts whose wake hooks are in place now, read from their settings files.
+    private(set) var harnessHosts: Set<MiniBoxAgentSkillInstaller.HookHost> = []
     private(set) var failure: String?
     private let home: URL
+    /// Where the listener and hook scripts are copied from: MiniBox.app's Resources, or scripts/ in tests.
+    private let resources: URL?
     private let run: Run
     private let session: URLSession
 
     init(config: TickerConfigStore, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+         resources: URL? = Bundle.main.resourceURL,
          session: URLSession = MiniBoxAIRunner.localNoRedirectSession, run: @escaping Run = AgentConnections.runProgram) {
         self.config = config
         self.home = home
+        self.resources = resources
         self.session = session
         self.run = run
     }
 
-    var installer: MiniBoxAgentSkillInstaller { .init(homeDirectory: home, serverPort: config.mcpPort) }
+    var installer: MiniBoxAgentSkillInstaller { .init(homeDirectory: home, serverPort: config.mcpPort, resourceDirectory: resources) }
     private var needsToken: Bool { config.requireAuthToken || config.allowExternalBind }
 
     static func link(isHere: Bool, skill: MiniBoxAgentSkillInstaller.Status,
@@ -45,8 +51,40 @@ final class AgentConnections {
         }
     }
 
+    // MARK: Wake hooks
+
+    /// The hosts MiniBox may write hooks for: Claude Code always, Codex once its folder exists.
+    var wakeHosts: [MiniBoxAgentSkillInstaller.HookHost] {
+        MiniBoxAgentSkillInstaller.HookHost.allCases.filter { host in
+            host == .claude || FileManager.default.fileExists(atPath: home.appendingPathComponent(".codex").path)
+        }
+    }
+
+    /// Every file the switch writes, in the words the row shows.
+    var wakeFiles: [String] {
+        wakeHosts.map { "~/" + $0.settingsPath } + ["~/.minibox/bin/minibox-listen", "~/.minibox/bin/minibox-hook"]
+    }
+
+    var wakeHooksOn: Bool { !harnessHosts.isEmpty }
+
+    /// On: the listener, the hook script and each host's hooks, merged into its settings. Off: only
+    /// MiniBox's own handlers leave, then the scripts. Both are safe to run twice.
+    func setWakeHooks(_ on: Bool) {
+        failure = nil
+        let installer = installer
+        for host in wakeHosts {
+            do {
+                if on { try installer.installHarness(for: host) } else { try installer.uninstallHarness(for: host) }
+            } catch {
+                failure = "\(host == .claude ? "Claude Code" : "Codex"): \(error.localizedDescription)"
+            }
+        }
+        refresh()
+    }
+
     func refresh() {
         let installer = installer, here = Set(installer.detectedTargets())
+        harnessHosts = Set(MiniBoxAgentSkillInstaller.HookHost.allCases.filter { installer.hasHooks(for: $0) })
         links = Dictionary(uniqueKeysWithValues: MiniBoxAgentTarget.agents.map {
             ($0, Self.link(isHere: here.contains($0), skill: installer.inspectStatus(for: $0), server: installer.inspectMCPRegistration(for: $0)))
         })

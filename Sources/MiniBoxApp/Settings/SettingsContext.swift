@@ -42,6 +42,16 @@ final class SettingsContext {
     private(set) var revision = 0
     /// Key checks and other short work, by entry.
     private(set) var notes: [String: SettingState] = [:]
+    /// The session whose reset waits for its second click, in Agentes → Sessões das IAs.
+    var confirmingReset: String?
+    /// Tests replace the reset so no test reaches the shared principal store.
+    @ObservationIgnored var resetSessionOverride: (@MainActor (String) -> Bool)?
+
+    /// Resets a local session through the Radar's own handler, the only caller the server trusts.
+    func resetSession(_ session: String) -> Bool {
+        if let resetSessionOverride { return resetSessionOverride(session) }
+        return radar?.mcpHandler.handle(.radarResetKey(sessionID: session)).statusCode == 200
+    }
     @ObservationIgnored private var noteExpiry: [String: Task<Void, Never>] = [:]
 
     var ticker: TickerConfigStore { agents.config }
