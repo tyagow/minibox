@@ -77,6 +77,11 @@ cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 strip -x "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 chmod +x "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 
+# MiniBoxAgentSkillInstaller copies these into ~/.minibox/bin for agent hooks and listeners.
+for helper in minibox-listen.sh minibox-hook.sh; do
+  install -m 0755 "$ROOT_DIR/scripts/$helper" "$APP_BUNDLE/Contents/Resources/$helper"
+done
+
 echo "==> Generating AppIcon.icns..."
 ICONSET_DIR="$DIST_DIR/AppIcon.iconset"
 rm -rf "$ICONSET_DIR"
