@@ -164,6 +164,8 @@ An icon button may round to a share of its side (`side * 0.32`) so its shape sta
 | **Toolbar icon button** | `ChatIconButton` (`PrismTool/ChatStyle.swift`), `MiniAppIconButton` (`MiniBoxCore/MiniBoxContainer.swift:668`); `MiniBoxIconButton` + `.miniBoxTooltip(_:)` (`MiniBoxCore/MiniBoxTooltip.swift`) | 28–30 pt square, accent when on, bounce on hover. **Tooltips belong to the tooltip work**: use `.miniBoxTooltip`, do not invent another. |
 | **Glass card** | `.miniBoxGlassTile(accent:)`, `.obsidianSurface(_:radius:)` (`MiniBoxCore/MiniBoxTheme.swift`) | A reading surface. At most 3 tonal layers (STYLE_GUIDE §3); never a box inside a box. |
 | **Row** | `ChatRowView` (`PrismTool/ChatList.swift`), `TickerRadarRow` (`TickerTool/TickerRadarRow.swift:170`), `ChatSearchRow` (`PrismTool/ChatSearchPanel.swift`) | Selected = accent wash 17–20%; hover = `Obsidian.hover`; tools appear on hover at the trailing edge. |
+| **Radar lenses** | `lensSegment` in `TickerTool/TickerSurfaceView.swift`, `TickerRadarChrome.lenses` | The Radar's views (Lista, Colunas, Foco, Novidades, Caminhos) as one capsule at the top right of the content, on the line of the first section header (rail option B, 2026-12-15). Icon-only lenses carry their name and number key (1–5) on hover; the main window names the chosen one. The rail keeps only tools. A view with controls on its top line leaves the segment its corner (`tickerLensReserve`). |
+| **One-line Radar row** | `TickerRadarLineRow` (`TickerTool/TickerRadarLineRow.swift`) | The detached Radar's Lista: dot, title, source · time and one small answer; the amber edge for “Precisa de você”. Click or Return opens the message in place; Esc goes back. 8 rows at the first size at 1.0×. |
 | **Search field** | `ChatList.search`, `ChatSearchPanel.field` | Magnifier, one field, clear button, accent ring only while focused, height `controlHeight(32)`, `Radius.control`. |
 | **Popover / floating panel** | `MiniBoxPopoverShell` (`MiniBoxCore/MiniBoxPopoverShell.swift:21`), `ChatSearchPanel` | See §6.3. |
 | **Sheet** | `.miniAppFloatingCard(darkChrome:)` (`MiniBoxCore/MiniBoxContainer.swift:811`), `.miniBoxPopoverGlass()` | Only for a task that blocks the window (a confirmation). Otherwise a panel. |
@@ -312,6 +314,8 @@ Add a file to the test's `guarded` list once it is moved onto tokens.
 - Fixed font sizes (`.system(size:`) are counted the same way in `fontSizeLiterals`, outside the token files and
   `MiniBoxDisplayScale.swift`. 2026-12-15: 59 in 16 files, of which 41 wait in the Estúdio and the Radar rail and 18 are glyphs
   in boxes of fixed size or marks on a screen picture, each with its reason on the line.
+  W16D (rail option B, 2026-12-15): the Radar rail left the list; `TickerSurfaceView` now has no color, radius, spring or
+  fixed font literal and moves with `MiniBoxTheme.Motion`.
 
 ---
 

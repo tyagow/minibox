@@ -32,6 +32,7 @@ struct TickerFocusOrder {
 struct TickerFocusDeck: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tickerLensReserve) private var lensReserve
     @FocusState private var navigating: Bool
     @FocusState private var focusedWing: UUID?
     @State private var hoveredWing: UUID?
@@ -131,6 +132,8 @@ struct TickerFocusDeck: View {
                 .background(RadarGlass.row, in: Capsule())
             }
         }
+        // The heading line leaves the lens segment its corner.
+        .padding(.trailing, max(0, lensReserve - (width < 1160 ? 20 : 32)))
     }
 
     /// Below this width the front card uses smaller type, so the title, the numbers and every answer fit.

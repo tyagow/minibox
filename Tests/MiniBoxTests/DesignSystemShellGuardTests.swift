@@ -323,19 +323,18 @@ struct DesignSystemShellGuardTests {
         "Sources/PrismTool/ImageStudioTheme.swift": 1,
         "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 2,
         "Sources/SnapShotTool/SnapshotStudioChatView.swift": 2,
-        "Sources/TickerTool/TickerSurfaceView.swift": 1,
     ]
 
-    /// The Estúdio and the Radar rail wait on their redesigns (2026-12-15); every other file moves with MiniBoxTheme.Motion.
+    /// The Estúdio waits on its redesign; every other file moves with MiniBoxTheme.Motion. The Radar rail moved with
+    /// rail option B (2026-12-15).
     static let springLiterals: [String: Int] = [
         "Sources/PrismTool/ChatImageStudioView.swift": 6,
         "Sources/PrismTool/ImageStudioCanvas.swift": 1,
         "Sources/PrismTool/ImageStudioSidebar.swift": 10,
         "Sources/PrismTool/ImageStudioTheme.swift": 4,
-        "Sources/TickerTool/TickerSurfaceView.swift": 1,
     ]
 
-    /// Fixed font sizes left on 2026-12-15. Outside the Estúdio and the Radar rail (they wait on their redesigns), each
+    /// Fixed font sizes left on 2026-12-15. Outside the Estúdio (it waits on its redesign), each
     /// one is a glyph that fills a control of fixed size, or a mark drawn on a screen picture, with its reason on the line.
     static let fontSizeLiterals: [String: Int] = [
         "Sources/MiniBoxCore/MiniBoxEntityShareMenu.swift": 1,
@@ -352,7 +351,6 @@ struct DesignSystemShellGuardTests {
         "Sources/SnapShotTool/ReplayTimeRibbonView.swift": 1,
         "Sources/SnapShotTool/SnapshotStudioChatView.swift": 6,
         "Sources/TickerTool/TickerHUDWindow.swift": 1,
-        "Sources/TickerTool/TickerSurfaceView.swift": 1,
         "Sources/TickerTool/TickerVisualComponents.swift": 1,
     ]
 
@@ -412,6 +410,7 @@ struct DesignSystemShellGuardTests {
         "Sources/TickerTool/TickerPassiveDecisionAdapter.swift",
         "Sources/TickerTool/TickerRadarViews.swift",
         "Sources/TickerTool/TickerReadingLayers.swift",
+        "Sources/TickerTool/TickerSurfaceView.swift",
     ]
 
     static let movingTokenPattern = #"MiniBoxTheme\.Motion\.(?:settle|pop)\b"#

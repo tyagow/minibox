@@ -221,7 +221,7 @@ struct RadarTwinRenderTests {
         store.post(text: "Renovar o domínio da loja de teste?", fullContent: "O domínio vence em 3 dias. Renovar custa R$ 89 por ano.",
                    source: "Infra Demo", priority: .urgent, interaction: .init(actions: [approve, later]))
         for item in store.activeItems { _ = await reader.waitForReading(item, seconds: 5) }
-        for (mode, name) in [(TickerHUDPresentation.focus, "foco"), (.list, "lista"), (.paths, "caminhos"), (.filter, "filtro")] {
+        for (mode, name) in [(TickerHUDPresentation.focus, "foco"), (.list, "lista"), (.paths, "caminhos"), (.recap, "novidades")] {
             for host in [floating, main] { host.present(mode) }
             try await shoot(name)
         }

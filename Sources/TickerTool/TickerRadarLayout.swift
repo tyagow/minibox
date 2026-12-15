@@ -3,8 +3,9 @@ import Foundation
 import MiniBoxCore
 
 /// The ways to read the same messages. Each one answers one question. The bar exists only in the floating window.
+/// There is no Filtro lens (2026-12-15, rail option B): the Lista already ends with the same "Filtradas" section.
 public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, Sendable {
-    case bar, list, columns, focus, recap, paths, filter
+    case bar, list, columns, focus, recap, paths
 
     static let maxBarHeight: CGFloat = 68
 
@@ -14,6 +15,18 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
     /// Barra is the detached window folded into a strip; its own button reaches it, so it is not one of the modes.
     static let radarModes: [TickerHUDPresentation] = allCases.filter { $0 != .bar }
 
+    /// Lenses that are gone, and where a saved choice of one lands.
+    static let retired: [String: TickerHUDPresentation] = ["filter": .list]
+
+    /// A layout saved with a retired lens keeps everything else and opens on the lens that replaced it.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let value = Self(rawValue: raw) ?? Self.retired[raw] else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown Radar view \(raw)"))
+        }
+        self = value
+    }
+
     public var title: String {
         switch self {
         case .bar: "Barra"
@@ -22,7 +35,6 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .focus: "Foco"
         case .recap: "Novidades"
         case .paths: "Caminhos"
-        case .filter: "Filtro"
         }
     }
 
@@ -34,7 +46,6 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .focus: "um item por vez"
         case .recap: "O que mudou agora há pouco?"
         case .paths: "O que cada opção muda?"
-        case .filter: "O que eu não li?"
         }
     }
 
@@ -46,7 +57,6 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .focus: "viewfinder"
         case .recap: "clock.arrow.circlepath"
         case .paths: "arrow.triangle.branch"
-        case .filter: "line.3.horizontal.decrease"
         }
     }
 
@@ -56,7 +66,7 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case .bar: CGSize(width: 920, height: 56)
         case .list, .focus: CGSize(width: 480, height: 584)
         case .columns: CGSize(width: 824, height: 560)
-        case .recap, .filter: CGSize(width: 600, height: 560)
+        case .recap: CGSize(width: 600, height: 560)
         case .paths: CGSize(width: 680, height: 584)
         }
     }
@@ -70,7 +80,8 @@ public enum TickerHUDPresentation: String, CaseIterable, Identifiable, Codable, 
         case "focus", "foco": self = .focus
         case "recap", "novidades", "history": self = .recap
         case "paths", "caminhos": self = .paths
-        case "filter", "filtro": self = .filter
+        // The Filtro lens is gone: its section closes the Lista.
+        case "filter", "filtro": self = .list
         default: return nil
         }
     }
@@ -227,11 +238,14 @@ struct TickerRadarHint: Equatable {
     let text: String
     let view: TickerHUDPresentation
 
+    /// The suggestion that opens the Lista's "Filtradas" section.
+    static let filteredID = "filter"
+
     static func pick(layout: TickerRadarLayout, waitingAgents: Int, waiting: Int, filteredUrgent: Int) -> Self? {
         let rules: [(Bool, Self)] = [
             (waitingAgents >= 3, .init(id: "columns", text: "\(waitingAgents) IAs esperam você. Ver lado a lado?", view: .columns)),
             (waiting >= 4, .init(id: "focus", text: "\(waiting) decisões na fila. Ver uma por vez?", view: .focus)),
-            (filteredUrgent >= 5, .init(id: "filter", text: "\(filteredUrgent) “urgentes” foram cortadas. Conferir?", view: .filter))
+            (filteredUrgent >= 5, .init(id: filteredID, text: "\(filteredUrgent) “urgentes” foram cortadas. Conferir?", view: .list))
         ]
         guard layout.view == .list else { return nil }
         return rules.first { $0.0 && !layout.closedHints.contains($0.1.id) }?.1

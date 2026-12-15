@@ -164,6 +164,8 @@ struct TickerFilteredSection: View {
     let items: [TickerItem]
     var compact = false
     var inSidebar = false
+    /// The detached Radar's one-line rows.
+    var lines = false
 
     var body: some View {
         TickerSectionHeader(title: "Filtradas", closed: !controller.showFiltered, filtered: items, compact: compact) {
@@ -171,7 +173,11 @@ struct TickerFilteredSection: View {
         }
         if controller.showFiltered {
             ForEach(items) { item in
-                TickerRadarRow(controller: controller, palette: palette, item: item, layout: inSidebar ? .compact : .standard).id(item.id)
+                if lines {
+                    TickerRadarLineRow(controller: controller, palette: palette, item: item).id(item.id)
+                } else {
+                    TickerRadarRow(controller: controller, palette: palette, item: item, layout: inSidebar ? .compact : .standard).id(item.id)
+                }
             }
         }
     }
@@ -184,15 +190,18 @@ struct TickerRecapView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: TickerHUDController
     let palette: TickerHUDPalette
+    @Environment(\.tickerLensReserve) private var lensReserve
     @State private var hovered: UUID?
 
     var body: some View {
         let recap = controller.recap
+        // The heading line leaves the lens segment its corner.
+        let reserve = max(0, lensReserve - metrics.space(18))
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.space(16)) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.space(8)) { heading(recap); Spacer(minLength: 0); periods }
-                    VStack(alignment: .leading, spacing: metrics.space(8)) { heading(recap); periods }
+                    HStack(spacing: metrics.space(8)) { heading(recap); Spacer(minLength: 0); periods }.padding(.trailing, reserve)
+                    VStack(alignment: .leading, spacing: metrics.space(8)) { heading(recap).padding(.trailing, reserve); periods }
                 }.shadow(color: .black, radius: 3, y: 1)
                 if recap.total > 0 {
                     TickerShareBar(counts: recap.counts, palette: palette).radarPanel()
@@ -309,35 +318,6 @@ struct TickerShareBar: View {
                 }
             }.font(metrics.font(.callout)).foregroundStyle(palette.secondaryText).lineLimit(1)
         }.accessibilityElement(children: .combine)
-    }
-}
-
-// MARK: - Filter: what was cut, and why
-
-struct TickerFilterView: View {
-    @Environment(\.miniboxScale) private var metrics
-    let controller: TickerHUDController
-    let palette: TickerHUDPalette
-    let items: [TickerItem]
-
-    var body: some View {
-        let reader = controller.reader
-        let counts = Dictionary(grouping: items, by: reader.placement).mapValues(\.count)
-        let cut = controller.filteredItems(items)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                Text(TickerHUDPresentation.filter.question).font(metrics.font(24, weight: .bold))
-                    .padding(.bottom, metrics.space(16))
-                TickerShareBar(counts: counts, palette: palette)
-                    .radarPanel()
-                if cut.isEmpty {
-                    TickerRadarEmpty(title: TickerRadarChrome.emptyTitle(filtered: true))
-                } else {
-                    TickerFilteredSection(controller: controller, palette: palette, items: cut)
-                }
-            }
-            .padding(metrics.space(24)).frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 }
 

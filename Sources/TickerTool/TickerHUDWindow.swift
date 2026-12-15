@@ -414,6 +414,13 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         (NSApp == nil ? nil : activeScreen()?.visibleFrame) ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
+    /// The size the detached window opens with in a view before the user gives it one: larger text, a larger window.
+    static func firstFloatingSize(_ presentation: TickerHUDPresentation, text: CGFloat) -> CGSize {
+        let size = presentation.firstSize
+        let boost = min(1.38, 1 + (max(1, text) - 1) * 0.85)
+        return CGSize(width: MiniBoxWindowLayout.grid(size.width * boost), height: MiniBoxWindowLayout.grid(size.height * boost))
+    }
+
     private func frame(for presentation: TickerHUDPresentation) -> NSRect {
         let anchor = hudPanel?.frame ?? savedFrame
         let visible: NSRect = {
@@ -426,9 +433,7 @@ public final class TickerHUDController: NSObject, NSWindowDelegate {
         if presentation == .bar {
             size.width = min(size.width, visible.width * 0.68)
         } else {
-            let boost = min(1.38, 1 + (max(1, config.displayScale.metrics.text) - 1) * 0.85)
-            size = layout.sizes[presentation.rawValue]
-                ?? CGSize(width: MiniBoxWindowLayout.grid(size.width * boost), height: MiniBoxWindowLayout.grid(size.height * boost))
+            size = layout.sizes[presentation.rawValue] ?? Self.firstFloatingSize(presentation, text: config.displayScale.metrics.text)
             size = CGSize(width: min(visible.width - 48, size.width), height: min(visible.height - 48, size.height))
         }
         let resolvedAnchor = anchor
