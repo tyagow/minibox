@@ -491,7 +491,7 @@ struct AudioBriefPlayerHUDView: View {
         if let input = state.input {
             return "\(input.sourceAppName) · \(input.wordCount)w"
         }
-        return state.record?.sourceAppName ?? "MiniBox"
+        return state.record?.sourceAppName ?? "Veto"
     }
 
     private var languageBadge: String {

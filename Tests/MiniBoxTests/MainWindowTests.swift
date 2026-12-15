@@ -170,7 +170,7 @@ struct MainWindowTests {
             #expect(titles.first == "Chat vazio")
             #expect(titles.contains("Capturar a tela"))
             #expect(titles.contains("Conectar uma IA (copia a instrução)"))
-            #expect(titles.last == "Sair do MiniBox")
+            #expect(titles.last == "Sair do Veto")
             let recent = try #require(entries.first { !$0.children.isEmpty })
             #expect(recent.children.count == 8)
             for id in MenuEntry.directIDs {

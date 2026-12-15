@@ -86,7 +86,7 @@ struct MenuEntry {
             MenuEntry(title: "Organizar janelas", symbol: "square.grid.2x2", perform: commands.arrange),
             MenuEntry(title: "Ajustes…", symbol: MainPlace.settings.symbol, key: ",") { commands.open(.settings) },
             MenuEntry(title: "Versão \(version) · procurar outra", symbol: "arrow.triangle.2.circlepath", perform: commands.checkForUpdates),
-            MenuEntry(title: "Sair do MiniBox", symbol: "power", key: "q", perform: commands.quit)
+            MenuEntry(title: "Sair do Veto", symbol: "power", key: "q", perform: commands.quit)
         ]
     }
 }
@@ -177,9 +177,7 @@ final class ActionMenuItem: NSMenuItem {
 
     init(_ entry: MenuEntry) {
         perform = entry.perform
-        // Keep the original quit command in MenuEntry, and apply the display name at the AppKit boundary.
-        let title = entry.title == "Sair do MiniBox" ? "Sair do Veto" : entry.title
-        super.init(title: title, action: entry.kind == .note ? nil : #selector(run),
+        super.init(title: entry.title, action: entry.kind == .note ? nil : #selector(run),
                    keyEquivalent: entry.hotkey?.keyEquivalent ?? entry.key)
         target = self
     }

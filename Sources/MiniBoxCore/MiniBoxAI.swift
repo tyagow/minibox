@@ -613,7 +613,7 @@ public enum MiniBoxAIRunnerError: Error, LocalizedError, Sendable {
         case .blockedByATS(let host):
             return "macOS blocked the HTTP connection to \(host) (App Transport Security, -1022). The server was not contacted."
         case .missingAPIKey(let provider):
-            return "No API key configured for \(provider). Add it in MiniBox Settings → AI Providers or set its environment variable."
+            return "No API key configured for \(provider). Add it in Veto Settings → AI Providers or set its environment variable."
         case .httpError(let code, let body):
             return "HTTP \(code): \(body.prefix(240))"
         case .processFailed(let code, let stderr):

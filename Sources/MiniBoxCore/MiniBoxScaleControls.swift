@@ -178,7 +178,7 @@ public struct MiniBoxScaleButton: View {
         let accent = Color.indigo
         return MiniBoxPopoverShell(size: .standard) {
             MiniBoxPopoverHeader(icon: "textformat.size", accent: accent, title: "Aparência",
-                                 subtitle: "Vale para todo o MiniBox", badge: "\(percentage)%")
+                                 subtitle: "Vale para todo o Veto", badge: "\(percentage)%")
             MiniBoxPopoverSection(title: "Tamanho do texto", trailing: {
                 Text("⌘−   ⌘0   ⌘+").font(value.font(.caption)).foregroundStyle(.secondary)
             }) {
@@ -214,7 +214,7 @@ public struct MiniBoxScaleButton: View {
                 MiniBoxPopoverCard {
                     HStack(spacing: value.space(10)) {
                         VStack(alignment: .leading, spacing: value.space(3)) {
-                            Text("MiniBox").font(value.font(.headline))
+                            Text("Veto").font(value.font(.headline))
                             Text("Texto e controles").font(value.font(.callout)).foregroundStyle(.secondary)
                         }
                         Spacer()

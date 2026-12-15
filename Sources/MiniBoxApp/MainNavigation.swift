@@ -38,7 +38,7 @@ enum MainPlace: String, CaseIterable, Identifiable {
         case .studio: "você cria e refaz imagens"
         case .snapshot: "suas capturas de tela"
         case .replay: "volte no tempo na sua tela"
-        case .settings: "tudo do MiniBox num lugar só"
+        case .settings: "tudo do Veto num lugar só"
         }
     }
 

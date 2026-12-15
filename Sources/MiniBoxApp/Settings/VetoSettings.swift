@@ -207,7 +207,7 @@ extension SettingsContext {
         var controls: [SettingControl] = []
         func connect(_ title: String, _ style: SettingButton.Style) -> SettingControl {
             .button(title, style: style, help: target == .claude ? "Roda: claude " + agents.claudeArguments.joined(separator: " ") : nil) { [self] in
-                Task { await agents.connect(target); report(target, "Conectado. Reinicie o \(target.plainName) para ele ver o MiniBox.") }
+                Task { await agents.connect(target); report(target, "Conectado. Reinicie o \(target.plainName) para ele ver o Veto.") }
                 return nil
             }
         }
@@ -407,7 +407,7 @@ extension SettingsContext {
 
     private static func state(_ connection: TickerStreamConnectionState, _ count: Int) -> SettingState {
         switch connection {
-        case .connected: .good("Conectado · \(count) avisos desde que o MiniBox abriu")
+        case .connected: .good("Conectado · \(count) avisos desde que o Veto abriu")
         case .connecting: .busy("Conectando…")
         case .reconnecting: .busy("Sem resposta. Tentando de novo…")
         case .authError: .problem("A senha não vale mais. Desligue e cole um convite novo.")
@@ -570,9 +570,9 @@ extension SettingsContext {
         let natural: [NeuralVoicePreset]
     }
     private static let portuguese = SpokenLanguage(
-        code: "pt-BR", sample: "Olá! Esta é a voz do MiniBox. Eu leio o Radar e o Chat para você descansar os olhos.", natural: AudioBriefVoiceCatalog.edgePTBR)
+        code: "pt-BR", sample: "Olá! Esta é a voz do Veto. Eu leio o Radar e o Chat para você descansar os olhos.", natural: AudioBriefVoiceCatalog.edgePTBR)
     private static let english = SpokenLanguage(
-        code: "en-US", sample: "Hi, this is the MiniBox voice. I read the Radar and the Chat so you can rest your eyes.", natural: AudioBriefVoiceCatalog.edgeENUS)
+        code: "en-US", sample: "Hi, this is the Veto voice. I read the Radar and the Chat so you can rest your eyes.", natural: AudioBriefVoiceCatalog.edgeENUS)
 
     private func voicePath(_ code: String) -> ReferenceWritableKeyPath<AudioBriefConfigStore, String> {
         let isPortuguese = code == "pt-BR"

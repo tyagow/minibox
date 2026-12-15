@@ -475,7 +475,7 @@ public enum MiniBoxImageCredentialSource: Equatable, Sendable {
     public var label: String {
         switch self {
         case .keychain: return "Salvo no Keychain"
-        case .miniBoxAI: return "Chave do MiniBox AI"
+        case .miniBoxAI: return "Chave salva no Veto"
         case .environment(let name): return "ENV · \(name)"
         case .none: return "Não configurado"
         }

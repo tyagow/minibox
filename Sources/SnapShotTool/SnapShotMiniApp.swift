@@ -213,7 +213,7 @@ public final class SnapShotMiniApp: MiniApp {
             }
             ToastHUD.shared.show(
                 title: "Captura copiada. Aperte ⌘V",
-                subtitle: "Com a permissão de Acessibilidade, o MiniBox cola sozinho",
+                subtitle: "Com a permissão de Acessibilidade, o Veto cola sozinho",
                 symbolName: "doc.on.clipboard.fill",
                 accent: .blue,
                 duration: 2.6

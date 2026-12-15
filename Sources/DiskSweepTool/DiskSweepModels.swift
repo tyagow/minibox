@@ -282,7 +282,7 @@ public enum DiskSweepReportBuilder {
         var md: [String] = [
             "# Relatório — Saúde do Mac (\(modeLabel))",
             "",
-            "Tiago solicitou o acompanhamento contínuo de disco e recursos no MiniBox.",
+            "Tiago solicitou o acompanhamento contínuo de disco e recursos no Veto.",
             "",
             "## Resumo do Disco",
             "| Métrica | Antes | Depois |",

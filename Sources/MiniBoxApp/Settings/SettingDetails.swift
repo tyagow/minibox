@@ -233,7 +233,7 @@ struct ContactList: View {
         case "ticker_update": "Atualizou"
         case "ticker_get_response", "ticker_inbox": "Buscou a resposta"
         case "ticker_reply": "Continuou a conversa"
-        default: "Falou com o MiniBox"
+        default: "Falou com o Veto"
         }
     }
 }

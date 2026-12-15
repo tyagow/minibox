@@ -1219,7 +1219,7 @@ internal func openTickerItemInPiQuickChat(_ item: TickerItem) {
     if !opened {
         ToastHUD.shared.show(
             title: "Quick Chat (⚡ Pi) indisponível",
-            subtitle: "O Chat está desligado. Ligue nos ajustes do MiniBox.",
+            subtitle: "O Chat está desligado. Ligue nos ajustes do Veto.",
             symbolName: "bolt.horizontal.fill",
             accent: TickerTheme.urgent
         )
