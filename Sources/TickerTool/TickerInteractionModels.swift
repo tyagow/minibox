@@ -4016,6 +4016,24 @@ public final class TickerPrincipalStore {
     }
 
     private let defaults: UserDefaults
+
+    func sessionDigest(_ id: String) -> String? {
+        defaults.string(forKey: "minibox.ticker.session." + id)
+    }
+
+    func issueSessionKey(_ id: String) -> String? {
+        guard id.hasPrefix("local:"), sessionDigest(id) == nil else { return nil }
+        let key = Self.generatePrincipalToken()
+        defaults.set(MiniBoxContextVault.sha256Hex(key), forKey: "minibox.ticker.session." + id)
+        return key
+    }
+
+    func originOwner(_ origin: TickerReplyOrigin, bindIfNew owner: String? = nil) -> String? {
+        let key = "minibox.ticker.origin." + MiniBoxContextVault.sha256Hex(origin.link.absoluteString)
+        if let bound = defaults.string(forKey: key) { return bound }
+        if let owner { defaults.set(owner, forKey: key) }
+        return owner
+    }
     private let secretStore: any TickerPrincipalSecretStore
     private let responseBroker: TickerResponseBroker
 

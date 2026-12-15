@@ -737,7 +737,7 @@ public final class TickerMCPHandler {
             return .authorized(principal: principal, corsHeaders: corsHeaders)
         }
 
-        // A local session separates cooperating clients. It is never a Bearer credential.
+        // Session keys only apply on the unauthenticated loopback transport.
         let body = request.json
         let params = body?["params"] as? [String: Any]
         let args = params?["arguments"] as? [String: Any]
@@ -753,6 +753,10 @@ public final class TickerMCPHandler {
             }
             localID += ":" + token
         }
+        if !sessionAuthorized(localID, request: request) {
+            return .early(.json(["error": "Provide X-MiniBox-Session-Key or session_key for this session."],
+                                statusCode: 403, statusText: "Forbidden", extraHeaders: corsHeaders))
+        }
         let localPrincipal = TickerAuthenticatedPrincipal(
             id: localID,
             displayName: "Local Agent",
@@ -760,6 +764,23 @@ public final class TickerMCPHandler {
             isLegacyToken: true
         )
         return .authorized(principal: localPrincipal, corsHeaders: corsHeaders)
+    }
+
+    private func sessionAuthorized(_ id: String, request: TickerHTTPRequest, issuedKey: String? = nil) -> Bool {
+        guard let digest = principalStore.sessionDigest(id) else { return true }
+        let params = request.json?["params"] as? [String: Any]
+        let args = params?["arguments"] as? [String: Any]
+        guard let key = issuedKey ?? request.headers["x-minibox-session-key"]
+                ?? (args?["session_key"] as? String) ?? (request.json?["session_key"] as? String) else { return false }
+        return TickerPrincipalStore.constantTimeEquals(digest, MiniBoxContextVault.sha256Hex(key))
+    }
+
+    private func issueKey(for principal: TickerAuthenticatedPrincipal) -> String? {
+        guard let key = principalStore.issueSessionKey(principal.id) else { return nil }
+        // No waiter or stream opened under compatibility access can inherit the new identity.
+        broker.closeSSEStreams(forPrincipalID: principal.id)
+        broker.noteHeartbeat(principalID: principal.id)
+        return key
     }
 
     private func extractBearerToken(from authHeader: String?) -> String? {
@@ -777,7 +798,8 @@ public final class TickerMCPHandler {
     /// Prevents a revoked scoped/legacy token (or newly auth-locked server) from receiving a human response.
     private func isPrincipalStillActive(
         _ principal: TickerAuthenticatedPrincipal,
-        request: TickerHTTPRequest
+        request: TickerHTTPRequest,
+        issuedKey: String? = nil
     ) -> Bool {
         if !principal.isLegacyToken && principal.id != "local" {
             return principalStore.isPrincipalActive(id: principal.id)
@@ -792,6 +814,7 @@ public final class TickerMCPHandler {
         }
         let isRemote = Self.hasRemoteIngress(request)
         return !(config.requireAuthToken || isRemote || config.allowExternalBind)
+            && sessionAuthorized(principal.id, request: request, issuedKey: issuedKey)
     }
 
     /// Builds a transport-confirmed ACK callback for a responded wait outcome.
@@ -1087,6 +1110,7 @@ public final class TickerMCPHandler {
         }
         var result: [String: Any] = ["responses": rows, "count": page.count, "has_more": matches.count > limit,
                                      "next": NSNull(), "guidance": "No pending replies on this page."]
+        if principal.id.hasPrefix("local") { result["session_key_required"] = principalStore.sessionDigest(principal.id) != nil }
         result["next_cursor"] = page.last?.responseID.uuidString
         if let first = rows.first(where: { $0["terminal_phase"] == nil }) {
             result["next"] = first["next"]
@@ -1594,6 +1618,7 @@ public final class TickerMCPHandler {
                 return AsyncNativeToolOutcome(result: resp)
 
             case .success(let created):
+                let issuedKey = issueKey(for: principal)
                 let waitMs = Self.clampedWaitMs(intValue(arguments["wait_ms"]) ?? 15_000)
                 let outcome = await broker.waitForResponse(
                     interactionID: created.interactionID,
@@ -1601,7 +1626,7 @@ public final class TickerMCPHandler {
                     waitMs: waitMs,
                     store: store
                 )
-                guard isPrincipalStillActive(principal, request: request) else {
+                guard isPrincipalStillActive(principal, request: request, issuedKey: issuedKey) else {
                     config.recordMCPActivity(toolName: name, summary: "Revoked during wait: \(created.interactionID)", isError: true)
                     return AsyncNativeToolOutcome(result: [:], unauthorized: true)
                 }
@@ -1610,6 +1635,7 @@ public final class TickerMCPHandler {
                 let advisories = postAdvisories(arguments, principal: principal, item: store.item(interactionID: created.interactionID),
                                                 replay: created.idempotentReplay)
                 payload.merge(advisories) { _, new in new }
+                payload["session_key"] = issuedKey
                 payload["interaction_id"] = created.interactionID
                 payload["item_id"] = created.itemID.uuidString
                 payload["provenance"] = created.provenance
@@ -1706,6 +1732,7 @@ public final class TickerMCPHandler {
                     "active_count": store.activeItems.count,
                     "hud_visible": config.isHUDVisible
                 ]
+                payload["session_key"] = issueKey(for: principal)
                 if posted.rewrittenRemoteLocalhostURLs > 0 {
                     payload["rewritten_remote_localhost_urls"] = posted.rewrittenRemoteLocalhostURLs
                 }
@@ -1858,6 +1885,7 @@ public final class TickerMCPHandler {
             if let sessionID {
                 payload["session_id"] = sessionID
             }
+            payload["session_key"] = issueKey(for: principal)
             payload.merge(postAdvisories([:], principal: principal)) { _, new in new }
             response = mcpToolJSONResponse(payload)
             activitySummary = "Heartbeat (\(principal.displayName), \(pendingCount) pending)"
@@ -2208,6 +2236,9 @@ public final class TickerMCPHandler {
         result["interaction_id"] = state.interactionID
         result["item_id"] = item.id.uuidString
         result["response_id"] = state.response?.id.uuidString
+        if state.ownerPrincipalID.hasPrefix("local") {
+            result["session_key_required"] = principalStore.sessionDigest(state.ownerPrincipalID) != nil
+        }
         return result.merging(TickerProtocolContract.guidance(
             interactionID: state.interactionID, itemID: item.id, status: state.effectiveStatus,
             responseID: state.response?.id, phase: state.agentReceipt?.declaredByAgent == true ? state.agentReceipt?.phase.rawValue : nil,
@@ -2225,6 +2256,9 @@ public final class TickerMCPHandler {
         // A waiter can resume after the next turn has already started. Bind guidance to its own answer.
         let state = store.items.first { $0.id == itemID }?.interaction
         result["response_id"] = outcome.response?.id.uuidString
+        if let owner = state?.ownerPrincipalID, owner.hasPrefix("local") {
+            result["session_key_required"] = principalStore.sessionDigest(owner) != nil
+        }
         let phase = state?.response?.id == outcome.response?.id && state?.agentReceipt?.declaredByAgent == true
             ? state?.agentReceipt?.phase.rawValue : nil
         if outcome.timedOut, let state, let item = store.items.first(where: { $0.id == itemID }) {
@@ -2252,14 +2286,17 @@ public final class TickerMCPHandler {
         guard principal.id.hasPrefix("local:") else { return }
         var next = payload["next"] as? [String: Any] ?? [:]
         let url = config.mcpPort == 4789 ? "" : " --url http://127.0.0.1:\(config.mcpPort)"
-        next["listen"] = "scripts/minibox-listen.sh --session-id \(principal.id.dropFirst(6))\(url)"
+        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".minibox/bin/minibox-listen").path
+        next["listen"] = "\(path) --session-id \(principal.id.dropFirst(6))\(url)"
         payload["next"] = next
     }
 
     private func createdPayload(_ created: CreatedInteractionResult, _ arguments: [String: Any], principal: TickerAuthenticatedPrincipal) -> [String: Any] {
         let item = store.item(interactionID: created.interactionID)
         let advisories = postAdvisories(arguments, principal: principal, item: item, replay: created.idempotentReplay)
+        let key = issueKey(for: principal)
         var result = guided(created.toDictionary().merging(advisories) { _, new in new }, item: item)
+        result["session_key"] = key
         addListener(to: &result, principal: principal)
         return result
     }
@@ -2432,6 +2469,10 @@ public final class TickerMCPHandler {
         remoteTailscalePeerIP: String? = nil
     ) -> Result<PostedItemResult, CardCreationError> {
         let origin = TickerReplyOrigin(arguments["origin"])
+        if let origin, origin.app == "t3code", let owner = principalStore.originOwner(origin), owner != principal.id {
+            return .failure(CardCreationError(message: "This T3 origin belongs to another session.",
+                                              summary: "Origin conflict", httpStatusCode: 403, httpStatusText: "Forbidden"))
+        }
         if arguments["origin"] != nil && origin == nil {
             return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
                                               summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
@@ -2736,6 +2777,7 @@ public final class TickerMCPHandler {
             ))
         }
 
+        if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindIfNew: principal.id) }
         onIncomingItem?(outcome.item)
         return .success(PostedItemResult(
             item: outcome.item,
@@ -2763,6 +2805,10 @@ public final class TickerMCPHandler {
             }
         }
         let origin = TickerReplyOrigin(arguments["origin"])
+        if let origin, origin.app == "t3code", let owner = principalStore.originOwner(origin), owner != principal.id {
+            return .failure(CardCreationError(message: "This T3 origin belongs to another session.",
+                                              summary: "Origin conflict", httpStatusCode: 403, httpStatusText: "Forbidden"))
+        }
         if arguments["origin"] != nil && origin == nil {
             return .failure(CardCreationError(message: "Invalid origin. Provide T3 environment_id and thread_id, or a plain HTTPS link.",
                                               summary: "Invalid origin", httpStatusCode: 400, httpStatusText: "Bad Request"))
@@ -3088,6 +3134,7 @@ public final class TickerMCPHandler {
         }
 
         if let recipient { broker.notifyInbox("local:" + recipient) }
+        if let origin, origin.app == "t3code" { _ = principalStore.originOwner(origin, bindIfNew: principal.id) }
         onIncomingItem?(outcome.item)
 
         let storedInteraction = outcome.item.interaction ?? interaction
@@ -3175,6 +3222,7 @@ public final class TickerMCPHandler {
                 "item": posted.item.toDictionary(),
                 "active_count": store.activeItems.count
             ]
+            payload["session_key"] = issueKey(for: principal)
             if posted.rewrittenRemoteLocalhostURLs > 0 {
                 payload["rewritten_remote_localhost_urls"] = posted.rewrittenRemoteLocalhostURLs
             }
@@ -4102,6 +4150,7 @@ public final class TickerMCPHandler {
                        "description": "Optional local session. Reuse on every call, including polls and receipts."]
         properties["session_id"] = session
         properties["agent_id"] = session
+        properties["session_key"] = ["type": "string", "description": "Local session key issued once by the first post, ask or heartbeat."]
         if let name = definition["name"] as? String, ["ticker_post_interactive", "ticker_ask"].contains(name) {
             properties["to_session_id"] = ["type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$",
                 "description": "Address another local agent session instead of asking the human."]
