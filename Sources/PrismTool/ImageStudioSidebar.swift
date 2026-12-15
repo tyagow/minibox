@@ -180,7 +180,7 @@ struct ImageStudioSidebar: View {
             Text("Nenhuma imagem ainda").font(metrics.font(14, weight: .semibold)).foregroundStyle(StudioDusk.ink)
             Text("Crie uma ou solte arquivos aqui.").font(metrics.font(12)).foregroundStyle(StudioDusk.muted)
                 .multilineTextAlignment(.center)
-            Button("Importar", action: importPanel).buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 32)).padding(.top, 4)
+            Button("Importar", action: importPanel).buttonStyle(.miniBoxSecondary).controlSize(.large).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -193,7 +193,7 @@ struct ImageStudioSidebar: View {
                 state.libraryQuery = ""
                 state.libraryFilter = .all
             }
-            .buttonStyle(StudioCapsuleButtonStyle(primary: false, height: 32))
+            .buttonStyle(.miniBoxSecondary).controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

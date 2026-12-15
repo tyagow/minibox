@@ -130,6 +130,9 @@ An icon button may round to a share of its side (`side * 0.32`) so its shape sta
   `.buttonStyle(.miniBoxSecondary)` / `.miniBoxPrimary` / `.miniBoxDestructive` (R18 pairs from `actionToken(for:)`),
   `.textFieldStyle(.miniBoxField)`, `.toggleStyle(.miniBoxSwitch)` / `.miniBoxLabeledSwitch`, `MiniBoxMenuPicker`,
   `MiniBoxSegmentedPicker` and `.miniBoxDrawnMenu()`. Each keeps the native height at 1.0× and grows with `metrics.text`.
+  `MiniBoxSegmentedPicker(fillsWidth: true, height: 30)` gives equal segments across a panel (the Estúdio inspector tabs);
+  `MiniBoxPushButtonStyle(role:fillsWidth: true)` fills a cell of a two-column grid, so a third button never wraps alone.
+  A text button never carries a leading icon: an action is words, or an icon with its name on hover, never both in a pill.
   `MiniBoxPopoverShell` gives an unstyled button `.miniBoxSecondary`. Ajustes keeps the macOS Settings controls.
 - **Keyboard focus ring.** Every drawn control shows a ring while it has keyboard focus (`.miniBoxFocusRing`): the
   `MiniBoxTheme.Focus.ring` sky blue #8DC8FF, 2 pt, 1.5 pt off the control's edge, following its corners, with a 1 pt dark
@@ -291,6 +294,10 @@ Tiago picks how much of the desktop shows through in **Ajustes → Estilo e tema
 - `Sources/PrismTool/ChatStyle.swift` (6 allowed lines: `panel`, `control` (§8) and the 4 answer-mode accents)
 
 Add a file to the test's `guarded` list once it is moved onto tokens.
+
+`MiniBoxTooltipTests.iconButtonsHaveHelp` covers all of `Sources/`: an icon-only `Button`, `Menu` or `Toggle` (an image, or a
+glyph title such as `Button("−")`) needs exactly one `.miniBoxIconLabel(name:shortcut:side:)`. The gaps are counted per module
+and may only go down; W16H (2026-12-15) took them from 2 (both in MiniBoxCore) to 0 everywhere, TickerTool included.
 
 `DesignSystemShellGuardTests` covers all of `Sources/`:
 

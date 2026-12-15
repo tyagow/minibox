@@ -25,6 +25,12 @@ struct ImageStudioCanvasLayout: Equatable {
     static let composerHeight: CGFloat = 54
     static let stripHeight: CGFloat = 88
     static let inspectorWidth: CGFloat = 300
+
+    /// The inspector grows with the text size so its four tabs and its two button columns keep whole words:
+    /// 300 pt at 1.0×, 397 pt at 1.44×.
+    static func inspectorWidth(text: CGFloat) -> CGFloat {
+        (inspectorWidth + 220 * (min(max(text, 1), 1.6) - 1)).rounded()
+    }
     /// Below this canvas width the inspector floats over the picture instead of taking a column.
     static let inspectorColumnMin: CGFloat = 960
 
@@ -499,8 +505,6 @@ struct ImageStudioVersionStrip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var state: ChatImageStudioState
     let cache: ImageStudioThumbnailCache
-    /// A narrow canvas shows the compare button as an icon.
-    var compact = false
 
     static let thumb = CGSize(width: 76, height: 50)
 
@@ -539,31 +543,17 @@ struct ImageStudioVersionStrip: View {
                 }
             }
             if state.canCompare {
-                Button {
+                // Two view modes of the picture: icon tools with their names on hover, never icon-and-text capsules.
+                StudioIconButton(symbol: "rectangle.split.2x1", name: "Antes e depois: comparar com a versão anterior", side: .top,
+                                 isOn: state.isComparingBeforeAfter && !state.pro.isSideBySide) {
                     withAnimation(StudioDusk.motion(reduceMotion)) { state.isComparingBeforeAfter.toggle() }
-                } label: {
-                    if compact {
-                        Image(systemName: "rectangle.split.2x1")
-                    } else {
-                        Label("Antes / Depois", systemImage: "rectangle.split.2x1")
-                    }
                 }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: state.isComparingBeforeAfter && !state.pro.isSideBySide, height: 32))
-                .miniBoxIconLabel(name: "Comparar com a versão anterior")
-                Button {
+                StudioIconButton(symbol: "square.split.2x1", name: "Ver A e B lado a lado", side: .top, isOn: state.pro.isSideBySide) {
                     withAnimation(StudioDusk.motion(reduceMotion)) {
                         state.pro.isSideBySide.toggle()
                         if state.pro.isSideBySide { state.isComparingBeforeAfter = false }
                     }
-                } label: {
-                    if compact {
-                        Image(systemName: "square.split.2x1")
-                    } else {
-                        Label("Lado a lado", systemImage: "square.split.2x1")
-                    }
                 }
-                .buttonStyle(StudioCapsuleButtonStyle(primary: state.pro.isSideBySide, height: 32))
-                .miniBoxIconLabel(name: "Ver A e B lado a lado")
             }
         }
         .padding(.leading, 4).padding(.trailing, 14).padding(.vertical, 3)
