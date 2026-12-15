@@ -170,10 +170,26 @@ extension ChatView {
             .foregroundStyle(MiniBoxTheme.Obsidian.ink)
             .lineLimit(1...6)
             // The ideal width stays fixed, so a long draft grows the field down instead of flipping the whole
-            // composer into its two-row layout in the middle of a word.
-            .frame(minWidth: metrics.space(180), idealWidth: metrics.space(180), maxWidth: .infinity, alignment: .leading)
+            // composer into its two-row layout in the middle of a word. No minimum: in a narrow column at 1.44× the
+            // composer's last layout gives the field its own line, and a minimum wider than that line pushed the whole
+            // Chat past the window's right edge (W16K).
+            .frame(minWidth: 0, idealWidth: metrics.space(180), maxWidth: .infinity, alignment: .leading)
             .focused($isCommandFocused)
             .onSubmit { submitCommand() }
+    }
+
+    /// The field and the send button side by side, or the button on its own line under the field when both do not fit.
+    private func fieldAndSend(listening: Bool, hasText: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.space(8)) {
+                commandField
+                composerTrailingControls(listening: listening, hasText: hasText)
+            }
+            VStack(alignment: .trailing, spacing: metrics.space(6)) {
+                commandField
+                composerTrailingControls(listening: listening, hasText: hasText)
+            }
+        }
     }
 
     var commandBar: some View {
@@ -210,10 +226,7 @@ extension ChatView {
                             composerTrailingControls(listening: listening, hasText: hasText)
                         }
                         VStack(alignment: .leading, spacing: metrics.space(8)) {
-                            HStack(spacing: metrics.space(8)) {
-                                commandField
-                                composerTrailingControls(listening: listening, hasText: hasText)
-                            }
+                            fieldAndSend(listening: listening, hasText: hasText)
                             // Every tool stays a visible icon: the groups wrap to a new line instead of scrolling out of sight.
                             FlowWrapRow(spacing: metrics.space(8), alignment: .leading) {
                                 ForEach(Array((actions + [groups[0]]).enumerated()), id: \.offset) { _, group in
@@ -245,11 +258,24 @@ extension ChatView {
                             composerTrailingControls(listening: listening, hasText: hasText)
                         }
                         VStack(alignment: .leading, spacing: metrics.space(6)) {
-                            ChatGhostActionBar(groups: groups, hovered: $window.hoveredTool, iconSize: 24, dividerHeight: 0, dividerPadding: 4)
-                            HStack(spacing: metrics.space(6)) {
-                                modelPill
-                                Spacer(minLength: metrics.space(4))
-                                composerTrailingControls(listening: listening, hasText: hasText)
+                            // Every tool stays a visible icon: in a narrow column the groups wrap to a new line, never
+                            // one rigid row wider than the window (W16K).
+                            FlowWrapRow(spacing: metrics.space(6), alignment: .leading) {
+                                ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                                    ChatGhostActionBar(groups: [group], hovered: $window.hoveredTool, iconSize: 24)
+                                }
+                            }
+                            // The model's name on its own line when it cannot sit beside the send button whole.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: metrics.space(6)) {
+                                    modelPill
+                                    Spacer(minLength: metrics.space(4))
+                                    composerTrailingControls(listening: listening, hasText: hasText)
+                                }
+                                VStack(alignment: .trailing, spacing: metrics.space(6)) {
+                                    modelPill.frame(maxWidth: .infinity, alignment: .leading)
+                                    composerTrailingControls(listening: listening, hasText: hasText)
+                                }
                             }
                         }
                     }

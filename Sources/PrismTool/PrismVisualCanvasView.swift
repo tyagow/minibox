@@ -101,15 +101,22 @@ public struct PrismVisualCanvasView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // The one "Expandir" stays at the bar's right end; only the tools before it scroll in a narrow column.
-            HStack(spacing: 0) {
-                ViewThatFits(in: .horizontal) {
+            // The one "Expandir" stays at the bar's right end. In a narrow column it moves up beside the badge and the
+            // tools wrap under it instead of scrolling out of sight (W16K): every tool stays a visible icon.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
                     toolbar
-                    ScrollView(.horizontal, showsIndicators: false) { toolbar }
-                        .fixedSize(horizontal: false, vertical: true)
+                    expandButton
                 }
-                if let onStudio {
-                    MiniBoxExpandButton(action: onStudio).padding(.trailing, metrics.space(6))
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: metrics.space(4)) {
+                        if isHealing { healingSpinner }
+                        if !inStudio { badgeLabel }
+                        Spacer(minLength: 0)
+                        expandButton
+                    }
+                    .padding(.leading, metrics.space(8)).padding(.top, metrics.space(4))
+                    wrappedToolbar
                 }
             }
             // The page keeps its own clicks; a double click on its bar opens the viewer.
@@ -160,62 +167,91 @@ public struct PrismVisualCanvasView: View {
 
     private var toolbar: some View {
         HStack(spacing: metrics.space(4)) {
-            if isHealing {
-                ProgressView().controlSize(.mini).help("Corrigindo sintaxe…")
-            }
+            if isHealing { healingSpinner }
             if !inStudio {
-                Text(isHealing ? "Corrigindo…" : badge)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(1)
-                    .padding(.leading, metrics.space(4))
+                badgeLabel
                 Spacer(minLength: 0)
             }
-            if supportsSourceToggle {
-                HStack(spacing: 2) {
-                    modeToggleButton("Preview", isSelected: !showSource) {
-                        showSource = false
-                    }
-                    modeToggleButton("Código", isSelected: showSource) {
-                        showSource = true
-                    }
-                }
-                .padding(2)
-                .background(Capsule().fill(.white.opacity(0.06)))
-            }
-            if !showSource && viewerZoom == nil {
-                HStack(spacing: 0) {
-                    control("minus", "Reduzir") { adjust(0.8) }
-                    Button("\(zoom)%") { adjust(0) }
-                        .monospacedDigit()
-                        .fixedSize()
-                        .help("Restaurar zoom")
-                    control("plus", "Ampliar") { adjust(1.25) }
-                }
-                .background(Capsule().fill(.white.opacity(0.055)))
-                ViewThatFits(in: .horizontal) {
-                    Button("Ajustar") { adjust(0) }
-                        .fixedSize()
-                        .padding(.horizontal, metrics.space(6))
-                    control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
-                }
-            }
-            if inStudio {
-                Spacer(minLength: 0)
-                if !showSource {
-                    Button(action: snapshotToClipboard) { Label("Copiar PNG", systemImage: "photo") }.fixedSize()
-                }
-            } else {
-                control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
-                if !showSource {
-                    control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
-                }
+            tools(wrapping: false)
+        }
+        .modifier(ToolbarStyle(metrics: metrics, compact: onStudio != nil))
+    }
+
+    /// The same tools in rows that wrap, for a column too narrow for one line. The badge sits above, beside Expandir.
+    private var wrappedToolbar: some View {
+        FlowWrapRow(spacing: metrics.space(4), alignment: .leading) {
+            tools(wrapping: true)
+        }
+        .modifier(ToolbarStyle(metrics: metrics, compact: onStudio != nil))
+    }
+
+    @ViewBuilder private var expandButton: some View {
+        if let onStudio {
+            MiniBoxExpandButton(action: onStudio).padding(.trailing, metrics.space(6))
+        }
+    }
+
+    private var healingSpinner: some View {
+        ProgressView().controlSize(.mini).help("Corrigindo sintaxe…")
+    }
+
+    private var badgeLabel: some View {
+        Text(isHealing ? "Corrigindo…" : badge)
+            .foregroundStyle(.white.opacity(0.7))
+            .lineLimit(1)
+            .padding(.leading, metrics.space(4))
+    }
+
+    private struct ToolbarStyle: ViewModifier {
+        let metrics: MiniBoxScaleMetrics
+        let compact: Bool
+        func body(content: Content) -> some View {
+            content
+                .buttonStyle(.plain)
+                .font(metrics.font(11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.86))
+                .padding(.horizontal, metrics.space(8))
+                .padding(.vertical, metrics.space(compact ? 3 : 5))
+        }
+    }
+
+    /// Source toggle, zoom, fit and copy. `wrapping` drops the spacer, which would fill a whole wrapped line.
+    @ViewBuilder private func tools(wrapping: Bool) -> some View {
+        if supportsSourceToggle {
+            // The words when they fit, else two icons with their names on hover (W16K: 160 pt of words at 1.44×).
+            ViewThatFits(in: .horizontal) {
+                sourceToggle(icons: false)
+                sourceToggle(icons: true)
             }
         }
-        .buttonStyle(.plain)
-        .font(metrics.font(11, weight: .medium))
-        .foregroundStyle(.white.opacity(0.86))
-        .padding(.horizontal, metrics.space(8))
-        .padding(.vertical, metrics.space(onStudio == nil ? 5 : 3))
+        if !showSource && viewerZoom == nil {
+            HStack(spacing: 0) {
+                control("minus", "Reduzir") { adjust(0.8) }
+                Button("\(zoom)%") { adjust(0) }
+                    .monospacedDigit()
+                    .fixedSize()
+                    .help("Restaurar zoom")
+                control("plus", "Ampliar") { adjust(1.25) }
+            }
+            .background(Capsule().fill(.white.opacity(0.055)))
+            ViewThatFits(in: .horizontal) {
+                Button("Ajustar") { adjust(0) }
+                    .fixedSize()
+                    .padding(.horizontal, metrics.space(6))
+                control("arrow.up.left.and.down.right.magnifyingglass", "Ajustar") { adjust(0) }
+            }
+        }
+        if inStudio {
+            if !wrapping { Spacer(minLength: 0) }
+            if !showSource {
+                Button(action: snapshotToClipboard) { Label("Copiar PNG", systemImage: "photo") }.fixedSize()
+            }
+        } else {
+            control("chevron.left.forwardslash.chevron.right", "Copiar código", copySource)
+            if !showSource {
+                control("photo", "Copiar imagem (PNG)", snapshotToClipboard)
+            }
+        }
     }
 
     private var badge: String {
@@ -224,6 +260,34 @@ public struct PrismVisualCanvasView: View {
         case .html: "HTML"
         case .svg: "SVG"
         }
+    }
+
+    private func sourceToggle(icons: Bool) -> some View {
+        HStack(spacing: 2) {
+            if icons {
+                modeToggleIcon("eye", "Preview", isSelected: !showSource) { showSource = false }
+                modeToggleIcon("curlybraces", "Código", isSelected: showSource) { showSource = true }
+            } else {
+                modeToggleButton("Preview", isSelected: !showSource) { showSource = false }
+                modeToggleButton("Código", isSelected: showSource) { showSource = true }
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(.white.opacity(0.06)))
+        .fixedSize()
+    }
+
+    private func modeToggleIcon(_ symbol: String, _ name: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(metrics.iconFont(11, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? MiniBoxTheme.Obsidian.ink : Color.white.opacity(0.68))
+                .frame(width: metrics.controlHeight(28), height: metrics.controlHeight(22))
+                .background(Capsule().fill(isSelected ? Color.white.opacity(0.14) : Color.clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .miniBoxIconLabel(name: name, side: .bottom)
     }
 
     private func modeToggleButton(_ title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
