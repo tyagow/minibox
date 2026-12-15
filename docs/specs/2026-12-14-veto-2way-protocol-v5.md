@@ -112,9 +112,11 @@ Both independent reviews (Opus xhigh, Astra xhigh) agreed on the verdict: keep t
 - Amendments get a new revision id; delivery and receipts bind to the revision.
 
 ### 4.3 Identity (F9, Astra P0-4)
-- The server issues a random `session_key` per local session on first use (returned once, in the post/ask result and from `ticker_heartbeat`). Calls that read, claim, receipt or answer for a session must present it (header `X-MiniBox-Session-Key` or argument `session_key`), compared in constant time. Calls without it keep working only for sessions that have never been issued a key (compatibility), and the result says so.
-- The listener reads the key from `MINIBOX_SESSION_KEY` or a 0600 file, never from argv.
-- A T3 origin is bound to the session that first posted with it.
+- A local `session_id` or `agent_id` alone stays in compatibility mode across posts, restarts, inbox reads, receipts and replies. Clients that cannot persist a key should keep a stable ID and omit `request_session_key`.
+- To opt in, send `request_session_key: true` on `ticker_post`, `ticker_post_interactive`, `ticker_ask`, `ticker_heartbeat` or the corresponding REST post. A listener can register with `GET /api/inbox/wait?session_id=<id>&request_session_key=1`. Save the random `session_key` from that response. Present it on subsequent calls as `X-MiniBox-Session-Key` or `session_key`. The server compares digests in constant time. The listener reads the key from `MINIBOX_SESSION_KEY` or a 0600 file, never from argv.
+- For a lost key, repeat an opt-in request without a key, preferably `ticker_heartbeat` with the same ID. The server automatically reissues and logs the replacement only when there is no active waiter, claim or unreceipted hand-off. A wrong key never requests recovery. An ordinary read or write cannot rotate a key. A session 403 explains recovery.
+- Tiago can reset a local session in Radar via `resetSessionKey(principalID:)` or the in-process Radar request `POST /api/sessions/<id>/reset-key`. Network calls, including loopback, cannot assert human confirmation. A reset stops existing listeners, releases the key and T3 bindings, and leaves the session's answers queued. The same ID can then resume in compatibility mode or opt in again.
+- A T3 origin stays bound across restart. A renamed local session can bind it on a successful post once the old session has no pending questions, answers, waits or claims. For an earlier change, ask Tiago to reset the old session in Radar. Rebinding does not move the old session's answers.
 
 ### 4.4 Replies never hide a question (F2, Astra P1)
 - `ticker_reply` with no `mode`: `ask` when `actions` or `input` are supplied or the human asked for context; otherwise `inform` only if the latest response has a `received` receipt; otherwise 400 with guidance. `inform` rejects question fields.
