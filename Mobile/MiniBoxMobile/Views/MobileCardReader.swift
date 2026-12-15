@@ -147,12 +147,11 @@ struct MobileReaderBar: View {
     var body: some View {
         let band = MobileThumbActions.band(for: card)
         let archiveIsMain = band == .archive
-        VStack(spacing: 10) {
+        VStack(spacing: Veto.Spacing.sm) {
             if band == .decision {
                 if let sheet = card.decisionSheet {
                     Button { actions.review(card, nil) } label: {
-                        Label("Revisar \(sheet.items.count) \(sheet.items.count == 1 ? "decisão" : "decisões")",
-                              systemImage: "checklist")
+                        Text("Revisar \(sheet.items.count) \(sheet.items.count == 1 ? "decisão" : "decisões")")
                     }
                     .buttonStyle(VetoButtonStyle(primary: true, tall: true))
                     .dynamicTypeSize(...MobileDecisionActionArea.maxTextSize)
@@ -165,7 +164,7 @@ struct MobileReaderBar: View {
                 MobileQuestionStatus(card: card)
                 mainArchive
             }
-            HStack(spacing: 6) {
+            HStack(spacing: Veto.Spacing.sm) {
                 tool("Prova", "doc.text.magnifyingglass") { actions.proof(card) }
                 let speaking = brief.speakingCardID == card.id
                 tool(speaking ? "Parar" : "Ouvir", speaking ? "stop.fill" : "speaker.wave.2.fill") {
@@ -188,7 +187,7 @@ struct MobileReaderBar: View {
     /// A plain update has nothing to decide: archiving it is the main thing to do.
     private var mainArchive: some View {
         Button { actions.archive(card) } label: {
-            Label("Arquivar", systemImage: "archivebox.fill")
+            Text("Arquivar")
                 .font(.headline)
                 .foregroundStyle(Veto.darkInk)
                 .frame(maxWidth: .infinity, minHeight: 52)

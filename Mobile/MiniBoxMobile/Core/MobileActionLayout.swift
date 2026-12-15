@@ -32,7 +32,9 @@ public struct MobileActionLayout: Equatable, Sendable {
 
     public var showsMore: Bool { !overflow.isEmpty }
     /// The label of the "Mais" control, with the count so the hidden choices are never a surprise.
-    public var moreLabel: String { "Mais \(overflow.count)" }
+    public var moreLabel: String { Self.moreText(overflow.count) }
+    /// Words only, no icon: the button says what it opens.
+    public static func moreText(_ count: Int) -> String { "Mais \(count) opções" }
 
     /// Text sizes as a factor of the Large default (Apple's body sizes 14…53 pt over 17 pt).
     public enum TextSize: Int, CaseIterable, Comparable, Sendable {
@@ -88,7 +90,7 @@ public struct MobileActionLayout: Equatable, Sendable {
                                overflow: Array(others.dropFirst(shown)), comment: comment, axis: axis)
         }
         func labels(_ shown: Int) -> [String] {
-            others.prefix(shown).map(\.label) + (shown < others.count ? ["Mais \(others.count - shown)"] : [])
+            others.prefix(shown).map(\.label) + (shown < others.count ? [moreText(others.count - shown)] : [])
         }
 
         if others.isEmpty { return layout(0, .row) }

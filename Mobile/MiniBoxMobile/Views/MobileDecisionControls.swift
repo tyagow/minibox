@@ -41,7 +41,8 @@ struct MobileReceiptTrack: View {
 
 struct MobileBiometricHoldButton: View {
     let title: String
-    let systemImage: String
+    /// nil: words only (the reply sheet's Enviar).
+    let systemImage: String?
     let role: Veto.ActionRole
     let revision: String
     let requiresHold: Bool
@@ -63,7 +64,7 @@ struct MobileBiometricHoldButton: View {
     @State private var armedPulse = 0
     @State private var size: CGSize = .zero
 
-    init(title: String, systemImage: String = "faceid", role: Veto.ActionRole = .primaryMint,
+    init(title: String, systemImage: String? = "faceid", role: Veto.ActionRole = .primaryMint,
          revision: String, requiresHold: Bool, isEnabled: Bool, summary: String,
          onConfirmed: @escaping @MainActor () async -> MobileRadarStore.SubmitOutcome) {
         self.title = title
@@ -127,7 +128,7 @@ struct MobileBiometricHoldButton: View {
             }
         } label: {
             HStack {
-                if busy { ProgressView().tint(role.ink) } else { Image(systemName: systemImage) }
+                if busy { ProgressView().tint(role.ink) } else if let systemImage { Image(systemName: systemImage) }
                 Text(requiresHold ? "\(title)…" : title)
             }
             .frame(maxWidth: .infinity)
@@ -189,7 +190,7 @@ struct MobileBiometricHoldButton: View {
         HStack(spacing: Veto.Spacing.sm) {
             if busy {
                 ProgressView().tint(Veto.ink)
-            } else {
+            } else if let systemImage {
                 Image(systemName: systemImage)
             }
             Text(busy ? "Confirmando…" : progress > 0 ? "Continue segurando" : "Segure para \(title.lowercased())")

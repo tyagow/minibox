@@ -42,9 +42,11 @@ struct MobileActionLayoutTests {
         let layout = MobileActionLayout.make(actions: [publish, wait, later, cancel, split, ask, comment],
                                              width: seWidth, textSize: .large)
         #expect(layout.primary == publish)
-        #expect(layout.inline == [wait, later])
-        #expect(layout.overflow == [cancel, split, ask])
-        #expect(layout.moreLabel == "Mais 3")
+        // "Mais 4 opções" is words, not an icon: on the smallest phone it shares the row with one choice.
+        #expect(layout.inline == [wait])
+        #expect(layout.overflow == [later, cancel, split, ask])
+        #expect(layout.moreLabel == "Mais 4 opções")
+        #expect(layout.axis == .row)
         #expect(layout.inline.count + 1 <= MobileActionLayout.rowSlots, "Never more than three side by side")
     }
 
@@ -73,7 +75,7 @@ struct MobileActionLayoutTests {
         let layout = MobileActionLayout.make(actions: many, width: seWidth, textSize: .large)
         #expect(layout.axis == .row)
         #expect(layout.inline == [wait])
-        #expect(layout.overflow.count == 4 && layout.moreLabel == "Mais 4")
+        #expect(layout.overflow.count == 4 && layout.moreLabel == "Mais 4 opções")
     }
 
     @Test(arguments: [MobileActionLayout.TextSize.accessibility1, .accessibility3, .accessibility5])

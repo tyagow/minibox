@@ -100,12 +100,9 @@ struct MobileDecisionActionArea: View {
         Button {
             if action.requiresInput { comment(action) } else { choose(action) }
         } label: {
-            HStack(spacing: Veto.Spacing.xs) {
-                if action.requiresHold && primary { Image(systemName: "faceid").imageScale(.medium) }
-                Text(action.label)
-                    .lineLimit(oneLine ? 1 : 3)
-                    .fixedSize(horizontal: oneLine, vertical: !oneLine)
-            }
+            Text(action.label)
+                .lineLimit(oneLine ? 1 : 3)
+                .fixedSize(horizontal: oneLine, vertical: !oneLine)
         }
         .buttonStyle(VetoButtonStyle(primary: primary && action.role != .destructive, tall: primary,
                                      tone: action.role == .destructive ? .destructive : nil))
@@ -122,11 +119,9 @@ struct MobileDecisionActionArea: View {
                 }
             }
         } label: {
-            HStack(spacing: Veto.Spacing.xs) {
-                Image(systemName: "ellipsis.circle")
-                Text(layout.moreLabel).lineLimit(1)
-            }
-            .font(.headline)
+            Text(layout.moreLabel)
+                .lineLimit(1)
+                .font(.headline)
             .foregroundStyle(Veto.ink)
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, minHeight: 48)
@@ -147,17 +142,11 @@ struct MobileCommentField: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: Veto.Spacing.sm) {
-                Image(systemName: "text.bubble")
-                    .foregroundStyle(Veto.mist)
-                Text(Self.placeholder(for: action))
-                    .foregroundStyle(Veto.mist)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "square.and.pencil")
-                    .foregroundStyle(Veto.mist)
-            }
-            .font(.body)
+            Text(Self.placeholder(for: action))
+                .foregroundStyle(Veto.mist)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .font(.body)
             .padding(.horizontal, Veto.Spacing.md)
             .padding(.vertical, Veto.Spacing.sm)
             .frame(maxWidth: .infinity, minHeight: 48)
@@ -199,7 +188,8 @@ struct MobileCommentComposer: View {
                 VStack(alignment: .leading, spacing: Veto.Spacing.md) {
                     VStack(alignment: .leading, spacing: Veto.Spacing.xxs) {
                         Text(card.source).font(.footnote.weight(.semibold)).foregroundStyle(Veto.mist)
-                        Text(card.title).font(.subheadline).foregroundStyle(Veto.pearl).lineLimit(3)
+                        Text(card.title).font(.subheadline).foregroundStyle(Veto.pearl)
+                            .lineLimit(type.isAccessibilitySize ? 2 : 3)
                     }
                     .accessibilityElement(children: .combine)
                     TextField("Escreva sua resposta", text: $text,
@@ -214,8 +204,19 @@ struct MobileCommentComposer: View {
                         .overlay(RoundedRectangle(cornerRadius: Veto.Radius.lg, style: .continuous)
                             .strokeBorder(focused ? Veto.mint.opacity(0.6) : Veto.insetHairline, lineWidth: 1))
                         .accessibilityLabel("Sua resposta para \(card.source)")
-                    if let reason = blockedReason {
-                        Text(reason).font(.footnote).foregroundStyle(Veto.amber)
+                    // One quiet line under the field: why Enviar is off (if it is), and Ocultar teclado while typing.
+                    // Side by side when they fit, one under the other at large text.
+                    if focused || blockedReason != nil {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: Veto.Spacing.md) {
+                                reasonText.fixedSize(horizontal: false, vertical: true)
+                                hideKeyboard
+                            }
+                            VStack(alignment: .leading, spacing: Veto.Spacing.xs) {
+                                reasonText
+                                hideKeyboard
+                            }
+                        }
                     }
                 }
                 .padding(Veto.Spacing.lg)
@@ -223,7 +224,7 @@ struct MobileCommentComposer: View {
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 MobileBiometricHoldButton(
-                    title: "Enviar", systemImage: "paperplane.fill", role: .primaryMint,
+                    title: "Enviar", systemImage: nil, role: .primaryMint,
                     revision: card.revision, requiresHold: action.requiresHold,
                     isEnabled: blockedReason == nil && !trimmed.isEmpty,
                     summary: "\(action.label) · \(card.source)\n\(trimmed)",
@@ -241,22 +242,19 @@ struct MobileCommentComposer: View {
                 .padding(.horizontal, Veto.Spacing.lg)
                 .padding(.top, Veto.Spacing.sm)
                 .padding(.bottom, Veto.Spacing.sm)
-                .background(Veto.band.ignoresSafeArea(edges: .bottom))
+                // Opaque: the scrolled text must never show through behind Enviar.
+                .background(Color(hex: Veto.Glass.bandHex).ignoresSafeArea(edges: .bottom))
             }
             .background(VetoStage())
             .navigationTitle(action.id == "need_more_context" ? "Comentar" : action.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
-                if focused {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { focused = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
-                            .accessibilityLabel("Ocultar teclado")
-                    }
-                }
             }
         }
         .tint(.white)
+        // Past AX2 the field, Enviar and the keyboard no longer fit together on a phone.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .presentationDetents(type.isAccessibilitySize ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Veto.Radius.stage)
@@ -265,6 +263,25 @@ struct MobileCommentComposer: View {
             frozenRevision = card.revision
             focused = true
             await store.loadEvidence(for: card)
+        }
+    }
+
+    @ViewBuilder private var reasonText: some View {
+        if let reason = blockedReason {
+            Text(reason).font(.footnote).foregroundStyle(Veto.amber)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder private var hideKeyboard: some View {
+        if focused {
+            Button("Ocultar teclado") { focused = false }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Veto.ink)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
     }
 
@@ -314,8 +331,7 @@ struct MobileQuestionStatus: View {
     var body: some View {
         let question = card.question(at: .now)
         if question == .expired || question == .noOptions, let label = question.label {
-            Label(question == .expired ? "\(label) · nada para decidir" : label,
-                  systemImage: question == .expired ? "clock.badge.xmark" : "checklist.unchecked")
+            Text(question == .expired ? "\(label) · nada para decidir" : label)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Veto.mist)
                 .frame(maxWidth: .infinity, alignment: .leading)

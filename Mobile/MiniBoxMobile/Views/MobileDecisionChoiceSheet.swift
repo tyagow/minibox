@@ -57,7 +57,7 @@ struct MobileDecisionChoiceSheet: View {
                     }
                 } else if selected != nil, card.actions.count > 2 {
                     Button { withAnimation(Veto.Motion.settle) { self.selected = nil } } label: {
-                        Label("Trocar resposta", systemImage: "arrow.left.arrow.right")
+                        Text("Trocar resposta")
                     }
                     .buttonStyle(VetoButtonStyle())
                     .accessibilityHint("Mostra as outras respostas. Nada é enviado.")
