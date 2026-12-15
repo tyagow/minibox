@@ -67,7 +67,8 @@ private struct MiniBoxPushButtonFace: View {
         let token = MiniBoxTheme.actionToken(for: role)
         let geometry = MiniBoxPushButtonStyle.geometry(for: controlSize)
         let height = geometry.height * metrics.text
-        let shape = RoundedRectangle(cornerRadius: min(MiniBoxTheme.Radius.control * metrics.text, height / 2), style: .continuous)
+        let radius = min(MiniBoxTheme.Radius.control * metrics.text, height / 2)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         configuration.label
             .font(metrics.font(geometry.font, weight: role == .secondary ? .medium : .semibold))
             .lineLimit(1)
@@ -80,6 +81,8 @@ private struct MiniBoxPushButtonFace: View {
             .background(token.backgroundColor, in: shape)
             .overlay(shape.strokeBorder(token.borderColor, lineWidth: 0.75))
             .overlay(shape.fill(Color.white.opacity(configuration.isPressed ? 0.10 : isHovering && isEnabled ? 0.06 : 0)))
+            // Keyboard focus (Tab with keyboard navigation on); a mouse click never focuses a button, so it shows no ring.
+            .miniBoxFocusRing(cornerRadius: radius)
             .contentShape(shape)
             .opacity(isEnabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
@@ -111,16 +114,23 @@ public extension TextFieldStyle where Self == MiniBoxTextFieldStyle {
 private struct MiniBoxTextFieldFace<Field: View>: View {
     let field: Field
     @Environment(\.miniboxScale) private var metrics
+    /// The field's own focus. A caller's `.focused($x)` on the styled field still moves focus in and out of it.
+    @FocusState private var isFocused: Bool
+    @Environment(\.miniBoxForcesFocusRing) private var forcesRing
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.control * metrics.text, style: .continuous)
+        let radius = MiniBoxTheme.Radius.control * metrics.text
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         field
+            .focused($isFocused)
             .textFieldStyle(.plain)
             .padding(.horizontal, 7 * metrics.text)
             .padding(.vertical, 3 * metrics.text)
             .frame(minHeight: 24 * metrics.text)
             .background(MiniBoxTheme.Obsidian.pressed, in: shape)
             .overlay(shape.strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.8))
+            // Like the native field, the ring shows whenever the field takes the cursor, by Tab or by click.
+            .miniBoxFocusRing(isFocused || forcesRing, cornerRadius: radius)
     }
 }
 
@@ -173,6 +183,8 @@ private struct MiniBoxSwitchFace: View {
                 Circle().fill(on ? token.foregroundColor : MiniBoxTheme.Obsidian.ink).padding(height * 0.12)
             }
             .animation(reduceMotion ? nil : MiniBoxTheme.Motion.pop, value: on)
+            // The track is the label of the button below: it reads that button's keyboard focus; Space toggles it.
+            .miniBoxFocusRing(cornerRadius: height / 2)
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: metrics.space(8)) {
                 // The caller sets the label's font with `metrics.font(_:)`, as for any Text.
@@ -245,7 +257,8 @@ public struct MiniBoxMenuField: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: MiniBoxTheme.Radius.small * metrics.text, style: .continuous)
+        let radius = MiniBoxTheme.Radius.small * metrics.text
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         HStack(spacing: 5 * metrics.text) {
             Text(title).font(metrics.font(.callout)).lineLimit(1).truncationMode(.tail)
             Image(systemName: "chevron.up.chevron.down")
@@ -258,6 +271,8 @@ public struct MiniBoxMenuField: View {
         .frame(minHeight: 24 * metrics.text)
         .background(MiniBoxTheme.Obsidian.pressed, in: shape)
         .overlay(shape.strokeBorder(MiniBoxTheme.Obsidian.lineStrong, lineWidth: 0.75))
+        // The field is the label of its `Menu`: it reads the menu button's keyboard focus; Space opens the menu.
+        .miniBoxFocusRing(cornerRadius: radius)
         .contentShape(shape)
     }
 }
@@ -309,6 +324,8 @@ public struct MiniBoxSegmentedPicker<Value: Hashable>: View {
                         .padding(.horizontal, 9 * metrics.text)
                         .frame(minHeight: height - 4)
                         .background { if chosen { inner.fill(token.backgroundColor).overlay(inner.strokeBorder(token.borderColor, lineWidth: 0.75)) } }
+                        // Each segment is its own button; its ring sits on its own edge, inside the track.
+                        .miniBoxFocusRing(cornerRadius: (MiniBoxTheme.Radius.control - 2) * metrics.text, outset: 0)
                         .contentShape(inner)
                 }
                 .buttonStyle(.plain)
@@ -327,4 +344,90 @@ public struct MiniBoxSegmentedPicker<Value: Hashable>: View {
 
 private extension MiniBoxScaleMetrics {
     func font(_ style: Style, weight: Font.Weight) -> Font { font(style.rawValue, weight: weight) }
+}
+
+// MARK: - Focus ring
+
+public extension View {
+    /// The keyboard focus ring of a drawn control, shown while the nearest focusable control around this view (the `Button`,
+    /// `Menu` or switch it is the label or face of) has keyboard focus. Use it inside a `ButtonStyle` body or a button label.
+    ///
+    /// SwiftUI gives a button keyboard focus only when the user turned on keyboard navigation (System Settings › Keyboard),
+    /// and never on a mouse click, so the ring shows for Tab and never for a click. Space and Return still press the
+    /// button; `.keyboardShortcut(.defaultAction)` and `.cancelAction` are untouched.
+    ///
+    /// - Parameters:
+    ///   - cornerRadius: the control's own corner radius, already scaled; the ring rounds `outset` more so it stays concentric.
+    ///     Pass half the height or more for a capsule.
+    ///   - outset: how far outside the control's edge the ring's outer side lies, at 1.0×. `nil` is
+    ///     `Focus.gap + Focus.width`; `0` draws the ring on the control's own edge (a segment inside its track).
+    func miniBoxFocusRing(cornerRadius: CGFloat, outset: CGFloat? = nil) -> some View {
+        modifier(MiniBoxEnvironmentFocusRing(cornerRadius: cornerRadius, outset: outset))
+    }
+
+    /// The same ring for a control that tracks its own focus (a text field with `@FocusState`).
+    func miniBoxFocusRing(_ isFocused: Bool, cornerRadius: CGFloat, outset: CGFloat? = nil) -> some View {
+        modifier(MiniBoxFocusRingModifier(isFocused: isFocused, cornerRadius: cornerRadius, outset: outset))
+    }
+}
+
+private struct MiniBoxEnvironmentFocusRing: ViewModifier {
+    let cornerRadius: CGFloat
+    let outset: CGFloat?
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.miniBoxForcesFocusRing) private var forced
+
+    func body(content: Content) -> some View {
+        content.miniBoxFocusRing(isFocused || forced, cornerRadius: cornerRadius, outset: outset)
+    }
+}
+
+private struct MiniBoxForcesFocusRingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Draws every drawn control's focus ring as if it had keyboard focus. Tests and pictures only: a test process cannot
+    /// turn on keyboard navigation, so a button there never takes focus by Tab.
+    var miniBoxForcesFocusRing: Bool {
+        get { self[MiniBoxForcesFocusRingKey.self] }
+        set { self[MiniBoxForcesFocusRingKey.self] = newValue }
+    }
+}
+
+struct MiniBoxFocusRingModifier: ViewModifier {
+    let isFocused: Bool
+    let cornerRadius: CGFloat
+    let outset: CGFloat?
+    @Environment(\.miniboxScale) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Outer edge of the ring beyond the control's edge, scaled.
+    nonisolated static func outset(_ outset: CGFloat?, text: CGFloat) -> CGFloat {
+        (outset ?? (MiniBoxTheme.Focus.gap + MiniBoxTheme.Focus.width)) * text
+    }
+
+    func body(content: Content) -> some View {
+        let out = Self.outset(outset, text: metrics.text)
+        let width = MiniBoxTheme.Focus.width * metrics.text
+        let halo = MiniBoxTheme.Focus.haloWidth * metrics.text
+        let ring = RoundedRectangle(cornerRadius: max(0, cornerRadius + out), style: .continuous)
+        let haloShape = RoundedRectangle(cornerRadius: max(0, cornerRadius + out + halo), style: .continuous)
+        content
+            .overlay {
+                if isFocused {
+                    ZStack {
+                        // The halo sits outside the ring only when there is room outside the control (not on a segment).
+                        if out > 0 {
+                            haloShape.strokeBorder(MiniBoxTheme.Focus.halo, lineWidth: halo).padding(-(out + halo))
+                        }
+                        ring.strokeBorder(MiniBoxTheme.Focus.ring, lineWidth: width).padding(-out)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : MiniBoxTheme.Motion.hover, value: isFocused)
+    }
 }

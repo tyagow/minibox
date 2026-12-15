@@ -44,7 +44,7 @@ struct TickerContextPicker: View {
 
     private func chip(_ label: String, sources: [TickerContextSource]) -> some View {
         HStack(spacing: metrics.space(7)) {
-            Button(label) { inspecting = sources.first }
+            Button(label) { inspecting = sources.first }.buttonStyle(.plain)
             Button {
                 for source in sources { remove(source.id) }
             } label: { Image(systemName: "xmark").font(metrics.iconFont(9, weight: .bold)) }
@@ -62,7 +62,7 @@ struct TickerContextPicker: View {
                 Label("Contexto local", systemImage: "lock").font(metrics.font(.headline))
                 Spacer()
                 MiniBoxContextButton()
-                Button("Pronto") { picking = false }.foregroundStyle(.mint)
+                Button("Pronto") { picking = false }.buttonStyle(.plain).foregroundStyle(.mint)
             }
             Text("Só o texto que você revisar e enviar chega ao agente.").font(metrics.font(.caption)).foregroundStyle(.secondary)
             ScrollView {
@@ -96,6 +96,8 @@ struct TickerContextPicker: View {
                 Text(label).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer()
             }.contentShape(Rectangle())
-        }.disabled(!attached && context.sources.count >= 12)
+        }
+        .buttonStyle(.plain)
+        .disabled(!attached && context.sources.count >= 12)
     }
 }

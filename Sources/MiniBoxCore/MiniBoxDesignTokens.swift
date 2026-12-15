@@ -25,6 +25,40 @@ public extension MiniBoxTheme {
         /// Something that appears or leaves in place.
         public static let fade: Animation = .easeOut(duration: 0.14)
     }
+
+    /// The keyboard focus ring of every drawn control (`MiniBoxScaledControls.swift`, `.miniBoxFocusRing`).
+    ///
+    /// - `ring` is a pale sky blue, #8DC8FF. It keeps at least 3:1 (WCAG 2.4.11 and 1.4.11) against every glass and solid
+    ///   surface a control sits on (`backgrounds`): 6.2:1 on the lightest one, the Radar pane top #2A3A6A. The system accent
+    ///   is not used: its default blue #007AFF gives 2.8:1 on that pane.
+    /// - `halo` is a 1 pt dark line just outside the ring (Obsidian dark ink, 10.8:1 against the ring), so the ring still
+    ///   reads where clear glass shows a white desktop.
+    /// - The ring stands `gap` off the control's edge and is `width` thick; both grow with `metrics.text`.
+    enum Focus {
+        public static let ringSRGB = SRGB(r: 0.553, g: 0.784, b: 1.0)
+        public static let ring = ringSRGB.color
+        public static let haloSRGB = Obsidian.RGB.darkInk
+        public static let halo = haloSRGB.color
+        /// Ring thickness at 1.0×.
+        public static let width: CGFloat = 2
+        /// Space between the control's edge and the ring at 1.0×.
+        public static let gap: CGFloat = 1.5
+        /// Halo thickness at 1.0×.
+        public static let haloWidth: CGFloat = 1
+
+        /// Every surface a drawn control sits on, as opaque sRGB: the Radar and window glass stops, the popover glass,
+        /// the Teatro stage, cards and bands, the main window's glass cards and the Obsidian surfaces.
+        public static var backgrounds: [(name: String, color: SRGB)] {
+            VetoGlass.paneStops.enumerated().map { ("VetoGlass.paneStops[\($0.offset)]", $0.element.color) }
+                + VetoGlass.popoverStops.enumerated().map { ("VetoGlass.popoverStops[\($0.offset)]", $0.element) }
+                + [("VetoGlass.row", VetoGlass.rowSRGB),
+                   ("TheaterGlass.stageTop", MiniBoxTheaterGlass.stageTop), ("TheaterGlass.stageMiddle", MiniBoxTheaterGlass.stageMiddle),
+                   ("TheaterGlass.stageBottom", MiniBoxTheaterGlass.stageBottom), ("TheaterGlass.card", MiniBoxTheaterGlass.cardSRGB),
+                   ("TheaterGlass.band", MiniBoxTheaterGlass.bandSRGB),
+                   ("GlassShell.card", GlassShell.cardSRGB), ("GlassShell.selected", GlassShell.selectedSRGB)]
+                + Obsidian.RGB.surfaces
+        }
+    }
 }
 
 /// Where a floating panel or popover goes and how big it may get. It hangs from the control that opened it,
