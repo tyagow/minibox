@@ -114,8 +114,17 @@ struct TickerRadarLineRow: View {
     /// 1.6 s the row stays in "Precisa de você", through the same inline send as the full row.
     @ViewBuilder private func action(_ current: TickerItem) -> some View {
         let send = controller.inlineSends[item.id]
+        let waiting = controller.choiceUndo.pending[item.id]
         Group {
-            if send == .sent, let receipt = TickerTheaterAnswerState.evaluate(current.interaction, sender: current.source) {
+            if let waiting {
+                // One short line: the sending label and Desfazer (Esc), during the undo window.
+                HStack(spacing: metrics.space(6)) {
+                    Text(waiting.headline).font(metrics.font(12, weight: .semibold)).foregroundStyle(RadarGlass.amber)
+                        .lineLimit(1)
+                    pill("Desfazer", primary: true, help: "Desfazer: nada é enviado (Esc)") { controller.choiceUndo.cancel(item.id) }
+                        .keyboardShortcut(.cancelAction)
+                }
+            } else if send == .sent, let receipt = TickerTheaterAnswerState.evaluate(current.interaction, sender: current.source) {
                 let style = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: receipt.evaluation.tone)
                 Label(receipt.evaluation.shortLabel, systemImage: receipt.evaluation.symbolName)
                     .font(metrics.font(12, weight: .semibold)).foregroundStyle(style.inkColor)
@@ -134,6 +143,7 @@ struct TickerRadarLineRow: View {
             }
         }
         .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: send)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: waiting)
     }
 
     /// The one answer a line has room for: the primary one, else the first.

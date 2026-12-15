@@ -149,7 +149,9 @@ struct RadarListaMockARenderTests {
            let cover = store.items.first(where: { $0.text.hasPrefix("Escolher") }) {
             for host in [floating, main] { host.inlineSends.removeAll() }
             let answer = try #require(main.listAnswers(cover).first { $0.label == "Revisar" })
-            #expect(main.answerInline(cover, answer) == .sent)
+            #expect(main.answerInline(cover, answer) == .pending)
+            main.choiceUndo.fire(cover.id)
+            #expect(main.inlineSends[cover.id] == .sent)
             try await Self.shoot(mainWindow, size: NSSize(width: 1440, height: 900), name: "main-1440x900-sent")
         }
     }

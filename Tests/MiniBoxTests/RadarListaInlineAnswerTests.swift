@@ -64,7 +64,11 @@ struct RadarListaInlineAnswerTests {
         #expect(answers.map(\.kind) == [.send, .send])
         #expect(answers.map(\.isPrimary) == [true, false])
         let publish = try #require(answers.first)
-        #expect(radar.controller.answerInline(inline, publish) == .sent)
+        // W16F: the click first waits in its undo window; its end makes the same commit.
+        #expect(radar.controller.answerInline(inline, publish) == .pending)
+        #expect(radar.store.items.first { $0.id == inline.id }?.hasPendingInteraction == true)
+        radar.controller.choiceUndo.fire(inline.id)
+        #expect(radar.controller.inlineSends[inline.id] == .sent)
 
         // The card's own call, on a twin card.
         let draft = radar.store.decisions.draft(for: card)

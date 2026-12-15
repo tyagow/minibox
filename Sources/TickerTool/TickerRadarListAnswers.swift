@@ -16,6 +16,8 @@ struct TickerListAnswer: Identifiable, Equatable, Sendable {
 
 /// What happened to an answer sent from a row of the Lista, in the Teatro's words.
 enum TickerInlineSend: Equatable, Sendable {
+    /// The click waits in its undo window (`TickerChoiceUndo`); nothing was sent yet.
+    case pending
     case sending, sent
     case failed(String)
 }
@@ -65,6 +67,7 @@ extension TickerHUDController {
     }
 
     /// Answers from a row of the Lista with the same commit the open card makes: same draft, action id and broker.
+    /// The click first waits in its undo window ("Enviando “Publicar”… Desfazer"); the commit runs when it ends.
     /// Opens the card for an answer the row cannot send. Returns what the row should say.
     @discardableResult
     func answerInline(_ item: TickerItem, _ answer: TickerListAnswer) -> TickerInlineSend? {
@@ -72,6 +75,18 @@ extension TickerHUDController {
             open(item)
             return nil
         }
+        if inlineSends[item.id] == .sending { return .sending }
+        if choiceUndo.pending[item.id] != nil { return .pending }
+        let choice = TickerPendingChoice(itemID: item.id, actionID: answer.id, label: answer.label, variantID: nil,
+                                         variantLetter: nil, previousVariantID: nil, startedAt: choiceUndo.now(),
+                                         duration: TickerChoiceUndo.window)
+        choiceUndo.schedule(choice) { [weak self] in self?.commitInline(item, answer) }
+        return .pending
+    }
+
+    /// The end of the undo window of a row: the commit the row used to make on the click.
+    @discardableResult
+    func commitInline(_ item: TickerItem, _ answer: TickerListAnswer) -> TickerInlineSend {
         if inlineSends[item.id] == .sending { return .sending }
         inlineSends[item.id] = .sending
         let draft = store.decisions.draft(for: item)
@@ -114,9 +129,13 @@ struct TickerListAnswerBar: View {
     var body: some View {
         let current = controller.store.items.first { $0.id == item.id } ?? item
         let send = controller.inlineSends[item.id]
+        let waiting = controller.choiceUndo.pending[item.id]
         VStack(alignment: trailing ? .trailing : .leading, spacing: metrics.space(8)) {
             if send == .sent, let receipt = TickerTheaterAnswerState.evaluate(current.interaction, sender: current.source) {
                 sent(receipt.evaluation)
+            } else if let waiting {
+                TickerUndoChoiceBar(choice: waiting, large: true) { controller.choiceUndo.cancel(item.id) }
+                    .transition(.opacity)
             } else {
                 TickerCardActionFlowLayout(spacing: metrics.space(12), lineSpacing: metrics.space(10)) {
                     ForEach(controller.listAnswers(current)) { answer in
@@ -132,6 +151,7 @@ struct TickerListAnswerBar: View {
             }
         }
         .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: send)
+        .animation(reduceMotion ? nil : MiniBoxTheme.Motion.fade, value: waiting)
     }
 
     private func button(_ answer: TickerListAnswer, disabled: Bool) -> some View {
