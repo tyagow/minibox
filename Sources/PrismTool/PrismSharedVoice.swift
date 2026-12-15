@@ -23,12 +23,6 @@ public final class PrismSharedVoice: MiniBoxVoiceSpeaker {
         config.voiceProvider != .macOSNative
     }
 
-    public func speakOnDevice(text: String, language: String, completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void) {
-        engine.speak(text: text, language: language, provider: .macOSNative,
-                     voiceID: config.resolvedVoiceID(for: language, provider: .macOSNative),
-                     rate: config.rate, ownerID: Self.ownerID, completion: completion)
-    }
-
     public func speak(text: String, language: String, completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void) {
         engine.speak(text: text, language: language, config: config, ownerID: Self.ownerID, completion: completion)
     }

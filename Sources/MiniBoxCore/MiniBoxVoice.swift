@@ -20,17 +20,11 @@ public protocol MiniBoxVoiceSpeaker: AnyObject {
     func stop()
     /// True when reading `language` sends the text to an online service (Edge, OpenAI).
     func sendsTextOnline(for language: String) -> Bool
-    /// Reads `text` with the Mac's own voice, whatever voice is chosen, so the text never leaves the computer.
-    func speakOnDevice(text: String, language: String, completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void)
 }
 
 public extension MiniBoxVoiceSpeaker {
     /// An engine that does not say is treated as online, so private text stays on the Mac.
     func sendsTextOnline(for language: String) -> Bool { true }
-
-    func speakOnDevice(text: String, language: String, completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void) {
-        completion(.failed(MiniBoxVoice.noOfflineVoiceMessage))
-    }
 }
 
 /// Shared registry so every mini-app (Radar, Chat, Resumo em áudio) speaks with the same configured voice
@@ -41,7 +35,6 @@ public final class MiniBoxVoice {
     public static let shared = MiniBoxVoice()
 
     public static let notReadyMessage = "A voz ainda não está pronta. Abra o Chat uma vez ou reinicie o MiniBox."
-    public static let noOfflineVoiceMessage = "Esta voz não lê offline. Nada foi lido."
 
     /// The last request that read nothing, and why. Cleared by the next request that finishes.
     public private(set) var lastFailure: String?
@@ -67,13 +60,9 @@ public final class MiniBoxVoice {
         speaker?.sendsTextOnline(for: language) ?? true
     }
 
+    /// Reads `text` with the voice chosen in Ajustes › Voz. There is no path that swaps in the Mac's robotic voice:
+    /// that voice reads only when Tiago chooses it there (Tiago, 2026-12-14).
     public func speak(text: String, language: String, completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void) {
-        speak(text: text, language: language, onDeviceOnly: false, completion: completion)
-    }
-
-    /// `onDeviceOnly` reads with the Mac's own voice even when the chosen voice is an online one.
-    public func speak(text: String, language: String, onDeviceOnly: Bool,
-                      completion: @escaping @MainActor (MiniBoxVoiceOutcome) -> Void) {
         request &+= 1
         let current = request
         guard let speaker else {
@@ -93,16 +82,12 @@ public final class MiniBoxVoice {
             }
             completion(outcome)
         }
-        if onDeviceOnly {
-            speaker.speakOnDevice(text: text, language: language, completion: finish)
-        } else {
-            speaker.speak(text: text, language: language, completion: finish)
-        }
+        speaker.speak(text: text, language: language, completion: finish)
     }
 
-    public func speak(text: String, language: String, onDeviceOnly: Bool = false) async -> MiniBoxVoiceOutcome {
+    public func speak(text: String, language: String) async -> MiniBoxVoiceOutcome {
         await withCheckedContinuation { continuation in
-            speak(text: text, language: language, onDeviceOnly: onDeviceOnly) { continuation.resume(returning: $0) }
+            speak(text: text, language: language) { continuation.resume(returning: $0) }
         }
     }
 

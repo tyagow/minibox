@@ -593,17 +593,22 @@ struct TickerTheaterStageView: View {
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
     }
 
-    /// Reads the current answer's caption. Radar text never goes online: when the voice chosen in
-    /// Ajustes › Voz is an online one (Edge, OpenAI), the Mac's own voice reads instead.
+    /// Reads the current answer's caption with the voice chosen in Ajustes › Voz, the same voice as "Ouvir resumo".
+    /// When it cannot read, a toast says why; the Mac's robotic voice never stands in.
     private func speakButton(for item: TickerItem) -> some View {
-        let route = TheaterSpeechRoute.pick(chosenVoiceIsOnline: MiniBoxVoice.shared.sendsTextOnline(for: "pt-BR"))
         let speaking = MiniBoxVoice.shared.isSpeaking
-        return MiniBoxBarButton(icon: speaking ? "speaker.slash" : "speaker.wave.2", speaking ? "Parar a leitura" : route.help) {
+        return MiniBoxBarButton(icon: speaking ? "speaker.slash" : "speaker.wave.2", speaking ? "Parar a leitura" : TheaterSpeech.help) {
             if speaking { MiniBoxVoice.shared.stop(); return }
             let script = directorScript(for: item)
             let question = script.questions[min(max(0, questionIndex), script.questions.count - 1)]
             let text = question.caption.isEmpty ? question.answer : question.caption
-            Task { _ = await MiniBoxVoice.shared.speak(text: text, language: "pt-BR", onDeviceOnly: route == .macVoice) }
+            Task {
+                if case .failed(let reason) = await MiniBoxVoice.shared.speak(text: text, language: "pt-BR") {
+                    let toast = TheaterSpeech.failureToast(reason)
+                    ToastHUD.shared.show(title: toast.title, subtitle: toast.subtitle,
+                                         symbolName: "speaker.slash", accent: MiniBoxTheme.signalAmber)
+                }
+            }
         }
     }
 
