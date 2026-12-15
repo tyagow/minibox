@@ -69,10 +69,9 @@ struct ChatStageFillTests {
         #expect(metrics.scaledText(by: 1) == metrics && metrics.scaledText(by: .nan) == metrics)
     }
 
-    @Test("A picture on the stage grows to at most 2× its pixels")
+    @Test("A picture on the stage grows to at most 2 points per pixel")
     @MainActor func pictureCap() {
-        #expect(ChatImageStage.largestSize(pixels: CGSize(width: 320, height: 200), displayScale: 2) == CGSize(width: 320, height: 200))
-        #expect(ChatImageStage.largestSize(pixels: CGSize(width: 320, height: 200), displayScale: 1) == CGSize(width: 640, height: 400))
+        #expect(ChatImageStage.largestSize(pixels: CGSize(width: 320, height: 200)) == CGSize(width: 640, height: 400))
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 360, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         rep.size = NSSize(width: 320, height: 180)

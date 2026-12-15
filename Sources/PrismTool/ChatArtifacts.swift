@@ -91,7 +91,6 @@ struct ChatStage<Content: View>: View {
 /// The picture of a conversation, large. Copy and close are visible icons.
 struct ChatImageStage: View {
     @Environment(\.miniboxScale) private var metrics
-    @Environment(\.displayScale) private var displayScale
     let image: NSImage
     let title: String
     let close: () -> Void
@@ -112,8 +111,8 @@ struct ChatImageStage: View {
                 ChatIconButton("xmark", "Fechar", shortcut: "Esc", action: close)
             }
             .miniBoxWindowDragHandle()
-            // As large as the stage allows, centered, but never more than 2× its own pixels.
-            let largest = Self.largestSize(pixels: Self.pixelSize(of: image), displayScale: displayScale)
+            // As large as the stage allows, centered, but never wider than 2 points per pixel.
+            let largest = Self.largestSize(pixels: Self.pixelSize(of: image))
             Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                 .frame(maxWidth: largest.width, maxHeight: largest.height)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -131,10 +130,10 @@ struct ChatImageStage: View {
         return CGSize(width: best.pixelsWide, height: best.pixelsHigh)
     }
 
-    /// The most room, in points, a picture may take: 2× its pixels on this screen.
-    static func largestSize(pixels: CGSize, displayScale: CGFloat) -> CGSize {
-        let scale = max(1, displayScale)
-        return CGSize(width: pixels.width * 2 / scale, height: pixels.height * 2 / scale)
+    /// The most room, in points, a picture may take: 2 points per pixel, so "Expandir" always grows
+    /// a small picture past its size in the answer, and a large one still fits the stage.
+    static func largestSize(pixels: CGSize) -> CGSize {
+        CGSize(width: pixels.width * 2, height: pixels.height * 2)
     }
 }
 
