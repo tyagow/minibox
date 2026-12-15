@@ -120,9 +120,15 @@ public final class MiniBoxVisualZoomModel {
     @ObservationIgnored private var panStart: CGSize?
     @ObservationIgnored private var panEnded = Date.distantPast
 
+    /// The most the fit may grow the content (a small picture stops at 2 points per pixel). Nil: up to 800%.
+    @ObservationIgnored public var maxFitScale: CGFloat?
+
     public init(scale: CGFloat? = nil) { self.scale = scale }
 
-    public var fitScale: CGFloat { MiniBoxVisualZoomMath.fitScale(content: content, in: container) }
+    public var fitScale: CGFloat {
+        let fit = MiniBoxVisualZoomMath.fitScale(content: content, in: container)
+        return maxFitScale.map { min(fit, $0) } ?? fit
+    }
     public var effectiveScale: CGFloat { scale ?? fitScale }
     public var isFit: Bool { scale == nil }
     public var percentLabel: String { "\(Int((effectiveScale * 100).rounded()))%" }

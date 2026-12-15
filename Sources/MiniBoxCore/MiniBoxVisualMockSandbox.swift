@@ -598,20 +598,10 @@ public struct MiniBoxVisualMockReviewView: View {
         .background(canvasColor, in: Capsule())
     }
 
-    /// On the visual, at its top right corner: opens the large viewer on the screen this window is on.
+    /// On the visual, at its top right corner: opens the large viewer on the screen this window is on. The same button
+    /// as every Chat visual (`MiniBoxExpandButton`).
     private var expandButton: some View {
-        Button(action: openViewer) {
-            Image(systemName: "arrow.up.backward.and.arrow.down.forward").font(scale.iconFont(13, weight: .semibold))
-                .frame(width: scale.controlHeight(30), height: scale.controlHeight(30))
-                .foregroundStyle(neutral.foregroundColor)
-                .background(panel.opacity(0.92), in: Circle())
-                .overlay { Circle().strokeBorder(neutral.borderColor) }
-                .miniBoxFocusRing(cornerRadius: scale.controlHeight(15))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .miniBoxIconLabel(name: "Expandir", shortcut: "duplo clique", side: .bottom)
-        .accessibilityLabel("Expandir o visual em tela cheia")
+        MiniBoxExpandButton(action: openViewer)
     }
 
     private func openViewer() {
