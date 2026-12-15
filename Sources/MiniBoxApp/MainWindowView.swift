@@ -125,32 +125,41 @@ enum MainGlassPalette {
 }
 
 /// The desktop is sampled by AppKit. Only a cool tint and a highlight cover the full window.
-/// The app-wide transparency (`MiniBoxAppearance`) lays the opaque Radar stage under them: none at Vidro,
-/// a veil at Fosco, all of it at Sólido and with Reduce Transparency.
+/// The app-wide transparency (`MiniBoxAppearance`) lays the opaque Radar stage under them: at Vidro only as much as the
+/// wallpaper under the window needs for 4.5:1 (none over a dark one), a veil at Fosco, all of it at Sólido and with
+/// Reduce Transparency.
 struct MainGlassBackdrop: View {
     @Environment(\.mainGlassNativeBlur) private var nativeBlur
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.miniboxAppearanceLevel) private var forcedLevel
     @Environment(\.miniboxAppearanceStore) private var store
-    /// The Radar sets its text straight on the glass: headings, hints, section names, empty states. It reads on the
-    /// detached window's navy pane at every step, so that text keeps 4.5:1 over a white desktop (R18).
+    /// The Radar sets its text straight on the glass: headings, hints, section names, empty states. Over a light desktop
+    /// it reads on the detached window's navy pane, so that text keeps 4.5:1 (R18); over a dark one the pane fades out
+    /// and the Radar is clear glass, as before bd36c5c (`MiniBoxAdaptiveGlass`, surface `.mainReading`).
     var reading = false
 
-    /// The places whose text sits straight on the glass and so read on the pane.
+    /// The places whose text sits straight on the glass and so read on the pane as the desktop gets lighter.
     static func readsOnPane(_ place: MainPlace) -> Bool { place == .radar }
+
+    /// The glass this backdrop draws: the Radar's pane, or the clear tint of Chat and Replay.
+    var surface: MiniBoxGlassSurface { reading ? .mainReading : .mainClear }
 
     var body: some View {
         let level = reduceTransparency ? 1 : forcedLevel ?? (store ?? .shared).effectiveLevel
-        let veil = MiniBoxAppearanceMath.veil(level)
-        ZStack {
-            // An offscreen preview cannot sample the desktop, so it draws its own blurred desktop under the tint instead.
-            if nativeBlur && MiniBoxAppearanceMath.usesBlur(level) { GlassVibrancy() }
-            if veil > 0 { MiniBoxTheaterGlass.stage.opacity(veil) }
-            if reading {
-                MiniBoxTheme.VetoGlass.pane
-            } else {
-                MiniBoxTheme.GlassShell.tint
-                MiniBoxTheme.GlassShell.sheen
+        let surface = surface
+        // Vidro follows the wallpaper under the window (§6.5): over a dark one the Radar is clear glass again,
+        // over a light one the veil and the pane come back only as far as the faintest text needs for 4.5:1.
+        MiniBoxAdaptiveVeilLayer(level: level, surface: surface, sampling: nativeBlur) { glass in
+            ZStack {
+                // An offscreen preview cannot sample the desktop, so it draws its own blurred desktop under the tint instead.
+                if nativeBlur && MiniBoxAppearanceMath.usesBlur(level) { GlassVibrancy() }
+                MiniBoxTheaterGlass.stage.opacity(glass.veil)
+                ZStack {
+                    MiniBoxTheme.GlassShell.tint
+                    MiniBoxTheme.GlassShell.sheen
+                }
+                .opacity(glass.clearLayerOpacity(surface))
+                if surface == .mainReading { MiniBoxTheme.VetoGlass.pane(opacities: glass.paneOpacities(surface)) }
             }
         }
         .ignoresSafeArea()

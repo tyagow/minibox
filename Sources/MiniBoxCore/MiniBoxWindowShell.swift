@@ -16,9 +16,12 @@ public extension MiniBoxTheme {
         public static let filteredSRGB = SRGB(r: 0.76, g: 0.82, b: 0.88)
         public static let filtered = filteredSRGB.color
         /// Warm accents of the Radar bar and lens buttons, and the mint of numbers that move.
-        public static let amber = SRGB(r: 1, g: 0.82, b: 0.55).color
-        public static let orange = SRGB(r: 1, g: 0.76, b: 0.49).color
+        public static let amberSRGB = SRGB(r: 1, g: 0.82, b: 0.55)
+        public static let amber = amberSRGB.color
+        public static let orangeSRGB = SRGB(r: 1, g: 0.76, b: 0.49)
+        public static let orange = orangeSRGB.color
         public static let edge = SRGB(r: 1, g: 0.62, b: 0.28).color
+        public static let metricSRGB = GlassShell.sendSRGB
         public static let metric = GlassShell.send
 
         // The window pane over a blur: three navy stops, top to bottom. The numbers feed the contrast tests of each style.
@@ -32,6 +35,10 @@ public extension MiniBoxTheme {
         public static let paneBottom = paneStops[2].color.color.opacity(paneStops[2].opacity)
         public static var pane: LinearGradient {
             LinearGradient(colors: [paneTop, paneMiddle, paneBottom], startPoint: .top, endPoint: .bottom)
+        }
+        /// The pane at other opacities, one per stop: the adaptive veil lightens it over a dark desktop (§6.5).
+        public static func pane(opacities: [Double]) -> LinearGradient {
+            LinearGradient(colors: zip(paneStops, opacities).map { $0.color.color.opacity($1) }, startPoint: .top, endPoint: .bottom)
         }
 
         // Cards on the pane.
