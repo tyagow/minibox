@@ -851,6 +851,7 @@ struct TickerDeliveryStatus: View {
     @Environment(\.miniboxScale) private var metrics
     @Environment(\.tickerDeliveryReroute) private var rerouteHandler
     @State private var copied = false
+    @State private var rerouteFeedback: [UUID: TickerRerouteFeedback] = [:]
     let store: TickerStore
     let palette: TickerHUDPalette
     let item: TickerItem
@@ -902,7 +903,25 @@ struct TickerDeliveryStatus: View {
                     let target = live
                     Task { await store.wake.forward(target, responseID: response.id, store: store) }
                 } : nil
-                let onReroute: (() -> Void)? = (item.streamID == nil && rerouteHandler != nil && response != nil) ? {
+                let rerouteSessions = item.streamID == nil
+                    ? TickerDeliveryPhase.rerouteTargets(
+                        from: TickerResponseBroker.shared.liveSessions(),
+                        excludingOwner: state.ownerPrincipalID
+                    )
+                    : []
+                let onRerouteToSession: ((String) -> Void)? = (item.streamID == nil && !rerouteSessions.isEmpty && response != nil) ? { targetPrincipalID in
+                    guard let response else { return }
+                    let ok = TickerResponseBroker.shared.reroute(
+                        responseID: response.id,
+                        toPrincipalID: targetPrincipalID,
+                        store: store
+                    )
+                    rerouteFeedback[response.id] = TickerRerouteFeedback.evaluate(
+                        succeeded: ok,
+                        targetPrincipalID: targetPrincipalID
+                    )
+                } : nil
+                let onReroute: (() -> Void)? = (item.streamID == nil && rerouteSessions.isEmpty && rerouteHandler != nil && response != nil) ? {
                     guard let handler = rerouteHandler, let response else { return }
                     handler(live, response)
                 } : nil
@@ -915,8 +934,11 @@ struct TickerDeliveryStatus: View {
                     evaluation: evaluation,
                     isWaking: response.map { store.wake.sending.contains($0.id) } ?? false,
                     isCopied: copied,
+                    rerouteSessions: rerouteSessions,
+                    rerouteFeedback: response.flatMap { rerouteFeedback[$0.id] },
                     onWake: onWake,
                     onReroute: onReroute,
+                    onRerouteToSession: onRerouteToSession,
                     onCopy: onCopy
                 )
             }

@@ -29,23 +29,32 @@ public struct TickerDeliveryTrack: View {
     public let evaluation: TickerDeliveryPhase.Evaluation
     public var isWaking: Bool
     public var isCopied: Bool
+    public var rerouteSessions: [TickerRerouteSession]
+    public var rerouteFeedback: TickerRerouteFeedback?
     public var onWake: (() -> Void)?
     public var onReroute: (() -> Void)?
+    public var onRerouteToSession: ((String) -> Void)?
     public var onCopy: (() -> Void)?
 
     public init(
         evaluation: TickerDeliveryPhase.Evaluation,
         isWaking: Bool = false,
         isCopied: Bool = false,
+        rerouteSessions: [TickerRerouteSession] = [],
+        rerouteFeedback: TickerRerouteFeedback? = nil,
         onWake: (() -> Void)? = nil,
         onReroute: (() -> Void)? = nil,
+        onRerouteToSession: ((String) -> Void)? = nil,
         onCopy: (() -> Void)? = nil
     ) {
         self.evaluation = evaluation
         self.isWaking = isWaking
         self.isCopied = isCopied
+        self.rerouteSessions = rerouteSessions
+        self.rerouteFeedback = rerouteFeedback
         self.onWake = onWake
         self.onReroute = onReroute
+        self.onRerouteToSession = onRerouteToSession
         self.onCopy = onCopy
     }
 
@@ -61,8 +70,12 @@ public struct TickerDeliveryTrack: View {
         max(0, Self.trackMinimumWidth - horizontalPadding * 2) * max(1, metrics.text)
     }
 
+    private var hasRerouteAction: Bool {
+        (!rerouteSessions.isEmpty && onRerouteToSession != nil) || onReroute != nil
+    }
+
     private var hasRecoveryActions: Bool {
-        evaluation.needsEscalation && (onWake != nil || onReroute != nil || onCopy != nil)
+        evaluation.needsEscalation && (onWake != nil || hasRerouteAction || onCopy != nil)
     }
 
     public var body: some View {
@@ -106,6 +119,10 @@ public struct TickerDeliveryTrack: View {
             if hasRecoveryActions {
                 escalationActions
                     .padding(.top, metrics.space(10))
+                if let feedback = rerouteFeedback {
+                    rerouteFeedbackLine(feedback)
+                        .padding(.top, metrics.space(6))
+                }
             }
         }
         .padding(.horizontal, horizontalPadding)
@@ -313,7 +330,9 @@ public struct TickerDeliveryTrack: View {
                     action: onWake
                 )
             }
-            if let onReroute {
+            if !rerouteSessions.isEmpty, let onRerouteToSession {
+                rerouteSessionMenu(sessions: rerouteSessions, action: onRerouteToSession)
+            } else if let onReroute {
                 recoveryButton(
                     title: "Enviar a outra sessão ativa",
                     symbol: "arrow.triangle.branch",
@@ -359,6 +378,61 @@ public struct TickerDeliveryTrack: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .opacity(disabled ? 0.65 : 1)
+    }
+
+    private func rerouteSessionMenu(
+        sessions: [TickerRerouteSession],
+        action: @escaping (String) -> Void
+    ) -> some View {
+        let token = MiniBoxTheme.actionToken(for: .secondary)
+        let shape = RoundedRectangle(cornerRadius: metrics.corner(MiniBoxTheme.Radius.control), style: .continuous)
+        return Menu {
+            ForEach(sessions) { session in
+                Button {
+                    action(session.principalID)
+                } label: {
+                    Text(sessionMenuLabel(session))
+                }
+            }
+        } label: {
+            HStack(spacing: metrics.space(5)) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: metrics.icon(11), weight: .semibold))
+                Text("Enviar a outra sessão ativa")
+                    .font(metrics.font(.caption).weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(token.foregroundColor)
+            .padding(.horizontal, metrics.space(10))
+            .frame(minHeight: metrics.controlHeight(28))
+            .background(token.backgroundColor, in: shape)
+            .overlay(shape.strokeBorder(token.borderColor, lineWidth: 0.75))
+            .contentShape(shape)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private func sessionMenuLabel(_ session: TickerRerouteSession) -> String {
+        guard session.lastSeen > .distantPast else { return session.displayName }
+        let age = TickerDeliveryPhase.relativeAgo(since: session.lastSeen, now: Date())
+        return "\(session.displayName) · ativa \(age)"
+    }
+
+    private func rerouteFeedbackLine(_ feedback: TickerRerouteFeedback) -> some View {
+        let feedbackStyle = MiniBoxTheme.VetoGlass.deliveryToneStyle(for: feedback.succeeded ? .queued : .attention)
+        return HStack(alignment: .firstTextBaseline, spacing: metrics.space(6)) {
+            Image(systemName: feedback.succeeded ? "arrow.triangle.branch" : feedbackStyle.symbolName)
+                .font(.system(size: metrics.icon(11), weight: .semibold))
+                .foregroundStyle(feedbackStyle.inkColor)
+                .accessibilityHidden(true)
+            Text(feedback.message)
+                .font(metrics.font(.caption).weight(.medium))
+                .foregroundStyle(feedbackStyle.inkColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
